@@ -154,7 +154,7 @@ impl Session {
             Some("pg_temp") => true,
             None => catalog
                 .as_ref()
-                .is_some_and(|c| c.contains_table(&name.name)),
+                .is_some_and(|c| c.contains_table(&name.name) || c.has_view(&name.name)),
             _ => false,
         }
     }
@@ -194,7 +194,7 @@ impl Session {
                 if name.schema.as_deref() != Some("pg_temp") {
                     return Ok(false);
                 }
-                if options.space.is_some() || !options.serial.is_empty() {
+                if options.space.is_some() {
                     return Err(unsupported());
                 }
                 name.schema = None;
@@ -239,8 +239,16 @@ impl Session {
                     return Err(unsupported());
                 }
             }
-            CreateView(_, query, ..) => {
+            DropView(name, ..) => sources.table(self, name),
+            CreateView(name, query, ..) => {
                 sources.select(self, query);
+                if name.schema.as_deref() == Some("pg_temp") {
+                    if sources.persistent {
+                        return Err(unsupported());
+                    }
+                    name.schema = None;
+                    return Ok(true);
+                }
                 if sources.local {
                     return Err(unsupported());
                 }
@@ -256,11 +264,15 @@ impl Session {
                 return Ok(true);
             }
             CreateIndex(_, name, ..) => sources.table(self, name),
+            AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
+                sources.table(self, name)
+            }
+            StorageOptions(name, ..) if self.is_temporary(name) => {
+                name.schema = None;
+                return Ok(true);
+            }
             AddCheck(name, ..)
-            | AddKey(name, ..)
-            | AddPrimaryKey(name, ..)
             | ChangeColumn(name, ..)
-            | DropConstraint(name, ..)
             | CommentRelation(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
@@ -357,7 +369,13 @@ impl Session {
         let mut working = slot.clone().unwrap_or_default();
         let allocating = matches!(
             statement,
-            Statement::Create(..) | Statement::CreateIndex(..) | Statement::CreateAs(..)
+            Statement::Create(..)
+                | Statement::CreateView(..)
+                | Statement::AddKey(..)
+                | Statement::AddPrimaryKey(..)
+                | Statement::CreateIndex(..)
+                | Statement::CreateAs(..)
+                | Statement::StorageOptions(..)
         );
         let delete = match &statement {
             Statement::Create(name, _, _, options) if options.delete_on_commit => {
@@ -390,7 +408,18 @@ impl Session {
             _ => None,
         };
         let output =
-            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)?;
+            match engine::execute_from(statement, &mut working, context, &mut Vec::new(), source) {
+                Ok(output) => output,
+                Err(error) => {
+                    if command.is_some() {
+                        if let Some(base) = slot.as_mut() {
+                            base.merge_sequence_state(&working);
+                            base.restore_headers(&working, idle);
+                        }
+                    }
+                    return Err(error);
+                }
+            };
         if let Some(target) = command {
             working.temp_command(slot.as_deref(), target.as_deref())?
         }

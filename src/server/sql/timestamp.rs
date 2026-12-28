@@ -111,6 +111,12 @@ pub fn input(original: &str) -> Result<i64> {
         }
         _ => clock,
     });
+    let time = if let Some((clock, at)) = time.and_then(|c| c.find(['+', '-']).map(|i| (c, i))) {
+        super::timestamptz::numeric_offset(&clock[at..])?;
+        Some(clock[..at].trim_end_matches(whitespace))
+    } else {
+        time
+    };
     let micros = parse_time(time, syntax, field)?;
     let julian = date_to_julian(year, month, day);
     let value = (julian - EPOCH_JULIAN)
@@ -359,11 +365,14 @@ mod tests {
         ] {
             assert_eq!(input(text).unwrap_err().code, "22008", "{text}");
         }
+        for offset in ["+02", "-03:30", "+00"] {
+            assert_eq!(input(&format!("2000-01-01 00:00:00{offset}")).unwrap(), 0);
+        }
+        assert!(input("2000-01-01 00:00:00+99").is_err());
         for text in [
             "now",
             "today",
             "12/02/2026",
-            "2000-01-01 00:00:00+02",
             "2000-01-01 00:00:00Z",
             "2000-01-01 00:00:00.0000001",
         ] {

@@ -409,6 +409,7 @@ fn prepare_bound(
                                 | Type::Int8
                                 | Type::Scalar(
                                     Scalar::Time
+                                        | Scalar::Cidr
                                         | Scalar::Int2Vector
                                         | Scalar::JsonPath
                                         | Scalar::Tid
@@ -744,7 +745,15 @@ impl PreparedInsert {
         values: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
-        self.execute_with_sequence_access(catalog, values, context, &mut |_, _| {
+        self.execute_with_sequence_access(catalog, values, context, &mut |local, id| {
+            if local.temporary.is_some() {
+                let (name, definition, current) = local
+                    .sequence(id)
+                    .ok_or_else(|| SqlError::new("42P01", "temporary sequence no longer exists"))?;
+                let next = definition.next(name, current)?;
+                local.set_sequence_state(id, next)?;
+                return Ok(Value::Integer(next.last_value));
+            }
             Err(SqlError::new(
                 "0A000",
                 "sequence defaults require session execution",
@@ -944,80 +953,102 @@ impl PreparedInsert {
         let columns = self.describe();
         let prepared = self.rows.into_iter().map(|input| (input, Vec::new()));
         let projected = self.projected.into_iter().map(|row| (Vec::new(), row));
-        for (input, mut row) in prepared.chain(projected) {
-            let before_row = bytes;
-            if input.is_empty() {
-                for value in &row {
-                    bytes = catalog_budget(bytes, value.bytes())?;
+        let staged_result = (|| -> Result<Option<Output>> {
+            for (input, mut row) in prepared.chain(projected) {
+                let before_row = bytes;
+                if input.is_empty() {
+                    for value in &row {
+                        bytes = catalog_budget(bytes, value.bytes())?;
+                    }
+                } else {
+                    // Count NULL placeholders before allocating, then replace their charge per field.
+                    bytes = catalog_budget(bytes, self.schema.len() * Value::Null.bytes())?;
+                    row = vec![Value::Null; self.schema.len()];
+                    for index in &self.evaluation_order {
+                        let expr = &input[*index];
+                        let value = effects::evaluate(expr, catalog, values, context, allocate)?;
+                        bytes = catalog_budget(bytes - Value::Null.bytes(), value.bytes())?;
+                        row[*index] = value;
+                    }
                 }
-            } else {
-                // Count NULL placeholders before allocating, then replace their charge per field.
-                bytes = catalog_budget(bytes, self.schema.len() * Value::Null.bytes())?;
-                row = vec![Value::Null; self.schema.len()];
-                for index in &self.evaluation_order {
-                    let expr = &input[*index];
-                    let value = effects::evaluate(expr, catalog, values, context, allocate)?;
-                    bytes = catalog_budget(bytes - Value::Null.bytes(), value.bytes())?;
-                    row[*index] = value;
+                if has_triggers {
+                    let target = table(catalog, &self.target)?;
+                    if !triggers::retain(catalog, target, &row, context, None, "INSERT", false)? {
+                        bytes = before_row;
+                        continue;
+                    }
+                    if self.conflict.is_none() && staged.len() >= remaining {
+                        return Err(limit("table row limit exceeded"));
+                    }
                 }
-            }
-            if has_triggers {
-                let target = table(catalog, &self.target)?;
-                if !triggers::retain(catalog, target, &row, context, None, "INSERT", false)? {
-                    bytes = before_row;
-                    continue;
-                }
-                if self.conflict.is_none() && staged.len() >= remaining {
-                    return Err(limit("table row limit exceeded"));
-                }
-            }
-            generation.project(&mut row, false)?;
-            for index in &not_null {
-                if row[*index] == Value::Null {
-                    return Err(SqlError::new(
+                generation.project(&mut row, false)?;
+                for index in &not_null {
+                    if row[*index] == Value::Null {
+                        return Err(SqlError::new(
                         "23502",
                         format!(
                             "null value in column \"{}\" of relation \"{}\" violates not-null constraint",
                             self.schema[*index].0, self.target.name
                         ),
                     ).detail(checks::failing_row(&row)));
+                    }
                 }
+                checks::enforce(&self.check_plan, &row, &self.target.name)?;
+                if let Some((key, nulls_equal, update)) = &conflict_update {
+                    let target = table(catalog, &self.target)?;
+                    if let Some(i) = target.rows.iter().position(|old| {
+                        key.iter()
+                            .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
+                    }) {
+                        return update
+                            .execute_matching(catalog, values, context, Some((i, row)))
+                            .map(Some);
+                    }
+                }
+                if let Err(error) = keys.insert(&row) {
+                    if matches!(self.conflict.as_deref(), Some(Conflict::Nothing))
+                        && error.code == "23505"
+                    {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                if staged.len() >= remaining {
+                    return Err(limit("table row limit exceeded"));
+                }
+                if !self.returning.is_empty() {
+                    if let Some(tx) = context.txid {
+                        tx.returning_row();
+                    }
+                }
+                staged.push(row);
             }
-            checks::enforce(&self.check_plan, &row, &self.target.name)?;
-            if let Some((key, nulls_equal, update)) = &conflict_update {
+            foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
+            if has_triggers {
                 let target = table(catalog, &self.target)?;
-                if let Some(i) = target.rows.iter().position(|old| {
-                    key.iter()
-                        .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
-                }) {
-                    return update.execute_matching(catalog, values, context, Some((i, row)));
+                if triggers::has_after(target) {
+                    for row in &staged {
+                        triggers::retain(catalog, target, row, context, None, "INSERT", true)?;
+                    }
                 }
             }
-            if let Err(error) = keys.insert(&row) {
-                if matches!(self.conflict.as_deref(), Some(Conflict::Nothing))
-                    && error.code == "23505"
-                {
-                    continue;
+            Ok(None)
+        })();
+        match staged_result {
+            Ok(Some(output)) => return Ok(output),
+            Ok(None) => (),
+            Err(error) => {
+                // A failed temporary write leaves line pointers for preceding
+                // tuples, though none of those tuples become visible.
+                if !staged.is_empty() && catalog.temporary.is_some() {
+                    let t = catalog.tables.get_mut(&self.target.name).unwrap();
+                    let mut layout = t.layout().into_owned();
+                    for row in &staged {
+                        layout.allocate(&t.columns, row);
+                    }
+                    t.heap = Some(Box::new(layout));
                 }
                 return Err(error);
-            }
-            if staged.len() >= remaining {
-                return Err(limit("table row limit exceeded"));
-            }
-            if !self.returning.is_empty() {
-                if let Some(tx) = context.txid {
-                    tx.returning_row();
-                }
-            }
-            staged.push(row);
-        }
-        foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
-        if has_triggers {
-            let target = table(catalog, &self.target)?;
-            if triggers::has_after(target) {
-                for row in &staged {
-                    triggers::retain(catalog, target, row, context, None, "INSERT", true)?;
-                }
             }
         }
         let count = staged.len();
@@ -1186,6 +1217,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::AddPrimaryKey(name, ..)
     | Statement::CreateIndex(_, name, ..)
     | Statement::DropIndex(name)
+    | Statement::StorageOptions(name, ..)
     | Statement::ChangeColumn(name, ..)
     | Statement::DropConstraint(name, _)
     | Statement::AlterSequenceOwner(name, _)
@@ -1239,6 +1271,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::AddPrimaryKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::CatalogOptions(..)
+        | Statement::StorageOptions(..)
         | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)

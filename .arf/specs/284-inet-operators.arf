@@ -1,0 +1,16 @@
+what = "Evaluate network manipulation and comparison operators for inet and cidr."
+why = "Address family, network length and host bits all affect PostgreSQL comparison and arithmetic semantics."
+how = "Normalize network values into checked binary addresses. Use family-width masks and checked signed offsets. Support explicit network functions, mixed comparisons and extrema."
+backup = "Reject mixed-family arithmetic, invalid masks and overflow without wrapping addresses."
+
+[context]
+id = "284-inet-operators"
+status = "complete"
+branch = "feature/inet-operators"
+depends_on = ["283-typed-tables"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/network.c","src/test/regress/sql/inet.sql"]
+acceptance = ["Compare IPv4, IPv6, containment, invalid masks and numeric overflow with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/inet_operators.py"]
+evidence = ["docs/INET-OPERATORS.md"]

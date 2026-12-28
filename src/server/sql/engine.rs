@@ -95,7 +95,9 @@ mod privileges;
 mod read_perf_tests;
 mod recursive;
 mod relation_identity;
+mod reloptions;
 mod routines;
+mod scoped;
 pub(super) use routines::builtin_signatures;
 mod rows;
 pub(super) mod rules;
@@ -359,6 +361,8 @@ struct Table {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     autovacuum_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    options: Option<Box<reloptions::Storage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     tablespace: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     estimated_rows: Option<usize>,
@@ -495,6 +499,21 @@ impl Catalog {
     pub(super) fn compact_rows(&mut self, target: Option<&RelationName>) {
         for (name, table) in &mut self.tables {
             if target.is_none_or(|t| &t.name == name) {
+                let truncate = table.options.as_ref().is_none_or(|opts| {
+                    !opts
+                        .main
+                        .iter()
+                        .filter_map(|v| v.strip_prefix("vacuum_truncate="))
+                        .any(|v| {
+                            matches!(
+                                v.to_ascii_lowercase().as_str(),
+                                "false" | "0" | "off" | "no"
+                            )
+                        })
+                });
+                if table.rows.is_empty() && truncate && self.temporary.is_some() {
+                    table.heap = None;
+                }
                 table.rows.compact();
             }
         }
@@ -1745,6 +1764,13 @@ pub(super) fn execute_from(
         Statement::AddCheck(name, constraint, sql) => {
             checks::add(catalog, name, constraint, sql, context.search_path)
         }
+        Statement::CatalogOptions(exprs) => reloptions::replace(catalog, *exprs, context),
+        Statement::StorageOptions(name, settings, reset) => {
+            require_writable_with_path(&name, context.search_path, "table")?;
+            table_with_path(catalog, &name, context.search_path)?;
+            reloptions::apply(catalog, &name.name, settings, reset)?;
+            Ok(Output::command("ALTER TABLE"))
+        }
         Statement::AddKey(name, spec) => table_key::add(catalog, name, *spec, context),
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
@@ -1774,7 +1800,7 @@ pub(super) fn execute_from(
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut unlogged = false;
-            let mut autovacuum_disabled = false;
+            let mut storage = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut generation = BTreeMap::new();
@@ -1782,14 +1808,13 @@ pub(super) fn execute_from(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
-                        if definitions
-                            .iter()
-                            .any(|d| matches!(d.1, Type::Composite(_)))
-                        {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "composite table columns are not supported",
-                            ));
+                        if definitions.iter().any(|d| {
+                            matches!(
+                                d.1,
+                                Type::Composite(_) | Type::Int4MultiRange | Type::AclItem
+                            )
+                        }) {
+                            return Err(SqlError::new("0A000", "unsupported complex table column"));
                         }
                         hash_ops = options.hash_ops;
                         range_bound = options.range_bound;
@@ -1804,7 +1829,7 @@ pub(super) fn execute_from(
                         }
                         range_keys = options.range_keys;
                         unlogged = options.unlogged;
-                        autovacuum_disabled = options.autovacuum_disabled;
+                        storage = options.reloptions;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -2164,7 +2189,8 @@ pub(super) fn execute_from(
                     tablespace,
                     heap: None,
                     unlogged,
-                    autovacuum_disabled,
+                    autovacuum_disabled: false,
+                    options: None,
                     estimated_rows: None,
                     null_counts: None,
                     primary_key: None,
@@ -2187,6 +2213,9 @@ pub(super) fn execute_from(
                     defaults,
                 },
             );
+            if !storage.is_empty() {
+                reloptions::apply(catalog, &name, storage, false)?;
+            }
             catalog.refresh_constraints(&name)?;
             let created = catalog.tables.get_mut(&name).expect("created table");
             if !created.parents.is_empty() {
@@ -4297,7 +4326,8 @@ impl PreparedSelect<'_> {
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
         if unique.is_none() && !table.as_ref().is_some_and(|plan| plan.ordered()) {
-            results.sort_by(|(_, a, _), (_, b, _)| {
+            let compare = |(_, a, _): &materialized_select::Row,
+                           (_, b, _): &materialized_select::Row| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
                     let ordering = super::order::compare(a, b);
                     let ordering = if *descending {
@@ -4310,7 +4340,15 @@ impl PreparedSelect<'_> {
                     }
                 }
                 std::cmp::Ordering::Equal
-            });
+            };
+            if results
+                .first()
+                .is_some_and(|(_, keys, _)| matches!(keys.as_slice(), [Value::Inet(_)]))
+            {
+                super::network::short_sort(&mut results, compare)
+            } else {
+                results.sort_by(compare)
+            }
         }
         if *distinct && physical.is_some() && groups.is_none() {
             // The plan requires the sort keys to cover all distinct columns.

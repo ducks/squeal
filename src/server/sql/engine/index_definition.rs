@@ -307,6 +307,9 @@ impl Catalog {
                     suffix = format!(" INCLUDE ({})", extra.join(", "));
                     columns.extend(extra.into_iter().map(IndexKey::from));
                 }
+                if let Some(n) = idx.fillfactor {
+                    suffix.push_str(&format!(" WITH (fillfactor='{n}')"));
+                }
                 if let Some(predicate) = &idx.predicate {
                     suffix.push_str(" WHERE ");
                     suffix.push_str(predicate.trim());
@@ -314,7 +317,11 @@ impl Catalog {
                 add(&idx.name, "btree", false, keys, columns, suffix);
             }
             for idx in &table.gist_indexes {
-                let mut columns = vec![column(idx.column).into()];
+                let mut key = column(idx.column);
+                if !idx.partitioned && table.columns[idx.column].ty == Type::Inet {
+                    key.push_str(" inet_ops");
+                }
+                let mut columns = vec![key.into()];
                 let mut suffix = String::new();
                 if !idx.include.is_empty() {
                     let extra: Vec<_> = idx.include.iter().copied().map(column).collect();

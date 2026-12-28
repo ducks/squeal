@@ -1,0 +1,281 @@
+use super::*;
+use crate::sql::parser::{Administration, CursorCommand, Materialize};
+
+const PREFIX: char = '\u{1f}';
+pub(super) fn unpack(key: &str) -> Option<(u32, &str)> {
+    let (oid, relation) = key.strip_prefix(PREFIX)?.split_once(':')?;
+    Some((u32::from_str_radix(oid, 16).ok()?, relation))
+}
+fn custom(schema: &str) -> bool {
+    !matches!(
+        schema,
+        "public" | "pg_temp" | "pg_catalog" | "information_schema" | "\"$user\"" | "\"\"" | ""
+    )
+}
+impl Catalog {
+    pub(in crate::sql) fn schema_relation(&self, schema: &str, relation: &str) -> Result<String> {
+        if schema == "public" {
+            return Ok(relation.into());
+        }
+        let oid = self
+            .namespaces
+            .oid(schema)
+            .ok_or_else(|| SqlError::new("3F000", format!("schema \"{schema}\" does not exist")))?;
+        let key = format!("{PREFIX}{oid:x}:{relation}");
+        if key.len() > 63 {
+            return Err(limit("qualified relation name exceeds supported width"));
+        }
+        Ok(key)
+    }
+    pub(in crate::sql) fn scope_statement(&self, stmt: &mut Statement, path: &str) -> Result<()> {
+        let path = path.split(',').map(str::trim).collect::<Vec<_>>();
+        let scoped = Scope {
+            catalog: self,
+            path: &path,
+        };
+        scoped.statement(stmt)
+    }
+}
+
+struct Scope<'a> {
+    catalog: &'a Catalog,
+    path: &'a [&'a str],
+}
+impl Scope<'_> {
+    fn relation(&self, n: &mut RelationName, create: bool) -> Result<bool> {
+        if let Some(schema) = n.schema.as_deref() {
+            if !custom(schema)
+                || self
+                    .catalog
+                    .namespaces
+                    .scoped
+                    .get(schema)
+                    .is_some_and(|old| old.name == n.name)
+            {
+                return Ok(false);
+            }
+            if self.catalog.namespaces.oid(schema).is_none() && !create {
+                return Ok(false);
+            }
+            n.name = self.catalog.schema_relation(schema, &n.name)?;
+            n.schema = Some("public".into());
+            return Ok(true);
+        }
+        if !self.path.iter().any(|s| custom(s)) {
+            return Ok(false);
+        }
+        if !create
+            && crate::sql::regclass::CATALOGS
+                .iter()
+                .any(|(name, _)| *name == n.name)
+        {
+            return Ok(false);
+        }
+        let mut first = None;
+        for &schema in self.path {
+            if schema != "public" && !custom(schema)
+                || self.catalog.namespaces.oid(schema).is_none()
+            {
+                continue;
+            }
+            let key = self.catalog.schema_relation(schema, &n.name)?;
+            first.get_or_insert(key.clone());
+            if create || self.catalog.relation_oids.contains_key(&key) {
+                n.name = key;
+                return Ok(schema != "public");
+            }
+        }
+        if self.path.contains(&"public") {
+            return Ok(false);
+        }
+        let Some(key) = first else {
+            return Err(if create {
+                SqlError::new("3F000", "no schema has been selected to create in")
+            } else {
+                SqlError::new("42P01", format!("relation \"{n}\" does not exist"))
+            });
+        };
+        n.name = key;
+        Ok(true)
+    }
+    fn source(&self, src: &mut Source) -> Result<()> {
+        match src {
+            Source::Table(n, alias) | Source::Only(n, alias) => {
+                let raw = n.name.clone();
+                if self.relation(n, false)? && alias.is_none() {
+                    *alias = Some(raw)
+                }
+            }
+            Source::Join(a, b, ..) | Source::Using(a, b, ..) => {
+                self.source(a)?;
+                self.source(b)?;
+            }
+            Source::Derived(q, ..) | Source::Recursive(q, ..) => self.select(q)?,
+            _ => {}
+        }
+        Ok(())
+    }
+    fn select(&self, q: &mut Select) -> Result<()> {
+        for src in &mut q.sources {
+            self.source(src)?;
+        }
+        for sub in q
+            .memberships
+            .iter_mut()
+            .chain(q.unions.iter_mut().map(|(_, q)| q))
+        {
+            self.select(sub)?;
+        }
+        Ok(())
+    }
+    fn statement(&self, s: &mut Statement) -> Result<()> {
+        match s {
+            Statement::Select(q) | Statement::Explain(q) => self.select(q)?,
+            Statement::LockRows(q) => self.select(q)?,
+            Statement::Cursor(c) => {
+                if let CursorCommand::Declare(_, q) = c.as_mut() {
+                    self.select(q)?
+                }
+            }
+            Statement::Create(n, _, _, opts) => {
+                self.relation(n, true)?;
+                for parent in &mut opts.parents {
+                    self.relation(parent, false)?;
+                }
+            }
+            Statement::CreateView(n, q, ..) => {
+                self.relation(n, true)?;
+                self.select(q)?;
+            }
+            Statement::CreateAs(n, _, q, ..) => {
+                self.relation(n, true)?;
+                self.select(q)?;
+            }
+            Statement::Materialized(n, cmd) => {
+                self.relation(n, matches!(cmd, Materialize::Create(_)))?;
+                if let Materialize::Create(q) = cmd {
+                    self.select(q)?;
+                }
+            }
+            Statement::InsertSelect(n, _, q, ..) => {
+                self.relation(n, false)?;
+                self.select(q)?;
+            }
+            Statement::Insert(n, ..)
+            | Statement::Mutation(n, ..)
+            | Statement::DropView(n)
+            | Statement::ChangeColumn(n, ..)
+            | Statement::AlterNotNull(n, ..)
+            | Statement::AlterDefault(n, ..)
+            | Statement::LockTable(n, ..)
+            | Statement::GrantSelect(n, ..)
+            | Statement::ReindexTable(n, ..)
+            | Statement::Vacuum(Some(n), ..)
+            | Statement::Analyze(Some(n))
+            | Statement::DropIndex(n) => {
+                self.relation(n, false)?;
+            }
+            Statement::CreateIndex(name, n, ..) => {
+                if self.relation(n, false)? {
+                    if let (Some(name), Some((oid, _))) = (name, unpack(&n.name)) {
+                        *name = format!("{PREFIX}{oid:x}:{name}")
+                    }
+                }
+            }
+            Statement::Drop(names) | Statement::Truncate(names) => {
+                for n in names {
+                    self.relation(n, false)?;
+                }
+            }
+            Statement::Administration(Administration::Grant(g), _) => {
+                if let crate::sql::operator::Target::Update(n) = &mut g.object {
+                    self.relation(n, false)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl Catalog {
+    pub(super) fn clear_scope(
+        &mut self,
+        schema: &str,
+        oid: u32,
+        cascade: bool,
+        notices: &mut Vec<SqlError>,
+    ) -> Result<()> {
+        let names = self
+            .relation_oids
+            .iter()
+            .filter_map(|(key, &id)| {
+                let (sid, raw) = unpack(key)?;
+                (sid == oid).then_some((id, (key.clone(), raw.to_owned())))
+            })
+            .collect::<BTreeMap<_, _>>();
+        if names.is_empty() {
+            return Ok(());
+        }
+        if !cascade {
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop schema {schema} because other objects depend on it"),
+            )
+            .hint("Use DROP ... CASCADE to drop the dependent objects too."));
+        }
+        let mut staged = self.clone();
+        let mut tables = Vec::new();
+        let mut views = Vec::new();
+        let mut dropped = Vec::new();
+        for (key, raw) in names.values() {
+            let name = RelationName::new(None, key.clone());
+            let kind = if self.views.contains_key(key) {
+                views.push(name);
+                "view"
+            } else if self.tables.contains_key(key) {
+                tables.push(name);
+                if self.materialized(key) {
+                    "materialized view"
+                } else {
+                    "table"
+                }
+            } else {
+                continue;
+            };
+            dropped.push(format!(
+                "drop cascades to {kind} {}.{}",
+                crate::sql::regclass::quote(schema),
+                crate::sql::regclass::quote(raw)
+            ))
+        }
+        for name in views.into_iter().rev() {
+            staged.drop_view(name, crate::sql::SearchPath::Public)?
+        }
+        if !tables.is_empty() {
+            drop_tables::execute(&mut staged, &tables, crate::sql::SearchPath::Public)?;
+        }
+        if names
+            .values()
+            .any(|(key, _)| staged.relation_oids.contains_key(key))
+        {
+            return Err(SqlError::new(
+                "2BP01",
+                "schema contains unsupported dependents",
+            ));
+        }
+        if dropped.len() == 1 {
+            notices.push(SqlError::new("00000", dropped.remove(0)))
+        } else if !dropped.is_empty() {
+            notices.push(
+                SqlError::new(
+                    "00000",
+                    format!("drop cascades to {} other objects", dropped.len()),
+                )
+                .detail(dropped.join("\n")),
+            )
+        }
+        *self = staged;
+        Ok(())
+    }
+}

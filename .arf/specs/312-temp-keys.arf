@@ -1,0 +1,15 @@
+what = "Support serial columns and named keys in session tables."
+why = "Temporary tables need the same uniqueness and grouping guarantees as ordinary tables."
+how = "Use column constraint metadata and route key changes through the local catalog."
+backup = "Reject unsupported foreign keys on temporary relations."
+[context]
+id = "312-temp-keys"
+status = "complete"
+branch = "feature/temp-keys"
+depends_on = ["236-covering-constraints"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/functional_deps.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/temp_keys.py"]
+evidence = ["docs/TEMP-KEYS.md"]

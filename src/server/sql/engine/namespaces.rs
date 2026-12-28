@@ -105,6 +105,7 @@ impl Namespaces {
             heap: None,
             unlogged: false,
             autovacuum_disabled: false,
+            options: None,
             estimated_rows: None,
             null_counts: None,
             primary_key: None,
@@ -441,6 +442,7 @@ impl Catalog {
                             "cannot drop nonempty or system schema",
                         ));
                     }
+                    self.clear_scope(&name, oid, cascade, notices)?;
                     self.namespaces.entries.remove(&name);
                     self.namespaces.acls.remove_schema(oid);
                     self.namespaces.public_privileges.remove(&name);

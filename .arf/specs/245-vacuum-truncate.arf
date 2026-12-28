@@ -1,0 +1,15 @@
+what = "Retain aborted temporary heap allocations through VACUUM"
+why = "Temporary writes can allocate tuple locations before a later row fails while preserving statement atomicity."
+how = "Retain only the aborted allocation tail, expose session-local page counts and release empty temporary heaps when truncation is enabled."
+backup = "Permanent relations retain native storage accounting. Partial tail compaction is outside this slice."
+[context]
+id = "245-vacuum-truncate"
+status = "complete"
+branch = "feature/vacuum-truncate"
+depends_on = ["244-catalog-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/reloptions.sql"]
+acceptance = ["Compare 15 observations of failed writes and cleanup through reconnect. Unmodified reloptions passed pg_regress."]
+validation = ["cargo build --bin squeal && python3 tests/vacuum_truncate.py"]
+evidence = ["docs/VACUUM-TRUNCATE.md"]

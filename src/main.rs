@@ -192,6 +192,11 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         }
         "typed_table" => "standalone: creates its own type, typed tables and functions",
         "index_including" => "standalone: creates its own covering index tables and constraints",
+        "inet" => "standalone: defines its own network address and index fixtures",
+        "reloptions" => {
+            "standalone: creates storage option fixtures and repairs its own catalog entries"
+        }
+        "hash_func" => "standalone: uses built-in hashes on literals and catalog values",
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
@@ -299,9 +304,9 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
     }
-    if name == "create_operator" {
+    if matches!(name, "create_operator" | "create_role") {
         return (
-            "requires test_setup: public schema CREATE privilege for the operator owner",
+            "requires test_setup: public schema CREATE privilege for delegated roles",
             vec!["test_setup".into()],
         );
     }

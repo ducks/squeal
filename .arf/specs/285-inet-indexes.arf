@@ -1,0 +1,16 @@
+what = "Execute and explain bounded network prefix scans."
+why = "PostgreSQL translates contained-by into ordered address bounds, and gist and spgist can retain addresses for index-only scans."
+how = "Compute inclusive network and last-host endpoints, retain a strict prefix recheck for B-tree, and pack GiST address ranges or SP-GiST radix partitions with address payloads."
+backup = "Limit partitions to address width, invalidate derived indexes on mutation, and leave unsupported mixed predicates to general filtering."
+
+[context]
+id = "285-inet-indexes"
+status = "complete"
+branch = "feature/inet-indexes"
+depends_on = ["284-inet-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/network.c","src/include/lib/sort_template.h","src/test/regress/sql/inet.sql"]
+acceptance = ["Compare network prefix plans and returned tuples across all three access methods including changes after index creation."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/inet_indexes.py"]
+evidence = ["docs/INET-INDEXES.md"]

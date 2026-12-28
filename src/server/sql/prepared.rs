@@ -186,7 +186,6 @@ impl PreparedStatement {
         })
     }
 
-    #[cfg(test)]
     pub(super) fn execute_select(
         &self,
         catalog: &Catalog,

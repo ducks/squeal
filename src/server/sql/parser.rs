@@ -180,6 +180,7 @@ pub enum IndexKind {
     Brin,
     Gist,
     Rtree,
+    InetGist,
     SpGist(Option<u8>),
     Gin,
     Hash {
@@ -188,6 +189,7 @@ pub enum IndexKind {
         fillfactor: Option<u8>,
     },
     Ordinary {
+        fillfactor: Option<u8>,
         classes: Vec<IndexClass>,
         predicate: Option<String>,
         order: Vec<IndexOrder>,
@@ -310,7 +312,7 @@ pub struct CreateOptions {
     pub range_keys: Vec<String>,
     pub references: Vec<Reference>,
     pub unlogged: bool,
-    pub autovacuum_disabled: bool,
+    pub reloptions: Vec<(String, String)>,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
@@ -447,6 +449,8 @@ pub enum Statement {
     CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
+    CatalogOptions(Box<(Expr, Expr)>),
+    StorageOptions(RelationName, Vec<(String, String)>, bool),
     ChangeColumn(RelationName, String, Option<Type>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
@@ -679,6 +683,9 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '|']) {
                 symbol.push_str("<|");
                 i += 2;
+            } else if symbol == ">" && chars.get(i..i + 2) == Some(&['>', '=']) {
+                symbol.push_str(">=");
+                i += 2;
             } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '=']) {
                 symbol.push_str("<=");
                 i += 2;
@@ -843,6 +850,9 @@ impl Parser<'_> {
     fn identifier(&mut self) -> Result<String> {
         match self.tokens.get(self.cursor).map(|t| &t.kind) {
             Some(TokenKind::Word(value) | TokenKind::Quoted(value)) => {
+                if value.starts_with('\u{1f}') {
+                    return Err(self.fail("reserved internal relation name"));
+                }
                 let value = value.clone();
                 self.cursor += 1;
                 Ok(value)
@@ -1566,43 +1576,10 @@ impl Parser<'_> {
             .ok_or_else(|| self.fail("expected expression"))?;
         self.cursor += 1;
         let position = token.position;
-        if matches!(&token.kind,TokenKind::Symbol(sym) if sym.chars().all(|c|"<>=!|#@~%^&?".contains(c)))
-        {
-            let after = self.cursor;
-            self.cursor -= 1;
-            let op = self.operator_name()?;
-            if self.cursor > after || op == "!" {
-                return Ok(Expr {
-                    position,
-                    kind: ExprKind::Call(format!("\0prefix.{op}"), vec![self.expr(7)?]),
-                });
-            }
+        if !matches!(token.kind, TokenKind::Word(_)) {
+            return self.nonword_atom(token);
         }
         let kind = match token.kind {
-            TokenKind::Quoted(s) => self.quoted_expression(s)?,
-            TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
-            TokenKind::Number(s) => Self::integer(&s)?,
-            TokenKind::Decimal(s) => {
-                ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
-            }
-            TokenKind::Parameter(index) if self.eat(".") => ExprKind::Field(
-                Box::new(Expr {
-                    kind: ExprKind::Parameter(index, None),
-                    position,
-                }),
-                self.identifier()?,
-            ),
-            TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
-            TokenKind::Symbol(s) if s == "@@" => {
-                ExprKind::Call("center".into(), vec![self.expr(7)?])
-            }
-            TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
-            TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
-            TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
-            TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
-                self.subquery_expression(false)?
-            }
-            TokenKind::Symbol(s) if s == "(" => return self.parenthesized(position),
             TokenKind::Word(s)
                 if matches!(s.as_str(), "b" | "x")
                     && self.tokens.get(self.cursor).is_some_and(|t| {
@@ -1730,6 +1707,50 @@ impl Parser<'_> {
                     ExprKind::Column(None, s)
                 }
             }
+            _ => unreachable!(),
+        };
+        Ok(Expr { kind, position })
+    }
+
+    fn nonword_atom(&mut self, token: Token) -> Result<Expr> {
+        let position = token.position;
+        if matches!(&token.kind,TokenKind::Symbol(sym) if sym.chars().all(|c|"<>=!|#@~%^&?".contains(c)))
+        {
+            let after = self.cursor;
+            self.cursor -= 1;
+            let op = self.operator_name()?;
+            if self.cursor > after || op == "!" {
+                return Ok(Expr {
+                    position,
+                    kind: ExprKind::Call(format!("\0prefix.{op}"), vec![self.expr(7)?]),
+                });
+            }
+        }
+        let kind = match token.kind {
+            TokenKind::Quoted(s) => self.quoted_expression(s)?,
+            TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
+            TokenKind::Number(s) => Self::integer(&s)?,
+            TokenKind::Decimal(s) => {
+                ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
+            }
+            TokenKind::Parameter(index) if self.eat(".") => ExprKind::Field(
+                Box::new(Expr {
+                    kind: ExprKind::Parameter(index, None),
+                    position,
+                }),
+                self.identifier()?,
+            ),
+            TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "@@" => {
+                ExprKind::Call("center".into(), vec![self.expr(7)?])
+            }
+            TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
+            TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
+            TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
+            TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
+                self.subquery_expression(false)?
+            }
+            TokenKind::Symbol(s) if s == "(" => return self.parenthesized(position),
             TokenKind::Symbol(s) if s == ";" => {
                 return Err(SqlError::new("42601", "syntax error at or near \";\"").at(position));
             }
@@ -2120,8 +2141,8 @@ impl Parser<'_> {
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
                 "<@", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>", "&", "|", "#",
-                "||", "~~", "~", "!~", "~*", "!~*", "<<=", "<<", ">>", "+", "-", "/", "%", "*",
-                "^",
+                "||", "~~", "~", "!~", "~*", "!~*", ">>=", "<<=", "<<", ">>", "+", "-", "/", "%",
+                "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -2141,8 +2162,8 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "~*" | "!~*" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&"
-                | "&<" | "&>" | "&<|" | "|&>" => 6,
+                | "!~" | "~*" | "!~*" | ">>=" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>"
+                | "~=" | "&&" | "&<" | "&>" | "&<|" | "|&>" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -2478,6 +2499,14 @@ impl Parser<'_> {
                         {
                             break cast.unwrap_or(&super::geometry::spatial::POINT);
                         }
+                        ExprKind::Call(name, args)
+                            if name == "int4range"
+                                && args.len() == 2
+                                && args.iter().all(|e| matches!(e.kind, ExprKind::Literal(..))) =>
+                        {
+                            break cast.unwrap_or(&Type::Int4Range);
+                        }
+                        ExprKind::Row(_) => break cast.unwrap_or(&Type::Record),
                         _ => return Err(SqlError::new("0A000", "VALUES requires literals")),
                     }
                 };
@@ -2485,6 +2514,13 @@ impl Parser<'_> {
                     types.push(*ty);
                 } else if types[i] == Type::Unknown {
                     types[i] = *ty;
+                } else if matches!(
+                    types[i],
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric
+                ) && matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric)
+                    && (types[i] == Type::Numeric || *ty == Type::Numeric)
+                {
+                    types[i] = Type::Numeric;
                 } else if types[i] != *ty && *ty != Type::Unknown {
                     return Err(SqlError::new(
                         "0A000",
@@ -2520,6 +2556,11 @@ impl Parser<'_> {
                     unreachable!()
                 };
                 if *ty != Type::Unknown && matches!(expr.kind, ExprKind::Literal(_, Type::Unknown))
+                    || *ty == Type::Numeric
+                        && matches!(
+                            expr.kind,
+                            ExprKind::Literal(_, Type::Int2 | Type::Int4 | Type::Int8)
+                        )
                 {
                     expr.kind = ExprKind::Cast(Box::new(expr.clone()), *ty, None, None);
                 }
@@ -3717,6 +3758,24 @@ impl Parser<'_> {
         } else {
             self.mutation_returning()?
         };
+        if name.name == "pg_class"
+            && name.catalog_visible()
+            && alias.is_none()
+            && from.is_none()
+            && current.is_none()
+            && returning.is_empty()
+            && self.memberships.as_ref().is_some_and(Vec::is_empty)
+        {
+            if let ([(col, value)], Some(predicate)) = (assignments.as_slice(), &filter) {
+                if col == "reloptions" {
+                    self.memberships.take();
+                    return Ok(Statement::CatalogOptions(Box::new((
+                        value.clone(),
+                        predicate.clone(),
+                    ))));
+                }
+            }
+        }
         Ok(Statement::Mutation(
             name,
             Some(assignments),
@@ -4067,6 +4126,7 @@ impl Parser<'_> {
             if vacuum && self.eat("(") {
                 let mut freeze = false;
                 let mut cleanup = false;
+                let mut disable_skipping = false;
                 loop {
                     if !freeze && self.eat("freeze") {
                         freeze = true;
@@ -4079,6 +4139,9 @@ impl Parser<'_> {
                             ));
                         }
                         parallel = Some(n as u16);
+                    } else if !disable_skipping && self.eat("disable_page_skipping") {
+                        // Native VACUUM already visits every tuple.
+                        disable_skipping = true;
                     } else if !cleanup && self.eat("index_cleanup") {
                         self.expect("on")?;
                         cleanup = true;
@@ -4227,6 +4290,20 @@ impl Parser<'_> {
             let only = self.eat("only");
             let name = self.relation_name()?;
             self.typed_alter(&name)?;
+            if self.is("reset")
+                || (self.is("set")
+                    && matches!(self.tokens.get(self.cursor+1).map(|t| &t.kind),Some(TokenKind::Symbol(s)) if s=="("))
+            {
+                let reset = self.eat("reset");
+                if !reset {
+                    self.expect("set")?;
+                }
+                return Ok(Statement::StorageOptions(
+                    name,
+                    self.storage_options(reset)?,
+                    reset,
+                ));
+            }
             if self.eat("owner") {
                 self.expect("to")?;
                 return Ok(Administration::Owner(name, self.identifier()?).statement());
@@ -4708,6 +4785,7 @@ impl Parser<'_> {
                     }
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
+                let mut inet_ops = false;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
                 self.expect("(")?;
@@ -4823,6 +4901,9 @@ impl Parser<'_> {
                         } else {
                             columns.push(name);
                         }
+                    }
+                    if method == "gist" && self.eat("inet_ops") {
+                        inet_ops = true;
                     }
                     if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
@@ -4951,8 +5032,38 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let fillfactor = if matches!(method.as_str(), "hash" | "spgist") && self.eat("with")
-                {
+                let fillfactor = if method == "btree" && !unique && self.eat("with") {
+                    let mut factor = None;
+                    for (key, val) in self.storage_options(false)? {
+                        if key != "fillfactor" {
+                            return Err(SqlError::new(
+                                "22023",
+                                format!("unrecognized parameter \"{key}\""),
+                            ));
+                        }
+                        if factor.is_some() {
+                            return Err(SqlError::new(
+                                "22023",
+                                "parameter \"fillfactor\" specified more than once",
+                            ));
+                        }
+                        let n = val.parse::<i32>().map_err(|_| {
+                            SqlError::new(
+                                "22023",
+                                format!("invalid value for integer option \"fillfactor\": {val}"),
+                            )
+                        })?;
+                        if !(10..=100).contains(&n) {
+                            return Err(SqlError::new(
+                                "22023",
+                                format!("value {n} out of bounds for option \"fillfactor\""),
+                            )
+                            .detail("Valid values are between \"10\" and \"100\"."));
+                        }
+                        factor = Some(n as u8);
+                    }
+                    factor
+                } else if matches!(method.as_str(), "hash" | "spgist") && self.eat("with") {
                     Some(self.index_fillfactor()?)
                 } else {
                     None
@@ -4998,7 +5109,11 @@ impl Parser<'_> {
                     } else if obsolete {
                         IndexKind::Rtree
                     } else if method == "gist" {
-                        IndexKind::Gist
+                        if inet_ops {
+                            IndexKind::InetGist
+                        } else {
+                            IndexKind::Gist
+                        }
                     } else if method == "brin" {
                         IndexKind::Brin
                     } else if unique {
@@ -5015,6 +5130,7 @@ impl Parser<'_> {
                         }
                     } else {
                         IndexKind::Ordinary {
+                            fillfactor,
                             classes,
                             predicate,
                             order,
@@ -5034,8 +5150,26 @@ impl Parser<'_> {
                     Materialize::Create(Box::new(self.select()?)),
                 ));
             }
+            let temp_view = (self.is("temp") || self.is("temporary"))
+                && matches!(self.tokens.get(self.cursor+1).map(|t|&t.kind),Some(TokenKind::Word(word)) if word=="view");
+            if temp_view {
+                self.cursor += 1;
+            }
             if self.eat("view") {
-                let name = self.relation_name()?;
+                let mut name = self.relation_name()?;
+                if temp_view {
+                    if name
+                        .schema
+                        .as_deref()
+                        .is_some_and(|schema| schema != "pg_temp")
+                    {
+                        return Err(SqlError::new(
+                            "42P16",
+                            "cannot create temporary relation in non-temporary schema",
+                        ));
+                    }
+                    name.schema = Some("pg_temp".into());
+                }
                 let mut columns = Vec::new();
                 if self.eat("(") {
                     loop {
@@ -5477,12 +5611,6 @@ impl Parser<'_> {
                     None
                 };
                 let ty = if let Some(ty) = serial {
-                    if temporary || name.schema.as_deref() == Some("pg_temp") {
-                        return Err(SqlError::new(
-                            "0A000",
-                            "temporary serial columns are not supported",
-                        ));
-                    }
                     options.serial.push((column.clone(), ty));
                     ty
                 } else {
@@ -5538,16 +5666,36 @@ impl Parser<'_> {
                                 "constraint names must contain 1 to 63 bytes and no zero byte",
                             ));
                         }
-                        if !self.is("not") && !self.is("references") {
+                        if !self.is("not")
+                            && !self.is("references")
+                            && !self.is("unique")
+                            && !self.is("primary")
+                        {
                             return Err(SqlError::new(
                                 "0A000",
-                                "only named NOT NULL and REFERENCES column constraints are supported",
+                                "unsupported named column constraint",
                             ));
                         }
                         Some(value)
                     } else {
                         None
                     };
+                    if self.is("unique") || self.is("primary") {
+                        let primary = self.eat("primary");
+                        self.expect(if primary { "key" } else { "unique" })?;
+                        if options.keys.len() >= 32 {
+                            return Err(SqlError::new("54000", "too many table constraints"));
+                        }
+                        options.keys.push(TableKey {
+                            name: explicit,
+                            primary,
+                            exclusion: false,
+                            columns: vec![column.clone()],
+                            include: Vec::new(),
+                            using_index: None,
+                        });
+                        continue;
+                    }
                     if self.eat("references") {
                         if temporary || name.schema.as_deref() == Some("pg_temp") {
                             return Err(SqlError::new(
@@ -5697,22 +5845,7 @@ impl Parser<'_> {
                 }
             }
             if self.eat("with") {
-                self.expect("(")?;
-                if !self.eat("autovacuum_enabled") {
-                    return Err(SqlError::new("0A000", "unsupported table storage option"));
-                }
-                self.expect("=")?;
-                if !matches!(
-                    self.setting_value(false)?.to_ascii_lowercase().as_str(),
-                    "off" | "false"
-                ) {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "background autovacuum is not available",
-                    ));
-                }
-                self.expect(")")?;
-                options.autovacuum_disabled = true;
+                options.reloptions = self.storage_options(false)?;
             }
             if self.eat("on") {
                 self.expect("commit")?;
@@ -6132,6 +6265,57 @@ impl Parser<'_> {
         Ok(spec)
     }
 
+    fn storage_options(&mut self, reset: bool) -> Result<Vec<(String, String)>> {
+        self.expect("(")?;
+        let mut options = Vec::new();
+        loop {
+            let mut key = self.identifier()?;
+            if self.eat(".") {
+                if key != "toast" {
+                    return Err(SqlError::new(
+                        "22023",
+                        format!("unrecognized parameter namespace \"{key}\""),
+                    ));
+                }
+                key = format!("toast.{}", self.identifier()?);
+            }
+            let val = if self.eat("=") {
+                if reset {
+                    return Err(SqlError::new(
+                        "42601",
+                        "RESET must not include values for parameters",
+                    ));
+                }
+                let signed = self.is("-") || self.is("+");
+                if let Some(TokenKind::Decimal(val)) = self
+                    .tokens
+                    .get(self.cursor + usize::from(signed))
+                    .map(|t| &t.kind)
+                {
+                    let v = if self.is("-") {
+                        format!("-{val}")
+                    } else {
+                        val.clone()
+                    };
+                    self.cursor += 1 + usize::from(signed);
+                    v
+                } else {
+                    self.setting_value(false)?
+                }
+            } else {
+                "true".to_owned()
+            };
+            if options.len() >= 64 || val.len() > 1024 {
+                return Err(SqlError::new("54000", "storage options too large"));
+            }
+            options.push((key, val));
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        Ok(options)
+    }
     fn index_fillfactor(&mut self) -> Result<u8> {
         self.expect("(")?;
         self.expect("fillfactor")?;
@@ -6897,6 +7081,10 @@ pub(super) fn validate_enum_references(
             }
             Ok(())
         }
+        Statement::CatalogOptions(exprs) => {
+            validate_enum_expression(&exprs.0, enums)?;
+            validate_enum_expression(&exprs.1, enums)
+        }
         Statement::AlterDefault(_, _, Some(expression)) => {
             validate_enum_expression(expression, enums)
         }
@@ -6921,6 +7109,7 @@ pub(super) fn validate_enum_references(
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::StorageOptions(..)
         | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)

@@ -1,0 +1,15 @@
+what = "Rebind SQL prepared SELECTs against temporary table keys."
+why = "Grouping expressions can depend on keys lost between PREPARE and EXECUTE."
+how = "Use the local catalog for prepared queries and bind multiplication over aggregate totals."
+backup = "Reject temporary prepared mutations and cross-catalog queries."
+[context]
+id = "314-group-plans"
+status = "complete"
+branch = "feature/group-plans"
+depends_on = ["312-temp-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/functional_deps.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/group_plans.py"]
+evidence = ["docs/GROUP-PLANS.md"]
