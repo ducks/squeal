@@ -1,0 +1,15 @@
+what = "Keep IN expressions within the parser stack budget"
+why = "Nested IN lists exhaust a debug test thread before reaching the depth limit."
+how = "Move IS predicates and IN subqueries out of the common recursive expression frame."
+backup = "Preserve the same 64-level depth guard, list size and precedence."
+[context]
+id = "320-membership-stack"
+status = "complete"
+branch = "feature/membership-stack"
+depends_on = ["313-atom-stack"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/expressions.sql"]
+acceptance = ["Nested IN returns SQLSTATE 54000 on a normal debug test thread."]
+validation = ["make lint test","cargo test --bin squeal membership_is_bounded_and_binds_all_elements"]
+evidence = ["docs/MEMBERSHIP-STACK.md"]

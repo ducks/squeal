@@ -1885,6 +1885,84 @@ impl Parser<'_> {
             part("<=", left, hi),
         ))
     }
+    fn in_subquery(&mut self, left: Expr, operator_position: usize, negated: bool) -> Result<Expr> {
+        let query = self.nested_select()?;
+        self.expect(")")?;
+        let plans = self
+            .memberships
+            .as_mut()
+            .ok_or_else(|| SqlError::new("0A000", "IN subqueries require a SELECT expression"))?;
+        let slot = plans.len();
+        plans.push(query);
+        Ok(Expr {
+            position: operator_position,
+            kind: ExprKind::InSelect(Box::new(left), slot, negated),
+        })
+    }
+
+    fn is_predicate(&mut self, left: Expr, position: usize) -> Result<Expr> {
+        let is_position = self.tokens[self.cursor].position;
+        self.cursor += 1;
+        let negate = self.eat("not");
+        if ["normalized", "nfc", "nfd", "nfkc", "nfkd"]
+            .iter()
+            .any(|s| self.is(s))
+        {
+            let form = self.normal_form(!self.is("normalized"))?;
+            self.expect("normalized")?;
+            let mut left = Expr {
+                position,
+                kind: ExprKind::Call("is_normalized".into(), vec![left, form]),
+            };
+            if negate {
+                left = Expr {
+                    position,
+                    kind: ExprKind::Not(Box::new(left)),
+                };
+            }
+            return Ok(left);
+        }
+        if self.eat("distinct") {
+            self.expect("from")?;
+            let right = self.expr(4)?;
+            let position = if matches!(left.kind, ExprKind::Row(_))
+                || matches!(right.kind, ExprKind::Row(_))
+            {
+                is_position
+            } else {
+                position
+            };
+            // A bare NULL needs no equality operator on the other type.
+            let kind = if matches!(right.kind, ExprKind::Literal(Value::Null, Type::Unknown)) {
+                ExprKind::Is(Box::new(left), None, !negate, true)
+            } else if matches!(left.kind, ExprKind::Literal(Value::Null, Type::Unknown)) {
+                ExprKind::Is(Box::new(right), None, !negate, true)
+            } else {
+                let op = if negate {
+                    "is not distinct from"
+                } else {
+                    "is distinct from"
+                };
+                ExprKind::Binary(op.into(), Box::new(left), Box::new(right))
+            };
+            return Ok(Expr { position, kind });
+        }
+        let null_test = self.is("null");
+        let target = if self.eat("true") {
+            Some(true)
+        } else if self.eat("false") {
+            Some(false)
+        } else if self.eat("unknown") || self.eat("null") {
+            None
+        } else {
+            return Err(self.fail("expected boolean test"));
+        };
+        Ok(Expr {
+            position,
+            kind: ExprKind::Is(Box::new(left), target, negate, null_test),
+        })
+    }
+
     fn expression_tail(&mut self, mut left: Expr, minimum: u8) -> Result<Expr> {
         let position = left.position;
         let mut in_or_like_seen = false;
@@ -1957,17 +2035,7 @@ impl Parser<'_> {
                 self.expect("in")?;
                 self.expect("(")?;
                 if self.eat("select") {
-                    let query = self.nested_select()?;
-                    self.expect(")")?;
-                    let plans = self.memberships.as_mut().ok_or_else(|| {
-                        SqlError::new("0A000", "IN subqueries require a SELECT expression")
-                    })?;
-                    let slot = plans.len();
-                    plans.push(query);
-                    left = Expr {
-                        position: operator_position,
-                        kind: ExprKind::InSelect(Box::new(left), slot, negated),
-                    };
+                    left = self.in_subquery(left, operator_position, negated)?;
                     continue;
                 }
                 let mut args = Vec::new();
@@ -2026,69 +2094,7 @@ impl Parser<'_> {
                 continue;
             }
             if self.is("is") && minimum <= 3 {
-                let is_position = self.tokens[self.cursor].position;
-                self.cursor += 1;
-                let negate = self.eat("not");
-                if ["normalized", "nfc", "nfd", "nfkc", "nfkd"]
-                    .iter()
-                    .any(|s| self.is(s))
-                {
-                    let form = self.normal_form(!self.is("normalized"))?;
-                    self.expect("normalized")?;
-                    left = Expr {
-                        position,
-                        kind: ExprKind::Call("is_normalized".into(), vec![left, form]),
-                    };
-                    if negate {
-                        left = Expr {
-                            position,
-                            kind: ExprKind::Not(Box::new(left)),
-                        };
-                    }
-                    continue;
-                }
-                if self.eat("distinct") {
-                    self.expect("from")?;
-                    let right = self.expr(4)?;
-                    let position = if matches!(left.kind, ExprKind::Row(_))
-                        || matches!(right.kind, ExprKind::Row(_))
-                    {
-                        is_position
-                    } else {
-                        position
-                    };
-                    // A bare NULL needs no equality operator on the other type.
-                    let kind =
-                        if matches!(right.kind, ExprKind::Literal(Value::Null, Type::Unknown)) {
-                            ExprKind::Is(Box::new(left), None, !negate, true)
-                        } else if matches!(left.kind, ExprKind::Literal(Value::Null, Type::Unknown))
-                        {
-                            ExprKind::Is(Box::new(right), None, !negate, true)
-                        } else {
-                            let op = if negate {
-                                "is not distinct from"
-                            } else {
-                                "is distinct from"
-                            };
-                            ExprKind::Binary(op.into(), Box::new(left), Box::new(right))
-                        };
-                    left = Expr { position, kind };
-                    continue;
-                }
-                let null_test = self.is("null");
-                let target = if self.eat("true") {
-                    Some(true)
-                } else if self.eat("false") {
-                    Some(false)
-                } else if self.eat("unknown") || self.eat("null") {
-                    None
-                } else {
-                    return Err(self.fail("expected boolean test"));
-                };
-                left = Expr {
-                    position,
-                    kind: ExprKind::Is(Box::new(left), target, negate, null_test),
-                };
+                left = self.is_predicate(left, position)?;
                 continue;
             }
             let qualified = self.is("operator");
