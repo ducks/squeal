@@ -254,16 +254,26 @@ pub(super) fn explain(query: &PreparedSelect<'_>) -> Result<Option<Output>> {
     Ok(Some(explain::output(lines)))
 }
 
+pub(super) fn full_key(on: &Bound, width: usize) -> Option<(usize, usize)> {
+    if let Kind::Binary(op, left, right) = &on.kind {
+        if op == "and" {
+            return full_key(left, width).or_else(|| full_key(right, width));
+        }
+    }
+    equality_pair(on, width)
+}
+
 pub(super) fn full_join(
     left: &SourcePlan<'_>,
     right: &SourcePlan<'_>,
     on: &Bound,
+    parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
     let (SourceKind::Table(a, _), SourceKind::Table(b, _)) = (&left.kind, &right.kind) else {
         return Err(unsupported());
     };
-    let (x, y) = equality_pair(on, left.columns.len()).ok_or_else(unsupported)?;
+    let (x, y) = full_key(on, left.columns.len()).ok_or_else(unsupported)?;
     if a.rows.len().max(b.rows.len()) > MAX_ROWS {
         return Err(limit("full join row limit exceeded"));
     }
@@ -289,6 +299,7 @@ pub(super) fn full_join(
         rows.push(l.iter().chain(r).cloned().collect());
         Ok(())
     };
+    let mut candidates = 0;
     let (mut i, mut j) = (0, 0);
     while i < lhs.len() && j < rhs.len() {
         let key = &lhs[i][x];
@@ -304,11 +315,30 @@ pub(super) fn full_join(
             while j < rhs.len() && rhs[j][y] == *key {
                 j += 1;
             }
+            let mut matched = vec![false; j - start];
             while i < lhs.len() && lhs[i][x] == *key {
-                for row in &rhs[start..j] {
-                    emit(lhs[i], row)?;
+                let mut found = false;
+                for (k, row) in rhs[start..j].iter().enumerate() {
+                    candidates += 1;
+                    if candidates > MAX_ROWS {
+                        return Err(limit("full join candidate limit exceeded"));
+                    }
+                    let pair = lhs[i].iter().chain(row.iter()).cloned().collect::<Vec<_>>();
+                    if bind::evaluate(on, &pair, parameters, context)? == Value::Bool(true) {
+                        found = true;
+                        matched[k] = true;
+                        emit(lhs[i], row)?;
+                    }
+                }
+                if !found {
+                    emit(lhs[i], &rnull)?;
                 }
                 i += 1;
+            }
+            for (k, found) in matched.into_iter().enumerate() {
+                if !found {
+                    emit(&lnull, rhs[start + k])?;
+                }
             }
         }
     }
