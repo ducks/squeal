@@ -49,6 +49,11 @@ impl Scope<'_> {
                     .catalog
                     .namespaces
                     .scoped
+                    .contains_key(&format!("{schema}\0{}", n.name))
+                || self
+                    .catalog
+                    .namespaces
+                    .scoped
                     .get(schema)
                     .is_some_and(|old| old.name == n.name)
             {
@@ -148,7 +153,10 @@ impl Scope<'_> {
                 self.select(q)?;
             }
             Statement::CreateAs(n, _, q, ..) => {
-                self.relation(n, true)?;
+                // Series CTAS keeps per-table ownership and default privileges in ScopedTable.
+                if !q.simple_series() || !n.schema.as_deref().is_some_and(custom) {
+                    self.relation(n, true)?;
+                }
                 self.select(q)?;
             }
             Statement::Materialized(n, cmd) => {

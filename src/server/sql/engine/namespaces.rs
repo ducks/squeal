@@ -581,10 +581,13 @@ impl Catalog {
         }
         let name = name.name.clone();
         if self
-            .namespaces
-            .scoped
-            .values()
-            .any(|e| e.namespace == namespace && e.name == name)
+            .relation_oids
+            .contains_key(&self.schema_relation(&schema, &name)?)
+            || self
+                .namespaces
+                .scoped
+                .values()
+                .any(|e| e.namespace == namespace && e.name == name)
         {
             return Err(SqlError::new(
                 "42P07",
