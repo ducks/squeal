@@ -71,6 +71,8 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
         || !matches!(
             (symbol, sig.types().as_slice(), sig.result),
             ("binary_coercible", [Oid, Oid], Bool)
+                | ("test_pglz_compress", [Bytea], Bytea)
+                | ("test_pglz_decompress", [Bytea, Int4, Bool], Bytea)
                 | ("expanded_record_identity", [AnyElement], AnyElement)
                 | ("expanded_record_info", [AnyElement], Text)
                 | ("expanded_record_field_text", [AnyElement, Int4], Text)
@@ -122,6 +124,11 @@ fn binary_coercible(source: i64, target: i64) -> Result<bool> {
 
 pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext) -> Result<Value> {
     match (symbol, values) {
+        ("test_pglz_compress", [Value::Bytes(b)]) => super::pglz::compress(b),
+        (
+            "test_pglz_decompress",
+            [Value::Bytes(b), Value::Integer(size), Value::Bool(complete)],
+        ) => super::pglz::decompress(b, *size, *complete),
         ("binary_coercible", [Value::Integer(a), Value::Integer(b)]) => {
             Ok(Value::Bool(binary_coercible(*a, *b)?))
         }

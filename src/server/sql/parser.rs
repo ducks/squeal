@@ -260,7 +260,7 @@ pub enum Statement {
     CreateSchema(String),
     CreateHashClass(RelationName, Type, RelationName),
     CreateFunction(RelationName, super::routines::Body, bool),
-    DropFunction(RelationName, Vec<Type>),
+    DropFunction(RelationName, Option<Vec<Type>>),
     CreateView(RelationName, Select, Vec<String>, bool),
     DropView(RelationName),
     CommentView(RelationName, Option<String>),
@@ -4297,11 +4297,16 @@ impl Parser<'_> {
             }
             if self.eat("function") {
                 let name = self.relation_name()?;
-                let types = self
-                    .function_arguments(false)?
-                    .into_iter()
-                    .map(|(_, ty)| ty)
-                    .collect();
+                let types = if self.is("(") {
+                    Some(
+                        self.function_arguments(false)?
+                            .into_iter()
+                            .map(|(_, ty)| ty)
+                            .collect(),
+                    )
+                } else {
+                    None
+                };
                 self.eat("restrict");
                 return Ok(Statement::DropFunction(name, types));
             }

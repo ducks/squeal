@@ -1949,7 +1949,9 @@ fn bind_scalar(
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::identifiers::bind(function, name, args, expr.position);
             }
-            if let Some(f @ (Function::Sha256 | Function::Encode | Function::Substr)) = named(name)
+            if let Some(
+                f @ (Function::Sha256 | Function::Decode | Function::Encode | Function::Substr),
+            ) = named(name)
             {
                 return super::binary_string::bind(
                     f,
@@ -2186,6 +2188,15 @@ fn bind_scalar(
                     return Err(invalid());
                 };
                 let input = child(arg)?;
+                if input.ty == Type::Bytea
+                    && matches!(function, Function::Length | Function::OctetLength)
+                {
+                    return Ok(Bound {
+                        kind: Kind::CharLength(Box::new(input), true),
+                        ty: Type::Int4,
+                        label: name.clone(),
+                    });
+                }
                 if !matches!(
                     input.ty.string_cast_type(),
                     Type::Unknown
@@ -3261,6 +3272,7 @@ fn evaluate_scalar(
         },
         Kind::CharLength(input, bytes) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
+            Value::Bytes(data) if *bytes => Value::Integer(data.len() as i64),
             Value::Text(text) => Value::Integer(if *bytes {
                 text.len()
             } else {

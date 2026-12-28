@@ -42,6 +42,7 @@ pub enum Function {
     Md5 = 2311,
     Sha256 = 3420,
     Encode = 1946,
+    Decode = 1947,
     Substr = 877,
     TextLeft = 3060,
     Replace = 2087,
@@ -202,6 +203,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("md5", Function::Md5),
     ("sha256", Function::Sha256),
     ("encode", Function::Encode),
+    ("decode", Function::Decode),
     ("substr", Function::Substr),
     ("left", Function::TextLeft),
     ("replace", Function::Replace),
@@ -641,7 +643,7 @@ mod tests {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
-                Function::Encode | Function::Substr | Function::Repeat => {
+                Function::Decode | Function::Encode | Function::Substr | Function::Repeat => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),

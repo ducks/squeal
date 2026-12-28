@@ -62,6 +62,7 @@ mod parameter_tests;
 mod parameters;
 mod parser;
 mod path;
+mod pglz;
 mod plpgsql;
 #[cfg(test)]
 mod prepare_tests;

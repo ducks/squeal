@@ -19,6 +19,7 @@ pub(super) fn bind(
     };
     let (types, result) = match (f, args.as_slice()) {
         (Function::Sha256, [_]) => (vec![Type::Bytea], Type::Bytea),
+        (Function::Decode, [_, _]) => (vec![Type::Text, Type::Text], Type::Bytea),
         (Function::Encode, [_, _]) => (vec![Type::Bytea, Type::Text], Type::Text),
         (Function::Substr, [a, _] | [a, _, _]) => {
             let ty = if a.ty == Type::Bytea {
@@ -64,6 +65,17 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
     match (f, args) {
         (Function::Sha256, [Value::Bytes(bytes)]) => {
             Ok(Value::Bytes(Sha256::digest(bytes).to_vec()))
+        }
+        (Function::Decode, [Value::Text(text), Value::Text(format)]) => {
+            if format.eq_ignore_ascii_case("hex") {
+                super::bytea::input(&format!("\\x{text}")).map(Value::Bytes)
+            } else if format.eq_ignore_ascii_case("escape") {
+                super::bytea::escape(text)
+                    .map(Value::Bytes)
+                    .map_err(|_| SqlError::new("22023", "invalid input syntax for type bytea"))
+            } else {
+                Err(SqlError::new("0A000", "unsupported decoding format"))
+            }
         }
         (Function::Encode, [Value::Bytes(bytes), Value::Text(format)]) => {
             if !format.eq_ignore_ascii_case("hex") {

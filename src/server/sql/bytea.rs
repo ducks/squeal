@@ -22,6 +22,10 @@ pub fn input(text: &str) -> Result<Vec<u8>> {
         }
         return Ok(out);
     }
+    escape(text)
+}
+
+pub(super) fn escape(text: &str) -> Result<Vec<u8>> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
