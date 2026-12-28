@@ -973,7 +973,16 @@ impl PreparedInsert {
         let mut available = MAX_CATALOG_BYTES - bytes;
         let ordered = ordered_index::stage(table, &staged, &mut available)?;
         let brin = brin::stage(table, &staged, &mut available)?;
+        for idx in &table.gist_indexes {
+            let extra = idx.bytes(table.rows.len() + staged.len()) - idx.bytes(table.rows.len());
+            available = available
+                .checked_sub(extra)
+                .ok_or_else(|| limit("GiST tree budget exceeded"))?;
+        }
         gin_array::append(table, &staged, available)?;
+        for idx in &mut table.gist_indexes {
+            idx.invalidate();
+        }
         table.brin_indexes = brin;
         table.rows.extend(staged);
         ordered_index::publish(table, ordered);

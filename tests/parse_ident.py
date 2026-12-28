@@ -39,6 +39,7 @@ def observe(port, native=False):
         check("SELECT a[0],a[1],a[2] FROM (SELECT '[0:1]={a,b}'::text[] AS a) q")
         check("SELECT repeat('é', 3), repeat('x', -3), repeat(NULL, 3), NULL || 'text'")
         check("""SELECT format('%I.%I %s %%', 'select', 'A"B', 42), format('%s', NULL)""")
+        check("SELECT format('%L','x')")
         check("SELECT format('%I', NULL)", '22004')
         check("SELECT 'format'::regproc", '42725')
         check("""DO $$ DECLARE names text[]; label text;
@@ -63,7 +64,6 @@ def observe(port, native=False):
             for sql, code in [
                 ("DO $$ BEGIN PERFORM 1; END $$", '0A000'),
                 ("SELECT repeat('x', 1048577)", '54000'),
-                ("SELECT format('%L','x')", '0A000'),
             ]:
                 assert error_code(query(client,sql)) == code, sql
     return records

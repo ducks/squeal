@@ -208,7 +208,9 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             annotate(a, context, depth + 1)?;
             annotate(b, context, depth + 1)?;
         }
-        ExprKind::InSelect(left, ..) => annotate(left, context, depth + 1)?,
+        ExprKind::ArrayProbe(left, _) | ExprKind::InSelect(left, ..) => {
+            annotate(left, context, depth + 1)?
+        }
         ExprKind::In(left, args, _) => {
             annotate(left, context, depth + 1)?;
             for arg in args {
@@ -287,15 +289,17 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             }
         }
         Kind::GroupedSelect(e, ..)
+        | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
-        | Kind::TidOutput(_, e)
+        | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -319,6 +323,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -334,8 +339,9 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::MinMax(_, args)
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)

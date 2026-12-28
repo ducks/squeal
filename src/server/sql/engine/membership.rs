@@ -175,8 +175,10 @@ pub(in super::super) fn bind(
 // Bound plans can execute repeatedly with different parameter values. Only the
 // current execution owns these sets. Short-circuited predicates never scan them.
 type ExistenceKeys = BTreeSet<Vec<Value>>;
+type OrderedPairs = Vec<(Value, Value)>;
 type CorrelatedGroups = BTreeMap<Value, Vec<Value>>;
 pub(crate) struct Inputs<'a> {
+    probes: Vec<OnceLock<Result<OrderedPairs>>>,
     arrays: Vec<OnceLock<Result<CorrelatedGroups>>>,
     plans: &'a [PreparedSelect<'a>],
     scalars: Vec<OnceLock<Result<Value>>>,
@@ -202,6 +204,7 @@ impl<'a> Inputs<'a> {
         }
         Self {
             plans,
+            probes: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             arrays: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             scalars: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             exists: (0..plans.len()).map(|_| OnceLock::new()).collect(),
@@ -285,6 +288,73 @@ impl<'a> Inputs<'a> {
     ) -> Result<Value> {
         let groups = self.groups(slot, parameters, context)?;
         let values = groups.get(&key).cloned().unwrap_or_default();
+        Self::make_array(values, element)
+    }
+
+    pub(in super::super) fn probe(
+        &self,
+        slot: usize,
+        probe: Value,
+        element: Element,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        let Value::Array(array) = probe else {
+            return Self::make_array(vec![], element);
+        };
+        let keys: BTreeSet<_> = array.values.iter().filter(|v| **v != Value::Null).collect();
+        if keys.is_empty() {
+            return Self::make_array(vec![], element);
+        }
+        let cell = self
+            .probes
+            .get(slot)
+            .ok_or_else(|| SqlError::new("XX000", "invalid ARRAY slot"))?;
+        let pairs = cell
+            .get_or_init(|| {
+                let mut pairs = Vec::new();
+                self.plans[slot].visit_rows(parameters, context, &mut |row| {
+                    let [value, key] = row else {
+                        return Err(SqlError::new("XX000", "invalid ARRAY row"));
+                    };
+                    let bytes = key.bytes() + value.bytes() + std::mem::size_of::<(Value, Value)>();
+                    if pairs.len() >= MAX_ROWS
+                        || self
+                            .bytes
+                            .as_ref()
+                            .unwrap()
+                            .fetch_add(bytes, Ordering::Relaxed)
+                            + bytes
+                            > MAX_BYTES
+                    {
+                        return Err(limit("ARRAY probe input limit exceeded"));
+                    }
+                    pairs.push((key.clone(), value.clone()));
+                    Ok(true)
+                })?;
+                Ok(pairs)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if self
+            .scalar_pairs
+            .fetch_add(pairs.len(), Ordering::Relaxed)
+            .saturating_add(pairs.len())
+            > 1_000_000
+        {
+            return Err(limit("correlated ARRAY comparison limit exceeded"));
+        }
+        let mut values = Vec::new();
+        for (key, value) in pairs {
+            context.check_timeout()?;
+            if keys.contains(key) {
+                values.push(value.clone());
+            }
+        }
+        Self::make_array(values, element)
+    }
+
+    fn make_array(values: Vec<Value>, element: Element) -> Result<Value> {
         let dimensions = if values.is_empty() {
             vec![]
         } else {
@@ -329,6 +399,7 @@ impl<'a> Inputs<'a> {
     pub(in super::super) fn scalar(
         &self,
         slot: usize,
+        outer: &[Value],
         parameters: &[Value],
         context: EvaluationContext,
     ) -> Result<Value> {
@@ -336,7 +407,7 @@ impl<'a> Inputs<'a> {
             .scalars
             .get(slot)
             .ok_or_else(|| SqlError::new("XX000", "invalid scalar subquery slot"))?;
-        cell.get_or_init(|| {
+        let run = |parameters: &[Value]| {
             let mut value = None;
             self.plans[slot].visit_rows(parameters, context, &mut |row| {
                 if value.is_some() {
@@ -359,8 +430,24 @@ impl<'a> Inputs<'a> {
                 Ok(true)
             })?;
             Ok(value.unwrap_or(Value::Null))
-        })
-        .clone()
+        };
+        let probes = &self.plans[slot].outer_parameters;
+        if probes.is_empty() {
+            return cell.get_or_init(|| run(parameters)).clone();
+        }
+        if self.scalar_pairs.fetch_add(1, Ordering::Relaxed) >= 10000 {
+            return Err(limit("dependent series call limit exceeded"));
+        }
+        let mut args = parameters.to_vec();
+        for &(i, _) in probes {
+            args.push(
+                outer
+                    .get(i)
+                    .ok_or_else(|| SqlError::new("XX000", "invalid series correlation"))?
+                    .clone(),
+            );
+        }
+        run(&args)
     }
 
     pub(in super::super) fn exists(

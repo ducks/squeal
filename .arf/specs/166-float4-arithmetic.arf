@@ -1,0 +1,15 @@
+what = "Evaluate real arithmetic and expose float4send."
+why = "PostgreSQL applies real rounding, handles special values and reports underflow, overflow and division by zero."
+how = "Bind real operands, use checked IEEE arithmetic and emit network byte order."
+backup = "Keep unrelated types outside the supported operator signatures."
+[context]
+id = "166-float4-arithmetic"
+status = "complete"
+branch = "feature/float4-arithmetic"
+depends_on = ["154-int8-regression"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/float.c","src/test/regress/sql/float4.sql"]
+acceptance = ["Compare typed arithmetic, wire bytes and error codes against PostgreSQL."]
+validation = ["make lint test","cargo build && python3 tests/float4_arithmetic.py"]
+evidence = ["docs/FLOAT4-ARITHMETIC.md"]

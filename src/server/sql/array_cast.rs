@@ -42,6 +42,9 @@ pub fn require_concrete(ty: Type) -> Result<()> {
 }
 
 pub fn validate(source: Type, target: Type) -> Result<()> {
+    if super::discovery::vector_element(source).map(Type::Array) == Some(target) {
+        return Ok(());
+    }
     let source = source.string_cast_type();
     let target = target.string_cast_type();
     match (source, target) {

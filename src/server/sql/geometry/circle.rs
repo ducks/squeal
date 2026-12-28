@@ -73,7 +73,7 @@ pub(in crate::sql) fn property(function: Function, input: Value) -> Result<Value
 
 // Scale before squaring to match geo_ops.c pg_hypot rounding, including
 // the special case where an infinite delta takes precedence over NaN.
-fn distance([x, y]: Point, [u, v]: Point) -> Result<Float8> {
+pub(super) fn distance([x, y]: Point, [u, v]: Point) -> Result<Float8> {
     let dx = x.subtract(u)?.get().abs();
     let dy = y.subtract(v)?.get().abs();
     if dx.is_infinite() || dy.is_infinite() {

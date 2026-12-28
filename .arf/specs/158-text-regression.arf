@@ -1,0 +1,15 @@
+what = "Expand variadic text functions and render PostgreSQL format placeholders"
+why = "The text regression combines variadic arrays, aggregate output, quoted identifiers, escaped literals and dynamic widths."
+how = "Track a final VARIADIC marker while binding string functions, expand typed array elements at execution and apply positional arguments and padding in characters."
+backup = "Bound formatted output, reject invalid masks and array arguments, and limit to_date to fixed-width YYYYMMDD input."
+[context]
+id = "158-text-regression"
+status = "complete"
+branch = "feature/text-regression"
+depends_on = ["153-ordered-aggregates","154-int8-regression"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/test_setup.sql","src/test/regress/sql/text.sql","src/backend/utils/adt/varlena.c","src/backend/utils/adt/quote.c"]
+acceptance = ["Compare Unicode slicing and widths, quoting, argument selection, aggregate arrays, NULLs and error diagnostics with PostgreSQL.", "Run unchanged test_setup and text in the same database."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/text_regression.py && python3 tests/parse_ident.py"]
+evidence = ["docs/TEXT-REGRESSION.md"]

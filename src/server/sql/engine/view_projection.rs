@@ -201,6 +201,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                             aggregates: Vec::new(),
                             union: None,
                             relations: Default::default(),
+                            outer_parameters: Vec::new(),
                             parameter_types: Vec::new(),
                             plans: vec![physical_right],
                             filter: right_filter,
@@ -399,6 +400,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                         aggregates: Vec::new(),
                         union: None,
                         relations: Default::default(),
+                        outer_parameters: Vec::new(),
                         parameter_types: Vec::new(),
                         plans: vec![original],
                         filter: Some(filter),
@@ -629,15 +631,17 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
             }
         }
         Kind::GroupedSelect(e, ..)
+        | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
-        | Kind::TidOutput(_, e)
+        | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -661,6 +665,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -677,8 +682,9 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::MinMax(_, args)
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
@@ -766,15 +772,17 @@ fn rewrite(
             }
         }
         Kind::GroupedSelect(e, ..)
+        | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
-        | Kind::TidOutput(_, e)
+        | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -798,6 +806,7 @@ fn rewrite(
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -814,8 +823,9 @@ fn rewrite(
         | Kind::MinMax(_, args)
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)

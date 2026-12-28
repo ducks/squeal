@@ -131,7 +131,7 @@ pub(super) fn bind_aggregate(
     };
     let bind_arg = |arg| bind::bind_with_aliases(arg, columns, aliases, context);
     let (operation, argument) = match (name.as_str(), args.as_slice()) {
-        ("format", args) => {
+        ("format" | "\0variadic.format", args) => {
             let mut totals = Vec::new();
             for arg in args {
                 totals.push(bind_aggregate(arg, columns, aliases, context, plans)?);
@@ -149,6 +149,7 @@ pub(super) fn bind_aggregate(
                 name,
                 inputs,
                 expr.position,
+                args.last().map_or(expr.position, |a| a.position),
             )
             .map(Some);
         }

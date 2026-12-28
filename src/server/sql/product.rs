@@ -43,3 +43,33 @@ pub(super) fn check(x: f64, y: f64, result: f64) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) fn float_arithmetic(op: &str, left: Value, right: Value) -> Result<Value> {
+    macro_rules! apply {
+        ($a:expr,$b:expr,$kind:ident) => {{
+            let (x, y) = ($a.get(), $b.get());
+            let z = match op {
+                "+" => x + y,
+                "-" => x - y,
+                "/" if y == 0.0 && !x.is_nan() => {
+                    return Err(SqlError::new("22012", "division by zero"));
+                }
+                "/" => x / y,
+                _ => unreachable!(),
+            };
+            if z.is_infinite() && x.is_finite() && y.is_finite() {
+                return Err(SqlError::new("22003", "value out of range: overflow"));
+            }
+            if op == "/" && z == 0.0 && x != 0.0 && y.is_finite() {
+                return Err(SqlError::new("22003", "value out of range: underflow"));
+            }
+            Ok(Value::$kind($kind::new(z)))
+        }};
+    }
+    match (left, right) {
+        (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Float4(a), Value::Float4(b)) => apply!(a, b, Float4),
+        (Value::Float8(a), Value::Float8(b)) => apply!(a, b, Float8),
+        _ => Err(SqlError::new("XX000", "invalid floating point operands")),
+    }
+}
