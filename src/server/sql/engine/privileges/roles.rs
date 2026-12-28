@@ -117,7 +117,9 @@ impl Catalog {
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let tag = match cmd {
-            Schema(command) => candidate.schema_command(*command, user, notices)?,
+            Schema(command) => {
+                candidate.schema_command(*command, self.effective_role(role)?.0, notices)?
+            }
             DomainEquality(ty, function) => {
                 if !path.public_visible(None)
                     || candidate.enum_types().domain(ty.oid() as u32).is_none()

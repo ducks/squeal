@@ -85,7 +85,9 @@ impl Session {
         };
         let allowed = match statement {
             Setting(_) | Begin | Savepoint(_) | Release(_) | RollbackTo(_) | Analyze(_) => true,
-            CreateSchema(_) => superuser,
+            CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
+                superuser
+            }
             Create(name, _, _, opts) => {
                 name.schema.as_deref() == Some("pg_temp")
                     && opts.parents.iter().all(owned)
