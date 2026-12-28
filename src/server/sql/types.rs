@@ -270,6 +270,7 @@ pub enum Type {
     Oid,
     Regproc,
     Regclass,
+    Registered(super::reg_alias::Alias),
     Regnamespace,
     Regtype,
     Text,
@@ -310,6 +311,9 @@ impl Type {
             {
                 return Ok(Self::Array(*element));
             }
+        }
+        if let Some(k) = super::reg_alias::named(name) {
+            return Ok(Self::Registered(k));
         }
         match name {
             "anyarray" => Ok(Self::AnyArray),
@@ -394,6 +398,7 @@ impl Type {
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
+            Self::Registered(k) => k.name(),
             Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
             Self::Name => "name",
@@ -448,6 +453,7 @@ impl Type {
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
+            Self::Registered(k) => k.name(),
             Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
             Self::Text => "text",
@@ -506,6 +512,7 @@ impl Type {
             Self::Oid => 26,
             Self::Regproc => 24,
             Self::Regclass => 2205,
+            Self::Registered(k) => k as i32,
             Self::Regnamespace => 4089,
             Self::Regtype => 2206,
             Self::Name => 19,
@@ -545,6 +552,7 @@ impl Type {
             | Self::Oid
             | Self::Regproc
             | Self::Regclass
+            | Self::Registered(_)
             | Self::Regnamespace
             | Self::Regtype
             | Self::Date
@@ -658,6 +666,7 @@ pub enum Value {
     Text(String),
     Byte(u8),
     Procedure(u32),
+    Registered(super::reg_alias::Alias, u32),
     Namespace(u32),
     TypeOid(u32),
     Relation(u32),
@@ -721,6 +730,7 @@ impl Value {
             Self::Scalar(_, v) | Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output_with_context(*v, context)),
+            Self::Registered(k, v) => Some(k.output(*v, context)),
             Self::Namespace(v) => Some(super::regtype::namespace_output(*v, context)),
             Self::TypeOid(v) => Some(super::regtype::output(*v, context)),
             Self::Relation(v) => Some(super::regclass::output_with_path(
@@ -967,6 +977,9 @@ pub fn cast_context(
     if source.is_numeric() || target.is_numeric() {
         return super::numeric::cast(value, source, target, explicit, context);
     }
+    if matches!(source, Type::Registered(_)) || matches!(target, Type::Registered(_)) {
+        return super::reg_alias::cast(value, target, context);
+    }
     if matches!(source, Type::Regtype | Type::Regnamespace)
         || matches!(target, Type::Regtype | Type::Regnamespace)
     {
@@ -1117,6 +1130,7 @@ pub fn cast_context(
                 Value::Range(v) => v.output(context),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output_with_context(value, context),
+                Value::Registered(k, v) => k.output(v, context),
                 Value::Namespace(value) => super::regtype::namespace_output(value, context),
                 Value::TypeOid(value) => super::regtype::output(value, context),
                 Value::Relation(value) => {

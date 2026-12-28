@@ -43,7 +43,8 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
         }
     }
     let registry = context.enums.unwrap_or_else(|| enums::empty_registry());
-    let ty = parser::parse_type_name_with_path(name, registry, context.search_path)?;
+    let ty = parser::parse_type_name_with_path(name, registry, context.search_path)
+        .map_err(|e| type_error(name, e))?;
     Ok(ty.oid() as u32)
 }
 
@@ -174,4 +175,41 @@ pub(super) fn cast(
         ),
         _ => Err(SqlError::new("XX000", "invalid regtype conversion")),
     }
+}
+
+fn type_error(name: &str, error: SqlError) -> SqlError {
+    if error.code == "0A000" {
+        if let Ok(parts) = super::regproc::identifiers(name) {
+            let formatted = parts.join(".");
+            if parts.len() > 3 {
+                return SqlError::new(
+                    "42601",
+                    format!("improper qualified name (too many dotted names): {formatted}"),
+                );
+            }
+            if parts.len() == 3 {
+                return SqlError::new(
+                    "0A000",
+                    format!("cross-database references are not implemented: {formatted}"),
+                );
+            }
+        }
+    }
+    // Type lookup can fail before the parser checks for trailing identifiers.
+    if error.code == "42704" && !name.contains(['"', '.', '(', '[']) {
+        let mut words = name.split_ascii_whitespace();
+        if let (Some(first), Some(second)) = (words.next(), words.next()) {
+            let start = name.find(first).unwrap() + first.len();
+            let position = name[..start + name[start..].find(second).unwrap()]
+                .chars()
+                .count()
+                + 1;
+            let mut syntax =
+                SqlError::new("42601", format!("syntax error at or near \"{second}\""))
+                    .at(position);
+            syntax.context = Some(format!("invalid type name \"{name}\"").into());
+            return syntax;
+        }
+    }
+    error
 }

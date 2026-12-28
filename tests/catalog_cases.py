@@ -6,7 +6,7 @@ from extended_protocol_reference import Client
 OIDS = '16, 18, 19, 20, 23, 24, 25, 26, 2275'
 SCALAR_AND_ARRAY_OIDS = (
     '22, 30, 1006, 1013, 142, 143, 600, 601, 602, 603, 604, 628, 629, 650, 651, 718, 719, 774, 775, 790, '
-    '791, 829, 1014, 1017, 1018, 1019, 1020, 1027, 1040, 1042, 1083, 1183, 1186, 1187, 1266, 2206'
+    '791, 829, 1014, 1017, 1018, 1019, 1020, 1027, 1040, 1042, 1083, 1183, 1186, 1187, 1266, 2202, 2203, 2204, 2206, 3734, 3769, 4096, 4191'
 )
 NAMES = "'bool', 'char', 'name', 'int8', 'int4', 'regproc', 'text', 'oid', 'cstring'"
 FIELDS = 't.oid, t.typname, t.typelem, t.typdelim, t.typinput, t.typtype, t.typbasetype'
@@ -116,13 +116,16 @@ def check_protocol(reference_port, squeal_port):
             ['1115', '_timestamp'], ['1182', '_date'], ['1183', '_time'], ['1184', 'timestamptz'],
             ['1185', '_timestamptz'], ['1186', 'interval'], ['1187', '_interval'], ['1231', '_numeric'], ['1266', 'timetz'],
             ['1560', 'bit'], ['1561', '_bit'], ['1562', 'varbit'], ['1563', '_varbit'],
-            ['1700', 'numeric'], ['2205', 'regclass'], ['2206', 'regtype'], ['2275', 'cstring'], ['2276', 'any'], ['2277', 'anyarray'], ['2283', 'anyelement'],
+            ['1700', 'numeric'], ['2202', 'regprocedure'], ['2203', 'regoper'], ['2204', 'regoperator'],
+            ['2205', 'regclass'], ['2206', 'regtype'], ['2275', 'cstring'], ['2276', 'any'], ['2277', 'anyarray'], ['2283', 'anyelement'],
             ['2950', 'uuid'], ['2951', '_uuid'], ['3220', 'pg_lsn'], ['3221', '_pg_lsn'], ['3500', 'anyenum'], ['3614', 'tsvector'],
-            ['3615', 'tsquery'], ['3643', '_tsvector'], ['3645', '_tsquery'], ['3802', 'jsonb'], ['3807', '_jsonb'], ['3831', 'anyrange'],
+            ['3615', 'tsquery'], ['3643', '_tsvector'], ['3645', '_tsquery'], ['3734', 'regconfig'], ['3769', 'regdictionary'],
+            ['3802', 'jsonb'], ['3807', '_jsonb'], ['3831', 'anyrange'],
             ['3904', 'int4range'], ['3905', '_int4range'], ['3906', 'numrange'], ['3907', '_numrange'],
             ['3908', 'tsrange'], ['3909', '_tsrange'], ['3910', 'tstzrange'], ['3911', '_tstzrange'],
             ['3912', 'daterange'], ['3913', '_daterange'], ['3926', 'int8range'], ['3927', '_int8range'],
             ['4072', 'jsonpath'], ['4073', '_jsonpath'], ['4089', 'regnamespace'],
+            ['4096', 'regrole'], ['4191', 'regcollation'],
             ['12436', '_cardinal_number'], ['12437', 'cardinal_number'],
             ['12439', '_character_data'], ['12440', 'character_data'],
             ['12441', '_sql_identifier'], ['12442', 'sql_identifier'],
