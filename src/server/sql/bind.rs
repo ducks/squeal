@@ -45,6 +45,7 @@ pub enum Kind {
     Lower(Box<Bound>),
     Upper(Box<Bound>),
     Md5(Box<Bound>),
+    TableIsVisible(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -155,6 +156,7 @@ pub(super) fn validate_enum_references(
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
@@ -255,6 +257,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
@@ -1862,6 +1865,33 @@ fn bind_scalar(
                 };
                 return super::mac::bind_unary(Some(function), child(arg)?, name, expr.position);
             }
+            if named(name) == Some(Function::TableIsVisible) {
+                let invalid = || {
+                    SqlError::new("42883", "pg_table_is_visible requires one oid argument")
+                        .at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                if !matches!(
+                    input.ty.domain_base(),
+                    Type::Unknown
+                        | Type::Oid
+                        | Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Regclass
+                        | Type::Regproc
+                ) {
+                    return Err(invalid());
+                }
+                return Ok(Bound {
+                    kind: Kind::TableIsVisible(Box::new(coerce(input, Type::Oid)?)),
+                    ty: Type::Bool,
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::CurrentSchemas) {
                 let invalid = || {
                     SqlError::new("42883", "current_schemas requires one boolean argument")
@@ -3086,6 +3116,16 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::TableIsVisible(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(oid) => super::regclass::visible(oid as u32, context),
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "invalid pg_table_is_visible argument",
+                ));
+            }
+        },
         Kind::CurrentSchemas(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Bool(implicit) => {

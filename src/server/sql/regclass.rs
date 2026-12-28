@@ -208,6 +208,18 @@ fn output(oid: u32, relations: Option<&RelationNames>) -> String {
     output_with_path(oid, relations, super::SearchPath::default())
 }
 
+pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
+    if catalog_name(oid).is_some() {
+        return Value::Bool(true);
+    }
+    context
+        .relations
+        .and_then(|r| r.names.iter().find(|(_, id)| **id == oid))
+        .map_or(Value::Null, |(name, _)| {
+            Value::Bool(context.search_path.public_visible(None) && catalog_oid(name).is_none())
+        })
+}
+
 pub fn output_with_path(
     oid: u32,
     relations: Option<&RelationNames>,

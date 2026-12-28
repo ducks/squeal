@@ -8,6 +8,7 @@ pub enum Function {
     PgGetExpr = 1716,
     Now = 1299,
     Random = 1598,
+    TableIsVisible = 2079,
     CurrentSchemas = 1403,
     NumaAvailable = 4099,
     ShmemAllocationsNuma = 4100,
@@ -158,6 +159,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_get_expr", Function::PgGetExpr),
     ("now", Function::Now),
     ("random", Function::Random),
+    ("pg_table_is_visible", Function::TableIsVisible),
     ("current_schemas", Function::CurrentSchemas),
     ("pg_numa_available", Function::NumaAvailable),
     (

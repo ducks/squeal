@@ -1523,9 +1523,16 @@ impl Parser<'_> {
             }
             if minimum <= 9 && self.eat("collate") {
                 // Text comparisons already use C ordering.
-                let unsupported =
-                    || SqlError::new("0A000", "only C collation on text literals is supported");
-                if self.identifier()? != "C" {
+                let unsupported = || {
+                    SqlError::new(
+                        "0A000",
+                        "only C or default collation on text literals is supported",
+                    )
+                };
+                let collation = self.relation_name()?;
+                if !collation.catalog_visible()
+                    || !matches!(collation.name.as_str(), "C" | "default")
+                {
                     return Err(unsupported());
                 }
                 let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
@@ -1592,6 +1599,25 @@ impl Parser<'_> {
                 };
                 continue;
             }
+            let qualified = self.is("operator");
+            if qualified && minimum > 6 {
+                break;
+            }
+            let Some(token) = self.tokens.get(self.cursor) else {
+                break;
+            };
+            let operator_position = token.position;
+            if qualified {
+                self.cursor += 1;
+                self.expect("(")?;
+                if self.identifier()? != "pg_catalog" {
+                    return Err(
+                        SqlError::new("0A000", "only pg_catalog operators are supported")
+                            .at(operator_position),
+                    );
+                }
+                self.expect(".")?;
+            }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
                 "<@", "<->", "&", "|", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/",
@@ -1600,10 +1626,15 @@ impl Parser<'_> {
             .iter()
             .find(|op| self.is(op))
             .copied();
-            let Some(operator) = operator else {
+            let Some(operator) = operator.filter(|op| !qualified || !matches!(*op, "or" | "and"))
+            else {
+                if qualified {
+                    return Err(self.fail("expected binary operator"));
+                }
                 break;
             };
             let precedence = match operator {
+                _ if qualified => 6,
                 "+" | "-" => 7,
                 "/" | "%" | "*" => 8,
                 "^" => 9,
@@ -1616,8 +1647,10 @@ impl Parser<'_> {
             if precedence < minimum {
                 break;
             }
-            let operator_position = self.tokens[self.cursor].position;
             self.cursor += 1;
+            if qualified {
+                self.expect(")")?;
+            }
             if matches!(operator, "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
                 && (self.is("any") || self.is("some") || self.is("all"))
             {
