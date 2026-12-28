@@ -1,0 +1,15 @@
+what = "Exercise indirect text payloads in records and PL/pgSQL assignments."
+why = "Row values must survive compression, trigger invocation and materialization."
+how = "Register the pinned native regression function and reconstruct out-of-line fields at the value boundary."
+backup = "Keep decompression bounded and reject unsupported record changes."
+[context]
+id = "229-indirect-records"
+status = "complete"
+branch = "feature/indirect-records"
+depends_on = ["228-whole-row"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/indirect_toast.sql","src/test/regress/regress.c"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/regress_module.py"]
+evidence = ["docs/INDIRECT-RECORDS.md"]

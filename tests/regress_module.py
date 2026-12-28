@@ -25,6 +25,7 @@ def observe(port):
             ('pack', 'bytea', 'bytea', 'test_pglz_compress'),
             ('unpack', 'bytea,int,bool', 'bytea', 'test_pglz_decompress'),
             ('bc', 'oid,oid', 'bool', 'binary_coercible'),
+            ('indirect_row', 'record', 'record', 'make_tuple_indirect'),
             ('ident', 'anyelement', 'anyelement', 'expanded_record_identity'),
             ('info', 'anyelement', 'text', 'expanded_record_info'),
             ('fieldval', 'anyelement,int', 'text', 'expanded_record_field_text'),
@@ -50,6 +51,22 @@ def observe(port):
         check("DROP FUNCTION unpack(int)")
         check("DROP FUNCTION unpack")
         record = "row(123, 'a,b'::text, NULL::int)"
+        check("SET default_toast_compression = 'pglz'")
+        check("SHOW default_toast_compression")
+        check(f"SELECT indirect_row({record})::text")
+        check("CREATE TABLE payloads (id int, t text, extra text)")
+        check("INSERT INTO payloads VALUES (1,repeat('abc',5000),NULL), (2,NULL,'xyz')")
+        check("SELECT length(indirect_row(p)::text) FROM payloads p ORDER BY id")
+        check("""CREATE FUNCTION repack() RETURNS trigger AS $$
+                 BEGIN NEW := indirect_row(NEW); RETURN NEW; END $$ LANGUAGE plpgsql""")
+        check("CREATE TRIGGER repack BEFORE INSERT OR UPDATE ON payloads FOR EACH ROW EXECUTE FUNCTION repack()")
+        check("UPDATE payloads SET t = '-' || t WHERE id = 1 RETURNING length(payloads::text)")
+        check("INSERT INTO payloads VALUES (3,repeat('xyz',10000),'tail')")
+        check("SELECT length(t), extra FROM payloads ORDER BY id")
+        check("SELECT substring('café' FROM 3 FOR 2), substring('東京', 2)")
+        check("SELECT substring('abc', 0, 2), substring('abc', 5, 2)")
+        check("SELECT substring('abc', 1, -1)", "22011")
+        check("RESET default_toast_compression")
         check(f"SELECT ident({record})")
         check(f"SELECT info({record})")
         for pos in range(5):

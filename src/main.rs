@@ -178,6 +178,9 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 
 fn standalone_audit(name: &str) -> Option<&'static str> {
     Some(match name {
+        "indirect_toast" => {
+            "standalone: registers a pinned regression export and creates its own heap and trigger"
+        }
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
@@ -643,6 +646,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
                 | "standalone"
                 | "create_function_c"
                 | "compression_pglz"
+                | "indirect_toast"
         ) {
             args.push("--regress-module".into());
             args.push(

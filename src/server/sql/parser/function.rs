@@ -33,7 +33,14 @@ impl Parser<'_> {
                 } else {
                     None
                 };
-                args.push((name, self.datatype()?));
+                args.push((
+                    name,
+                    if self.eat("record") {
+                        Type::Record
+                    } else {
+                        self.datatype()?
+                    },
+                ));
                 if self.eat(")") {
                     break;
                 }
@@ -49,7 +56,9 @@ impl Parser<'_> {
         let args = self.function_arguments(true)?;
         self.expect("returns")?;
         let event = self.eat("event_trigger");
-        let result = if self.eat("void") {
+        let result = if self.eat("record") {
+            Some(Type::Record)
+        } else if self.eat("void") {
             Some(Type::Void)
         } else if event || self.eat("trigger") {
             None

@@ -2029,19 +2029,28 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
-            if name == "substring" && args.len() == 2 {
-                let source = child(&args[0])?;
+            if name == "substring" && matches!(args.len(), 2 | 3) {
+                let mut bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                let source = bound[0].ty.string_cast_type();
                 if matches!(
-                    source.ty.string_cast_type(),
-                    Type::Text | Type::Unknown | Type::Name
+                    source,
+                    Type::Text | Type::Unknown | Type::Name | Type::Bytea
                 ) {
-                    let pattern = coerce(child(&args[1])?, Type::Text)?;
-                    return Ok(Bound {
-                        kind: Kind::Replace(vec![coerce(source, Type::Text)?, pattern]),
-                        ty: Type::Text,
-                        label: name.clone(),
-                    });
+                    if source != Type::Bytea
+                        && bound.len() == 2
+                        && !matches!(bound[1].ty, Type::Int2 | Type::Int4)
+                    {
+                        let pattern = coerce(bound.pop().unwrap(), Type::Text)?;
+                        let input = coerce(bound.pop().unwrap(), Type::Text)?;
+                        return Ok(Bound {
+                            kind: Kind::Replace(vec![input, pattern]),
+                            ty: Type::Text,
+                            label: name.clone(),
+                        });
+                    }
+                    return super::binary_string::bind(Function::Substr, name, bound, context);
                 }
+                return super::bits::bind(name, bound, expr.position, context);
             }
             if matches!(
                 name.as_str(),

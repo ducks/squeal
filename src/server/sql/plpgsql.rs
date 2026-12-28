@@ -18,6 +18,7 @@ pub(super) enum Instruction {
     Return(Action),
     Raise(String),
     Notice(String, Vec<Expr>),
+    Repack(Expr),
     Null,
     Block(Vec<Instruction>),
     If {
@@ -151,6 +152,31 @@ fn execute(
         let action = match instruction {
             Instruction::Return(action) => Some(*action),
             Instruction::Raise(message) => return Err(SqlError::new("P0001", message)),
+            Instruction::Repack(expr) => {
+                let bound = bind::bind_with_context(expr, columns, context.into())?;
+                if bound.ty != Type::Record {
+                    return Err(SqlError::new(
+                        "42804",
+                        "trigger assignment requires a record",
+                    ));
+                }
+                let Value::Record(record) = bind::evaluate(&bound, row, &[], context)? else {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "null record assignment is not supported",
+                    ));
+                };
+                let width = columns.len() - 2;
+                if width != record.len()
+                    || (0..width).any(|i| record.field(i + 1) != Some((columns[i].ty, &row[i])))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "trigger assignment cannot change row values",
+                    ));
+                }
+                None
+            }
             Instruction::Notice(fmt, args) => {
                 let mut message = String::new();
                 let mut chars = fmt.chars().peekable();
