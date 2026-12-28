@@ -138,6 +138,7 @@ impl<'a> EvaluationContext<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
+    pub(super) view_descriptors: bool,
     pub database: Option<&'a str>,
     pub verbose_interval: bool,
     pub(super) visible_columns: Option<&'a [usize]>,
@@ -158,6 +159,7 @@ impl<'a> BindingContext<'a> {
             visible_columns: self.visible_columns,
             database: self.database,
             working_columns: self.working_columns,
+            view_descriptors: self.view_descriptors,
             membership_types: self.membership_types,
             enums: Some(enums),
             search_path: self.search_path,
@@ -175,6 +177,7 @@ impl<'a> BindingContext<'a> {
             visible_columns: None,
             database: None,
             working_columns: &[],
+            view_descriptors: false,
             membership_types: &[],
             enums: None,
         }
@@ -197,6 +200,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             visible_columns: None,
             database: None,
             working_columns: &[],
+            view_descriptors: false,
             membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,

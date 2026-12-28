@@ -70,7 +70,7 @@ impl Catalog {
                     self.check_relation_owner(actor, &n.name, "table")?
                 }
             }
-            DropView(view) => self.check_relation_owner(actor, &view.name, "view")?,
+            DropView(view, _) => self.check_relation_owner(actor, &view.name, "view")?,
             _ => (),
         }
         Ok(())

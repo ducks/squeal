@@ -1,0 +1,16 @@
+what = "Lock recursive dependencies and evaluate security_invoker lock permissions."
+why = "A recursive dependency graph may be legal DDL even though selecting through it must fail."
+how = "Bind definitions against source descriptors, check for cycles at query time, and traverse view dependencies on LOCK and DROP CASCADE."
+backup = "Keep CASCADE bounded to regular view dependencies and reject unsupported security options."
+
+[context]
+id = "256-recursive-view-locks"
+status = "complete"
+branch = "feature/view-lock-dependencies"
+depends_on = ["255-view-subqueries"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/view.c","src/backend/commands/lockcmds.c","src/test/regress/sql/lock.sql"]
+acceptance = ["Compare recursion, cascading drop and invoker permissions against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/recursive_view_locks.py"]
+evidence = ["docs/RECURSIVE-VIEW-LOCKS.md"]

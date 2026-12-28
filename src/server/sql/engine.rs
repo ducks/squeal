@@ -1493,13 +1493,13 @@ pub(super) fn execute_from(
         ));
     }
     match statement {
-        Statement::CreateView(name, query, columns, replace) => {
-            catalog.create_view(name, query, columns, replace, context.into())?;
+        Statement::CreateView(name, query, columns, replace, invoker) => {
+            catalog.create_view(name, query, columns, replace, invoker, context.into())?;
             Ok(Output::command("CREATE VIEW"))
         }
         Statement::Materialized(name, cmd) => catalog.materialize(name, cmd, context),
-        Statement::DropView(name) => {
-            catalog.drop_view(name, context.search_path)?;
+        Statement::DropView(name, cascade) => {
+            catalog.drop_view(name, context.search_path, cascade, notices)?;
             Ok(Output::command("DROP VIEW"))
         }
         Statement::CommentRelation(name, column, comment) => {
@@ -2569,8 +2569,13 @@ fn bind_source_columns<'a>(
                     .filter(|_| context.search_path.public_visible(name.schema.as_deref()))
                 {
                     let query = view_query::StoredQuery::decode(definition.as_bytes())?;
-                    let plan = query.prepare(catalog, context)?;
-                    (plan.describe(), SourceKind::View(Box::new(plan)))
+                    if context.view_descriptors {
+                        // Definition binding needs the exposed columns, never rows.
+                        (query.columns().to_vec(), SourceKind::Working)
+                    } else {
+                        let plan = query.prepare(catalog, context)?;
+                        (plan.describe(), SourceKind::View(Box::new(plan)))
+                    }
                 } else {
                     let table = table_with_path(catalog, &name, context.search_path)?;
                     (

@@ -399,8 +399,8 @@ pub enum Statement {
     CreateHashClass(RelationName, Type, RelationName),
     CreateFunction(RelationName, super::routines::Body, bool),
     DropFunction(RelationName, Option<Vec<Type>>),
-    CreateView(RelationName, Select, Vec<String>, bool),
-    DropView(RelationName),
+    CreateView(RelationName, Select, Vec<String>, bool, bool),
+    DropView(RelationName, bool),
     Materialized(RelationName, Materialize),
     CommentView(RelationName, Option<String>),
     CreateExtension(String, Option<String>, bool),
@@ -5159,6 +5159,24 @@ impl Parser<'_> {
                         self.expect(",")?;
                     }
                 }
+                let invoker = if self.eat("with") {
+                    self.expect("(")?;
+                    self.expect("security_invoker")?;
+                    let flag = if self.eat("=") {
+                        if self.eat("false") || self.eat("off") {
+                            false
+                        } else {
+                            self.expect("true")?;
+                            true
+                        }
+                    } else {
+                        true
+                    };
+                    self.expect(")")?;
+                    flag
+                } else {
+                    false
+                };
                 self.expect("as")?;
                 self.expect("select")?;
                 return Ok(Statement::CreateView(
@@ -5166,6 +5184,7 @@ impl Parser<'_> {
                     self.select()?,
                     columns,
                     replace,
+                    invoker,
                 ));
             }
             if self.eat("function") {
@@ -6087,8 +6106,11 @@ impl Parser<'_> {
             }
             if self.eat("view") {
                 let name = self.relation_name()?;
-                self.eat("restrict");
-                return Ok(Statement::DropView(name));
+                let cascade = self.eat("cascade");
+                if !cascade {
+                    self.eat("restrict");
+                }
+                return Ok(Statement::DropView(name, cascade));
             }
             if self.eat("function") {
                 let name = self.relation_name()?;
@@ -7007,7 +7029,7 @@ pub(super) fn validate_enum_references(
         }
         Statement::Select(select)
         | Statement::Explain(select)
-        | Statement::CreateView(_, select, _, _) => validate_select_enum_references(select, enums),
+        | Statement::CreateView(_, select, ..) => validate_select_enum_references(select, enums),
         Statement::Create(_, columns, ..) => {
             for (_, ty, _, default) in columns {
                 validate_enum_type(*ty, enums)?;
