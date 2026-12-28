@@ -1075,7 +1075,34 @@ impl Session {
         if !self.settings.allows_notice() {
             self.notices.clear();
         }
-        result.map(|_| Output::command("DO"))
+        let Some(program) = result? else {
+            return Ok(Output::command("DO"));
+        };
+        let idle = matches!(self.ownership, Ownership::Idle);
+        self.start_extended_command().await?;
+        let context = self.evaluation_context();
+        let mut working = match &self.ownership {
+            Ownership::Explicit(tx) | Ownership::Implicit(tx) => tx.working.clone(),
+            _ => unreachable!(),
+        };
+        let dirty = program.run(&mut working, context, |statement| {
+            if self.uses_temporary(statement)? {
+                return Err(temporary::unsupported());
+            }
+            Ok(())
+        })?;
+        let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
+            unreachable!()
+        };
+        if dirty {
+            tx.working = working;
+            tx.dirty = true;
+        }
+        tx.executed = true;
+        if idle {
+            self.sync().await?;
+        }
+        Ok(Output::command("DO"))
     }
 
     pub async fn start_copy(
