@@ -110,9 +110,12 @@ impl Database {
     ) -> Result<Output, SqlError> {
         if engine::serial::needs_expansion(&statement) {
             // Reserve each generated identity before a default can bind to it.
-            return engine::serial::expand(statement, working, |step, staged| {
-                self.execute_working(staged, step, notices, context)
-            });
+            return engine::serial::expand(
+                statement,
+                working,
+                context.search_path,
+                |step, staged| self.execute_working(staged, step, notices, context),
+            );
         }
         let new_relation = match &statement {
             Statement::Create(name, ..) | Statement::CreateAs(name, ..) => {
@@ -1441,6 +1444,7 @@ impl Session {
                 | Statement::CreateRange(..)
                 | Statement::AlterDefault(..)
                 | Statement::AddForeignKey(..)
+                | Statement::AddCheck(..)
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)

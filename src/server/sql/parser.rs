@@ -4,8 +4,10 @@ mod anonymous;
 mod escape;
 mod exists;
 mod function;
+mod table_like;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
+pub(super) use table_like::LikeClause;
 
 pub(super) use trigger_body::parse as parse_trigger_body;
 
@@ -203,6 +205,7 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
     pub serial: Vec<usize>,
@@ -251,6 +254,7 @@ pub enum Statement {
     ),
     CreateAs(RelationName, Vec<String>, Box<Select>, bool),
     AlterDefault(RelationName, String, Option<Expr>),
+    AddCheck(RelationName, String, String),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
     AddForeignKey(
         RelationName,
@@ -2893,6 +2897,16 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                if self.eat("check") {
+                    let constraint = constraint.ok_or_else(|| {
+                        SqlError::new("0A000", "unnamed CHECK constraints are not supported")
+                    })?;
+                    return Ok(Statement::AddCheck(
+                        name,
+                        constraint,
+                        self.check_definition()?,
+                    ));
+                }
                 if self.eat("foreign") {
                     return self.foreign_key(name, constraint);
                 }
@@ -3528,8 +3542,23 @@ impl Parser<'_> {
             let mut columns = Vec::new();
             let mut checks = Vec::new();
             loop {
-                if columns.is_empty() && checks.is_empty() && self.eat(")") {
+                if columns.is_empty()
+                    && checks.is_empty()
+                    && options.like.is_empty()
+                    && self.eat(")")
+                {
                     break;
+                }
+                if self.eat("like") {
+                    if options.like.len() >= 128 {
+                        return Err(SqlError::new("54000", "LIKE clause limit exceeded"));
+                    }
+                    options.like.push(self.like_clause(columns.len())?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                    continue;
                 }
                 if self.eat("constraint") {
                     let check_name = self.identifier()?;
@@ -3539,22 +3568,7 @@ impl Parser<'_> {
                             "only named table CHECK constraints are supported",
                         ));
                     }
-                    self.expect("(")?;
-                    let start = self
-                        .tokens
-                        .get(self.cursor)
-                        .ok_or_else(|| self.fail("expected check expression"))?
-                        .position
-                        - 1;
-                    self.expr(0)?;
-                    let end = self
-                        .tokens
-                        .get(self.cursor)
-                        .ok_or_else(|| self.fail("expected closing check parenthesis"))?
-                        .position
-                        - 1;
-                    self.expect(")")?;
-                    checks.push((check_name, self.source[start..end].iter().collect()));
+                    checks.push((check_name, self.check_definition()?));
                     if checks.len() > 32 {
                         return Err(SqlError::new(
                             "54000",
@@ -4717,6 +4731,7 @@ pub(super) fn validate_enum_references(
         | Statement::Rollback
         | Statement::Empty
         | Statement::AlterDefault(_, _, None)
+        | Statement::AddCheck(..)
         | Statement::AddPrimaryKey(..)
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
