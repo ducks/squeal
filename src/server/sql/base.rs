@@ -1,0 +1,298 @@
+use super::{
+    bind::{self, Bound, Kind},
+    enums,
+    relation::RelationName,
+    routines,
+    types::*,
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug)]
+pub enum Ddl {
+    Shell(RelationName),
+    Complete(RelationName, RelationName, RelationName, Layout),
+    Internal(RelationName, routines::Body, usize),
+    Create(Type, Type, MethodSpec, bool),
+    Drop(Type, Type),
+    DropFunction(RelationName, Option<Vec<Type>>),
+    DropType(RelationName, bool),
+}
+
+#[derive(Clone, Debug)]
+pub enum MethodSpec {
+    Binary,
+    InOut,
+    Function(RelationName, Type),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Layout {
+    Text,
+    Int4,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub input: u32,
+    pub output: u32,
+    pub layout: Layout,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Method {
+    Binary,
+    InOut,
+    Function(u32, Option<u32>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cast {
+    pub source: Type,
+    pub target: Type,
+    pub method: Method,
+    pub implicit: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Registry {
+    pub types: BTreeMap<u32, Option<Definition>>,
+    pub casts: BTreeMap<u32, Cast>,
+}
+impl Registry {
+    pub fn empty(&self) -> bool {
+        self.types.is_empty() && self.casts.is_empty()
+    }
+    pub fn bytes(&self) -> usize {
+        self.types.len() * 160 + self.casts.len() * 256
+    }
+    pub fn find(&self, from: Type, to: Type) -> Option<(u32, Cast)> {
+        self.casts
+            .iter()
+            .find(|(_, c)| c.source == from && c.target == to)
+            .map(|(id, c)| (*id, *c))
+    }
+    pub fn layout(&self, ty: Type) -> Result<Layout> {
+        match ty {
+            Type::Base(id) => self
+                .types
+                .get(&id)
+                .and_then(|v| v.as_ref())
+                .map(|v| v.layout)
+                .ok_or_else(|| SqlError::new("42704", "type is not yet defined")),
+            Type::Text => Ok(Layout::Text),
+            Type::Float4 | Type::Int4 => Ok(Layout::Int4),
+            _ => Err(SqlError::new(
+                "0A000",
+                "unsupported base type cast endpoint",
+            )),
+        }
+    }
+}
+
+pub fn name(ty: Type, types: &enums::Registry) -> String {
+    if let Type::Base(oid) = ty {
+        if let Some(d) = types.definitions.get(&oid) {
+            return super::regclass::quote(&d.name);
+        }
+    }
+    ty.display_name().to_owned()
+}
+
+pub fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, Layout, bool)> {
+    let invalid = || {
+        SqlError::new(
+            "0A000",
+            "internal function requires strict immutable base type I/O",
+        )
+    };
+    if !sig.strict
+        || sig.volatility != b'i'
+        || sig.module.is_some()
+        || sig.plpgsql
+        || sig.return_body
+        || sig.leakproof
+    {
+        return Err(invalid());
+    }
+    match (body, sig.types().as_slice(), sig.result) {
+        ("textin", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Text, true)),
+        ("textout", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Text, false)),
+        ("int4in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int4, true)),
+        ("int4out", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Int4, false)),
+        _ => Err(invalid()),
+    }
+}
+
+fn input(layout: Layout, text: String) -> Result<Value> {
+    Ok(match layout {
+        Layout::Text => Value::Text(text),
+        Layout::Int4 => Value::Integer(super::integer::input(&text, Type::Int4)?),
+    })
+}
+
+pub fn invoke(
+    body: &str,
+    sig: &routines::Signature,
+    values: &[Value],
+    context: EvaluationContext,
+) -> Result<Value> {
+    let (id, layout, is_input) = internal(body, sig)?;
+    let registry = &context
+        .enums
+        .ok_or_else(|| SqlError::new("42704", "missing type registry"))?
+        .base;
+    if registry.layout(Type::Base(id))? != layout {
+        return Err(SqlError::new("42804", "wrong I/O layout"));
+    }
+    match (is_input, values) {
+        (true, [Value::Text(text)]) => input(layout, text.clone()),
+        (false, [v]) => Ok(Value::Text(
+            v.wire_with_context(context)
+                .ok_or_else(|| SqlError::new("XX000", "invalid output value"))?,
+        )),
+        _ => Err(SqlError::new("XX000", "invalid base type I/O")),
+    }
+}
+
+pub fn coerce(expr: Bound, target: Type, explicit: bool, context: BindingContext) -> Result<Bound> {
+    if expr.ty == target {
+        return Ok(expr);
+    }
+    let types = context
+        .enums
+        .ok_or_else(|| SqlError::new("42704", "missing base type registry"))?;
+    let registry = &types.base;
+    let source = expr.ty;
+    let fail = || {
+        SqlError::new(
+            "42846",
+            format!(
+                "cannot cast type {} to {}",
+                name(source, types),
+                name(target, types)
+            ),
+        )
+    };
+    if source == Type::Unknown {
+        registry.layout(target)?;
+        if let Kind::InferredParameter(parameter) = &expr.kind {
+            parameter.coerce(target)?;
+            return Ok(Bound { ty: target, ..expr });
+        }
+    } else if let Some((_, cast)) = registry.find(source, target) {
+        if !explicit && !cast.implicit {
+            return Err(fail());
+        }
+        if let Method::Function(oid, _) = cast.method {
+            let registry = context.routines.ok_or_else(fail)?;
+            let d = registry.definitions.get(&oid).ok_or_else(fail)?;
+            let bound =
+                routines::bind_call(&d.name, std::iter::once((oid, d)), vec![expr], context)?;
+            return bind::coerce_with_context(bound, target, context);
+        }
+    } else if !explicit || !(target == Type::Text || source == Type::Text) {
+        return Err(fail());
+    }
+    Ok(Bound {
+        label: expr.label.clone(),
+        kind: Kind::Cast(Box::new(expr), explicit),
+        ty: target,
+    })
+}
+
+pub fn cast(
+    value: Value,
+    source: Type,
+    target: Type,
+    explicit: bool,
+    context: EvaluationContext,
+) -> Result<Value> {
+    if source == target || value == Value::Null {
+        return Ok(value);
+    }
+    let registry = &context
+        .enums
+        .ok_or_else(|| SqlError::new("42704", "missing base type registry"))?
+        .base;
+    match registry.find(source, target).map(|(_, c)| c.method) {
+        Some(Method::Binary) => Ok(match (value, target) {
+            (Value::Float4(v), _) => Value::Integer(i64::from(v.bits() as i32)),
+            (Value::Integer(v), Type::Float4) => {
+                Value::Float4(super::float4::Float4::from_bits(v as u32))
+            }
+            (v, _) => v,
+        }),
+        Some(Method::InOut) | None
+            if source == Type::Unknown
+                || explicit && (target == Type::Text || source == Type::Text)
+                || registry.find(source, target).is_some() =>
+        {
+            let text = value
+                .wire_with_context(context)
+                .ok_or_else(|| SqlError::new("XX000", "invalid base type value"))?;
+            if matches!(target, Type::Base(_)) {
+                input(registry.layout(target)?, text)
+            } else {
+                cast_context(Value::Text(text), Type::Unknown, target, true, context)
+            }
+        }
+        _ => Err(SqlError::new("42846", "missing base type conversion")),
+    }
+}
+impl Cast {
+    pub fn label(self, types: &enums::Registry) -> String {
+        format!(
+            "cast from {} to {}",
+            name(self.source, types),
+            name(self.target, types)
+        )
+    }
+    pub fn dependencies(self) -> Vec<(u32, u32)> {
+        let mut deps = Vec::new();
+        for t in [self.source, self.target] {
+            if let Type::Base(oid) = t {
+                deps.push((1247, oid));
+            }
+        }
+        if let Method::Function(f, extra) = self.method {
+            deps.push((1255, f));
+            if let Some(oid) = extra {
+                deps.push((2605, oid));
+            }
+        }
+        deps
+    }
+}
+pub fn describe(class: i64, obj: i64, sub: i64, context: EvaluationContext) -> Result<Value> {
+    let err = || SqlError::new("0A000", "unsupported object description");
+    let types = context.enums.ok_or_else(err)?;
+    let id = obj as u32;
+    if sub != 0 {
+        return Err(err());
+    }
+    Ok(Value::Text(match class {
+        2605 => types.base.casts.get(&id).ok_or_else(err)?.label(types),
+        1247 if types.base.types.contains_key(&id) => {
+            format!("type {}", name(Type::Base(id), types))
+        }
+        1255 => {
+            let f = context
+                .routines
+                .and_then(|r| r.definitions.get(&id))
+                .ok_or_else(err)?;
+            format!(
+                "function {}({})",
+                super::regclass::quote(&f.name),
+                f.types()
+                    .iter()
+                    .map(|t| name(*t, types))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+        _ => return Err(err()),
+    }))
+}

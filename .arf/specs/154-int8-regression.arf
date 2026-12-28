@@ -1,0 +1,15 @@
+what = "Evaluate integer bit operations, CAST expressions and C-locale integer formatting"
+why = "The upstream int8 file combines casts and bit operations with bigint display masks on shared setup rows."
+how = "Bind integer operands to the common signed width, use the existing typed cast machinery and tokenize numeric display masks for checked scaling and rendering."
+backup = "Keep unsupported formats explicit and separate integer dispatch from MAC, bit-string and text-search operations."
+[context]
+id = "154-int8-regression"
+status = "complete"
+branch = "feature/int8-regression"
+depends_on = ["090-integer-gcd-lcm","091-integer-format","095-integer-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/test_setup.sql","src/test/regress/sql/int8.sql","src/backend/utils/adt/int8.c","src/backend/utils/adt/formatting.c"]
+acceptance = ["Compare integer result widths, values, labels, casts and display masks against PostgreSQL 18.7.", "Run the unchanged int8 regression after test_setup."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/int8_regression.py && python3 tests/integer_format.py"]
+evidence = ["docs/INT8-REGRESSION.md"]

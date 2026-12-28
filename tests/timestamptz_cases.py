@@ -211,7 +211,7 @@ def check_protocol(reference_port, squeal_port):
         query("SET TimeZone='UTC'")
         query('CREATE TABLE tz_bounded (id int, value timestamptz)')
         query("INSERT INTO tz_bounded VALUES(1,'2000-01-01 00:00:00Z')")
-        for value in ['9999-01-01 00:00:00Z', '0001-01-01 BC', '2026-01-15 12:00:00.1234567Z']:
+        for value in ['11199-01-01 00:00:00Z', '0001-01-01 BC', '2026-01-15 12:00:00.1234567Z']:
             events = copy_cases.query(clients[1], f"INSERT INTO tz_bounded VALUES(2,'{value}'::timestamptz)")
             assert copy_cases.error_code(events) == '0A000', (value, events)
             query('SELECT COALESCE(id,NULL), COALESCE(value,NULL) FROM tz_bounded')

@@ -2,6 +2,78 @@ use super::*;
 use crate::sql::parser::{ExprKind, exists::local};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+// An inner match, including an ambiguous one, hides any outer column.
+// Leave the probe unqualified so normal outer binding handles ambiguity.
+pub(super) fn resolve_exists(
+    select: &mut Select,
+    catalog: &Catalog,
+    columns: &[Column],
+    visible: &[usize],
+    path: crate::sql::SearchPath,
+) -> Result<()> {
+    if columns.is_empty()
+        || !select
+            .memberships
+            .iter()
+            .any(|q| q.exists_keys.is_some() && q.filter.is_some())
+    {
+        return Ok(());
+    }
+    let mut resolve = |expr: &mut Expr| {
+        let ExprKind::Exists(slot, outer) = &mut expr.kind else {
+            return Ok(());
+        };
+        let query = select
+            .memberships
+            .get_mut(*slot)
+            .ok_or_else(|| limit("invalid EXISTS slot"))?;
+        if query.filter.is_none() {
+            return Ok(());
+        }
+        let mut inner = BTreeSet::new();
+        for source in &query.sources {
+            let (Source::Table(name, _) | Source::Only(name, _)) = source else {
+                return Ok(());
+            };
+            let view;
+            let columns = if let Some(def) = catalog
+                .views
+                .get(&name.name)
+                .filter(|_| path.public_visible(name.schema.as_deref()))
+            {
+                view = view_query::StoredQuery::decode(def.as_bytes())?;
+                view.columns()
+            } else if name.catalog_visible() && name.name == crate::sql::regclass::NUMA_VIEW {
+                return Ok(());
+            } else {
+                &lookup_table(catalog, name, path)?.columns
+            };
+            inner.extend(columns.iter().map(|c| c.name.clone()));
+            if inner.len() > MAX_SOURCE_COLUMNS {
+                return Err(limit("cross join column limit exceeded"));
+            }
+        }
+        crate::sql::parser::exists::extend_keys(query, outer, |name| {
+            !inner.contains(name) && visible.iter().any(|&index| columns[index].name == name)
+        })
+    };
+    for item in &mut select.items {
+        if let Item::Expr(expr, _) = item {
+            view_query::expressions(expr, &mut resolve)?;
+        }
+    }
+    for expr in select
+        .filter
+        .iter_mut()
+        .chain(&mut select.having)
+        .chain(&mut select.group_by)
+        .chain(select.order.iter_mut().map(|(e, _)| e))
+    {
+        view_query::expressions(expr, &mut resolve)?;
+    }
+    Ok(())
+}
+
 pub(super) struct Filter {
     expression: Expr,
     outer: BTreeMap<(String, String), usize>,
@@ -187,4 +259,112 @@ pub(super) fn execute(
         Ok(true)
     })?;
     Ok(value.unwrap_or(Value::Null))
+}
+
+pub(super) fn scalar_slot(item: &Item, slot: usize) -> bool {
+    let Item::Expr(expr, _) = item else {
+        return false;
+    };
+    let direct = |e: &Expr| matches!(e.kind,ExprKind::ScalarSelect(i) if i==slot);
+    match &expr.kind {
+        ExprKind::Case(branches, fallback, _) => {
+            direct(fallback) || branches.iter().any(|(_, e)| direct(e))
+        }
+        _ => direct(expr),
+    }
+}
+
+// Series arguments are evaluated before a local row exists. Capture references
+// to the outer row as typed parameters and execute the scalar plan per row.
+pub(super) fn series_parameters(
+    query: &mut Select,
+    catalog: &Catalog,
+    columns: &[Column],
+    aliases: &BTreeMap<String, String>,
+    binding: BindingContext,
+    offset: usize,
+) -> Result<Vec<(usize, Type)>> {
+    if columns.is_empty()
+        || !query
+            .sources
+            .iter()
+            .any(|s| matches!(s, Source::Series(..)))
+        || !query.memberships.is_empty()
+        || !query.unions.is_empty()
+    {
+        return Ok(vec![]);
+    }
+    let mut names = BTreeSet::new();
+    let mut qualifiers = BTreeSet::new();
+    for source in &query.sources {
+        match source {
+            Source::Series(alias, _) => {
+                names.insert(alias.clone());
+                qualifiers.insert(alias.clone());
+            }
+            Source::Table(name, alias) | Source::Only(name, alias) => {
+                let table = table_with_path(catalog, name, binding.search_path)?;
+                names.extend(table.columns.iter().map(|c| c.name.clone()));
+                qualifiers.insert(alias.as_ref().unwrap_or(&name.name).clone());
+            }
+            _ => return Ok(vec![]),
+        }
+    }
+    fn walk(
+        expr: &mut Expr,
+        depth: usize,
+        visit: &mut impl FnMut(&mut Expr) -> Result<()>,
+    ) -> Result<()> {
+        if depth > 64 {
+            return Err(limit("series correlation depth limit exceeded"));
+        }
+        let mut child = |e: &mut Expr| walk(e, depth + 1, visit);
+        match &mut expr.kind {
+            ExprKind::Column(..) => visit(expr)?,
+            ExprKind::Binary(_, a, b) | ExprKind::ScalarArray(_, a, b, _) => {
+                child(a)?;
+                child(b)?;
+            }
+            ExprKind::Cast(a, ..)
+            | ExprKind::Is(a, ..)
+            | ExprKind::UnaryMinus(a)
+            | ExprKind::UnaryPlus(a)
+            | ExprKind::Not(a) => child(a)?,
+            ExprKind::Call(_, args) | ExprKind::Coalesce(args) => {
+                for arg in args {
+                    child(arg)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    let mut probes = Vec::new();
+    let mut capture = |e: &mut Expr| -> Result<()> {
+        let bound = bind::bind_with_aliases(e, columns, aliases, binding)?;
+        let Kind::Column(index) = bound.kind else {
+            return Err(SqlError::new("0A000", "expected a series column reference"));
+        };
+        if probes.len() >= 32 {
+            return Err(limit("series outer column limit exceeded"));
+        }
+        probes.push((index, bound.ty));
+        e.kind = ExprKind::Parameter(offset + probes.len(), Some(bound.ty));
+        Ok(())
+    };
+    for source in &mut query.sources {
+        if let Source::Series(_, args) = source {
+            for arg in args {
+                walk(arg, 0, &mut capture)?;
+            }
+        }
+    }
+    if let Some(filter) = &mut query.filter {
+        walk(filter, 0, &mut |e| match &e.kind {
+            ExprKind::Column(Some(q), _) if qualifiers.contains(q) => Ok(()),
+            ExprKind::Column(None, n) if names.contains(n) => Ok(()),
+            _ => capture(e),
+        })?;
+    }
+    Ok(probes)
 }

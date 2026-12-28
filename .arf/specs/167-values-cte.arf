@@ -1,0 +1,15 @@
+what = "Read a named VALUES input from a single nonrecursive WITH scan."
+why = "The PostgreSQL float4 round trip exercises a derived query over hundreds of bit literals."
+how = "Use the existing bounded VALUES and derived-source plans, requiring one unambiguous scan."
+backup = "Reject multiple scans and unsupported subqueries before binding."
+[context]
+id = "167-values-cte"
+status = "complete"
+branch = "feature/values-cte"
+depends_on = ["166-float4-arithmetic"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_cte.c","src/test/regress/sql/float4.sql"]
+acceptance = ["Compare binary literals, aliases, offset scans and projected round trips."]
+validation = ["make lint test","cargo build && python3 tests/values_cte.py"]
+evidence = ["docs/VALUES-CTE.md"]

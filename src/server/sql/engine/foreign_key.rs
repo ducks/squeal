@@ -1,5 +1,81 @@
 use super::super::{SearchPath, parser::DeleteAction};
 use super::*;
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Key<'a> {
+    Integer(i64),
+    Enum(&'a crate::sql::enums::EnumValue),
+}
+
+impl std::fmt::Display for Key<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Integer(n) => write!(f, "{n}"),
+            Self::Enum(e) => f.write_str(&e.label),
+        }
+    }
+}
+
+pub(super) fn key(value: &Value) -> Result<Option<Key<'_>>> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Integer(n) => Ok(Some(Key::Integer(*n))),
+        Value::Enum(e) => Ok(Some(Key::Enum(e))),
+        _ => Err(limit("invalid foreign key value")),
+    }
+}
+
+pub(super) fn inline(
+    catalog: &Catalog,
+    child: &RelationName,
+    reference: crate::sql::parser::Reference,
+    path: SearchPath,
+) -> Result<Statement> {
+    let target = if let Some(target) = reference.target {
+        target
+    } else {
+        let table = table_with_path(catalog, &reference.parent, path)?;
+        let pk = table.primary_key.as_ref().ok_or_else(|| {
+            SqlError::new(
+                "42704",
+                format!(
+                    "there is no primary key for referenced table \"{}\"",
+                    reference.parent.name
+                ),
+            )
+        })?;
+        let [column] = pk.columns.as_slice() else {
+            return Err(SqlError::new(
+                "42830",
+                "number of referencing and referenced columns for foreign key disagree",
+            ));
+        };
+        table.columns[*column].name.clone()
+    };
+    let name = if let Some(name) = reference.name {
+        name
+    } else {
+        let taken = &catalog.tables[&child.name].constraint_oids;
+        (0..=taken.len())
+            .map(|n| {
+                let suffix = if n == 0 {
+                    "fkey".into()
+                } else {
+                    format!("fkey{n}")
+                };
+                generated_object_name(&child.name, &reference.column, &suffix)
+            })
+            .find(|candidate| !taken.contains_key(candidate))
+            .ok_or_else(|| limit("foreign key name search exhausted"))?
+    };
+    Ok(Statement::AddForeignKey(
+        child.clone(),
+        name,
+        reference.column,
+        reference.parent,
+        target,
+        DeleteAction::NoAction,
+    ))
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,15 +117,13 @@ impl Definition {
         // A self-reference can point forward within the same INSERT or COPY.
         let mut keys = BTreeSet::new();
         for row in target.rows.iter().chain(staged) {
-            if let Value::Integer(value) = row[self.parent_column] {
+            if let Some(value) = key(&row[self.parent_column])? {
                 keys.insert(value);
             }
         }
         for row in rows {
-            let value = match row[self.column] {
-                Value::Null => continue,
-                Value::Integer(value) => value,
-                _ => return Err(limit("invalid foreign key value")),
+            let Some(value) = key(&row[self.column])? else {
+                continue;
             };
             if !keys.contains(&value) {
                 let mut error = SqlError::new("23503", format!("insert or update on table \"{child}\" violates foreign key constraint \"{}\"", self.name))
@@ -173,20 +247,36 @@ pub(super) fn validate_metadata(catalog: &Catalog) -> Result<()> {
             if !supporting_keys(catalog, target, fk.parent_column).any(|oid| oid == fk.key) {
                 return Err(limit("invalid supporting index for foreign key"));
             }
-            for col in [
-                table.columns.get(fk.column),
-                target.columns.get(fk.parent_column),
-            ] {
-                let col = col.ok_or_else(|| limit("invalid foreign key column"))?;
-                if !matches!(col.ty, Type::Int2 | Type::Int4 | Type::Int8) {
-                    return Err(SqlError::new(
-                        "42804",
-                        format!(
-                            "foreign key constraint \"{}\" cannot be implemented",
-                            fk.name
-                        ),
-                    ));
-                }
+            let source = table
+                .columns
+                .get(fk.column)
+                .ok_or_else(|| limit("invalid foreign key column"))?;
+            let referenced = target
+                .columns
+                .get(fk.parent_column)
+                .ok_or_else(|| limit("invalid referenced column"))?;
+            let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+            if !(integer(source.ty) && integer(referenced.ty)
+                || matches!(source.ty, Type::Enum(_)) && source.ty == referenced.ty)
+            {
+                let name = |ty: Type| match ty {
+                    Type::Enum(oid) => catalog
+                        .enum_types()
+                        .definition(oid)
+                        .map_or("enum", |def| def.name.as_str()),
+                    _ => ty.display_name(),
+                };
+                let error = SqlError::new(
+                    "42804",
+                    format!(
+                        "foreign key constraint \"{}\" cannot be implemented",
+                        fk.name
+                    ),
+                );
+                return Err(error.detail(format!(
+                    "Key columns \"{}\" of the referencing table and \"{}\" of the referenced table are of incompatible types: {} and {}.",
+                    source.name,referenced.name,name(source.ty),name(referenced.ty)
+                )));
             }
         }
     }

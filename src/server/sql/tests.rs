@@ -121,10 +121,13 @@ fn distinct_preserves_limits_and_deduplicates_before_pagination() {
     );
     assert_eq!(
         run("SELECT DISTINCT ON (n) n FROM duplicates", &mut catalog)
-            .err()
             .unwrap()
-            .code,
-        "0A000"
+            .rows,
+        vec![
+            vec![Value::Integer(1)],
+            vec![Value::Integer(2)],
+            vec![Value::Null]
+        ]
     );
     run("CREATE TABLE distinct_bound (n int)", &mut catalog).unwrap();
     let rows = vec!["(1)"; 101].join(",");

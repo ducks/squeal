@@ -1,3 +1,4 @@
+mod advisory;
 mod copy_export;
 mod cursors;
 #[cfg(test)]
@@ -23,6 +24,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 pub struct Database {
     login_flag: Arc<std::sync::atomic::AtomicBool>,
     generation: u64,
+    advisory: advisory::Hub,
     notifications: notify::Hub,
     catalog: Catalog,
     store: Option<crate::storage::Store>,
@@ -31,6 +33,12 @@ pub struct Database {
 
 impl Database {
     pub(crate) fn configure(&mut self, name: &str) -> Arc<std::sync::atomic::AtomicBool> {
+        static NEXT_DB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(16384);
+        self.catalog.database_oid = if name == "postgres" {
+            5
+        } else {
+            NEXT_DB.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        };
         self.catalog.database_name = name.to_owned();
         self.login_flag.store(
             self.catalog.login_flag(),
@@ -45,6 +53,7 @@ impl Database {
             failed: None,
             login_flag: Default::default(),
             generation: 0,
+            advisory: Default::default(),
             notifications: Default::default(),
         }
     }
@@ -61,6 +70,7 @@ impl Database {
             failed: None,
             login_flag: Default::default(),
             generation: 0,
+            advisory: Default::default(),
             notifications: Default::default(),
         };
         if sequences_migrated
@@ -88,6 +98,19 @@ impl Database {
         }
         Ok(())
     }
+    fn checkpoint(&mut self) -> Result<(), SqlError> {
+        self.available()?;
+        if let Some(store) = &mut self.store {
+            store.force_checkpoint(&self.catalog).map_err(|error| {
+                SqlError::new(
+                    "58030",
+                    format!("checkpoint failed; restart required: {error:#}"),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     fn publish(&mut self, working: Catalog) -> Result<(), SqlError> {
         let mut trace = crate::commit_profile::Trace::new();
         self.available()?;
@@ -173,8 +196,7 @@ impl Database {
             None
         };
         let existing_enum = match &statement {
-            Statement::AddEnumValue(change) => self
-                .catalog
+            Statement::AddEnumValue(change) => working
                 .enum_types()
                 .resolve(Some("public"), &change.name.name),
             _ => None,
@@ -182,16 +204,20 @@ impl Database {
         // Reserve all identities for a multi-object DDL statement together across rollback.
         let reserve_ids = matches!(
             statement,
-            Statement::LoginEvent(super::parser::login::Command::Create(..), _)
+            Statement::CastDdl(_)
+                | Statement::LoginEvent(super::parser::login::Command::Create(..), _)
                 | Statement::CreateHashClass(..)
                 | Statement::Administration(
                     super::parser::Administration::CreateDomain(..)
+                        | super::parser::Administration::Schema(_)
+                        | super::parser::Administration::Comparison(_, Some(_))
                         | super::parser::Administration::CreateRole { .. },
                     _
                 )
                 | Statement::AddEnumValue(_)
                 | Statement::Create(..)
                 | Statement::CreateAs(..)
+                | Statement::AlterNotNull(..)
                 | Statement::AddPrimaryKey(..)
                 | Statement::AddCheck(..)
                 | Statement::AddForeignKey(..)
@@ -272,6 +298,7 @@ impl Database {
 }
 
 struct Savepoint {
+    held: advisory::Held,
     cursor_mark: u64,
     notification_count: usize,
     temporary: Option<Box<Catalog>>,
@@ -282,6 +309,7 @@ struct Savepoint {
 }
 
 struct Transaction {
+    held: advisory::Held,
     cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
     temporary: Option<Box<Catalog>>,
@@ -374,6 +402,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    lock_owner: Arc<()>,
     pub(crate) user: String,
     pub(crate) endpoint: notify::Endpoint,
     temporary: Option<Box<Catalog>>,
@@ -753,6 +782,7 @@ impl Session {
 
     pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
+            lock_owner: Default::default(),
             user: "postgres".into(),
             temporary: None,
             statement_deadline: None,
@@ -919,6 +949,7 @@ impl Session {
                 let working = committed.catalog.clone();
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
+                    held: Default::default(),
                     notifications: Vec::new(),
                     cursors: Default::default(),
                     temporary: self.temporary.clone(),
@@ -1275,7 +1306,7 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
-        self.validate_role_scope(&statement)?;
+        self.validate_role_scope(&statement).await?;
         if !matches!(self.ownership, Ownership::Idle) {
             let tag = match &statement {
                 Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),
@@ -1330,6 +1361,7 @@ impl Session {
                     return Err(SqlError::new("54000", "savepoint nesting limit exceeded"));
                 }
                 tx.points.push(Savepoint {
+                    held: tx.held.clone(),
                     cursor_mark: tx.cursors.mark(),
                     notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
@@ -1354,6 +1386,7 @@ impl Session {
             tx.points.truncate(index + 1);
             let point = &tx.points[index];
             tx.notifications.truncate(point.notification_count);
+            tx.held.clone_from(&point.held);
             tx.cursors.rollback(point.cursor_mark);
             tx.temporary = point.temporary.clone();
             tx.working = point.working.clone();
@@ -1459,6 +1492,9 @@ impl Session {
             return Ok((output, None));
         }
         if let Statement::Select(select) = &statement {
+            if let Some(out) = Box::pin(self.advisory_select(select)).await? {
+                return Ok((out, None));
+            }
             if let Some(call) = super::session_call::Call::prepare(select, None)? {
                 let idle = matches!(self.ownership, Ownership::Idle);
                 self.start_extended_command().await?;
@@ -1508,7 +1544,12 @@ impl Session {
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
         }
-        if let Statement::Drop(names) = &statement {
+        if let Statement::Drop(names) | Statement::Truncate(names) = &statement {
+            let command = if matches!(statement, Statement::Drop(_)) {
+                "DROP TABLE"
+            } else {
+                "TRUNCATE"
+            };
             self.snapshot_leases
                 .retain(|lease| lease.strong_count() > 0);
             if let Some(name) = names.iter().find(|name| {
@@ -1522,10 +1563,21 @@ impl Session {
                 return Err(SqlError::new(
                     "55006",
                     format!(
-                        "cannot DROP TABLE \"{name}\" because it is being used by active queries in this session"
+                        "cannot {command} \"{name}\" because it is being used by active queries in this session"
                     ),
                 ));
             }
+        }
+        if matches!(statement, Statement::Checkpoint) {
+            match &mut self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    tx.committed.checkpoint()?;
+                    tx.executed = true;
+                }
+                Ownership::Idle => self.lock().await?.checkpoint()?,
+                Ownership::FailedExplicit => return Err(Self::aborted()),
+            }
+            return Ok((Output::command("CHECKPOINT"), None));
         }
         if let Statement::Setting(command) = statement {
             match &self.ownership {
@@ -1588,6 +1640,7 @@ impl Session {
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
+                | Statement::HashMaintenance(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
@@ -1605,9 +1658,12 @@ impl Session {
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
                 | Statement::CommentRelation(..)
+                | Statement::ChangeEnum(..)
                 | Statement::AddEnumValue(_)
+                | Statement::CastDdl(_)
                 | Statement::CreateEnum(..)
                 | Statement::CreateRange(..)
+                | Statement::AlterNotNull(..)
                 | Statement::AlterDefault(..)
                 | Statement::AddForeignKey(..)
                 | Statement::AddCheck(..)
@@ -1618,6 +1674,7 @@ impl Session {
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Mutation(..)
                 | Statement::Insert(..)
+                | Statement::Truncate(..)
                 | Statement::Drop(..)
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)

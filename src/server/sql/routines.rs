@@ -28,6 +28,8 @@ pub struct Definition {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) comparisons: BTreeMap<u32, Comparison>,
     version: u8,
     pub definitions: BTreeMap<u32, Definition>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -40,6 +42,7 @@ impl PartialEq for Registry {
     fn eq(&self, other: &Self) -> bool {
         self.version == other.version
             && self.definitions == other.definitions
+            && self.comparisons == other.comparisons
             && self.equalities == other.equalities
     }
 }
@@ -50,6 +53,7 @@ impl Default for Registry {
         Self {
             version: 1,
             definitions: BTreeMap::new(),
+            comparisons: BTreeMap::new(),
             equalities: BTreeMap::new(),
             programs: OnceLock::new(),
         }
@@ -79,14 +83,15 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        1024 + self
-            .definitions
-            .values()
-            .map(|d| {
-                2048 + d.sql.as_ref().map_or(0, |s| s.args.len() * 512)
-                    + 4 * (d.schema.len() + d.name.len() + d.body.len())
-            })
-            .sum::<usize>()
+        1024 + self.comparisons.len() * 512
+            + self
+                .definitions
+                .values()
+                .map(|d| {
+                    2048 + d.sql.as_ref().map_or(0, |s| s.args.len() * 512)
+                        + 4 * (d.schema.len() + d.name.len() + d.body.len())
+                })
+                .sum::<usize>()
     }
 
     pub(super) fn invalidate(&mut self) {
@@ -98,6 +103,33 @@ impl Registry {
         let mut programs = BTreeMap::new();
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
+        }
+        let mut operators = BTreeSet::new();
+        if self.comparisons.len() > 128 {
+            return Err(SqlError::new("54000", "too many comparison operators"));
+        }
+        for (&id, op) in &self.comparisons {
+            if id < 16384
+                || !operators.insert(&op.name)
+                || op.name.is_empty()
+                || op.name.len() > 63
+                || !op.name.chars().all(|c| "<>=!|#@~%^&?".contains(c))
+                || !matches!(
+                    op.function.as_str(),
+                    "int8eq" | "int8ne" | "int8lt" | "int8gt" | "int8le" | "int8ge"
+                )
+                || op.negator == id
+                || (op.negator != 0
+                    && self.comparisons.get(&op.negator).map(|peer| peer.negator) != Some(id))
+                || (op.commutator != 0
+                    && self
+                        .comparisons
+                        .get(&op.commutator)
+                        .map(|peer| peer.commutator)
+                        != Some(id))
+            {
+                return Err(SqlError::new("0A000", "invalid bigint comparison operator"));
+            }
         }
         for (domain, oid) in &self.equalities {
             let valid=self.definitions.get(oid).and_then(|d|d.sql.as_ref()).is_some_and(|sig|{
@@ -139,18 +171,36 @@ impl Registry {
                         "function domain type no longer exists",
                     ));
                 }
-                if sql.plpgsql && (sql.module.is_some() || sql.return_body || sql.polymorphic()) {
+                if sql
+                    .args
+                    .iter()
+                    .map(|(_, ty)| *ty)
+                    .chain([sql.result])
+                    .any(|ty| matches!(ty,Type::Enum(oid) if enums.definition(oid).is_none()))
+                {
+                    return Err(SqlError::new(
+                        "42704",
+                        "function enum type no longer exists",
+                    ));
+                }
+                if sql.plpgsql
+                    && (sql.module.is_some()
+                        || sql.return_body
+                        || sql.args.iter().any(|(_, ty)| *ty == Type::AnyElement))
+                {
                     return Err(SqlError::new(
                         "0A000",
                         "unsupported scalar PL/pgSQL signature",
                     ));
                 }
-                if let Some(path) = &sql.module {
+                if sql.internal {
+                    super::base::internal(&definition.body, sql)?;
+                } else if let Some(path) = &sql.module {
                     super::regress_module::validate(path, &definition.body, sql)?;
                 } else if sql.polymorphic() {
                     sql.shape(&definition.body, Some(enums))?;
                 } else {
-                    if sql.result == Type::AnyElement {
+                    if matches!(sql.result, Type::AnyElement | Type::AnyEnum) {
                         return Err(SqlError::new("42P13", "cannot determine result data type"));
                     }
                     programs.insert(*oid, sql.compile(&definition.body, self, Some(enums))?);
@@ -184,14 +234,21 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
         || super::keywords::QUOTED.contains(&name)
         || matches!(
             name,
-            "array_eq"
+            "float8"
+                | "array_eq"
                 | "count"
                 | "sum"
                 | "min"
                 | "max"
                 | "bool_or"
                 | "json_agg"
+                | "lag"
                 | "row_number"
+                | "get_bit"
+                | "set_bit"
+                | "bit_count"
+                | "substring"
+                | "overlay"
                 | "json_build_object"
                 | "unaccent"
                 | "nextval"
@@ -215,6 +272,8 @@ pub struct Body {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
     #[serde(default)]
     pub plpgsql: bool,
     pub args: Vec<(Option<String>, Type)>,
@@ -245,7 +304,8 @@ impl Definition {
 fn supported(ty: Type) -> bool {
     matches!(
         ty.domain_base(),
-        Type::Array(super::array::Element::Int4)
+        Type::Base(_)
+            | Type::Array(super::array::Element::Int4)
             | Type::Bool
             | Type::Int2
             | Type::Int4
@@ -253,6 +313,7 @@ fn supported(ty: Type) -> bool {
             | Type::Text
             | Type::Bytea
             | Type::Record
+            | Type::Enum(_)
     )
 }
 
@@ -262,6 +323,7 @@ fn scalar(expr: &Bound) -> bool {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
             Kind::Cast(a, _)
             | Kind::Size(_, a)
+            | Kind::Floor(a)
             | Kind::Abs(a)
             | Kind::UnaryPlus(a)
             | Kind::UnaryMinus(a)
@@ -278,6 +340,7 @@ fn scalar(expr: &Bound) -> bool {
             }
             Kind::ArrayConstructor(_, args, _)
             | Kind::SqlCall(_, args)
+            | Kind::BitString(_, args)
             | Kind::BinaryString(_, args)
             | Kind::Coalesce(args)
             | Kind::MinMax(_, args) => args.iter().all(scalar),
@@ -302,14 +365,16 @@ impl Signature {
     }
 
     fn polymorphic(&self) -> bool {
-        self.args.iter().any(|(_, ty)| *ty == Type::AnyElement)
+        self.args
+            .iter()
+            .any(|(_, ty)| matches!(ty, Type::AnyElement | Type::AnyEnum))
     }
 
     fn specialize(&self, types: &[Type]) -> Result<Self> {
         let mut signature = self.clone();
         let mut concrete = None;
         for ((_, target), ty) in self.args.iter().zip(types) {
-            if *target != Type::AnyElement || *ty == Type::Unknown {
+            if !matches!(target, Type::AnyElement | Type::AnyEnum) || *ty == Type::Unknown {
                 continue;
             }
             if concrete
@@ -328,12 +393,20 @@ impl Signature {
                 "could not determine polymorphic type because input has type unknown",
             )
         })?;
+        if (self.result == Type::AnyEnum || self.args.iter().any(|(_, ty)| *ty == Type::AnyEnum))
+            && !matches!(resolved, Type::Enum(_))
+        {
+            return Err(SqlError::new(
+                "42883",
+                "anyenum arguments require an enum type",
+            ));
+        }
         for (_, target) in &mut signature.args {
-            if *target == Type::AnyElement {
+            if matches!(target, Type::AnyElement | Type::AnyEnum) {
                 *target = resolved;
             }
         }
-        if self.result == Type::AnyElement {
+        if matches!(self.result, Type::AnyElement | Type::AnyEnum) {
             signature.result = resolved;
         }
         Ok(signature)
@@ -347,7 +420,7 @@ impl Signature {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
-            || (!supported(self.result) && self.result != Type::AnyElement)
+            || (!supported(self.result) && !matches!(self.result, Type::AnyElement | Type::AnyEnum))
             || !matches!(self.volatility, b'i' | b's' | b'v')
             || !matches!(self.parallel, b's' | b'r' | b'u')
         {
@@ -356,7 +429,7 @@ impl Signature {
         let mut names = BTreeSet::new();
         let mut columns = Vec::new();
         for (name, ty) in &self.args {
-            if !supported(*ty) && *ty != Type::AnyElement
+            if !supported(*ty) && !matches!(ty, Type::AnyElement | Type::AnyEnum)
                 || name
                     .as_ref()
                     .is_some_and(|n| n.is_empty() || n.len() > 63 || n.contains('\0'))
@@ -458,20 +531,37 @@ pub(super) fn bind_call<'a>(
     context: BindingContext,
 ) -> Result<Bound> {
     let missing = || {
-        SqlError::new(
-            "42883",
-            format!("function {name} does not exist for these argument types"),
-        )
+        let types = args
+            .iter()
+            .map(|a| {
+                context.enums.map_or_else(
+                    || a.ty.display_name().to_owned(),
+                    |e| super::base::name(a.ty, e),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        SqlError::new("42883",format!("function {name}({types}) does not exist"))
+            .hint("No function matches the given name and argument types. You might need to add explicit type casts.")
     };
     let mut matches = Vec::new();
     let mut best = 0;
     for (oid, d) in candidates {
         let types = d.types();
         if args.len() != types.len()
-            || !args
-                .iter()
-                .zip(&types)
-                .all(|(a, t)| *t == Type::AnyElement || implicit(a.ty, *t))
+            || (types.contains(&Type::AnyEnum)
+                && !args.iter().zip(&types).any(|(arg, t)| {
+                    matches!(t, Type::AnyEnum | Type::AnyElement) && matches!(arg.ty, Type::Enum(_))
+                }))
+            || !args.iter().zip(&types).all(|(a, t)| {
+                *t == Type::AnyElement
+                    || (*t == Type::AnyEnum && matches!(a.ty, Type::Enum(_)))
+                    || implicit(a.ty, *t)
+                    || context
+                        .enums
+                        .and_then(|e| e.base.find(a.ty, *t))
+                        .is_some_and(|(_, c)| c.implicit)
+            })
         {
             continue;
         }
@@ -579,6 +669,9 @@ impl Call {
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);
         }
+        if sql.internal {
+            return super::base::invoke(&definition.body, sql, values, context);
+        }
         if sql.module.is_some() {
             return super::regress_module::invoke(&definition.body, values, context);
         }
@@ -644,4 +737,13 @@ mod tests {
             assert!(bad.validate().is_err(), "{path}");
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Comparison {
+    pub name: String,
+    pub function: String,
+    pub commutator: u32,
+    pub negator: u32,
 }

@@ -1,0 +1,85 @@
+use super::*;
+use crate::sql::base::{Ddl, Layout, MethodSpec};
+
+impl Parser<'_> {
+    pub(super) fn base_ddl(&mut self, name: RelationName) -> Result<Statement> {
+        if !self.eat("(") {
+            return Ok(Statement::CastDdl(Box::new(Ddl::Shell(name))));
+        }
+        let mut input = None;
+        let mut output = None;
+        let mut layout = None;
+        let mut alignment = false;
+        loop {
+            let option = self.identifier()?;
+            self.expect("=")?;
+            match option.as_str() {
+                "input" if input.is_none() => input = Some(self.relation_name()?),
+                "output" if output.is_none() => output = Some(self.relation_name()?),
+                "internallength" if layout.is_none() && self.eat("variable") => {
+                    layout = Some(Layout::Text)
+                }
+                "alignment" if !alignment && self.eat("int4") => alignment = true,
+                "like"
+                    if layout.is_none()
+                        && matches!(self.datatype()?, Type::Float4 | Type::Int4) =>
+                {
+                    layout = Some(Layout::Int4)
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported or duplicate base type option",
+                    ));
+                }
+            }
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        let (Some(input), Some(output), Some(layout)) = (input, output, layout) else {
+            return Err(SqlError::new(
+                "42P13",
+                "expected input, output and layout for base type",
+            ));
+        };
+        Ok(Statement::CastDdl(Box::new(Ddl::Complete(
+            name, input, output, layout,
+        ))))
+    }
+    pub(super) fn cast_ddl(&mut self, drop: bool) -> Result<Statement> {
+        self.expect("(")?;
+        let source = self.datatype()?;
+        self.expect("as")?;
+        let target = self.datatype()?;
+        self.expect(")")?;
+        if drop {
+            self.eat("restrict");
+            return Ok(Statement::CastDdl(Box::new(Ddl::Drop(source, target))));
+        }
+        let method = if self.eat("without") {
+            self.expect("function")?;
+            MethodSpec::Binary
+        } else {
+            self.expect("with")?;
+            if self.eat("inout") {
+                MethodSpec::InOut
+            } else {
+                self.expect("function")?;
+                let name = self.relation_name()?;
+                self.expect("(")?;
+                let arg = self.datatype()?;
+                self.expect(")")?;
+                MethodSpec::Function(name, arg)
+            }
+        };
+        let implicit = self.eat("as");
+        if implicit {
+            self.expect("implicit")?;
+        }
+        Ok(Statement::CastDdl(Box::new(Ddl::Create(
+            source, target, method, implicit,
+        ))))
+    }
+}

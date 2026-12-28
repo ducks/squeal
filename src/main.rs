@@ -187,6 +187,25 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "event_trigger_login" => {
             "standalone: creates a local event trigger and reconnects to the current database"
         }
+        "hash_index" => {
+            "standalone: loads hash.data from the pinned input directory into local tables"
+        }
+        "predicate" => "standalone: creates its own hierarchy and NOT NULL constraints",
+        "uuid" => "standalone: generates UUID values and uses its own table and index",
+        "money" => "standalone: exercises monetary operators on local values",
+        "advisory_lock" => "standalone: uses this database and locks acquired by its own session",
+        "bit" => "standalone: creates its own bit and varbit tables and inspects local defaults",
+        "create_cast" => {
+            "standalone: creates its scalar type and queries dependencies of its own casts"
+        }
+        "create_schema" => {
+            "standalone: creates a local role and schema elements and describes each table"
+        }
+        "enum" => "standalone: defines its own enum types, domain, functions and related tables",
+        "float4" => {
+            "standalone: creates the real table and temporary conversion type used for round trips"
+        }
+        "drop_operator" => "standalone: creates and removes pairs of bigint comparison operators",
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
         "psql_crosstab" => "standalone: client pivots use only locally created tables",
@@ -249,6 +268,12 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
 fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
+    }
+    if name == "point" {
+        return (
+            "requires test_setup: reads POINT_TBL and creates its own temporary GiST index",
+            vec!["test_setup".into()],
+        );
     }
     if name == "portals_p2" {
         return (
@@ -582,7 +607,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
         }
         if matches!(
             opt.profile.as_str(),
-            "core" | "core-diagnostic" | "test_setup"
+            "core" | "core-diagnostic" | "test_setup" | "standalone" | "hash_index"
         ) {
             args.push("--copy-from-dir".into());
             args.push(source.join("src/test/regress/data").display().to_string());
@@ -964,6 +989,7 @@ mod tests {
     #[test]
     fn fixture_audits_preserve_required_setup() {
         let prior = vec!["test_setup".to_string(), "create_index".to_string()];
+        assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("select_distinct_on", &prior).1, prior);
         assert!(dependencies("case", &prior).1.is_empty());

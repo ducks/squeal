@@ -1,0 +1,16 @@
+what = "Support typed hash indexes with equality scans, partial membership, fillfactor and index maintenance."
+why = "The PostgreSQL hash_index regression builds hash indexes over four copies of hash.data and exercises duplicate probes, changes to indexed keys and index rebuilds."
+how = "Store canonical hash postings with row positions and derive bounded bucket offsets. Probe one bucket for equality and recheck all candidates against heap values. Retain options and partial membership across mutations, rollback and replay."
+backup = "Reject unsupported opclasses, key counts and predicates. Avoid partial index scans unless an equality clause implies the stored predicate."
+
+[context]
+id = "141-hash-index"
+status = "complete"
+branch = "feature/hash-index"
+depends_on = ["114-index-opclasses","118-planner-settings","125-bitmapops"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/hash/hash.c","src/backend/access/hash/hashsearch.c","src/backend/access/hash/hashutil.c","src/test/regress/sql/hash_index.sql"]
+acceptance = ["Probe integer, text, name and floating keys with heap rechecks. Validate class selection, partial membership and fillfactor. Rebuild and reopen indexes in both WAL layouts."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/hash_indexes.py","python3 tests/planner_settings.py","python3 tests/mac_addresses.py"]
+evidence = ["docs/HASH-INDEX.md"]

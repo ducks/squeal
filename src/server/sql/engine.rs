@@ -1,4 +1,5 @@
 mod alter_default;
+mod alter_not_null;
 mod brin;
 #[cfg(test)]
 mod capacity_tests;
@@ -13,18 +14,23 @@ mod correlated;
 mod current_timestamp_tests;
 mod defaults;
 mod delete;
+mod distinct_on;
 mod drop_tables;
 mod explain;
 mod folding;
+mod gist;
 mod index_definition;
 mod join_using;
 mod mutation;
+mod predicate;
 mod series;
 mod series_plan;
 pub(super) mod subscripts;
 mod table_plan;
+mod truncate;
 mod update;
 pub(super) use mutation::Mutation;
+mod casts;
 mod delta;
 mod enum_catalog;
 mod extensions;
@@ -36,6 +42,7 @@ mod login;
 mod window;
 use super::parser::Generation;
 mod btree_class;
+mod comparison;
 mod hash_class;
 #[cfg(test)]
 mod hstore_tests;
@@ -117,6 +124,8 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub struct Catalog {
     #[serde(skip)]
     pub(in crate::sql) database_name: String,
+    #[serde(skip)]
+    pub(in crate::sql) database_oid: u32,
     #[serde(skip_serializing_if = "login::Events::empty")]
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -171,6 +180,7 @@ impl Default for Catalog {
     fn default() -> Self {
         Self {
             database_name: "postgres".into(),
+            database_oid: 5,
             events: Default::default(),
             hash_classes: Vec::new(),
             relation_comments: Default::default(),
@@ -268,6 +278,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         }
         Ok(Self {
             database_name: "postgres".into(),
+            database_oid: 5,
             events: stored.events,
             hash_classes: stored.hash_classes,
             relation_comments: stored.relation_comments,
@@ -324,6 +335,8 @@ struct Table {
     unique_indexes: Vec<index::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ordered_indexes: Vec<ordered_index::Definition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gist_indexes: Vec<gist::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     brin_indexes: Vec<brin::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -502,7 +515,12 @@ impl Catalog {
         for relation in [
             "pg_attribute",
             "pg_init_privs",
+            "pg_cast",
+            "pg_depend",
             "pg_authid",
+            "pg_policy",
+            "pg_roles",
+            "pg_statistic_ext",
             "pg_attrdef",
             "pg_index",
             "pg_constraint",
@@ -512,6 +530,7 @@ impl Catalog {
             "pg_stats",
             "pg_opclass",
             "pg_opfamily",
+            "pg_operator",
             "pg_amproc",
             "pg_amop",
             "pg_tablespace",
@@ -737,6 +756,7 @@ impl Catalog {
         self.namespaces.validate()?;
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
+        self.validate_casts()?;
         self.validate_routines()?;
         self.validate_events()?;
         self.validate_hash_classes()?;
@@ -753,6 +773,7 @@ impl Catalog {
                 table.unique_indexes.len()
                     + table.ordered_indexes.len()
                     + table.gin_indexes.len()
+                    + table.gist_indexes.len()
                     + table.brin_indexes.len()
             })
             .sum::<usize>()
@@ -828,6 +849,9 @@ impl Catalog {
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
             }
+            for index in &table.gist_indexes {
+                index.validate(table)?;
+            }
             for index in &table.brin_indexes {
                 index.validate(table)?;
             }
@@ -855,7 +879,8 @@ impl Catalog {
             }
             let mut names = BTreeSet::new();
             for column in &table.columns {
-                if !self.enum_type_valid(column.ty)
+                if matches!(column.ty, Type::Base(_))
+                    || !self.enum_type_valid(column.ty)
                     || !column.ty.valid_numeric_modifier()
                     || column.name.is_empty()
                     || column.name.contains('\0')
@@ -863,7 +888,6 @@ impl Catalog {
                     || matches!(
                         column.ty,
                         Type::Unknown
-                            | Type::PgNodeTree
                             | Type::Record
                             | Type::Void
                             | Type::Cstring
@@ -936,6 +960,9 @@ impl Catalog {
                     return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
+                    if let Type::Domain(d) = column.ty {
+                        d.check_enum(value, Some(self.enum_types()))?;
+                    }
                     let valid = stored_value_valid(value, column.ty)
                         && super::enums::valid_members(value, self.enum_types());
                     if !valid {
@@ -965,11 +992,16 @@ impl Catalog {
 
 pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
     match (value, ty) {
+        (Value::Text(expr), Type::PgNodeTree) => !expr.is_empty() && !expr.contains('\0'),
+        (Value::GeneratedExpression(pair), Type::PgNodeTree) => [&pair.0, &pair.1]
+            .iter()
+            .all(|s| !s.is_empty() && !s.contains('\0')),
         (Value::Null, _)
         | (Value::Bool(_), Type::Bool)
         | (Value::Byte(_), Type::Char)
         | (Value::Procedure(_), Type::Regproc)
         | (Value::Relation(_), Type::Regclass)
+        | (Value::Namespace(_), Type::Regnamespace)
         | (Value::TypeOid(_), Type::Regtype)
         | (Value::Integer(_), Type::Int8)
         | (Value::Float4(_), Type::Float4)
@@ -1071,6 +1103,14 @@ fn lookup_table<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if let Some(entry) = name
+        .schema
+        .as_ref()
+        .and_then(|s| catalog.namespaces.scoped.get(s))
+        .filter(|entry| entry.name == name.name)
+    {
+        return Ok(&entry.table);
+    }
     if name.catalog_visible() {
         if let Some(result) = catalog.column_catalogs.get(&name.name, catalog) {
             return result;
@@ -1286,6 +1326,7 @@ pub(super) fn execute_with_notices(
             | Statement::DropView(..)
             | Statement::AddPrimaryKey(..)
             | Statement::DropConstraint(..)
+            | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
     ) {
         catalog.class_catalog.take();
@@ -1393,9 +1434,13 @@ pub(super) fn execute_with_notices(
             catalog.namespaces = candidate.namespaces;
             Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
         }
-        Statement::Administration(command, user) => {
-            catalog.administer(command, &user, context.search_path, notices)
-        }
+        Statement::Administration(command, user) => catalog.administer(
+            command,
+            &user,
+            context.role_oid,
+            context.search_path,
+            notices,
+        ),
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.create(name)?;
@@ -1404,10 +1449,22 @@ pub(super) fn execute_with_notices(
             catalog.namespace_catalog.take();
             Ok(Output::command("CREATE SCHEMA"))
         }
+        Statement::ChangeEnum(name, change) => {
+            let tag = if matches!(change, super::parser::EnumChange::Drop) {
+                "DROP TYPE"
+            } else {
+                "ALTER TYPE"
+            };
+            let mut staged = catalog.clone();
+            staged.change_enum(name, change, context.search_path)?;
+            *catalog = staged;
+            Ok(Output::command(tag))
+        }
         Statement::AddEnumValue(change) => {
             catalog.add_enum_value(change, context.search_path, notices)?;
             Ok(Output::command("ALTER TYPE"))
         }
+        Statement::CastDdl(ddl) => catalog.cast_ddl(*ddl, context, notices),
         Statement::CreateEnum(name, labels) => {
             catalog.create_user_type(name, labels, None)?;
             Ok(Output::command("CREATE TYPE"))
@@ -1425,6 +1482,7 @@ pub(super) fn execute_with_notices(
         | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
+        | Statement::Checkpoint
         | Statement::Setting(_) => Err(SqlError::new(
             "0A000",
             "transaction control requires a session",
@@ -1433,6 +1491,9 @@ pub(super) fn execute_with_notices(
             require_writable_with_path(&name, context.search_path, "relation")?;
             table_with_path(catalog, &name, context.search_path)?;
             Ok(Output::command("LOCK TABLE"))
+        }
+        Statement::HashMaintenance(name, fillfactor) => {
+            gin_array::maintain(catalog, name, fillfactor, context)
         }
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
@@ -1527,6 +1588,9 @@ pub(super) fn execute_with_notices(
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
+        Statement::AlterNotNull(name, column, set, only) => {
+            alter_not_null::execute(catalog, name, column, set, only, context.search_path)
+        }
         Statement::AlterDefault(name, column, default) => {
             alter_default::execute(catalog, name, column, default, context.into())
         }
@@ -1684,10 +1748,15 @@ pub(super) fn execute_with_notices(
                 .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
+                if matches!(ty, Type::Base(_)) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "base types in table columns are unsupported",
+                    ));
+                }
                 if matches!(
                     ty,
-                    Type::PgNodeTree
-                        | Type::Record
+                    Type::Record
                         | Type::Void
                         | Type::Cstring
                         | Type::AnyArray
@@ -1876,6 +1945,7 @@ pub(super) fn execute_with_notices(
                     triggers: Vec::new(),
                     unique_indexes: Vec::new(),
                     ordered_indexes: Vec::new(),
+                    gist_indexes: Vec::new(),
                     brin_indexes: Vec::new(),
                     gin_indexes: Vec::new(),
                     checks,
@@ -1900,6 +1970,10 @@ pub(super) fn execute_with_notices(
                 }
             }
             Ok(Output::command(tag))
+        }
+        Statement::Truncate(names) => {
+            truncate::execute(catalog, &names, context.search_path)?;
+            Ok(Output::command("TRUNCATE TABLE"))
         }
         Statement::Drop(names) => {
             drop_tables::execute(catalog, &names, context.search_path)?;
@@ -2306,6 +2380,16 @@ fn bind_source_columns<'a>(
             } else {
                 join_using::bind(&keys, &columns, &mut visible, split, context)?
             };
+            if matches!(join_type, super::parser::JoinType::Full)
+                && (!matches!(left.kind, SourceKind::Table(..))
+                    || !matches!(right.kind, SourceKind::Table(..))
+                    || equality_pair(&on, left.columns.len()).is_none())
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "FULL JOIN requires a direct integer equality between two tables",
+                ));
+            }
             return Ok((
                 SourcePlan {
                     columns,
@@ -2326,7 +2410,10 @@ fn integer_column(expr: &Bound) -> Option<usize> {
                 (inner.ty, expr.ty),
                 (Type::Int2, Type::Int4 | Type::Int8)
                     | (Type::Int4, Type::Int8)
-                    | (Type::Regproc | Type::Regclass | Type::Regtype, Type::Oid)
+                    | (
+                        Type::Regproc | Type::Regclass | Type::Regnamespace | Type::Regtype,
+                        Type::Oid
+                    )
             ) =>
         {
             inner.as_ref()
@@ -2366,9 +2453,10 @@ impl JoinKey {
     fn extract(self, row: &[Value]) -> Option<(i64, Option<i64>)> {
         let integer = |i: usize| match row[i] {
             Value::Integer(n) => Some(n),
-            Value::Procedure(oid) | Value::Relation(oid) | Value::TypeOid(oid) => {
-                Some(i64::from(oid))
-            }
+            Value::Procedure(oid)
+            | Value::Relation(oid)
+            | Value::Namespace(oid)
+            | Value::TypeOid(oid) => Some(i64::from(oid)),
             _ => None,
         };
         Some((
@@ -2697,6 +2785,28 @@ fn source_rows(
             Ok(vec![row])
         }
         SourceKind::Join(left, right, on, join_type) => {
+            if matches!(join_type, super::parser::JoinType::Full) {
+                return predicate::full_join(left, right, on, context);
+            }
+            if matches!(join_type, super::parser::JoinType::Left)
+                && matches!(on.kind, Kind::Literal(Value::Bool(false)))
+                && matches!(right.kind, SourceKind::Table(..))
+            {
+                let left = source_rows(left, depth + 1, parameters, context)?;
+                if let SourceKind::Table(table, _) = &right.kind {
+                    if left.len().saturating_mul(table.rows.len()) > MAX_ROWS {
+                        return Err(limit("cross join row limit exceeded"));
+                    }
+                }
+                return join_rows(
+                    left,
+                    &[],
+                    None,
+                    parameters,
+                    Some(right.columns.len()),
+                    context,
+                );
+            }
             let null_columns =
                 matches!(join_type, super::parser::JoinType::Left).then_some(right.columns.len());
             let left = source_rows(left, depth + 1, parameters, context)?;
@@ -2770,8 +2880,10 @@ fn scan_rows<'a>(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    outer_parameters: Vec<(usize, Type)>,
     union: Option<Box<union::Tail<'a>>>,
     window: Option<window::Plan>,
+    distinct_on: Option<distinct_on::Keys>,
     memberships: Vec<PreparedSelect<'a>>,
     relations: super::regclass::RelationNames,
     parameter_types: Vec<Type>,
@@ -2856,7 +2968,7 @@ fn prepare_select_bound<'a>(
 }
 
 fn prepare_select_arm<'a>(
-    select: Select,
+    mut select: Select,
     catalog: &'a Catalog,
     parameter_types: &[Type],
     inference: Option<std::sync::Arc<super::inference::Context>>,
@@ -2871,6 +2983,37 @@ fn prepare_select_arm<'a>(
     }
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(&catalog.routines);
+    binding.database = Some(&catalog.database_name);
+    let mut columns = Vec::new();
+    let mut qualifiers = BTreeSet::new();
+    let mut aliases = BTreeMap::new();
+    let mut originals = BTreeSet::new();
+    let mut plans = Vec::new();
+    let mut visible = Vec::new();
+    for source in std::mem::take(&mut select.sources) {
+        let (plan, indices) = bind_source_columns(
+            source,
+            catalog,
+            &mut qualifiers,
+            &mut aliases,
+            &mut originals,
+            0,
+            binding,
+        )?;
+        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
+            return Err(limit("cross join column limit exceeded"));
+        }
+        visible.extend(indices.into_iter().map(|i| i + columns.len()));
+        columns.extend(plan.columns.clone());
+        plans.push(plan);
+    }
+    correlated::resolve_exists(
+        &mut select,
+        catalog,
+        &columns,
+        &visible,
+        binding.search_path,
+    )?;
     let mut memberships = Vec::new();
     let mut types = Vec::new();
     let mut correlations = BTreeMap::new();
@@ -2883,18 +3026,38 @@ fn prepare_select_arm<'a>(
         let scalar = select.items.iter().any(|item| {
             matches!(item, Item::Expr(Expr { kind: super::parser::ExprKind::ScalarSelect(i), .. }, _) if *i == slot)
         });
+        let outer_parameters = if !array
+            && query.exists_keys.is_none()
+            && select
+                .items
+                .iter()
+                .any(|item| correlated::scalar_slot(item, slot))
+        {
+            correlated::series_parameters(
+                &mut query,
+                catalog,
+                &columns,
+                &aliases,
+                binding,
+                parameter_types.len(),
+            )?
+        } else {
+            vec![]
+        };
         if array {
             correlations.insert(slot, membership::decorrelate(&mut query)?);
-        } else if scalar {
+        } else if scalar && outer_parameters.is_empty() {
             if let Some(outer) = membership::group_json(&mut query)? {
                 correlations.insert(slot, outer);
             } else if let Some(filter) = correlated::extract(&mut query)? {
                 scalar_filters.insert(slot, filter);
             }
         }
+        let probe = query.array_probe;
         let exists_keys = query.exists_keys;
         let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
-        let width = if correlations.contains_key(&slot) {
+        inner.outer_parameters = outer_parameters;
+        let width = if probe || correlations.contains_key(&slot) {
             2
         } else {
             1
@@ -2935,29 +3098,6 @@ fn prepare_select_arm<'a>(
         membership_types: &types,
         ..binding
     };
-    let mut columns = Vec::new();
-    let mut qualifiers = BTreeSet::new();
-    let mut aliases = BTreeMap::new();
-    let mut originals = BTreeSet::new();
-    let mut plans = Vec::new();
-    let mut visible = Vec::new();
-    for source in select.sources {
-        let (plan, indices) = bind_source_columns(
-            source,
-            catalog,
-            &mut qualifiers,
-            &mut aliases,
-            &mut originals,
-            0,
-            binding,
-        )?;
-        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
-            return Err(limit("cross join column limit exceeded"));
-        }
-        visible.extend(indices.into_iter().map(|i| i + columns.len()));
-        columns.extend(plan.columns.clone());
-        plans.push(plan);
-    }
     let binding = BindingContext {
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
         ..binding
@@ -2986,6 +3126,15 @@ fn prepare_select_arm<'a>(
             _ => None,
         };
         match item {
+            Item::Lag(input, alias, _, order) => {
+                window = Some(order);
+                let value = bind::bind_with_aliases(&input, &columns, &aliases, binding)?;
+                projections.push(Bound {
+                    ty: value.ty,
+                    kind: Kind::Lag(Box::new(value)),
+                    label: alias.unwrap_or_else(|| "lag".into()),
+                });
+            }
             Item::RowNumber(alias, _, order) => {
                 if order.is_some() {
                     window = order;
@@ -3102,6 +3251,10 @@ fn prepare_select_arm<'a>(
                 };
                 if let Some(alias) = alias {
                     bound.label = alias;
+                } else if let Kind::ScalarSelect(slot) = bound.kind {
+                    bound
+                        .label
+                        .clone_from(&memberships[slot].projections[0].label);
                 }
                 projections.push(bound);
             }
@@ -3163,12 +3316,13 @@ fn prepare_select_arm<'a>(
             Ok((key, *desc))
         })
         .collect::<Result<_>>()?;
+    let plain_distinct = select.distinct && select.distinct_on.is_empty();
     let mut order = order
         .into_iter()
         .zip(&select.order)
         .map(|((key, desc), (expr, _))| {
             Ok((
-                if select.distinct {
+                if plain_distinct {
                     key.require_output(expr.position)?
                 } else {
                     key
@@ -3182,7 +3336,7 @@ fn prepare_select_arm<'a>(
     if (!union_arm && inference.is_none()) || select.distinct {
         resolve_unknown_projections(&mut projections)?;
     }
-    if select.distinct {
+    if plain_distinct {
         for expr in &projections {
             // Catalog vectors use canonical space-separated integers for equality.
             if super::discovery::vector_element(expr.ty).is_some() {
@@ -3192,7 +3346,7 @@ fn prepare_select_arm<'a>(
         }
     }
     if let Some(expr) = projections.iter().find(|expr| {
-        select.distinct && matches!(expr.ty, Type::PgNodeTree | Type::Cstring | Type::Json)
+        plain_distinct && matches!(expr.ty, Type::PgNodeTree | Type::Cstring | Type::Json)
     }) {
         return Err(SqlError::new(
             "42883",
@@ -3202,6 +3356,14 @@ fn prepare_select_arm<'a>(
             ),
         ));
     }
+    let distinct_on = distinct_on::bind(
+        &select.distinct_on,
+        &mut order,
+        &projections,
+        &columns,
+        &aliases,
+        binding,
+    )?;
     let mut group_by = grouping::bind(&select.group_by, &projections, &columns, &aliases, binding)?;
     let mut offset = select
         .offset
@@ -3213,15 +3375,13 @@ fn prepare_select_arm<'a>(
         .as_ref()
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases, binding))
         .transpose()?;
+    let parameter_count = parameter_types.len();
     let parameter_types = if let Some(context) = inference.filter(|_| !union_arm) {
         resolve_unknown_projections(&mut projections)?;
         for inner in &mut memberships {
             finish_nested_inference(inner)?;
         }
-        for argument in aggregates
-            .iter_mut()
-            .filter_map(|plan| plan.argument.as_mut())
-        {
+        for argument in aggregates.iter_mut().flat_map(|plan| plan.arguments()) {
             super::inference::finish(argument)?;
         }
         for projection in projections
@@ -3268,10 +3428,44 @@ fn prepare_select_arm<'a>(
                 });
         grouping::validate(&group_by, checks.chain(ordering), &plans, &columns)?;
     }
+    if projections.iter().any(|e| matches!(e.kind, Kind::Lag(_)))
+        && (!aggregates.is_empty()
+            || !group_by.is_empty()
+            || having.is_some()
+            || plans.iter().any(view_cursor::contains_view)
+            || union_arm)
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "lag with grouping, views or UNION is unsupported",
+        ));
+    }
     let window = window
         .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
         .transpose()?;
+    if parameter_types.len() != parameter_count
+        && memberships.iter().any(|m| !m.outer_parameters.is_empty())
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "correlated series require declared parameter types",
+        ));
+    }
+    if distinct_on.is_some()
+        && (!aggregates.is_empty()
+            || !group_by.is_empty()
+            || having.is_some()
+            || window.is_some()
+            || union_arm)
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "DISTINCT ON with grouping, windows or UNION is unsupported",
+        ));
+    }
     let mut plan = view_projection::inline(PreparedSelect {
+        distinct_on,
+        outer_parameters: Vec::new(),
         window,
         union: None,
         memberships,
@@ -3288,6 +3482,7 @@ fn prepare_select_arm<'a>(
         count,
         distinct: select.distinct,
     })?;
+    predicate::optimize(&mut plan);
     plan_comma_join(&mut plan);
     view_execution::inherit_parameters(&mut plan);
     Ok(plan)
@@ -3309,11 +3504,7 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
         .chain(&mut plan.filter)
         .chain(&mut plan.group_by)
         .chain(&mut plan.having)
-        .chain(
-            plan.aggregates
-                .iter_mut()
-                .filter_map(|plan| plan.argument.as_mut()),
-        )
+        .chain(plan.aggregates.iter_mut().flat_map(|plan| plan.arguments()))
         .chain(&mut plan.offset)
         .chain(&mut plan.count)
     {
@@ -3494,7 +3685,9 @@ impl PreparedSelect<'_> {
         let Self {
             relations,
             union: _,
+            outer_parameters: _,
             window,
+            distinct_on,
             memberships: _,
             parameter_types: _,
             plans,
@@ -3534,13 +3727,14 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
-        let table = if window.is_none() {
+        let unique = distinct_on.map(|keys| distinct_on::Plan::build(self, keys, context.scans));
+        let table = if window.is_none() && unique.is_none() {
             table_plan::Plan::build(self, context.scans)
         } else {
             None
         };
-        let physical = if window.is_none() {
-            series_plan::Plan::build(self)
+        let physical = if window.is_none() && unique.is_none() {
+            series_plan::Plan::build(self, context.scans.hashagg)
         } else {
             None
         };
@@ -3590,6 +3784,9 @@ impl PreparedSelect<'_> {
                     key.evaluate(row, &projected, parameters, context)?,
                 )?;
             }
+            if let Some(slot) = window.as_ref().and_then(|plan| plan.hidden_key()) {
+                retain(&mut keys, row[slot].clone())?;
+            }
             let source = if has_deferred {
                 let mut source = Vec::with_capacity(row.len());
                 for value in row {
@@ -3600,6 +3797,9 @@ impl PreparedSelect<'_> {
                 None
             };
             results.push((projected, keys, source));
+            if unique.as_ref().is_some_and(|p| p.stop_after_first()) {
+                return Ok(false);
+            }
             if !distinct
                 && window.is_none()
                 && order.is_empty()
@@ -3613,6 +3813,8 @@ impl PreparedSelect<'_> {
             if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
                 // A single implicit group without aggregates needs no input rows.
                 visit(&[])?;
+            } else if let Some(plan) = &unique {
+                plan.scan(parameters, context, &mut visit)?;
             } else if let Some(plan) = &physical {
                 plan.scan(parameters, context, &mut visit)?;
             } else if let Some(plan) = &table {
@@ -3624,15 +3826,17 @@ impl PreparedSelect<'_> {
             }
         }
         if let Some(window) = window {
-            window.number(&mut results, order);
+            window.apply(&mut results, order);
         }
-        if *distinct && physical.is_none() {
+        if let Some(plan) = &unique {
+            plan.finish(&mut results);
+        } else if *distinct && physical.is_none() {
             // All values in a column have one bound type. NULLs compare equal here,
             // unlike SQL predicate equality. Sort in place to avoid a second row set.
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
-        if !table.as_ref().is_some_and(|plan| plan.ordered()) {
+        if unique.is_none() && !table.as_ref().is_some_and(|plan| plan.ordered()) {
             results.sort_by(|(_, a, _), (_, b, _)| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
                     let ordering = super::order::compare(a, b);

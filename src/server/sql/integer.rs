@@ -1,6 +1,41 @@
 use super::bind::{Bound, Kind, coerce_with_context};
 use super::types::*;
 
+pub(super) fn bind_bitwise(
+    op: &str,
+    a: Bound,
+    b: Bound,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    use Type::{Int2, Int4, Int8, Unknown};
+    let ty = match (a.ty, b.ty) {
+        (Int8, Int8 | Int4 | Int2 | Unknown) | (Int4 | Int2 | Unknown, Int8) => Int8,
+        (Int4, Int4 | Int2 | Unknown) | (Int2 | Unknown, Int4) => Int4,
+        (Int2, Int2 | Unknown) | (Unknown, Int2) => Int2,
+        _ => {
+            return Err(SqlError::new(
+                "42883",
+                format!(
+                    "operator does not exist: {} {op} {}",
+                    a.ty.display_name(),
+                    b.ty.display_name()
+                ),
+            )
+            .at(position));
+        }
+    };
+    Ok(Bound {
+        kind: Kind::Binary(
+            op.into(),
+            Box::new(coerce_with_context(a, ty, context)?),
+            Box::new(coerce_with_context(b, ty, context)?),
+        ),
+        ty,
+        label: "?column?".into(),
+    })
+}
+
 pub(super) fn bind_gcd_lcm(
     name: &str,
     inputs: Vec<Bound>,
@@ -87,6 +122,9 @@ pub(super) fn binary(op: &str, left: Value, right: Value, ty: Type) -> Result<Va
                 .checked_mul(b)
                 .and_then(|v| i64::try_from(v).ok())
         }
+        "&" => Some(x & y),
+        "|" => Some(x | y),
+        "#" => Some(x ^ y),
         "-" => x.checked_sub(y),
         "*" => x.checked_mul(y),
         // PostgreSQL promotes int2 to int32 for the shift, then truncates.

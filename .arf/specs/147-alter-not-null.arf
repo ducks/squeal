@@ -1,0 +1,16 @@
+what = "Alter column nullability for ordinary and inherited tables."
+why = "Predicate simplification requires different nullability on parent and child scans."
+how = "Validate existing rows, distinguish local and inheritable requirements, update constraint identities and publish atomically."
+backup = "Reject unsupported generated columns and ambiguous inheritance changes."
+
+[context]
+id = "147-alter-not-null"
+status = "complete"
+branch = "feature/alter-not-null"
+depends_on = ["123-upstream-scan-settings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/predicate.sql"]
+acceptance = ["Compare ONLY behavior, inheritance, row errors, metadata and rollback."]
+validation = ["make lint test","cargo build && python3 tests/alter_not_null.py"]
+evidence = ["tests/alter_not_null.py"]

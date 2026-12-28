@@ -1,0 +1,15 @@
+what = "Store, compare and compute C-locale money amounts"
+why = "PostgreSQL money arithmetic distinguishes exact cent amounts, integer division and floating-point scaling."
+how = "Reuse checked input and canonical output, use signed cents for arithmetic and numeric conversion, and support cash comparison and English words."
+backup = "Reject operators outside the supported signatures. Leave unrelated aggregate, index and locale work separate."
+[context]
+id = "148-money-operators"
+status = "complete"
+branch = "feature/money-operators"
+depends_on = ["011b115-scalar-discovery","011b170-numeric-product"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/cash.c","src/include/catalog/pg_cast.dat","src/test/regress/sql/money.sql"]
+acceptance = ["Run unchanged money.sql and compare additional arithmetic, ordering, casts, errors and restart values with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/money_operators.py && python3 tests/discovery_address_money.py"]
+evidence = ["docs/MONEY-OPERATORS.md"]

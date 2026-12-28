@@ -275,6 +275,7 @@ impl Definition {
                         | Type::Date
                         | Type::Timestamp(_)
                         | Type::Timestamptz(_)
+                        | Type::Uuid
                         | Type::Inet
                 )
             {

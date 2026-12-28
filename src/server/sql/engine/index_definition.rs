@@ -191,7 +191,22 @@ impl Catalog {
                         let has = |keys: &Option<Box<[usize]>>| {
                             keys.as_deref().is_some_and(|v| v.contains(&i))
                         };
-                        if has(&idx.lower_keys) {
+                        if let Some((_, key)) = idx
+                            .numeric_keys
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .find(|(pos, _)| *pos == i)
+                        {
+                            match key {
+                                crate::sql::parser::NumericKey::Abs => {
+                                    format!("abs({})", column(c)).into()
+                                }
+                                crate::sql::parser::NumericKey::Add(n) => {
+                                    format!("(({} + {n}))", column(c)).into()
+                                }
+                            }
+                        } else if has(&idx.lower_keys) {
                             text_call("lower", &table.columns[c])
                         } else if has(&idx.md5_keys) {
                             text_call("md5", &table.columns[c])
@@ -276,6 +291,16 @@ impl Catalog {
                 }
                 add(&idx.name, "btree", false, keys, columns, suffix);
             }
+            for idx in &table.gist_indexes {
+                add(
+                    &idx.name,
+                    "gist",
+                    false,
+                    vec![column(idx.column)],
+                    vec![column(idx.column).into()],
+                    String::new(),
+                );
+            }
             for idx in &table.brin_indexes {
                 add(
                     &idx.name,
@@ -293,7 +318,7 @@ impl Catalog {
                     false,
                     vec![column(idx.column)],
                     vec![column(idx.column).into()],
-                    String::new(),
+                    idx.suffix(&column(idx.column)),
                 );
             }
         }

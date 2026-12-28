@@ -50,7 +50,7 @@ pub(super) fn columns(
         }
         names.push(parent.name);
         for (i, column) in table.columns.iter().enumerate() {
-            let required = table.not_null.contains(&i).then(|| {
+            let required = table.inherited_requirement(i).then(|| {
                 table
                     .not_null_names
                     .as_ref()
@@ -58,7 +58,7 @@ pub(super) fn columns(
                     .cloned()
             });
             if let Some(existing) = result.iter_mut().find(|def| def.0 == column.name) {
-                notices.push((
+                notices.push(crate::sql::SqlError::new(
                     "00000",
                     format!(
                         "merging multiple inherited definitions of column \"{}\"",
@@ -84,7 +84,7 @@ pub(super) fn columns(
         }
         if let Some(index) = result.iter().position(|def| def.0 == name) {
             let prefix = if position == index { "" } else { "moving and " };
-            notices.push((
+            notices.push(crate::sql::SqlError::new(
                 "00000",
                 format!("{prefix}merging column \"{name}\" with inherited definition"),
             ));
@@ -130,7 +130,7 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
                 let target = child.columns.get(index).ok_or_else(invalid)?;
                 if column.name != target.name
                     || column.ty != target.ty
-                    || table.not_null.contains(&i) && !child.not_null.contains(&index)
+                    || table.inherited_requirement(i) && !child.not_null.contains(&index)
                 {
                     return Err(invalid());
                 }
@@ -171,9 +171,11 @@ impl Catalog {
 }
 
 pub(super) struct Part<'a> {
-    rows: &'a rows::Rows,
+    pub(super) table: &'a Table,
+    pub(super) name: String,
+    pub(super) restriction: Option<(usize, bool)>,
     generation: generated::Plan,
-    indexes: Vec<usize>,
+    pub(super) indexes: Vec<usize>,
 }
 
 pub(super) fn source<'a>(
@@ -192,7 +194,9 @@ pub(super) fn source<'a>(
         return Ok(SourceKind::Table(root, name.into()));
     }
     let mut parts = vec![Part {
-        rows: &root.rows,
+        table: root,
+        name: name.into(),
+        restriction: None,
         generation,
         indexes: (0..root.columns.len()).collect(),
     }];
@@ -210,7 +214,9 @@ pub(super) fn source<'a>(
             })
             .collect::<Result<Vec<_>>>()?;
         parts.push(Part {
-            rows: &table.rows,
+            table,
+            name: child.into(),
+            restriction: None,
             generation: generated::Plan::default(),
             indexes,
         });
@@ -222,7 +228,7 @@ pub(super) fn rows(parts: &[Part<'_>]) -> Result<Vec<Vec<Value>>> {
     let mut rows = Vec::new();
     let mut bytes = 0usize;
     for part in parts {
-        for row in part.rows {
+        for row in part.table.rows.iter() {
             if rows.len() == MAX_ROWS {
                 return Err(limit("inheritance scan row limit exceeded"));
             }
@@ -236,7 +242,12 @@ pub(super) fn rows(parts: &[Part<'_>]) -> Result<Vec<Vec<Value>>> {
                 projected.push(value.clone());
             }
             part.generation.project(&mut projected, true)?;
-            rows.push(projected);
+            if part
+                .restriction
+                .is_none_or(|(i, negate)| (projected[i] == Value::Null) != negate)
+            {
+                rows.push(projected);
+            }
         }
     }
     Ok(rows)

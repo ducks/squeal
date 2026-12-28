@@ -1,0 +1,15 @@
+what = "Persist role superuser flags and check switched identities for schema operations"
+why = "PostgreSQL schema creation can run as a newly created superuser, including catalog reads under SET ROLE."
+how = "Parse SUPERUSER and NOSUPERUSER, store the flag with the role OID, resolve the effective identity in the current transaction and gate catalog inspection and schema creation."
+backup = "Reject switched role statements outside the supported scope. Leave schema elements and ownership to the schema DDL slice."
+[context]
+id = "168-schema-roles"
+status = "complete"
+branch = "feature/schema-roles"
+depends_on = ["126-security-label", "129-maintain-every"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_schema.sql","src/backend/commands/user.c","src/include/catalog/pg_authid.h"]
+acceptance = ["Compare role options, catalog reads, transactional role changes and schema rollback with PostgreSQL. Verify restart and ordinary-role restrictions."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/schema_roles.py && python3 tests/security_labels.py && python3 tests/maintain_every.py"]
+evidence = ["docs/SCHEMA-ROLES.md"]

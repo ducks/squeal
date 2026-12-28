@@ -1,0 +1,15 @@
+what = "Bind schema elements to an explicit namespace and authorization role."
+why = "Schema creation must reject inconsistent qualifications before publishing objects."
+how = "Parse a bounded table element, bind the effective owner and publish the schema and its table atomically with catalog visibility."
+backup = "Reject unsupported element kinds after checking their target namespace. Restrict cascade to the owned table."
+[context]
+id = "169-schema-elements"
+status = "complete"
+branch = "feature/schema-elements"
+depends_on = ["146-upstream-cursors-maintenance","168-schema-roles"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/schemacmds.c","src/backend/parser/parse_utilcmd.c","src/test/regress/sql/create_schema.sql"]
+acceptance = ["Verify wrong qualification diagnostics, ownership, catalog visibility, rollback and cascade."]
+validation = ["make lint test","cargo build && python3 tests/schema_elements.py"]
+evidence = ["docs/SCHEMA-ELEMENTS.md"]

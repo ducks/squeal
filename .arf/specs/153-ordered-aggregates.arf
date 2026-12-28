@@ -1,0 +1,16 @@
+what = "Count distinct scalars and aggregate arrays with an explicit ordering key."
+why = "UUID regression tests check distinctness and version 7 generation order."
+how = "Evaluate each input once per row and retain bounded per-group sets and ordered values."
+backup = "Reject unsupported types, multiple ordering keys and excess retained state."
+
+[context]
+id = "153-ordered-aggregates"
+status = "complete"
+branch = "feature/ordered-aggregates"
+depends_on = ["127-psql-crosstab"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeAgg.c","src/test/regress/sql/uuid.sql"]
+acceptance = ["Compare grouped, empty, NULL, duplicate and ordered UUID inputs."]
+validation = ["make lint test","cargo build && python3 tests/ordered_aggregates.py"]
+evidence = ["docs/ORDERED-AGGREGATES.md"]

@@ -119,6 +119,7 @@ impl<'a> EvaluationContext<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
+    pub database: Option<&'a str>,
     pub verbose_interval: bool,
     pub(super) visible_columns: Option<&'a [usize]>,
     pub(super) working_columns: &'a [super::bind::Column],
@@ -136,6 +137,7 @@ impl<'a> BindingContext<'a> {
     {
         BindingContext {
             visible_columns: self.visible_columns,
+            database: self.database,
             working_columns: self.working_columns,
             membership_types: self.membership_types,
             enums: Some(enums),
@@ -152,6 +154,7 @@ impl<'a> BindingContext<'a> {
             verbose_interval: self.verbose_interval,
             routines: None,
             visible_columns: None,
+            database: None,
             working_columns: &[],
             membership_types: &[],
             enums: None,
@@ -173,6 +176,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
     fn from(context: EvaluationContext<'a>) -> Self {
         Self {
             visible_columns: None,
+            database: None,
             working_columns: &[],
             membership_types: &[],
             search_path: context.search_path,
@@ -230,6 +234,7 @@ pub enum Type {
     AnyEnum,
     Any,
     Domain(super::domains::Domain),
+    Base(u32),
     Enum(u32),
     Hstore(u32),
     Int4Range,
@@ -259,6 +264,7 @@ pub enum Type {
     Oid,
     Regproc,
     Regclass,
+    Regnamespace,
     Regtype,
     Text,
     Varchar(Option<u32>),
@@ -334,6 +340,7 @@ impl Type {
             "oid" => Ok(Self::Oid),
             "regproc" => Ok(Self::Regproc),
             "regclass" => Ok(Self::Regclass),
+            "regnamespace" => Ok(Self::Regnamespace),
             "regtype" => Ok(Self::Regtype),
             "pg_node_tree" => Ok(Self::PgNodeTree),
             "cstring" => Ok(Self::Cstring),
@@ -353,6 +360,7 @@ impl Type {
             Self::AnyRange => "anyrange",
             Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
+            Self::Base(_) => "base",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
@@ -380,6 +388,7 @@ impl Type {
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
+            Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
             Self::Name => "name",
             Self::Char => "char",
@@ -407,6 +416,7 @@ impl Type {
             Self::AnyRange => "anyrange",
             Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
+            Self::Base(_) => "base",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
@@ -432,6 +442,7 @@ impl Type {
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
+            Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
             Self::Text => "text",
             Self::Bit(_) => "bit",
@@ -462,7 +473,7 @@ impl Type {
             Self::AnyRange => 3831,
             Self::AnyElement => 2283,
             Self::AnyEnum => 3500,
-            Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
+            Self::Base(oid) | Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
             Self::Int4Range => 3904,
             Self::Range(kind) => kind.oid(),
             // Native extension-compatible type, not a PostgreSQL-wide identity.
@@ -489,6 +500,7 @@ impl Type {
             Self::Oid => 26,
             Self::Regproc => 24,
             Self::Regclass => 2205,
+            Self::Regnamespace => 4089,
             Self::Regtype => 2206,
             Self::Name => 19,
             Self::Char => 18,
@@ -527,6 +539,7 @@ impl Type {
             | Self::Oid
             | Self::Regproc
             | Self::Regclass
+            | Self::Regnamespace
             | Self::Regtype
             | Self::Date
             | Self::Enum(_)
@@ -628,7 +641,6 @@ impl Type {
 pub enum Value {
     #[serde(skip)]
     Record(Box<super::record::Record>),
-    #[serde(skip)]
     GeneratedExpression(Box<(String, String)>),
     Array(Box<super::array::Array>),
     Null,
@@ -640,6 +652,7 @@ pub enum Value {
     Text(String),
     Byte(u8),
     Procedure(u32),
+    Namespace(u32),
     TypeOid(u32),
     Relation(u32),
     Timestamp(i64),
@@ -702,6 +715,7 @@ impl Value {
             Self::Scalar(_, v) | Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output_with_context(*v, context)),
+            Self::Namespace(v) => Some(super::regtype::namespace_output(*v, context)),
             Self::TypeOid(v) => Some(super::regtype::output(*v, context)),
             Self::Relation(v) => Some(super::regclass::output_with_path(
                 *v,
@@ -820,6 +834,7 @@ pub fn cast_context(
     if let Type::Domain(domain) = target {
         let value = cast_context(value, source, domain.base(), explicit, context)?;
         domain.check(&value)?;
+        domain.check_enum(&value, context.enums)?;
         return Ok(value);
     }
     let source = if matches!(source, Type::Character(_) | Type::TimeModified(_)) {
@@ -852,6 +867,9 @@ pub fn cast_context(
         };
         return super::varchar::character(text, width, explicit);
     }
+    if super::money::has_cast(source, target) {
+        return super::money::cast(value, target);
+    }
     if matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)) {
         super::discovery::validate_cast(source, target)?;
         return match (value, target) {
@@ -868,6 +886,29 @@ pub fn cast_context(
                 explicit,
                 context,
             ),
+            (Value::Scalar(_, text), Type::Array(element)) => {
+                let values = super::discovery::vector_values(&text)?;
+                let dimensions = if values.is_empty() {
+                    vec![]
+                } else {
+                    vec![super::array::Dimension {
+                        lower: 0,
+                        length: values.len(),
+                    }]
+                };
+                let result = super::array::Array {
+                    element,
+                    dimensions,
+                    values,
+                };
+                if !super::array::valid(&result, element) {
+                    return Err(SqlError::new(
+                        "54000",
+                        "catalog vector exceeds array bounds",
+                    ));
+                }
+                Ok(Value::Array(Box::new(result)))
+            }
             (v @ Value::Scalar(k, _), _) => {
                 let mut text = v.wire_with_context(context).unwrap();
                 if k == super::discovery::Kind::Bpchar {
@@ -885,6 +926,9 @@ pub fn cast_context(
         || matches!(target, Type::Int4Range | Type::Range(_) | Type::AnyRange)
     {
         return super::int4range::cast(value, source, target, explicit, context);
+    }
+    if matches!(source, Type::Base(_)) || matches!(target, Type::Base(_)) {
+        return super::base::cast(value, source, target, explicit, context);
     }
     if matches!(source, Type::Enum(_) | Type::AnyEnum)
         || matches!(target, Type::Enum(_) | Type::AnyEnum)
@@ -917,7 +961,9 @@ pub fn cast_context(
     if source.is_numeric() || target.is_numeric() {
         return super::numeric::cast(value, source, target, explicit, context);
     }
-    if source == Type::Regtype || target == Type::Regtype {
+    if matches!(source, Type::Regtype | Type::Regnamespace)
+        || matches!(target, Type::Regtype | Type::Regnamespace)
+    {
         return super::regtype::cast(value, source, target, explicit, context);
     }
     if source == Type::Regclass || target == Type::Regclass {
@@ -1065,6 +1111,7 @@ pub fn cast_context(
                 Value::Range(v) => v.output(context),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output_with_context(value, context),
+                Value::Namespace(value) => super::regtype::namespace_output(value, context),
                 Value::TypeOid(value) => super::regtype::output(value, context),
                 Value::Relation(value) => {
                     super::regclass::output_with_path(value, context.relations, context.search_path)
@@ -1189,6 +1236,9 @@ pub fn compare_values(
 ) -> Result<Option<std::cmp::Ordering>> {
     if left == &Value::Null || right == &Value::Null {
         return Ok(None);
+    }
+    if left_type == super::money::TYPE && right_type == super::money::TYPE {
+        return Ok(Some(super::order::compare(left, right)));
     }
     if let (
         Value::Scalar(super::discovery::Kind::OidVector, a),

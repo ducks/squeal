@@ -40,6 +40,7 @@ pub(super) fn prepare<'a>(
                 Item::Expr(expr, _) => Some(expr.position),
                 Item::Star(_) => None,
                 Item::RowNumber(_, position, _)
+                | Item::Lag(_, _, position, _)
                 | Item::ArraySelect(_, _, position)
                 | Item::Subscripts(_, _, position) => Some(*position),
             })

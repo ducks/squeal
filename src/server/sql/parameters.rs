@@ -53,7 +53,12 @@ fn resolve_select(select: &mut Select, types: &[Type]) -> Result<()> {
     for (_, arm) in &mut select.unions {
         resolve_select(arm, types)?;
     }
-    for (expr, _) in &mut select.order {
+    for expr in select
+        .order
+        .iter_mut()
+        .map(|(e, _)| e)
+        .chain(select.distinct_on.iter_mut())
+    {
         resolve_expr(expr, types, 0)?;
     }
     if let Some(expr) = &mut select.offset {
@@ -123,7 +128,9 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
             resolve_expr(left, types, depth + 1)?;
             resolve_expr(right, types, depth + 1)?;
         }
-        ExprKind::InSelect(left, ..) => resolve_expr(left, types, depth + 1)?,
+        ExprKind::ArrayProbe(left, _) | ExprKind::InSelect(left, ..) => {
+            resolve_expr(left, types, depth + 1)?
+        }
         ExprKind::In(left, args, _) => {
             resolve_expr(left, types, depth + 1)?;
             for arg in args {
@@ -239,6 +246,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Float8, Value::Float8(_))
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Regclass, Value::Relation(_))
+            | (Type::Regnamespace, Value::Namespace(_))
             | (Type::Regtype, Value::TypeOid(_))
             | (Type::Char, Value::Byte(_)) => {}
             (Type::Range(kind), Value::Range(v)) if v.kind == *kind => {}

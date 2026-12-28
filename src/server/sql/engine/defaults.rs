@@ -26,6 +26,7 @@ enum Source {
     TransactionTimestamp,
     RandomUuid,
     UuidV4,
+    UuidV7,
     Now,
     NextvalNull,
 }
@@ -39,6 +40,7 @@ impl<'de> serde::Deserialize<'de> for Source {
             "nextval" => Ok(Self::Nextval),
             "transaction_timestamp" => Ok(Self::TransactionTimestamp),
             "random_uuid" => Ok(Self::RandomUuid),
+            "uuid_v7" => Ok(Self::UuidV7),
             "uuid_v4" => Ok(Self::UuidV4),
             "now" => Ok(Self::Now),
             "nextval_null" => Ok(Self::NextvalNull),
@@ -115,7 +117,6 @@ fn supported_type(ty: Type) -> bool {
         && !matches!(
             ty,
             Type::Unknown
-                | Type::PgNodeTree
                 | Type::Record
                 | Type::Cstring
                 | Type::AnyArray
@@ -215,7 +216,7 @@ fn normalize(expr: &Expr, depth: usize, context: BindingContext) -> Result<Bound
             bind::bind_with_context(expr, &[], context)
         }
         ExprKind::Call(name, _)
-            if matches!(super::super::functions::named(name), Some(super::super::functions::Function::Now | super::super::functions::Function::GenRandomUuid | super::super::functions::Function::UuidV4)) =>
+            if matches!(super::super::functions::named(name), Some(super::super::functions::Function::Now | super::super::functions::Function::GenRandomUuid | super::super::functions::Function::UuidV4 | super::super::functions::Function::UuidV7)) =>
         {
             bind::bind_with_context(expr, &[], context)
         }
@@ -419,6 +420,7 @@ impl StoredDefault {
             }
             Some(Source::NextvalNull) => "nextval(NULL::regclass)".into(),
             Some(Source::RandomUuid) => "gen_random_uuid()".into(),
+            Some(Source::UuidV7) => "uuidv7()".into(),
             Some(Source::UuidV4) => "uuidv4()".into(),
             Some(Source::Now) => "now()".into(),
             Some(Source::TransactionTimestamp) => match self.ty {
@@ -481,7 +483,13 @@ impl StoredDefault {
         }
         if matches!(
             self.source,
-            Some(Source::TransactionTimestamp | Source::Now | Source::RandomUuid | Source::UuidV4)
+            Some(
+                Source::TransactionTimestamp
+                    | Source::Now
+                    | Source::RandomUuid
+                    | Source::UuidV4
+                    | Source::UuidV7
+            )
         ) {
             return Ok(());
         }
@@ -535,9 +543,11 @@ impl StoredDefault {
                 == Some(super::super::sequence::call::Operation::Next)
             {
                 let select = Select {
+                    distinct_on: Default::default(),
                     distinct: false,
                     unions: Vec::new(),
                     exists_keys: None,
+                    array_probe: false,
                     memberships: Vec::new(),
                     items: vec![Item::Expr(expr.clone(), None)],
                     sources: vec![],
@@ -636,10 +646,10 @@ impl StoredDefault {
                         value: Value::Null,
                         ty: Type::Uuid,
                         steps,
-                        source: Some(if function == Function::UuidV4 {
-                            Source::UuidV4
-                        } else {
-                            Source::RandomUuid
+                        source: Some(match function {
+                            Function::UuidV4 => Source::UuidV4,
+                            Function::UuidV7 => Source::UuidV7,
+                            _ => Source::RandomUuid,
                         }),
                         sequence_id: None,
                     });
@@ -716,6 +726,9 @@ impl StoredDefault {
             {
                 Kind::TransactionTimestamp(None)
             }
+            (Some(Source::UuidV7), None) if self.ty == Type::Uuid && self.value == Value::Null => {
+                Kind::RandomUuid(Function::UuidV7)
+            }
             (Some(Source::UuidV4), None) if self.ty == Type::Uuid && self.value == Value::Null => {
                 Kind::RandomUuid(Function::UuidV4)
             }
@@ -755,6 +768,10 @@ impl StoredDefault {
             return Err(invalid());
         }
         Ok(bound)
+    }
+
+    pub(super) fn rename_enum_value(&mut self, oid: u32, old: &str, new: &str) {
+        super::enum_catalog::rename_label(&mut self.value, oid, old, new);
     }
 
     pub(super) fn validate_enums(&self, registry: &super::super::enums::Registry) -> Result<()> {
@@ -839,6 +856,7 @@ mod tests {
             ),
             ("timestamp DEFAULT now()", "now()"),
             ("uuid DEFAULT gen_random_uuid()", "gen_random_uuid()"),
+            ("uuid DEFAULT uuidv7()", "uuidv7()"),
             ("uuid DEFAULT uuidv4()", "uuidv4()"),
             (
                 r#"int DEFAULT nextval('public."Odd''s Seq"'::regclass)"#,

@@ -53,10 +53,7 @@ impl Sources {
 }
 
 pub(super) fn outside_role_scope() -> SqlError {
-    SqlError::new(
-        "0A000",
-        "SET ROLE supports temporary table operations, catalog inspection and ANALYZE only",
-    )
+    SqlError::new("0A000", "statement is outside the supported SET ROLE scope")
 }
 
 impl Session {
@@ -64,10 +61,21 @@ impl Session {
         self.settings.active_role().filter(|oid| *oid != 10)
     }
 
-    pub(super) fn validate_role_scope(&self, statement: &Statement) -> Result<(), SqlError> {
+    pub(super) async fn validate_role_scope(&self, statement: &Statement) -> Result<(), SqlError> {
         use Statement::*;
         let Some(role) = self.switched_role() else {
             return Ok(());
+        };
+        let superuser = if matches!(statement, Select(_) | CreateSchema(_) | Administration(..)) {
+            match &self.ownership {
+                Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                    tx.working.effective_role(Some(role))?.1
+                }
+                Ownership::Idle => self.lock().await?.catalog.effective_role(Some(role))?.1,
+                Ownership::FailedExplicit => return Err(Self::aborted()),
+            }
+        } else {
+            false
         };
         let owned = |n: &RelationName| {
             self.is_temporary(n)
@@ -77,6 +85,9 @@ impl Session {
         };
         let allowed = match statement {
             Setting(_) | Begin | Savepoint(_) | Release(_) | RollbackTo(_) | Analyze(_) => true,
+            CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
+                superuser
+            }
             Create(name, _, _, opts) => {
                 name.schema.as_deref() == Some("pg_temp")
                     && opts.parents.iter().all(owned)
@@ -87,9 +98,13 @@ impl Session {
             Select(query) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(query, &mut names)?;
-                names
-                    .into_iter()
-                    .all(|n| owned(n) || (n.catalog_visible() && n.name == "pg_class"))
+                names.into_iter().all(|n| {
+                    owned(n)
+                        || (n.catalog_visible()
+                            && (n.name == "pg_class"
+                                || superuser
+                                    && crate::sql::regclass::catalog_oid(&n.name).is_some()))
+                })
             }
             _ => false,
         };
@@ -153,7 +168,7 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
-            Drop(names) => {
+            Drop(names) | Truncate(names) => {
                 for name in names {
                     sources.table(self, name);
                 }
@@ -192,6 +207,7 @@ impl Session {
             | AddPrimaryKey(name, ..)
             | DropConstraint(name, ..)
             | CommentRelation(name, ..)
+            | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
             | CreateTrigger(_, name, ..)
             | DropTrigger(_, name)

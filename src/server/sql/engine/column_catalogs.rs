@@ -6,16 +6,23 @@ pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
     spaces: OnceLock<Result<Box<Table>>>,
     initial: OnceLock<Result<Box<Table>>>,
+    roles: OnceLock<Result<Box<Table>>>,
+    policy: OnceLock<Result<Box<Table>>>,
+    extended: OnceLock<Result<Box<Table>>>,
+    casts: OnceLock<Result<Box<Table>>>,
+    depends: OnceLock<Result<Box<Table>>>,
     authid: OnceLock<Result<Box<Table>>>,
     stats: OnceLock<Result<Box<Table>>>,
     opclass: OnceLock<Result<Box<Table>>>,
     opfamily: OnceLock<Result<Box<Table>>>,
+    operators: OnceLock<Result<Box<Table>>>,
     amproc: OnceLock<Result<Box<Table>>>,
     amop: OnceLock<Result<Box<Table>>>,
     attributes: OnceLock<Result<Box<Table>>>,
     inherits: OnceLock<Result<Box<Table>>>,
     indexes: OnceLock<Result<Box<Table>>>,
     constraints: OnceLock<Result<Box<Table>>>,
+    locks: OnceLock<Result<Box<Table>>>,
     database: OnceLock<Result<Box<Table>>>,
     events: OnceLock<Result<Box<Table>>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
@@ -28,6 +35,53 @@ impl ColumnCatalogs {
             "pg_init_privs" => self
                 .initial
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.initial()))),
+            "pg_roles" => self
+                .roles
+                .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.roles_view()))),
+            // The server has no policy or extended statistics DDL. These
+            // native catalogs expose their descriptors with no objects.
+            "pg_policy" => self.policy.get_or_init(|| {
+                Ok(Box::new(relation(
+                    "pg_policy",
+                    &[
+                        ("oid", Type::Oid),
+                        ("polname", Type::Name),
+                        ("polrelid", Type::Oid),
+                        ("polcmd", Type::Char),
+                        ("polpermissive", Type::Bool),
+                        ("polroles", Type::Array(crate::sql::array::Element::Oid)),
+                        ("polqual", Type::PgNodeTree),
+                        ("polwithcheck", Type::PgNodeTree),
+                    ],
+                    vec![],
+                )))
+            }),
+            "pg_statistic_ext" => self.extended.get_or_init(|| {
+                Ok(Box::new(relation(
+                    "pg_statistic_ext",
+                    &[
+                        ("oid", Type::Oid),
+                        ("stxrelid", Type::Oid),
+                        ("stxname", Type::Name),
+                        ("stxnamespace", Type::Oid),
+                        ("stxowner", Type::Oid),
+                        (
+                            "stxkeys",
+                            Type::Scalar(crate::sql::discovery::Kind::Int2Vector),
+                        ),
+                        ("stxstattarget", Type::Int2),
+                        ("stxkind", Type::Array(crate::sql::array::Element::Char)),
+                        ("stxexprs", Type::PgNodeTree),
+                    ],
+                    vec![],
+                )))
+            }),
+            "pg_cast" => self
+                .casts
+                .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
+            "pg_depend" => self
+                .depends
+                .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
             "pg_authid" => self
                 .authid
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.authid()))),
@@ -42,6 +96,9 @@ impl ColumnCatalogs {
             "pg_amop" => self
                 .amop
                 .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
+            "pg_operator" => self
+                .operators
+                .get_or_init(|| Ok(Box::new(comparison::table(catalog)))),
             "pg_amproc" => self
                 .amproc
                 .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
@@ -57,11 +114,22 @@ impl ColumnCatalogs {
             "pg_inherits" => self
                 .inherits
                 .get_or_init(|| inherits(catalog).map(Box::new)),
+            "pg_locks" => {
+                return self
+                    .locks
+                    .get()
+                    .map(|entry| entry.as_deref().map_err(Clone::clone));
+            }
             "pg_database" => self.database.get_or_init(|| {
                 Ok(Box::new(relation(
                     "pg_database",
-                    &[("datname", Type::Name), ("dathasloginevt", Type::Bool)],
+                    &[
+                        ("oid", Type::Oid),
+                        ("datname", Type::Name),
+                        ("dathasloginevt", Type::Bool),
+                    ],
                     vec![vec![
+                        Value::Integer(catalog.database_oid.into()),
                         Value::Text(catalog.database_name.clone()),
                         Value::Bool(catalog.login_flag()),
                     ]],
@@ -85,10 +153,16 @@ impl ColumnCatalogs {
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         let slot = match name {
             "pg_tablespace" => &mut self.spaces,
+            "pg_roles" => &mut self.roles,
+            "pg_policy" => &mut self.policy,
+            "pg_statistic_ext" => &mut self.extended,
+            "pg_cast" => &mut self.casts,
+            "pg_depend" => &mut self.depends,
             "pg_authid" => &mut self.authid,
             "pg_init_privs" => &mut self.initial,
             "pg_stats" => &mut self.stats,
             "pg_amop" => &mut self.amop,
+            "pg_operator" => &mut self.operators,
             "pg_amproc" => &mut self.amproc,
             "pg_opfamily" => &mut self.opfamily,
             "pg_opclass" => &mut self.opclass,
@@ -96,6 +170,7 @@ impl ColumnCatalogs {
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
             "pg_constraint" => &mut self.constraints,
+            "pg_locks" => &mut self.locks,
             "pg_database" => &mut self.database,
             "pg_event_trigger" => &mut self.events,
             "pg_inherits" => &mut self.inherits,
@@ -117,6 +192,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -216,13 +292,24 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 super::super::regclass::catalog_oid(name).expect("registered system relation"),
             )
         });
-    for (name, oid) in builtin.chain(
-        catalog
-            .relation_oids
-            .iter()
-            .map(|(name, oid)| (name.as_str(), *oid)),
-    ) {
-        let table = if super::super::regclass::catalog_oid(name).is_some() {
+    for (name, oid) in builtin
+        .chain(
+            catalog
+                .relation_oids
+                .iter()
+                .map(|(name, oid)| (name.as_str(), *oid)),
+        )
+        .chain(
+            catalog
+                .namespaces
+                .scoped
+                .values()
+                .map(|entry| (entry.name.as_str(), entry.oid)),
+        )
+    {
+        let table = if let Some(entry) = catalog.namespaces.scoped.values().find(|e| e.oid == oid) {
+            Some(&entry.table)
+        } else if super::super::regclass::catalog_oid(name).is_some() {
             Some(super::table(
                 catalog,
                 &RelationName::new(None, name.into()),
@@ -416,6 +503,9 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             let (keys, columns) = index.attributes(table.columns.len());
             add(&index.name, &columns, keys, false, false, false)?;
         }
+        for index in &table.gist_indexes {
+            add(&index.name, &[index.column + 1], 1, false, false, false)?;
+        }
         for index in &table.brin_indexes {
             add(&index.name, &[index.column + 1], 1, false, false, false)?;
         }
@@ -477,4 +567,23 @@ fn inherits(catalog: &Catalog) -> Result<Table> {
         ],
         rows,
     ))
+}
+
+impl Catalog {
+    pub(in crate::sql) fn set_lock_snapshot(&mut self, rows: Vec<Vec<Value>>) {
+        self.column_catalogs.locks = OnceLock::from(Ok(Box::new(relation(
+            "pg_locks",
+            &[
+                ("locktype", Type::Text),
+                ("database", Type::Oid),
+                ("classid", Type::Oid),
+                ("objid", Type::Oid),
+                ("objsubid", Type::Int2),
+                ("pid", Type::Int4),
+                ("mode", Type::Text),
+                ("granted", Type::Bool),
+            ],
+            rows,
+        ))));
+    }
 }

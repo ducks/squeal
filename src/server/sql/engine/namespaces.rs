@@ -11,6 +11,8 @@ pub(super) struct Namespaces {
     next_oid: u64,
     entries: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) scoped: BTreeMap<String, ScopedTable>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     public_privileges: BTreeMap<String, u8>,
     #[serde(default, skip_serializing_if = "super::privileges::Privileges::empty")]
     pub(super) acls: super::privileges::Privileges,
@@ -22,6 +24,7 @@ impl Default for Namespaces {
             version: 1,
             next_oid: FIRST_USER_OID,
             entries: BTreeMap::new(),
+            scoped: BTreeMap::new(),
             public_privileges: BTreeMap::new(),
             acls: Default::default(),
         }
@@ -94,6 +97,7 @@ impl Namespaces {
             triggers: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
+            gist_indexes: Vec::new(),
             brin_indexes: Vec::new(),
             gin_indexes: Vec::new(),
             columns: vec![
@@ -127,12 +131,39 @@ impl Namespaces {
                 .keys()
                 .map(|s| s.len() + 64)
                 .sum::<usize>()
+            + self
+                .scoped
+                .values()
+                .map(|entry| 1024 + entry.table.columns.len() * 512)
+                .sum::<usize>()
             + self.acls.bytes()
             + 1024
     }
 
     pub(super) fn validate(&self) -> Result<()> {
         let mut ids = BTreeSet::new();
+        let mut relations = BTreeSet::new();
+        for (schema, entry) in &self.scoped {
+            if self.entries.get(schema) != Some(&entry.namespace)
+                || !relations.insert(entry.oid)
+                || entry.oid < 16384
+                || entry.name.is_empty()
+                || entry.name.len() > 63
+                || entry.table.columns.is_empty()
+                || entry.table.columns.len() > 64
+                || !entry.table.rows.is_empty()
+                || entry.table.columns.iter().any(|c| {
+                    c.name.is_empty()
+                        || c.name.len() > 63
+                        || !matches!(
+                            c.ty,
+                            Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text
+                        )
+                })
+            {
+                return Err(limit("invalid schema table"));
+            }
+        }
         if self.version != 1
             || !(FIRST_USER_OID..=u32::MAX as u64 + 1).contains(&self.next_oid)
             || self
@@ -315,5 +346,97 @@ mod sql_tests {
                 .rows
                 .is_empty()
         );
+    }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ScopedTable {
+    pub(super) oid: u32,
+    pub(super) namespace: u32,
+    pub(super) owner: u32,
+    pub(super) name: String,
+    pub(super) table: Table,
+}
+
+impl Catalog {
+    pub(super) fn schema_command(
+        &mut self,
+        cmd: crate::sql::parser::SchemaCommand,
+        current: &str,
+        notices: &mut Vec<crate::sql::Notice>,
+    ) -> Result<&'static str> {
+        use crate::sql::parser::SchemaCommand;
+        self.namespace_catalog.take();
+        match cmd {
+            SchemaCommand::Create {
+                name,
+                owner,
+                relation,
+                columns,
+            } => {
+                let owner = owner.as_deref().unwrap_or(current);
+                let name = name.unwrap_or_else(|| owner.into());
+                let role = self.resolve_role(self.namespaces.acls.owner(), owner)?;
+                if let Some(schema) = relation.schema.filter(|s| *s != name) {
+                    return Err(SqlError::new(
+                        "42P15",
+                        format!(
+                            "CREATE specifies a schema ({schema}) different from the one being created ({name})"
+                        ),
+                    ));
+                }
+                if columns.is_empty() {
+                    return Err(SqlError::new("0A000", "expected a table schema element"));
+                }
+                let namespace = self.namespaces.create(name.clone())?;
+                let oid = self.reserve_relation_oid()?;
+                let fields = columns
+                    .iter()
+                    .map(|(n, t)| (n.as_str(), *t))
+                    .collect::<Vec<_>>();
+                let table = column_catalogs::relation(&relation.name, &fields, vec![]);
+                self.namespaces.scoped.insert(
+                    name,
+                    ScopedTable {
+                        oid,
+                        namespace,
+                        owner: role,
+                        name: relation.name,
+                        table,
+                    },
+                );
+                Ok("CREATE SCHEMA")
+            }
+            SchemaCommand::Drop(name, cascade) => {
+                if !cascade {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only DROP SCHEMA CASCADE is supported",
+                    ));
+                }
+                let entry = self.namespaces.scoped.remove(&name).ok_or_else(|| {
+                    SqlError::new("0A000", "only schemas with an owned table are supported")
+                })?;
+                if self.routines.definitions.values().any(|f| f.schema == name) {
+                    return Err(SqlError::new("2BP01", "schema contains functions"));
+                }
+                self.namespaces.entries.remove(&name);
+                self.namespaces.public_privileges.remove(&name);
+                let prefix = if current == name {
+                    String::new()
+                } else {
+                    format!("{}.", crate::sql::regclass::quote(&name))
+                };
+                notices.push(SqlError::new(
+                    "00000",
+                    format!(
+                        "drop cascades to table {prefix}{}",
+                        crate::sql::regclass::quote(&entry.name)
+                    ),
+                ));
+                Ok("DROP SCHEMA")
+            }
+        }
     }
 }

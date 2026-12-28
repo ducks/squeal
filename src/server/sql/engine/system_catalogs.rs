@@ -10,6 +10,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     let mut referenced = std::collections::BTreeSet::new();
     for table in catalog.tables.values() {
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
+        for index in &table.gist_indexes {
+            methods.insert(index.name.as_str(), 783);
+        }
         for index in &table.brin_indexes {
             methods.insert(index.name.as_str(), 3580);
         }
@@ -18,12 +21,16 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         }
     }
     let row = |name: &str, oid: u32, namespace, kind| {
-        let table = catalog.tables.get(name);
+        let table = catalog
+            .tables
+            .get(name)
+            .filter(|_| namespace == 2200 || catalog.temporary.is_some());
         let indexed = table.is_some_and(|t| {
             t.primary_key.is_some()
                 || !t.unique_indexes.is_empty()
                 || !t.ordered_indexes.is_empty()
                 || !t.gin_indexes.is_empty()
+                || !t.gist_indexes.is_empty()
                 || !t.brin_indexes.is_empty()
         });
         let method = match kind {
@@ -112,6 +119,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                         .as_ref()
                         .is_some_and(|t| t.had_children.contains(&oid)),
             ),
+            Value::Null, // No declarative partition bounds.
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -119,7 +127,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             name,
             oid,
             11,
-            if name == super::super::regclass::NUMA_VIEW || name == "pg_stats" {
+            if name == super::super::regclass::NUMA_VIEW || matches!(name, "pg_stats" | "pg_roles")
+            {
                 b'v'
             } else {
                 b'r'
@@ -160,6 +169,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -194,17 +204,28 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("reloptions", Type::Array(crate::sql::array::Element::Text)),
                 ("relowner", Type::Oid),
                 ("relhassubclass", Type::Bool),
+                ("relpartbound", Type::PgNodeTree),
             ],
         ),
         rows: builtins
             .chain(indexes)
             .chain(public)
+            .chain(
+                catalog
+                    .namespaces
+                    .scoped
+                    .values()
+                    .map(|entry| row(&entry.name, entry.oid, i64::from(entry.namespace), b'r')),
+            )
             .collect::<Vec<_>>()
             .into(),
     }
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
+    static PUBLICATIONS: OnceLock<Table> = OnceLock::new();
+    static PUBLICATION_NAMESPACES: OnceLock<Table> = OnceLock::new();
+    static PUBLICATION_RELATIONS: OnceLock<Table> = OnceLock::new();
     static ACCESS_METHODS: OnceLock<Table> = OnceLock::new();
     static COLLATIONS: OnceLock<Table> = OnceLock::new();
     static TYPES: OnceLock<Table> = OnceLock::new();
@@ -212,6 +233,51 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     static EXTENSIONS: OnceLock<Table> = OnceLock::new();
     static DESCRIPTIONS: OnceLock<Table> = OnceLock::new();
     match name {
+        "pg_publication" => Some(PUBLICATIONS.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_publication",
+                &[
+                    ("oid", Type::Oid),
+                    ("pubname", Type::Name),
+                    ("pubowner", Type::Oid),
+                    ("puballtables", Type::Bool),
+                    ("pubinsert", Type::Bool),
+                    ("pubupdate", Type::Bool),
+                    ("pubdelete", Type::Bool),
+                    ("pubtruncate", Type::Bool),
+                    ("pubviaroot", Type::Bool),
+                    ("pubgencols", Type::Char),
+                ],
+                vec![],
+            )
+        })),
+        "pg_publication_namespace" => Some(PUBLICATION_NAMESPACES.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_publication_namespace",
+                &[
+                    ("oid", Type::Oid),
+                    ("pnpubid", Type::Oid),
+                    ("pnnspid", Type::Oid),
+                ],
+                vec![],
+            )
+        })),
+        "pg_publication_rel" => Some(PUBLICATION_RELATIONS.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_publication_rel",
+                &[
+                    ("oid", Type::Oid),
+                    ("prpubid", Type::Oid),
+                    ("prrelid", Type::Oid),
+                    ("prqual", Type::PgNodeTree),
+                    (
+                        "prattrs",
+                        Type::Scalar(crate::sql::discovery::Kind::Int2Vector),
+                    ),
+                ],
+                vec![],
+            )
+        })),
         "pg_description" => {
             Some(DESCRIPTIONS.get_or_init(|| descriptions(super::super::enums::empty_registry())))
         }
@@ -260,6 +326,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 triggers: Vec::new(),
                 unique_indexes: Vec::new(),
                 ordered_indexes: Vec::new(),
+                gist_indexes: Vec::new(),
                 brin_indexes: Vec::new(),
                 gin_indexes: Vec::new(),
                 checks: Default::default(),
@@ -378,6 +445,7 @@ fn collations() -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -426,6 +494,7 @@ fn type_catalog() -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -460,6 +529,7 @@ fn type_catalog() -> Table {
                     | Type::AnyRange
                     | Type::AnyElement
                     | Type::AnyEnum => b'p',
+                    Type::Base(_) => b'b',
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
@@ -495,6 +565,7 @@ fn type_catalog() -> Table {
                     | Type::Oid
                     | Type::Regproc
                     | Type::Regclass
+                    | Type::Regnamespace
                     | Type::Regtype
                     | Type::Text => b'b',
                     Type::Varchar(_)
@@ -591,7 +662,12 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if definition.text_domain || definition.int_array_domain {
+        if let Some(def) = registry.base.types.get(&oid) {
+            add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
+        } else if definition.text_domain
+            || definition.int_array_domain
+            || definition.enum_domain.is_some()
+        {
             add(oid, &definition.name, 2597, b'd');
         } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');
@@ -662,6 +738,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -731,6 +808,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -803,7 +881,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 120);
+        assert_eq!(types.rows.len(), 121);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -860,8 +938,8 @@ mod tests {
                 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1266, 1560, 1561, 1562, 1563,
                 1700, 2205, 2206, 2275, 2276, 2277, 2283, 2950, 2951, 3220, 3221, 3500, 3614, 3615,
                 3643, 3645, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912,
-                3913, 3926, 3927, 4072, 4073, 12436, 12437, 12439, 12440, 12441, 12442, 12447,
-                12448, 12449, 12450
+                3913, 3926, 3927, 4072, 4073, 4089, 12436, 12437, 12439, 12440, 12441, 12442,
+                12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -884,7 +962,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            103
+            104
         );
         assert_eq!(
             types

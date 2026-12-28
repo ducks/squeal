@@ -8,6 +8,8 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone, Default)]
 pub(super) struct Rows(Arc<Data>);
 
+type IntegerKeys = (Vec<usize>, Vec<Option<i64>>);
+
 #[derive(Clone, Default)]
 struct Data {
     values: Vec<Vec<Value>>,
@@ -16,6 +18,8 @@ struct Data {
     encoded_bytes: OnceLock<usize>,
     encoded_prefix: Option<(usize, usize)>,
     validated: OnceLock<RowSchema>,
+    snapshot: OnceLock<Arc<()>>,
+    integer_keys: OnceLock<IntegerKeys>,
     primary: OnceLock<(usize, Vec<(i64, usize)>)>,
     enum_positions: OnceLock<(usize, Vec<usize>)>,
 }
@@ -41,6 +45,12 @@ impl Rows {
     // write or recovery discards the proof and resumes tuple rechecks.
     pub(super) fn frozen(&self) -> bool {
         self.0.frozen
+    }
+
+    // An identity independent of the allocation address. Proofs can keep this
+    // alive without retaining the data or interfering with compaction.
+    pub(super) fn snapshot(&self) -> &Arc<()> {
+        self.0.snapshot.get_or_init(|| Arc::new(()))
     }
 
     pub(super) fn shares_storage(&self, other: &Self) -> bool {
@@ -160,6 +170,36 @@ impl Rows {
         }
     }
 
+    // A single default-order, unfiltered integer index per immutable snapshot.
+    // Definitions with the same key slots have identical ordered key values.
+    pub(super) fn integer_keys(
+        &self,
+        index: &super::ordered_index::Definition,
+    ) -> std::borrow::Cow<'_, [Option<i64>]> {
+        let build = || {
+            index
+                .positions
+                .iter()
+                .flat_map(|&pos| {
+                    index.columns.iter().map(move |&col| match self[pos][col] {
+                        Value::Integer(n) => Some(n),
+                        Value::Null => None,
+                        _ => unreachable!("validated integer keys"),
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let (cols, entries) = self
+            .0
+            .integer_keys
+            .get_or_init(|| (index.columns.to_vec(), build()));
+        if cols.as_slice() == index.columns.as_ref() {
+            std::borrow::Cow::Borrowed(entries)
+        } else {
+            std::borrow::Cow::Owned(build())
+        }
+    }
+
     pub(super) fn extend(&mut self, values: Vec<Vec<Value>>) {
         if values.is_empty() {
             return;
@@ -174,7 +214,9 @@ impl Rows {
         }
         data.frozen = false;
         data.validated.take();
+        data.snapshot.take();
         data.primary.take();
+        data.integer_keys.take();
         data.enum_positions.take();
         data.bytes = data.bytes.saturating_add(additional);
         data.values.extend(values);
@@ -217,6 +259,8 @@ impl From<Vec<Vec<Value>>> for Rows {
             encoded_bytes: OnceLock::new(),
             encoded_prefix: None,
             validated: OnceLock::new(),
+            snapshot: OnceLock::new(),
+            integer_keys: OnceLock::new(),
             primary: OnceLock::new(),
             enum_positions: OnceLock::new(),
         }))

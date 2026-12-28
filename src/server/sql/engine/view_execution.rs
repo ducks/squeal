@@ -24,6 +24,9 @@ pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
     }
     for inner in &mut plan.memberships {
         inner.parameter_types.clone_from(&plan.parameter_types);
+        inner
+            .parameter_types
+            .extend(inner.outer_parameters.iter().map(|&(_, ty)| ty));
         inherit_parameters(inner);
     }
     if let Some(tail) = &mut plan.union {
@@ -127,7 +130,7 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
-        let physical = series_plan::Plan::build(self);
+        let physical = series_plan::Plan::build(self, context.scans.hashagg);
         let mut project = |row: &[Value]| {
             if let Some(filter) = self
                 .filter

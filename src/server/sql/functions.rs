@@ -10,6 +10,8 @@ pub enum Function {
     Now = 1299,
     Random = 1598,
     TableIsVisible = 2079,
+    Publishable = 6121,
+    ArrayUpper = 2092,
     CurrentSchemas = 1403,
     NumaAvailable = 4099,
     ShmemAllocationsNuma = 4100,
@@ -28,11 +30,13 @@ pub enum Function {
     CharLength = 1381,
     Length = 1317,
     ParseIdent = 1268,
+    ArrayToString = 395,
     Repeat = 1622,
     Format = 3539,
     ToChar = 1773,
     Masklen = 697,
     Abs = 1397,
+    Floor = 2309,
     SizePretty = 2288,
     SizeBytes = 3334,
     RelationSize = 2325,
@@ -46,11 +50,20 @@ pub enum Function {
     Decode = 1947,
     Substr = 877,
     TextLeft = 3060,
+    TextRight = 3061,
+    Reverse = 3062,
+    QuoteLiteral = 1283,
+    Concat = 3058,
+    ConcatWs = 3059,
+    ToDate = 1780,
     Replace = 2087,
     RegexpReplace = 2285,
     ArrayPosition = 3277,
     GenRandomUuid = 3432,
     UuidV4 = 6428,
+    UuidV7 = 6429,
+    UuidExtractTimestamp = 6342,
+    UuidExtractVersion = 6343,
     NumericIn = 1701,
     SetWeight = 3624,
     TsRankCd = 3709,
@@ -80,6 +93,8 @@ pub enum Function {
     Int4In = 42,
     RegprocIn = 44,
     RegclassIn = 2218,
+    StatisticsColumns = 6174,
+    RegnamespaceIn = 4084,
     RegtypeIn = 2220,
     TextIn = 46,
     Int8In = 460,
@@ -117,9 +132,13 @@ pub enum Function {
     CircleLe = 1466,
     CircleGe = 1467,
     CircleIn = 1450,
+    CashLarger = 898,
+    CashSmaller = 899,
+    CashWords = 935,
     MoneyIn = 886,
     TidIn = 48,
     TidOut = 49,
+    Float4Send = 2425,
     TidSend = 2439,
     TidEq = 1292,
     TidNe = 1265,
@@ -132,6 +151,7 @@ pub enum Function {
     TidSmaller = 2796,
     MacaddrIn = 436,
     Macaddr8In = 4110,
+    DescribeObject = 3537,
     MacTrunc = 753,
     MacSet7 = 4125,
     MacNot = 3144,
@@ -169,6 +189,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("random", Function::Random),
     ("pg_table_is_visible", Function::TableIsVisible),
+    ("pg_relation_is_publishable", Function::Publishable),
+    ("array_upper", Function::ArrayUpper),
     ("current_schemas", Function::CurrentSchemas),
     ("pg_numa_available", Function::NumaAvailable),
     (
@@ -190,11 +212,14 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("octet_length", Function::OctetLength),
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
+    ("array_to_string", Function::ArrayToString),
+    ("pg_describe_object", Function::DescribeObject),
     ("repeat", Function::Repeat),
     ("format", Function::Format),
     ("to_char", Function::ToChar),
     ("masklen", Function::Masklen),
     ("abs", Function::Abs),
+    ("floor", Function::Floor),
     ("pg_size_pretty", Function::SizePretty),
     ("pg_size_bytes", Function::SizeBytes),
     ("pg_relation_size", Function::RelationSize),
@@ -208,11 +233,20 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("decode", Function::Decode),
     ("substr", Function::Substr),
     ("left", Function::TextLeft),
+    ("right", Function::TextRight),
+    ("reverse", Function::Reverse),
+    ("quote_literal", Function::QuoteLiteral),
+    ("concat", Function::Concat),
+    ("concat_ws", Function::ConcatWs),
+    ("to_date", Function::ToDate),
     ("replace", Function::Replace),
     ("regexp_replace", Function::RegexpReplace),
     ("array_position", Function::ArrayPosition),
     ("gen_random_uuid", Function::GenRandomUuid),
     ("uuidv4", Function::UuidV4),
+    ("uuidv7", Function::UuidV7),
+    ("uuid_extract_timestamp", Function::UuidExtractTimestamp),
+    ("uuid_extract_version", Function::UuidExtractVersion),
     ("numeric_in", Function::NumericIn),
     ("setweight", Function::SetWeight),
     ("to_tsquery", Function::ToTsQuery),
@@ -242,6 +276,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("int4in", Function::Int4In),
     ("regprocin", Function::RegprocIn),
     ("regclassin", Function::RegclassIn),
+    (
+        "pg_get_statisticsobjdef_columns",
+        Function::StatisticsColumns,
+    ),
+    ("regnamespacein", Function::RegnamespaceIn),
     ("regtypein", Function::RegtypeIn),
     ("textin", Function::TextIn),
     ("int8in", Function::Int8In),
@@ -279,9 +318,13 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("circle_le", Function::CircleLe),
     ("circle_ge", Function::CircleGe),
     ("circle_in", Function::CircleIn),
+    ("cashlarger", Function::CashLarger),
+    ("cashsmaller", Function::CashSmaller),
+    ("cash_words", Function::CashWords),
     ("cash_in", Function::MoneyIn),
     ("tidin", Function::TidIn),
     ("tidout", Function::TidOut),
+    ("float4send", Function::Float4Send),
     ("tidsend", Function::TidSend),
     ("tideq", Function::TidEq),
     ("tidne", Function::TidNe),
@@ -337,6 +380,7 @@ impl Function {
             Self::Int4In => Type::Int4,
             Self::RegprocIn => Type::Regproc,
             Self::RegclassIn => Type::Regclass,
+            Self::RegnamespaceIn => Type::Regnamespace,
             Self::RegtypeIn => Type::Regtype,
             Self::TextIn => Type::Text,
             Self::Int8In => Type::Int8,
@@ -426,6 +470,8 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        6430 => return Some("uuidv7"),
+        384 => return Some("array_to_string"),
         219 => return Some("float8mi"),
         1394..=1398 | 1705 => return Some("abs"),
         3166 => return Some("pg_size_pretty"),
@@ -557,7 +603,10 @@ mod tests {
                 );
                 continue;
             }
-            if matches!(function, Function::GenRandomUuid | Function::UuidV4) {
+            if matches!(
+                function,
+                Function::GenRandomUuid | Function::UuidV4 | Function::UuidV7
+            ) {
                 let result = run(&format!("SELECT {name}()"), &mut catalog).unwrap();
                 assert!(
                     matches!(result.rows.as_slice(),[row] if matches!(row.as_slice(),[Value::Uuid(_)]))
@@ -603,6 +652,8 @@ mod tests {
             }
             let sql = match function {
                 Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::ArrayToString => format!("SELECT {name}(NULL::int[],NULL)"),
+                Function::DescribeObject => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
                 Function::Version
@@ -611,6 +662,7 @@ mod tests {
                 | Function::DatabaseEncoding => {
                     format!("SELECT {name}()")
                 }
+                Function::ArrayUpper => format!("SELECT {name}(NULL::int[],1)"),
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::IsNormalized
                 | Function::TidEq
@@ -645,13 +697,21 @@ mod tests {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
-                Function::Decode | Function::Encode | Function::Substr | Function::Repeat => {
+                Function::TextRight
+                | Function::ToDate
+                | Function::ConcatWs
+                | Function::Decode
+                | Function::Encode
+                | Function::Substr
+                | Function::Repeat => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Gcd | Function::Lcm => format!("SELECT {name}(NULL,1)"),
                 Function::RelationSize => format!("SELECT {name}(NULL::regclass)"),
+                Function::CashLarger | Function::CashSmaller => format!("SELECT {name}(NULL,NULL)"),
+                Function::CashWords => format!("SELECT {name}(NULL)"),
                 Function::SizePretty => format!("SELECT {name}(NULL::int8)"),
                 Function::Abs => format!("SELECT {name}(-2)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
@@ -687,6 +747,7 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::Concat => vec![Value::Text(String::new())],
                 Function::NumaAvailable => vec![Value::Bool(false)],
                 Function::Version => vec![Value::Text(version())],
                 Function::UnicodeVersion => vec![Value::Text("16.0".into())],

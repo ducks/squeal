@@ -1,0 +1,16 @@
+what = "Generate monotonic UUIDv7 values, extract RFC versions and timestamps and index UUID columns."
+why = "PostgreSQL 18 uuid.sql covers timestamp shifts to year 10888, RFC vectors, unique key errors, btree ordering and hash equality."
+how = "Combine a process-wide increasing microsecond clock with OS entropy. Shift calendar units in the session zone before packing the Unix millisecond field. Decode UUIDv1 and v7 epochs and reuse the ordered and hash index implementations."
+backup = "Return NULL for unsupported timestamp versions and non-RFC variants. Reject out-of-range v7 shifts before packing. Keep finite timestamptz values in the tested Gregorian timezone range."
+
+[context]
+id = "149-uuid-functions"
+status = "complete"
+branch = "feature/uuid-functions"
+depends_on = ["011b27-timestamptz","011b33-uuid-values","011b35-random-uuid-defaults","141-hash-index","151-ordered-lag","153-ordered-aggregates"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/uuid.c","src/backend/utils/adt/timestamp.c","src/test/regress/sql/uuid.sql"]
+acceptance = ["Compare extraction, monotonicity, overflow, all shifts from year 1970 through 10888 and indexed probes across restart. Check unchanged uuid.sql with aggregate and window support integrated separately."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/uuid_functions.py","python3 tests/sql_differential.py --uuid-only","python3 tests/sql_differential.py --timestamptz-only","python3 tests/storage.py -k timestamptz"]
+evidence = ["docs/UUID-FUNCTIONS.md"]

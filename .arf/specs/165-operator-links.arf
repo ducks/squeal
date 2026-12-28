@@ -1,0 +1,15 @@
+what = "Maintain commutator and negator references for bigint comparison operators."
+why = "PostgreSQL removes reverse references when an operator disappears."
+how = "Persist linked operator identities, validate the links and expose a pg_operator projection."
+backup = "Reject unsupported signatures, forward declarations and unresolved functions."
+[context]
+id = "165-operator-links"
+status = "complete"
+branch = "feature/operator-links"
+depends_on = ["137-domain-equality"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/pg_operator.c","src/include/catalog/pg_operator.h","src/test/regress/sql/drop_operator.sql"]
+acceptance = ["Compare reverse references before and after drops and rollback on both engines."]
+validation = ["make lint test","cargo build && python3 tests/operator_links.py"]
+evidence = ["docs/OPERATOR-LINKS.md"]

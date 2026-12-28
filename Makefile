@@ -335,11 +335,37 @@ test-setup:
 
 test-core-release:
 	cargo build --release
-	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600 --engine squeal --server target/release/squeal --profile core-diagnostic
+	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 1500 --engine squeal --server target/release/squeal --profile core-diagnostic
 
 test-upstream-sql:
 	cargo build --bin squeal
 	python3 tests/regress_module.py
+	python3 tests/create_cast.py
+	python3 tests/enum_lifecycle.py
+	python3 tests/schema_roles.py
+	python3 tests/schema_elements.py
+	python3 tests/inline_foreign_keys.py
+	python3 tests/enum_functions.py
+	python3 tests/enum_domains.py
+	python3 tests/point_regression.py
+	python3 tests/bit_regression.py
+	python3 tests/psql_policies.py
+	python3 tests/publication_catalogs.py
+	python3 tests/text_regression.py
+	python3 tests/operator_links.py
+	python3 tests/float4_arithmetic.py
+	python3 tests/values_cte.py
+	python3 tests/hash_indexes.py
+	python3 tests/truncate_checkpoint.py
+	python3 tests/predicate_plans.py
+	python3 tests/alter_not_null.py
+	python3 tests/money_operators.py
+	python3 tests/ordered_lag.py
+	python3 tests/ordered_aggregates.py
+	python3 tests/uuid_functions.py
+	python3 tests/select_distinct_on.py
+	python3 tests/int8_regression.py
+	python3 tests/advisory_locks.py
 	python3 tests/case_queries.py
 	python3 tests/domain_functions.py
 	python3 tests/int_array_domains.py

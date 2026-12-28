@@ -2,10 +2,16 @@ use super::*;
 use crate::sql::{order, parser::WindowOrder};
 
 pub(super) struct Plan {
-    key: usize,
+    key: Key,
+    lag: bool,
     destination: usize,
     descending: bool,
     nulls_first: bool,
+}
+
+enum Key {
+    Output(usize),
+    Source(usize),
 }
 
 impl Plan {
@@ -17,26 +23,31 @@ impl Plan {
         binding: BindingContext,
     ) -> Result<Self> {
         let key = bind::bind_with_aliases(&window.key, columns, aliases, binding)?;
-        let key = projections
-            .iter()
-            .position(|v| v == &key)
-            .ok_or_else(|| SqlError::new("0A000", "window ordering requires a projected column"))?;
-        order::require_ordering(projections[key].ty, window.key.position)?;
+        order::require_ordering(key.ty, window.key.position)?;
         let mut destinations = projections
             .iter()
             .enumerate()
-            .filter(|(_, p)| matches!(p.kind, Kind::RowNumber));
-        let destination = destinations
-            .next()
-            .expect("ordered row_number projection")
-            .0;
+            .filter(|(_, p)| matches!(p.kind, Kind::RowNumber | Kind::Lag(_)));
+        let destination = destinations.next().expect("ordered window projection").0;
         if destinations.next().is_some() {
             return Err(SqlError::new(
                 "0A000",
                 "multiple ordered windows are unsupported",
             ));
         }
+        let lag = matches!(projections[destination].kind, Kind::Lag(_));
+        let key = if let Some(i) = projections.iter().position(|v| v == &key) {
+            Key::Output(i)
+        } else if let (true, Kind::Column(slot)) = (lag, key.kind) {
+            Key::Source(slot)
+        } else {
+            return Err(SqlError::new(
+                "0A000",
+                "window ordering requires a projected column",
+            ));
+        };
         Ok(Self {
+            lag,
             key,
             destination,
             descending: window.descending,
@@ -44,14 +55,28 @@ impl Plan {
         })
     }
 
-    // Window numbering follows grouping and HAVING, before the final ORDER BY.
-    pub(super) fn number(
+    pub(super) fn hidden_key(&self) -> Option<usize> {
+        match self.key {
+            Key::Source(i) => Some(i),
+            Key::Output(_) => None,
+        }
+    }
+
+    fn value<'a>(&self, row: &'a materialized_select::Row) -> &'a Value {
+        match self.key {
+            Key::Output(i) => &row.0[i],
+            Key::Source(_) => row.1.last().expect("retained window key"),
+        }
+    }
+
+    // Window operations follow grouping and HAVING, before the final ORDER BY.
+    pub(super) fn apply(
         &self,
         rows: &mut [materialized_select::Row],
         order: &[(order::Key, bool)],
     ) {
-        rows.sort_by(|(a, _, _), (b, _, _)| {
-            let (a, b) = (&a[self.key], &b[self.key]);
+        rows.sort_by(|a, b| {
+            let (a, b) = (self.value(a), self.value(b));
             let cmp = order::compare(a, b);
             let reverse = if matches!(a, Value::Null) || matches!(b, Value::Null) {
                 self.nulls_first
@@ -60,12 +85,18 @@ impl Plan {
             };
             if reverse { cmp.reverse() } else { cmp }
         });
+        let mut previous = Value::Null;
         for (index, (row, keys, _)) in rows.iter_mut().enumerate() {
-            let number = Value::Integer(index as i64 + 1);
-            row[self.destination] = number.clone();
+            if self.lag {
+                // Shift the already materialized argument, preserving NULLs
+                // and never re-evaluating a volatile source expression.
+                std::mem::swap(&mut previous, &mut row[self.destination]);
+            } else {
+                row[self.destination] = Value::Integer(index as i64 + 1);
+            }
             for ((key, _), value) in order.iter().zip(keys) {
                 if matches!(key, order::Key::Output(i) if *i == self.destination) {
-                    *value = number.clone();
+                    *value = row[self.destination].clone();
                 }
             }
         }

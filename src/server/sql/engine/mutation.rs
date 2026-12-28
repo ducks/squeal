@@ -482,10 +482,13 @@ impl Table {
             self.ordered_indexes.push(index);
         }
         for index in std::mem::take(&mut self.gin_indexes) {
-            let rebuilt =
-                gin_array::Definition::build(index.name, &[index.column], self, index.hash)?;
+            let rebuilt = index.rebuild(self)?;
             retained = write::budget(retained, rebuilt.bytes())?;
             self.gin_indexes.push(rebuilt);
+        }
+        for index in &mut self.gist_indexes {
+            retained = write::budget(retained, index.bytes(self.rows.len()))?;
+            index.invalidate();
         }
         for index in std::mem::take(&mut self.brin_indexes) {
             let rebuilt = brin::Definition::build(index.name, &[index.column], self)?;

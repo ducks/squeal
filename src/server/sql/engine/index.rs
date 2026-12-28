@@ -22,6 +22,16 @@ impl Catalog {
                 {
                     "lower"
                 }
+                IndexKind::Unique { numeric_keys, .. }
+                    if numeric_keys.contains(&(position, crate::sql::parser::NumericKey::Abs)) =>
+                {
+                    "abs"
+                }
+                IndexKind::Unique { numeric_keys, .. }
+                    if numeric_keys.iter().any(|(key, _)| *key == position) =>
+                {
+                    "expr"
+                }
                 IndexKind::Unique { coalesce_keys, .. }
                     if coalesce_keys.iter().any(|(key, _)| *key == position) =>
                 {
@@ -101,7 +111,7 @@ pub(super) fn create(
     let btree_keys = match &kind {
         IndexKind::Ordinary { order, .. } => order.len(),
         IndexKind::Unique { .. } => columns.len(),
-        IndexKind::Gin | IndexKind::Hash | IndexKind::Brin => 0,
+        IndexKind::Gin | IndexKind::Hash { .. } | IndexKind::Brin | IndexKind::Gist => 0,
     };
     for column in columns.iter().take(btree_keys) {
         if target
@@ -123,19 +133,32 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
+        IndexKind::Gist => owner
+            .gist_indexes
+            .push(gist::Definition::build(name, &columns, target)?),
         IndexKind::Brin => owner
             .brin_indexes
             .push(brin::Definition::build(name, &columns, target)?),
-        IndexKind::Gin | IndexKind::Hash => owner.gin_indexes.push(gin_array::Definition::build(
-            name,
-            &columns,
-            target,
-            matches!(kind, IndexKind::Hash),
-        )?),
+        IndexKind::Gin => owner
+            .gin_indexes
+            .push(gin_array::Definition::build(name, &columns, target)?),
+        IndexKind::Hash {
+            class,
+            predicate,
+            fillfactor,
+        } => {
+            if let Some(class) = class {
+                gin_array::resolve(catalog, &class, target.columns[columns[0]].ty)?;
+            }
+            owner.gin_indexes.push(gin_array::Definition::hash(
+                name, &columns, target, predicate, fillfactor,
+            )?);
+        }
         IndexKind::Unique {
             classes,
             lower_keys,
             md5_keys,
+            numeric_keys,
             date_keys,
             coalesce_keys,
             nulls_not_distinct,
@@ -163,6 +186,7 @@ pub(super) fn create(
                 nulls_not_distinct,
                 coalesce_keys: (!coalesce_keys.is_empty())
                     .then(|| coalesce_keys.into_boxed_slice()),
+                numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
                 date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
@@ -244,6 +268,7 @@ pub(super) fn drop(
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
+    table.gist_indexes.retain(|index| index.name != name.name);
     table.brin_indexes.retain(|index| index.name != name.name);
     table.gin_indexes.retain(|index| index.name != name.name);
     table.unique_indexes.retain(|index| index.name != name.name);
@@ -270,6 +295,7 @@ impl Table {
         self.unique_indexes
             .iter()
             .map(|index| index.name.as_str())
+            .chain(self.gist_indexes.iter().map(|index| index.name.as_str()))
             .chain(self.brin_indexes.iter().map(|index| index.name.as_str()))
             .chain(self.gin_indexes.iter().map(|index| index.name.as_str()))
             .chain(self.ordered_indexes.iter().map(|index| index.name.as_ref()))
@@ -291,6 +317,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) date_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) numeric_keys: Option<Box<[(usize, crate::sql::parser::NumericKey)]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) coalesce_keys: Option<Box<[(usize, i32)]>>,
 }
 
@@ -302,6 +330,11 @@ impl Definition {
             .flatten()
         {
             for &position in keys.iter() {
+                attributes[position] = 0;
+            }
+        }
+        if let Some(keys) = &self.numeric_keys {
+            for &(position, _) in keys.iter() {
                 attributes[position] = 0;
             }
         }
@@ -324,6 +357,7 @@ impl Definition {
             && self.lower_keys.is_none()
             && self.md5_keys.is_none()
             && self.date_keys.is_none()
+            && self.numeric_keys.is_none()
             && self.coalesce_keys.is_none()
     }
 
@@ -344,6 +378,10 @@ impl Definition {
                 .coalesce_keys
                 .as_deref()
                 .map_or(0, |keys| std::mem::size_of_val(keys) + 16)
+            + self
+                .numeric_keys
+                .as_deref()
+                .map_or(0, |v| std::mem::size_of_val(v) + 16)
             + self.predicate.as_ref().map_or(0, |sql| sql.len() + 16)
     }
 
@@ -361,6 +399,18 @@ impl Definition {
         )?;
         if let Some(positions) = &self.lower_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
+        }
+        if let Some(entries) = &self.numeric_keys {
+            if entries.is_empty() || entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+                return Err(limit("invalid numeric key positions"));
+            }
+            for &(position, key) in entries.iter() {
+                keys.set_expression(
+                    &[position],
+                    &table.columns,
+                    primary_key::Expression::Numeric(key),
+                )?;
+            }
         }
         if let Some(entries) = &self.coalesce_keys {
             if entries.is_empty() || entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
@@ -385,6 +435,9 @@ impl Definition {
             if table.columns[*column].ty == Type::Json {
                 return Err(limit("unsupported stored unique index key type"));
             }
+        }
+        if self.matches_key(&self.columns) {
+            keys.describe(&self.name, table);
         }
         let predicate =
             index_predicate::Predicate::compile(self.predicate.as_deref(), &table.columns)?;
@@ -585,6 +638,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             nulls_not_distinct: false,
             lower_keys: None,
             md5_keys: None,
+            numeric_keys: None,
             date_keys: None,
             coalesce_keys: None,
             predicate: None,
@@ -667,6 +721,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 nulls_not_distinct: false,
                 lower_keys: None,
                 md5_keys: None,
+                numeric_keys: None,
                 date_keys: None,
                 coalesce_keys: None,
                 predicate: None,

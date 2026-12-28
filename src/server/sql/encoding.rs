@@ -11,6 +11,9 @@ pub(super) fn bind(
     position: usize,
     context: BindingContext,
 ) -> Result<Bound> {
+    if function == Function::Position && (a.ty.is_bits() || b.ty.is_bits()) {
+        return super::bits::bind("position", vec![a, b], position, context);
+    }
     let text = |ty: Type| {
         matches!(
             ty.domain_base().string_cast_type(),
@@ -26,10 +29,7 @@ pub(super) fn bind(
         {
             (Type::Text, Type::Text, Type::Int4)
         }
-        Function::Position
-            if matches!(a.ty, Type::Bit(_) | Type::Varbit(_) | Type::Bytea)
-                || matches!(b.ty, Type::Bit(_) | Type::Varbit(_) | Type::Bytea) =>
-        {
+        Function::Position if matches!(a.ty, Type::Bytea) || matches!(b.ty, Type::Bytea) => {
             return Err(SqlError::new("0A000", "only text POSITION is supported").at(position));
         }
         _ => {

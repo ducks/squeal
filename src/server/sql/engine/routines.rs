@@ -28,6 +28,8 @@ fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
             &[PgNodeTree, Oid, Bool],
             b's',
         ),
+        (6121, "pg_relation_is_publishable", Bool, &[Regclass], b's'),
+        (2092, "array_upper", Int4, &[AnyArray, Int4], b'i'),
         (2079, "pg_table_is_visible", Bool, &[Oid], b's'),
         (3425, "pg_partition_ancestors", Regclass, &[Regclass], b'v'),
         (3528, "enum_first", AnyEnum, &[AnyEnum], b's'),
@@ -391,10 +393,20 @@ impl Catalog {
             first.map(|(oid, _)| oid)
         }
         .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
-        if self
-            .tables
+        let base = &self.enum_types().base;
+        if base
+            .types
             .values()
-            .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
+            .flatten()
+            .any(|d| d.input == oid || d.output == oid)
+            || base
+                .casts
+                .values()
+                .any(|c| matches!(c.method,crate::sql::base::Method::Function(f,_) if f==oid))
+            || self
+                .tables
+                .values()
+                .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
             || self.events.references(oid)
         {
             return Err(SqlError::new(
@@ -448,6 +460,7 @@ impl Catalog {
             triggers: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
+            gist_indexes: Vec::new(),
             brin_indexes: Vec::new(),
             gin_indexes: Vec::new(),
             columns: fields

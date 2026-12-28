@@ -1,0 +1,360 @@
+use super::*;
+use crate::sql::base::{self, Cast, Ddl, Definition, Method, MethodSpec};
+
+fn invalid() -> SqlError {
+    SqlError::new("42804", "invalid base type or cast definition")
+}
+fn dependent() -> SqlError {
+    SqlError::new("2BP01", "other objects depend on this object")
+}
+
+impl Catalog {
+    fn cast_function(&self, name: &RelationName, arg: Type) -> Result<u32> {
+        name.require_public_write()?;
+        self.routines
+            .resolve_signature("public", &name.name, &[arg])
+            .ok_or_else(|| SqlError::new("42883", format!("function {name} does not exist")))
+    }
+    fn validate_cast(&self, c: Cast) -> Result<()> {
+        let reg = &self.enum_types().base;
+        if c.source == c.target
+            || !matches!(c.source, Type::Base(_)) && !matches!(c.target, Type::Base(_))
+        {
+            return Err(invalid());
+        }
+        let from = reg.layout(c.source)?;
+        let to = reg.layout(c.target)?;
+        match c.method {
+            Method::Binary if from != to => {
+                return Err(SqlError::new(
+                    "42P17",
+                    "source and target data types are not physically compatible",
+                ));
+            }
+            Method::Function(f, extra) => {
+                let sig = self
+                    .routines
+                    .definitions
+                    .get(&f)
+                    .and_then(|d| d.sql.as_ref())
+                    .ok_or_else(invalid)?;
+                if sig.types() != [c.source] {
+                    return Err(invalid());
+                }
+                if sig.result == c.target {
+                    if extra.is_some() {
+                        return Err(invalid());
+                    }
+                } else if !reg.find(sig.result, c.target).is_some_and(|(id, other)| {
+                    extra == Some(id) && other.implicit && other.method == Method::Binary
+                }) {
+                    return Err(invalid());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    pub(super) fn validate_casts(&self) -> Result<()> {
+        let types = self.enum_types();
+        let reg = &types.base;
+        if reg.types.len() > 128 || reg.casts.len() > 256 {
+            return Err(limit("too many base types or casts"));
+        }
+        for (&id, def) in &reg.types {
+            let ty = types.definitions.get(&id).ok_or_else(invalid)?;
+            if !ty.labels.is_empty() || ty.text_domain || ty.int_array_domain || ty.range.is_some()
+            {
+                return Err(invalid());
+            }
+            if let Some(def) = def {
+                for (oid, input) in [(def.input, true), (def.output, false)] {
+                    let f = self.routines.definitions.get(&oid).ok_or_else(invalid)?;
+                    let sig = f.sql.as_ref().ok_or_else(invalid)?;
+                    if !sig.internal || base::internal(&f.body, sig)? != (id, def.layout, input) {
+                        return Err(invalid());
+                    }
+                }
+            }
+        }
+        for (&oid, &cast) in &reg.casts {
+            if u64::from(oid) < relation_identity::FIRST_USER_OID
+                || u64::from(oid) >= self.next_relation_oid.unwrap_or(0)
+                || self.relation_oids.values().any(|v| *v == oid)
+                || self.routines.definitions.contains_key(&oid)
+                || types.definitions.iter().any(|(id, d)| {
+                    *id == oid || d.array_oid == Some(oid) || d.label_oids.contains(&oid)
+                })
+                || reg.find(cast.source, cast.target) != Some((oid, cast))
+            {
+                return Err(invalid());
+            }
+            self.validate_cast(cast)?;
+        }
+        Ok(())
+    }
+    pub(super) fn cast_ddl(
+        &mut self,
+        ddl: Ddl,
+        context: EvaluationContext,
+        notices: &mut Vec<crate::sql::Notice>,
+    ) -> Result<Output> {
+        let mut staged = self.clone();
+        let mut dropped = Vec::new();
+        let tag = match ddl {
+            Ddl::Shell(name) => {
+                let key = name.name.clone();
+                staged.create_user_type(name, vec![], None)?;
+                let oid = staged
+                    .enum_types()
+                    .resolve(None, &key)
+                    .ok_or_else(invalid)?;
+                staged
+                    .enums
+                    .as_mut()
+                    .ok_or_else(invalid)?
+                    .base
+                    .types
+                    .insert(oid, None);
+                "CREATE TYPE"
+            }
+            Ddl::Internal(name, body, pos) => {
+                name.require_public_write()?;
+                let (id, _, input) =
+                    base::internal(&body.source, body.sql.as_ref().ok_or_else(invalid)?)?;
+                let ty = base::name(Type::Base(id), self.enum_types());
+                if self
+                    .enum_types()
+                    .base
+                    .types
+                    .get(&id)
+                    .ok_or_else(invalid)?
+                    .is_none()
+                {
+                    notices.push(if input {
+                        SqlError::new("42704", format!("return type {ty} is only a shell"))
+                    } else {
+                        SqlError::new("42704", format!("argument type {ty} is only a shell"))
+                            .at(pos)
+                    });
+                }
+                staged.create_function(name, body, false, context)?;
+                "CREATE FUNCTION"
+            }
+            Ddl::Complete(name, input, output, layout) => {
+                name.require_public_write()?;
+                let id = self
+                    .enum_types()
+                    .resolve(None, &name.name)
+                    .ok_or_else(invalid)?;
+                let def = Definition {
+                    input: self.cast_function(&input, Type::Cstring)?,
+                    output: self.cast_function(&output, Type::Base(id))?,
+                    layout,
+                };
+                let entry = staged
+                    .enums
+                    .as_mut()
+                    .ok_or_else(invalid)?
+                    .base
+                    .types
+                    .get_mut(&id)
+                    .ok_or_else(invalid)?;
+                if entry.replace(def).is_some() {
+                    return Err(SqlError::new("42710", "type already exists"));
+                }
+                "CREATE TYPE"
+            }
+            Ddl::Create(source, target, spec, implicit) => {
+                let reg = &self.enum_types().base;
+                if reg.find(source, target).is_some() {
+                    return Err(SqlError::new("42710", "cast already exists"));
+                }
+                let method = match spec {
+                    MethodSpec::Binary => Method::Binary,
+                    MethodSpec::InOut => Method::InOut,
+                    MethodSpec::Function(name, arg) => {
+                        let f = self.cast_function(&name, arg)?;
+                        let ret = self.routines.definitions[&f]
+                            .sql
+                            .as_ref()
+                            .ok_or_else(invalid)?
+                            .result;
+                        Method::Function(f, reg.find(ret, target).map(|(id, _)| id))
+                    }
+                };
+                let cast = Cast {
+                    source,
+                    target,
+                    method,
+                    implicit,
+                };
+                self.validate_cast(cast)?;
+                let id = staged.reserve_relation_oid()?;
+                staged
+                    .enums
+                    .as_mut()
+                    .ok_or_else(invalid)?
+                    .base
+                    .casts
+                    .insert(id, cast);
+                "CREATE CAST"
+            }
+            Ddl::Drop(source, target) => {
+                let (id, _) = self
+                    .enum_types()
+                    .base
+                    .find(source, target)
+                    .ok_or_else(|| SqlError::new("42704", "cast does not exist"))?;
+                staged
+                    .enums
+                    .as_mut()
+                    .ok_or_else(invalid)?
+                    .base
+                    .casts
+                    .remove(&id);
+                "DROP CAST"
+            }
+            Ddl::DropFunction(name, args) => {
+                let Some([arg]) = args.as_deref() else {
+                    return Err(invalid());
+                };
+                let id = self.cast_function(&name, *arg)?;
+                if let Some(types) = staged.enums.as_mut() {
+                    types.base.casts.retain(|_, cast| {
+                        if matches!(cast.method,Method::Function(f,_) if f==id) {
+                            dropped.push(cast.label(self.enum_types()));
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+                staged.drop_function(name, args.as_deref(), context.search_path)?;
+                "DROP FUNCTION"
+            }
+            Ddl::DropType(name, cascade) => {
+                name.require_public_write()?;
+                let unsupported = || SqlError::new("0A000", "DROP TYPE supports base types only");
+                let id = self
+                    .enum_types()
+                    .resolve(None, &name.name)
+                    .ok_or_else(unsupported)?;
+                let types = staged.enums.as_mut().ok_or_else(unsupported)?;
+                types.base.types.remove(&id).ok_or_else(unsupported)?;
+                types.definitions.remove(&id);
+                for (&oid, f) in &self.routines.definitions {
+                    if let Some(sig) = &f.sql {
+                        if sig.result == Type::Base(id) || sig.types().contains(&Type::Base(id)) {
+                            if !cascade || !sig.internal {
+                                return Err(dependent());
+                            }
+                            dropped.push(format!(
+                                "function {}({})",
+                                f.name,
+                                base::name(sig.types()[0], self.enum_types())
+                            ));
+                            staged.routines.definitions.remove(&oid);
+                        }
+                    }
+                }
+                types.base.casts.retain(|_, cast| {
+                    if cast.source == Type::Base(id) || cast.target == Type::Base(id) {
+                        dropped.push(cast.label(self.enum_types()));
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if !cascade && !dropped.is_empty() {
+                    return Err(dependent());
+                }
+                "DROP TYPE"
+            }
+        };
+        staged.column_catalogs = Default::default();
+        staged.enum_type_catalog.take();
+        staged.routine_catalog.take();
+        staged.routines.invalidate();
+        staged.validate().map_err(|e| {
+            if tag.starts_with("DROP") {
+                dependent()
+            } else {
+                e
+            }
+        })?;
+        if !dropped.is_empty() {
+            let detail = dropped
+                .iter()
+                .map(|d| format!("drop cascades to {d}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            notices.push(if dropped.len() == 1 {
+                SqlError::new("00000", detail)
+            } else {
+                SqlError::new(
+                    "00000",
+                    format!("drop cascades to {} other objects", dropped.len()),
+                )
+                .detail(detail)
+            });
+        }
+        *self = staged;
+        Ok(Output::command(tag))
+    }
+}
+pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
+    let mut rows = Vec::new();
+    let oid = |v: u32| Value::Integer(v.into());
+    for (&id, c) in &catalog.enum_types().base.casts {
+        if name == "pg_cast" {
+            let (f, method) = match c.method {
+                Method::Binary => (0, b'b'),
+                Method::InOut => (0, b'i'),
+                Method::Function(f, _) => (f, b'f'),
+            };
+            rows.push(vec![
+                oid(id),
+                oid(c.source.oid() as u32),
+                oid(c.target.oid() as u32),
+                oid(f),
+                Value::Byte(if c.implicit { b'i' } else { b'e' }),
+                Value::Byte(method),
+            ]);
+        } else {
+            for (class, obj) in c.dependencies() {
+                rows.push(vec![
+                    oid(2605),
+                    oid(id),
+                    oid(0),
+                    oid(class),
+                    oid(obj),
+                    oid(0),
+                    Value::Byte(b'n'),
+                ]);
+            }
+        }
+    }
+    use Type::{Char, Int4, Oid};
+    let fields: &[(&str, Type)] = if name == "pg_cast" {
+        &[
+            ("oid", Oid),
+            ("castsource", Oid),
+            ("casttarget", Oid),
+            ("castfunc", Oid),
+            ("castcontext", Char),
+            ("castmethod", Char),
+        ]
+    } else {
+        &[
+            ("classid", Oid),
+            ("objid", Oid),
+            ("objsubid", Int4),
+            ("refclassid", Oid),
+            ("refobjid", Oid),
+            ("refobjsubid", Int4),
+            ("deptype", Char),
+        ]
+    };
+    column_catalogs::relation(name, fields, rows)
+}
