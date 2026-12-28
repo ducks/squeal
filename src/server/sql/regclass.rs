@@ -34,6 +34,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
 
 // Catalog, primary index name and index OID from the pinned PostgreSQL 18 catalogs.
 pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
+    ("pg_database", "pg_database_oid_index", 2672),
     ("pg_tablespace", "pg_tablespace_oid_index", 2697),
     ("pg_type", "pg_type_oid_index", 2703),
     ("pg_enum", "pg_enum_oid_index", 3502),

@@ -1,0 +1,16 @@
+what = "Support transaction and session advisory locks and inspect held locks."
+why = "The advisory_lock regression tests ownership across transaction boundaries, repeated acquisitions and release."
+how = "Track shared and exclusive lock keys per database, with transaction state in the working transaction and session owners tracked weakly."
+backup = "Report conflicts explicitly for blocking acquisitions while the catalog mutex serializes transactions."
+
+[context]
+id = "156-advisory-locks"
+status = "complete"
+branch = "feature/advisory-locks"
+depends_on = ["138-login-events"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/lockfuncs.c","src/backend/storage/lmgr/lock.c","src/test/regress/sql/advisory_lock.sql"]
+acceptance = ["Compare lock counts, key spaces, releases, warnings, conflicts and disconnect cleanup."]
+validation = ["make lint test","cargo build && python3 tests/advisory_locks.py"]
+evidence = ["docs/ADVISORY-LOCKS.md"]

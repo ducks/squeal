@@ -16,6 +16,7 @@ pub(super) struct ColumnCatalogs {
     inherits: OnceLock<Result<Box<Table>>>,
     indexes: OnceLock<Result<Box<Table>>>,
     constraints: OnceLock<Result<Box<Table>>>,
+    locks: OnceLock<Result<Box<Table>>>,
     database: OnceLock<Result<Box<Table>>>,
     events: OnceLock<Result<Box<Table>>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
@@ -57,11 +58,22 @@ impl ColumnCatalogs {
             "pg_inherits" => self
                 .inherits
                 .get_or_init(|| inherits(catalog).map(Box::new)),
+            "pg_locks" => {
+                return self
+                    .locks
+                    .get()
+                    .map(|entry| entry.as_deref().map_err(Clone::clone));
+            }
             "pg_database" => self.database.get_or_init(|| {
                 Ok(Box::new(relation(
                     "pg_database",
-                    &[("datname", Type::Name), ("dathasloginevt", Type::Bool)],
+                    &[
+                        ("oid", Type::Oid),
+                        ("datname", Type::Name),
+                        ("dathasloginevt", Type::Bool),
+                    ],
                     vec![vec![
+                        Value::Integer(catalog.database_oid.into()),
                         Value::Text(catalog.database_name.clone()),
                         Value::Bool(catalog.login_flag()),
                     ]],
@@ -96,6 +108,7 @@ impl ColumnCatalogs {
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
             "pg_constraint" => &mut self.constraints,
+            "pg_locks" => &mut self.locks,
             "pg_database" => &mut self.database,
             "pg_event_trigger" => &mut self.events,
             "pg_inherits" => &mut self.inherits,
@@ -477,4 +490,23 @@ fn inherits(catalog: &Catalog) -> Result<Table> {
         ],
         rows,
     ))
+}
+
+impl Catalog {
+    pub(in crate::sql) fn set_lock_snapshot(&mut self, rows: Vec<Vec<Value>>) {
+        self.column_catalogs.locks = OnceLock::from(Ok(Box::new(relation(
+            "pg_locks",
+            &[
+                ("locktype", Type::Text),
+                ("database", Type::Oid),
+                ("classid", Type::Oid),
+                ("objid", Type::Oid),
+                ("objsubid", Type::Int2),
+                ("pid", Type::Int4),
+                ("mode", Type::Text),
+                ("granted", Type::Bool),
+            ],
+            rows,
+        ))));
+    }
 }
