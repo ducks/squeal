@@ -1,0 +1,139 @@
+use super::*;
+use crate::sql::{
+    SearchPath,
+    parser::{ColumnDefinition, LikeClause},
+};
+
+fn source<'a>(catalog: &'a Catalog, clause: &LikeClause, path: SearchPath) -> Result<&'a Table> {
+    let name = &clause.source;
+    require_writable_with_path(name, path, "relation").map_err(|e| e.at(clause.position))?;
+    if catalog.views.contains_key(&name.name) {
+        return Err(SqlError::new("0A000", "LIKE on views is unsupported").at(clause.position));
+    }
+    if catalog.relation_oids.contains_key(&name.name) && !catalog.tables.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "42809",
+            format!("relation \"{name}\" is invalid in LIKE clause"),
+        )
+        .at(clause.position));
+    }
+    table_with_path(catalog, name, path).map_err(|e| e.at(clause.position))
+}
+
+pub(super) fn columns(
+    catalog: &Catalog,
+    local: Vec<ColumnDefinition>,
+    clauses: Vec<LikeClause>,
+    checks: &mut Vec<(String, String)>,
+    defaults: &mut BTreeMap<String, defaults::StoredDefault>,
+    path: SearchPath,
+) -> Result<Vec<ColumnDefinition>> {
+    if clauses.is_empty() {
+        return Ok(local);
+    }
+    let mut columns = Vec::new();
+    let mut local = local.into_iter();
+    let mut copied = BTreeSet::new();
+    let mut position = 0;
+    for clause in clauses {
+        columns.extend(local.by_ref().take(clause.after - position));
+        position = clause.after;
+        let table = source(catalog, &clause, path)?;
+        if columns.len() + table.columns.len() + local.len() > MAX_COLUMNS {
+            return Err(limit("catalog capacity exceeded"));
+        }
+        for (index, column) in table.columns.iter().enumerate() {
+            if !copied.insert(&column.name) {
+                return Err(SqlError::new(
+                    "42701",
+                    format!("column \"{}\" specified more than once", column.name),
+                ));
+            }
+            let required = table.not_null.contains(&index).then(|| {
+                table
+                    .not_null_names
+                    .as_ref()
+                    .and_then(|names| names.get(&index).cloned())
+            });
+            columns.push((column.name.clone(), column.ty, required, None));
+            if clause.defaults {
+                if let Some(default) = table.defaults.get(&index) {
+                    // Preserve resolved sequence references. CREATE allocates a new default OID.
+                    let mut copy = default.clone();
+                    copy.oid = None;
+                    defaults.insert(column.name.clone(), copy);
+                }
+            }
+        }
+        if clause.constraints {
+            checks.extend(
+                table
+                    .checks
+                    .iter()
+                    .map(|(name, sql)| (name.clone(), sql.clone())),
+            );
+        }
+    }
+    columns.extend(local);
+    Ok(columns)
+}
+
+// These objects need the new relation identity and final column ordinals.
+pub(super) fn extras(
+    catalog: &Catalog,
+    target: &RelationName,
+    clauses: &mut [LikeClause],
+    path: SearchPath,
+) -> Result<Vec<Statement>> {
+    let mut steps = Vec::new();
+    let mut sources = BTreeSet::new();
+    for clause in clauses {
+        let table = source(catalog, clause, path)?;
+        if !sources.insert(&clause.source.name) {
+            // Repeated columns are diagnosed when definitions are merged.
+            clause.indexes = false;
+            clause.comments = false;
+            continue;
+        }
+        if std::mem::take(&mut clause.indexes) {
+            if !table.unique_indexes.is_empty()
+                || !table.ordered_indexes.is_empty()
+                || !table.brin_indexes.is_empty()
+                || !table.gin_indexes.is_empty()
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "LIKE INCLUDING INDEXES supports primary keys only",
+                ));
+            }
+            if let Some(pk) = &table.primary_key {
+                if pk.deferred {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "copying deferred primary keys is unsupported",
+                    ));
+                }
+                let columns = pk
+                    .columns
+                    .iter()
+                    .map(|&i| table.columns[i].name.clone())
+                    .collect();
+                steps.push(Statement::AddPrimaryKey(target.clone(), None, columns));
+            }
+        }
+        if std::mem::take(&mut clause.comments) {
+            let oid = catalog.relation_oids[&clause.source.name];
+            if let Some(comments) = catalog.relation_comments.get(&oid) {
+                for (&number, text) in comments.range(1..) {
+                    let column = table.columns[number as usize - 1].name.clone();
+                    steps.push(Statement::CommentRelation(
+                        target.clone(),
+                        Some(column),
+                        Some(text.clone()),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(steps)
+}

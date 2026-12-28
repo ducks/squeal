@@ -82,6 +82,15 @@ impl Session {
         let mut sources = Sources::default();
         match statement {
             Create(name, _, _, options) => {
+                let temporary = name.schema.as_deref() == Some("pg_temp");
+                for clause in &mut options.like {
+                    if temporary != self.is_temporary(&clause.source) {
+                        return Err(unsupported());
+                    }
+                    if temporary {
+                        clause.source.schema = None;
+                    }
+                }
                 if options
                     .parents
                     .iter()
@@ -128,6 +137,7 @@ impl Session {
                 }
             }
             CreateIndex(_, name, ..)
+            | AddCheck(name, ..)
             | AddPrimaryKey(name, ..)
             | DropConstraint(name, ..)
             | CommentRelation(name, ..)

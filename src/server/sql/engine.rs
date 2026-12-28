@@ -36,6 +36,7 @@ pub(super) mod membership;
 mod namespace_tests;
 mod ordered_index;
 mod primary_key;
+mod table_like;
 #[cfg(test)]
 mod trigram_tests;
 #[cfg(test)]
@@ -1162,7 +1163,7 @@ pub(super) fn execute_with_notices(
     notices: &mut Vec<String>,
 ) -> Result<Output> {
     if serial::needs_expansion(&statement) {
-        return serial::expand(statement, catalog, |step, staged| {
+        return serial::expand(statement, catalog, context.search_path, |step, staged| {
             execute_with_notices(step, staged, context, notices)
         });
     }
@@ -1191,7 +1192,7 @@ pub(super) fn execute_with_notices(
             "no schema has been selected to create in",
         ));
     }
-    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name))
+    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddCheck(name,..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name))
     {
         return Err(SqlError::new(
             "0A000",
@@ -1382,6 +1383,9 @@ pub(super) fn execute_with_notices(
         Statement::DropConstraint(name, constraint) => {
             primary_key::drop(catalog, name, constraint, context)
         }
+        Statement::AddCheck(name, constraint, sql) => {
+            checks::add(catalog, name, constraint, sql, context.search_path)
+        }
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
@@ -1396,9 +1400,18 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut copied_defaults = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
-                    Statement::Create(name, definitions, checks, options) => {
+                    Statement::Create(name, definitions, mut checks, options) => {
+                        let definitions = table_like::columns(
+                            catalog,
+                            definitions,
+                            options.like,
+                            &mut checks,
+                            &mut copied_defaults,
+                            context.search_path,
+                        )?;
                         let tablespace = catalog.spaces.resolve(options.space.as_deref())?;
                         let (definitions, parents) = inheritance::columns(
                             catalog,
@@ -1570,13 +1583,17 @@ pub(super) fn execute_with_notices(
                     .checked_add(not_null::column_bytes(&column))
                     .filter(|n| *n <= MAX_BYTES)
                     .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
-                if let Some(expr) = default {
-                    let value = defaults::StoredDefault::new_with_catalog(
+                let value = if let Some(expr) = default {
+                    Some(defaults::StoredDefault::new_with_catalog(
                         &expr,
                         &column,
                         catalog,
                         context.into(),
-                    )?;
+                    )?)
+                } else {
+                    copied_defaults.remove(&column.name)
+                };
+                if let Some(value) = value {
                     bytes = bytes
                         .checked_add(value.bytes())
                         .filter(|n| *n <= MAX_BYTES)
