@@ -3442,7 +3442,11 @@ impl Parser<'_> {
                 return Ok(Administration::CreateDomain(name).statement());
             }
             if self.eat("operator") {
-                return self.hash_class();
+                return if self.is("=") {
+                    self.domain_equality(true)
+                } else {
+                    self.hash_class()
+                };
             }
             if self.eat("tablespace") {
                 let name = self.identifier()?;
@@ -4408,6 +4412,9 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 self.eat("restrict");
                 return Ok(Administration::DropDomain(name).statement());
+            }
+            if self.eat("operator") {
+                return self.domain_equality(false);
             }
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));

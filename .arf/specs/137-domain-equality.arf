@@ -1,0 +1,16 @@
+what = "Resolve equality operators for matching domain operands."
+why = "Simple CASE and NULLIF must apply the selected user's comparison routine once per pair."
+how = "Track operator to routine dependencies, validate matching signatures and invoke with evaluated operands."
+backup = "Reject unsupported operator signatures, schema options and declarations."
+
+[context]
+id = "137-domain-equality"
+status = "in_progress"
+branch = "feature/domain-equality"
+depends_on = ["126-security-label"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/operatorcmds.c","src/test/regress/sql/case.sql"]
+acceptance = ["Compare a nonstandard equality predicate, NULLIF, CASE, dependencies and rollback."]
+validation = ["make lint test","cargo build && python3 tests/domain_equality.py"]
+evidence = ["tests/domain_equality.py"]

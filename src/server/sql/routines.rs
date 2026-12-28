@@ -28,13 +28,17 @@ pub struct Definition {
 pub struct Registry {
     version: u8,
     pub definitions: BTreeMap<u32, Definition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) equalities: BTreeMap<u32, u32>,
     #[serde(skip)]
     programs: OnceLock<Arc<BTreeMap<u32, Bound>>>,
 }
 
 impl PartialEq for Registry {
     fn eq(&self, other: &Self) -> bool {
-        self.version == other.version && self.definitions == other.definitions
+        self.version == other.version
+            && self.definitions == other.definitions
+            && self.equalities == other.equalities
     }
 }
 impl Eq for Registry {}
@@ -44,6 +48,7 @@ impl Default for Registry {
         Self {
             version: 1,
             definitions: BTreeMap::new(),
+            equalities: BTreeMap::new(),
             programs: OnceLock::new(),
         }
     }
@@ -91,6 +96,14 @@ impl Registry {
         let mut programs = BTreeMap::new();
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
+        }
+        for (domain, oid) in &self.equalities {
+            let valid=self.definitions.get(oid).and_then(|d|d.sql.as_ref()).is_some_and(|sig|{
+                matches!(sig.types().as_slice(), [Type::Domain(a),Type::Domain(b)] if a==b && a.oid() as u32 == *domain) && sig.result==Type::Bool
+            });
+            if !valid {
+                return Err(SqlError::new("2BP01", "missing domain equality function"));
+            }
         }
         for (oid, definition) in &self.definitions {
             if *oid < 16384
@@ -477,6 +490,31 @@ pub(super) fn bind_call<'a>(
         ty: sql.result,
         label: definition.name.clone(),
     })
+}
+
+pub(super) fn domain_equality(
+    left: &Value,
+    lt: Type,
+    right: &Value,
+    rt: Type,
+    context: EvaluationContext,
+) -> Result<Option<Value>> {
+    if lt != rt || !matches!(lt, Type::Domain(_)) {
+        return Ok(None);
+    }
+    let Some(oid) = context
+        .routines
+        .and_then(|r| r.equalities.get(&(lt.oid() as u32)))
+    else {
+        return Ok(None);
+    };
+    let call = Call {
+        oid: *oid,
+        arg_types: Vec::new(),
+        volatile: true,
+    };
+    call.invoke(&[left.clone(), right.clone()], context)
+        .map(Some)
 }
 
 impl Call {

@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Debug)]
 pub enum Administration {
+    DomainEquality(Type, Option<RelationName>),
     CreateRole {
         name: String,
         login: bool,
@@ -21,6 +22,50 @@ impl Administration {
 }
 
 impl Parser<'_> {
+    pub(super) fn domain_equality(&mut self, create: bool) -> Result<Statement> {
+        self.expect("=")?;
+        self.expect("(")?;
+        let (left, right, function) = if create {
+            let (mut left, mut right, mut function) = (None, None, None);
+            loop {
+                let key = self.identifier()?;
+                self.expect("=")?;
+                match key.as_str() {
+                    "leftarg" if left.is_none() => left = Some(self.datatype()?),
+                    "rightarg" if right.is_none() => right = Some(self.datatype()?),
+                    "procedure" | "function" if function.is_none() => {
+                        function = Some(self.relation_name()?)
+                    }
+                    _ => return Err(self.fail("unsupported or repeated operator option")),
+                }
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            let (Some(left), Some(right), Some(function)) = (left, right, function) else {
+                return Err(self.fail("incomplete equality operator"));
+            };
+            (left, right, Some(function))
+        } else {
+            let left = self.datatype()?;
+            self.expect(",")?;
+            (left, self.datatype()?, None)
+        };
+        self.expect(")")?;
+        if left != right
+            || self
+                .enums
+                .and_then(|e| e.domain(left.oid() as u32))
+                .is_none()
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "operator requires matching user domains",
+            ));
+        }
+        Ok(Administration::DomainEquality(left, function).statement())
+    }
+
     pub(super) fn create_role(&mut self) -> Result<Statement> {
         let user = self.eat("user");
         if !user {

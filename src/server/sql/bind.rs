@@ -2840,6 +2840,13 @@ fn evaluate_scalar(
                 }
                 _ => {
                     let b = evaluate(b, row, parameters, context)?;
+                    if op == "=" {
+                        if let Some(result) =
+                            super::routines::domain_equality(&a, types.0, &b, types.1, context)?
+                        {
+                            return Ok(result);
+                        }
+                    }
                     if let Some(ordering) = compare_values(&a, types.0, &b, types.1, context)? {
                         Value::Bool(match op.as_str() {
                             "=" | "is not distinct from" => ordering.is_eq(),

@@ -77,8 +77,14 @@ pub fn evaluate(
                     cast = cast_context(value.clone(), *ty, condition.ty, false, context)?;
                     (&cast, condition.ty)
                 };
-            compare_values(left, left_type, &right, condition.ty, context)?
-                .is_some_and(|ordering| ordering.is_eq())
+            if let Some(result) =
+                super::routines::domain_equality(left, left_type, &right, condition.ty, context)?
+            {
+                result == Value::Bool(true)
+            } else {
+                compare_values(left, left_type, &right, condition.ty, context)?
+                    .is_some_and(|ordering| ordering.is_eq())
+            }
         } else {
             right == Value::Bool(true)
         };
