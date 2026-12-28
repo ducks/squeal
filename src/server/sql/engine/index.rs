@@ -265,12 +265,14 @@ pub(super) fn create(
                 }
             }
             owner.ordered_indexes.push(ordered_index::Definition::build(
-                name,
-                columns,
-                order,
-                predicate,
-                expressions.into_iter().map(|(_, sql)| sql).collect(),
-                fillfactor,
+                ordered_index::Build {
+                    name,
+                    columns,
+                    order,
+                    predicate,
+                    expressions: expressions.into_iter().map(|(_, sql)| sql).collect(),
+                    fillfactor,
+                },
                 target,
                 EvaluationContext {
                     routines: Some(&catalog.routines),

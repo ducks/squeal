@@ -4,6 +4,15 @@ use std::cmp::Ordering;
 use std::sync::{Arc, OnceLock};
 type Directory = Arc<Vec<(i64, usize)>>;
 
+pub(super) struct Build {
+    pub(super) name: String,
+    pub(super) columns: Vec<usize>,
+    pub(super) order: Vec<IndexOrder>,
+    pub(super) predicate: Option<String>,
+    pub(super) expressions: Vec<String>,
+    pub(super) fillfactor: Option<u8>,
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
@@ -222,16 +231,15 @@ impl Definition {
         (self.columns.len(), attributes)
     }
 
-    pub(super) fn build(
-        name: String,
-        mut columns: Vec<usize>,
-        order: Vec<IndexOrder>,
-        predicate: Option<String>,
-        expressions: Vec<String>,
-        fillfactor: Option<u8>,
-        table: &Table,
-        context: EvaluationContext,
-    ) -> Result<Self> {
+    pub(super) fn build(spec: Build, table: &Table, context: EvaluationContext) -> Result<Self> {
+        let Build {
+            name,
+            mut columns,
+            order,
+            predicate,
+            expressions,
+            fillfactor,
+        } = spec;
         let mut routine = None;
         for sql in &expressions {
             if let Some(key) = Routine::capture(sql, &table.columns, context)? {
