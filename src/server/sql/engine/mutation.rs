@@ -422,6 +422,8 @@ impl Mutation {
         let mut output = Output::command("");
         output.columns = self.describe();
         let mut count = 0;
+        let mut after_rows = Vec::new();
+        let after = triggers::has_after(target);
         let mut retained = 0;
         let mut projected = 0;
         let mut keys = self
@@ -454,7 +456,15 @@ impl Mutation {
                 let mut new = update::apply(assignments, input, self.target_len, values, context)?;
                 generation.project(&mut new, false)?;
                 generation.project(&mut new, true)?;
-                changed = triggers::retain(catalog, target, &new, context, Some(assignments))?;
+                changed = triggers::retain(
+                    catalog,
+                    target,
+                    &new,
+                    context,
+                    Some(assignments),
+                    "UPDATE",
+                    false,
+                )?;
                 if changed {
                     for &i in &target.not_null {
                         if new[i] == Value::Null {
@@ -474,9 +484,20 @@ impl Mutation {
                     replacement = Some(new);
                 }
             }
+            if input.is_some() && self.assignments.is_none() {
+                changed = triggers::retain(catalog, target, old, context, None, "DELETE", false)?;
+            }
             let row = replacement.as_deref().unwrap_or(old);
             if let Some(input) = input.filter(|_| changed) {
+                if !self.returning.is_empty() {
+                    if let Some(tx) = context.txid {
+                        tx.returning_row();
+                    }
+                }
                 count += 1;
+                if after {
+                    after_rows.push(row.to_vec());
+                }
                 if !self.returning.is_empty() {
                     let mut result = Vec::with_capacity(self.returning.len());
                     for &(i, _) in &self.returning {
@@ -522,8 +543,6 @@ impl Mutation {
         // Unchanged heap tuples precede replacement tuples in UPDATE FROM scans.
         rows.append(&mut updated);
         drop(keys);
-        drop(plans);
-        output.relations = relations;
         let deleting = self.assignments.is_none();
         let command = if deleting { "DELETE" } else { "UPDATE" };
         output.tag = if only.is_some() {
@@ -533,6 +552,10 @@ impl Mutation {
         };
         if count > 0 {
             delete::check_references(catalog, name, &rows, deleting)?;
+            for row in &after_rows {
+                triggers::retain(catalog, target, row, context, None, command, true)?;
+            }
+            drop(plans);
             let mut candidate = catalog.clone();
             let table = candidate
                 .tables
@@ -545,6 +568,7 @@ impl Mutation {
             candidate.validate()?;
             *catalog = candidate;
         }
+        output.relations = relations;
         if let Some(c) = self.current.as_ref().filter(|c| c.analyze) {
             let mut lines = Vec::new();
             let relation = regclass::quote(name);

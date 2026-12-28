@@ -9,6 +9,7 @@ pub(super) const MAX_STATEMENTS: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Keep,
+    Old,
     Skip,
 }
 
@@ -16,6 +17,7 @@ pub(super) enum Action {
 pub(super) enum Instruction {
     Return(Action),
     Raise(String),
+    Notice(String, Vec<Expr>),
     Null,
     Block(Vec<Instruction>),
     If {
@@ -34,24 +36,48 @@ impl Program {
         parser::parse_trigger_body(body)
     }
 
+    #[cfg(test)]
     pub(super) fn invoke(
         &self,
         columns: &[Column],
         row: &[Value],
         context: EvaluationContext<'_>,
     ) -> Result<Action> {
+        self.invoke_event(columns, row, context, "INSERT", false)
+    }
+
+    pub(super) fn invoke_event(
+        &self,
+        columns: &[Column],
+        row: &[Value],
+        context: EvaluationContext<'_>,
+        operation: &str,
+        after: bool,
+    ) -> Result<Action> {
         if columns.len() != row.len() || columns.len() > 128 {
             return Err(SqlError::new("XX000", "invalid trigger row descriptor"));
         }
-        let columns: Vec<_> = columns
+        let mut columns: Vec<_> = columns
             .iter()
             .map(|column| Column {
-                qualifier: Some("new".into()),
+                qualifier: Some(if operation == "DELETE" { "old" } else { "new" }.into()),
                 name: column.name.clone(),
                 ty: column.ty,
             })
             .collect();
-        execute(&self.instructions, &columns, row, context)?.ok_or_else(|| {
+        let mut values = row.to_vec();
+        for (name, value) in [
+            ("tg_op", operation),
+            ("tg_when", if after { "AFTER" } else { "BEFORE" }),
+        ] {
+            columns.push(Column {
+                qualifier: None,
+                name: name.into(),
+                ty: Type::Text,
+            });
+            values.push(Value::Text(value.into()));
+        }
+        execute(&self.instructions, &columns, &values, context)?.ok_or_else(|| {
             SqlError::new(
                 "2F005",
                 "control reached end of trigger procedure without RETURN",
@@ -84,7 +110,14 @@ pub(super) fn validate_condition(expr: &Expr, depth: usize) -> Result<()> {
     let child = |expr| validate_condition(expr, depth + 1);
     match &expr.kind {
         ExprKind::Literal(_, ty) if scalar(*ty) => Ok(()),
-        ExprKind::Column(Some(qualifier), _) if qualifier == "new" => Ok(()),
+        ExprKind::Column(Some(qualifier), _) if matches!(qualifier.as_str(), "new" | "old") => {
+            Ok(())
+        }
+        ExprKind::Column(None, name) if matches!(name.as_str(), "tg_op" | "tg_when") => Ok(()),
+        ExprKind::In(value, args, _) => {
+            child(value)?;
+            args.iter().try_for_each(child)
+        }
         ExprKind::UnaryMinus(inner)
         | ExprKind::Field(inner, _)
         | ExprKind::BitNot(inner)
@@ -118,6 +151,34 @@ fn execute(
         let action = match instruction {
             Instruction::Return(action) => Some(*action),
             Instruction::Raise(message) => return Err(SqlError::new("P0001", message)),
+            Instruction::Notice(fmt, args) => {
+                let mut message = String::new();
+                let mut chars = fmt.chars().peekable();
+                let mut args = args.iter();
+                while let Some(c) = chars.next() {
+                    if c != '%' || chars.next_if_eq(&'%').is_some() {
+                        message.push(c);
+                        continue;
+                    }
+                    let expr = args.next().expect("checked format");
+                    let bound = bind::bind_with_context(expr, columns, context.into())?;
+                    let value = bind::evaluate(&bound, row, &[], context)?;
+                    message.push_str(
+                        value
+                            .wire_with_context(context)
+                            .as_deref()
+                            .unwrap_or("<NULL>"),
+                    );
+                    if message.len() > MAX_BODY_BYTES {
+                        return Err(SqlError::new("54000", "trigger notice too long"));
+                    }
+                }
+                context
+                    .txid
+                    .ok_or_else(|| SqlError::new("0A000", "routine notices require a session"))?
+                    .notice(&message)?;
+                None
+            }
             Instruction::Null => None,
             Instruction::Block(nested) => execute(nested, columns, row, context)?,
             Instruction::If {

@@ -568,7 +568,7 @@ mod tests {
         let oid = catalog.function_oid("routines", "guard", &[]).unwrap();
         let invoke = |c: &Catalog| {
             c.routines
-                .invoke(oid, &[], &[], EvaluationContext::default())
+                .invoke(oid, &[], &[], EvaluationContext::default(), "INSERT", false)
         };
         assert_eq!(
             invoke(&catalog).unwrap(),
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(
             restored
                 .routines
-                .invoke(oid, &[], &[], EvaluationContext::default())
+                .invoke(oid, &[], &[], EvaluationContext::default(), "INSERT", false)
                 .unwrap_err()
                 .code,
             "42601"

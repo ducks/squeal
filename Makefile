@@ -487,6 +487,7 @@ test-upstream-sql:
 	python3 tests/copy_csv.py
 	python3 tests/copy_export.py
 	python3 tests/copy_returning.py
+	python3 tests/row_trigger_events.py
 	python3 tests/copy_encoding.py
 	python3 tests/copy_roundtrip.py
 	python3 tests/client_legacy_encoding.py

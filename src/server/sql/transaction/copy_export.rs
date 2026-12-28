@@ -12,6 +12,8 @@ pub struct Export {
     force: Vec<bool>,
     next: usize,
     failure: Option<SqlError>,
+    notice_counts: Vec<usize>,
+    sent: usize,
 }
 
 impl Session {
@@ -85,9 +87,22 @@ impl Session {
                 false
             }
         };
-        let (output, _) = self
+        let capture = export.path.is_none() && !matches!(export.statement, Statement::Select(_));
+        if capture {
+            if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &self.ownership {
+                tx.identity.start_copy_rows();
+            }
+        }
+        let result = self
             .execute_statement_partial(export.statement, &mut failure)
-            .await?;
+            .await;
+        let notice_counts = match &self.ownership {
+            Ownership::Implicit(tx) | Ownership::Explicit(tx) if capture => {
+                tx.identity.finish_copy_rows()
+            }
+            _ => Vec::new(),
+        };
+        let (output, _) = result?;
         if constant && output.rows.is_empty() {
             if let Some(error) = failure.take() {
                 return Err(error);
@@ -157,11 +172,25 @@ impl Session {
             force,
             next: 0,
             failure,
+            notice_counts,
+            sent: 0,
         })
     }
 }
 
 impl Export {
+    pub fn before_row(&mut self, session: &mut Session) -> Vec<SqlError> {
+        if self.header {
+            return Vec::new();
+        }
+        let Some(&end) = self.notice_counts.get(self.next) else {
+            return Vec::new();
+        };
+        let count = (end - self.sent).min(session.notices.len());
+        self.sent = end;
+        session.notices.drain(..count).collect()
+    }
+
     pub fn width(&self) -> usize {
         self.columns.len()
     }

@@ -213,6 +213,12 @@ pub enum DeleteAction {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TriggerWhen {
+    Events {
+        after: bool,
+        insert: bool,
+        update: bool,
+        delete: bool,
+    },
     NotNull(String),
     AnyInt(String, Vec<i32>),
 }
@@ -4713,23 +4719,56 @@ impl Parser<'_> {
             }
             if self.eat("trigger") {
                 let name = self.identifier()?;
-                self.expect("before")?;
-                self.expect("insert")?;
-                self.expect("or")?;
-                self.expect("update")?;
-                self.expect("of")?;
-                let column = self.identifier()?;
+                let after = self.eat("after");
+                if !after {
+                    self.expect("before")?;
+                }
+                let (mut insert, mut update, mut delete) = (false, false, false);
+                loop {
+                    let event = if self.eat("insert") {
+                        &mut insert
+                    } else if self.eat("delete") {
+                        &mut delete
+                    } else {
+                        self.expect("update")?;
+                        &mut update
+                    };
+                    if *event {
+                        return Err(self.fail("duplicate trigger event"));
+                    }
+                    *event = true;
+                    if !self.eat("or") {
+                        break;
+                    }
+                }
+                let column = if !after && insert && update && !delete && self.eat("of") {
+                    self.identifier()?
+                } else {
+                    String::new()
+                };
                 self.expect("on")?;
                 let table = self.relation_name()?;
                 self.expect("for")?;
                 self.expect("each")?;
                 self.expect("row")?;
-                self.expect("when")?;
-                self.expect("(")?;
-                let condition = TriggerWhen::from_expr(self.expr(0)?)?;
-                self.expect(")")?;
+                let condition = if column.is_empty() {
+                    TriggerWhen::Events {
+                        after,
+                        insert,
+                        update,
+                        delete,
+                    }
+                } else {
+                    self.expect("when")?;
+                    self.expect("(")?;
+                    let condition = TriggerWhen::from_expr(self.expr(0)?)?;
+                    self.expect(")")?;
+                    condition
+                };
                 self.expect("execute")?;
-                self.expect("function")?;
+                if !self.eat("procedure") {
+                    self.expect("function")?;
+                }
                 let function = self.relation_name()?;
                 self.expect("(")?;
                 self.expect(")")?;

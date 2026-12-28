@@ -944,7 +944,7 @@ impl PreparedInsert {
             }
             if has_triggers {
                 let target = table(catalog, &self.target)?;
-                if !triggers::retain(catalog, target, &row, context, None)? {
+                if !triggers::retain(catalog, target, &row, context, None, "INSERT", false)? {
                     bytes = before_row;
                     continue;
                 }
@@ -985,9 +985,22 @@ impl PreparedInsert {
             if staged.len() >= remaining {
                 return Err(limit("table row limit exceeded"));
             }
+            if !self.returning.is_empty() {
+                if let Some(tx) = context.txid {
+                    tx.returning_row();
+                }
+            }
             staged.push(row);
         }
         foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
+        if has_triggers {
+            let target = table(catalog, &self.target)?;
+            if triggers::has_after(target) {
+                for row in &staged {
+                    triggers::retain(catalog, target, row, context, None, "INSERT", true)?;
+                }
+            }
+        }
         let count = staged.len();
         let mut output = Output::command(if self.copy_from {
             format!("COPY {count}")
