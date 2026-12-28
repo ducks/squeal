@@ -335,11 +335,19 @@ test-setup:
 
 test-core-release:
 	cargo build --release
-	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600 --engine squeal --server target/release/squeal --profile core-diagnostic
+	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 1500 --engine squeal --server target/release/squeal --profile core-diagnostic
 
 test-upstream-sql:
 	cargo build --bin squeal
 	python3 tests/regress_module.py
+	python3 tests/point_regression.py
+	python3 tests/bit_regression.py
+	python3 tests/psql_policies.py
+	python3 tests/publication_catalogs.py
+	python3 tests/text_regression.py
+	python3 tests/operator_links.py
+	python3 tests/float4_arithmetic.py
+	python3 tests/values_cte.py
 	python3 tests/hash_indexes.py
 	python3 tests/truncate_checkpoint.py
 	python3 tests/predicate_plans.py

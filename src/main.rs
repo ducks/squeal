@@ -194,6 +194,8 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "uuid" => "standalone: generates UUID values and uses its own table and index",
         "money" => "standalone: exercises monetary operators on local values",
         "advisory_lock" => "standalone: uses this database and locks acquired by its own session",
+        "bit" => "standalone: creates its own bit and varbit tables and inspects local defaults",
+        "drop_operator" => "standalone: creates and removes pairs of bigint comparison operators",
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
         "psql_crosstab" => "standalone: client pivots use only locally created tables",
@@ -256,6 +258,12 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
 fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
+    }
+    if name == "point" {
+        return (
+            "requires test_setup: reads POINT_TBL and creates its own temporary GiST index",
+            vec!["test_setup".into()],
+        );
     }
     if name == "portals_p2" {
         return (
@@ -971,6 +979,7 @@ mod tests {
     #[test]
     fn fixture_audits_preserve_required_setup() {
         let prior = vec!["test_setup".to_string(), "create_index".to_string()];
+        assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("select_distinct_on", &prior).1, prior);
         assert!(dependencies("case", &prior).1.is_empty());
