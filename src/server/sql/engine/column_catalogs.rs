@@ -367,6 +367,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 I(coll),
                 catalog.namespaces.acls.column(rel as u32, num as i16),
                 C(storage),
+                Value::Null,
             ],
         )?;
     }
@@ -404,6 +405,16 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             &index
         } else {
             continue;
+        };
+        let stats = if table.is_none() {
+            catalog
+                .tables
+                .values()
+                .flat_map(|t| &t.ordered_indexes)
+                .find(|i| i.name.as_ref() == name)
+                .and_then(|idx| idx.statistics.as_ref())
+        } else {
+            None
         };
         for (i, column) in columns.iter().enumerate() {
             let ty = column.ty;
@@ -448,6 +459,9 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     } else {
                         b'x'
                     }),
+                    stats
+                        .and_then(|s| s.get(&i))
+                        .map_or(Value::Null, |v| Value::Integer((*v).into())),
                 ],
             )?;
         }
@@ -470,6 +484,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attcollation", Type::Oid),
             ("attacl", Type::AclArray),
             ("attstorage", Type::Char),
+            ("attstattarget", Type::Int2),
         ],
         rows,
     ))

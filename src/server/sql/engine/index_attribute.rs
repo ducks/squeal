@@ -23,13 +23,41 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
     let mut used = BTreeSet::new();
     attrs
         .iter()
-        .map(|n| {
-            let mut col = t.columns.get(n.checked_sub(1)?)?.clone();
+        .enumerate()
+        .map(|(k, n)| {
+            let mut col = if *n == 0 {
+                let i = t.ordered_indexes.iter().find(|i| i.name.as_ref() == name)?;
+                let slot = i.columns[k];
+                if slot < t.columns.len() {
+                    Column {
+                        qualifier: None,
+                        name: "lower".into(),
+                        ty: Type::Text,
+                    }
+                } else {
+                    let sql = i.expressions.as_ref()?.get(slot - t.columns.len())?;
+                    let expr = crate::sql::parser::stored_expression(sql).ok()?;
+                    let key = index_predicate::key(sql, &t.columns).ok()?;
+                    let name = if let crate::sql::parser::ExprKind::Call(name, ..) = expr.kind {
+                        name
+                    } else {
+                        "expr".into()
+                    };
+                    Column {
+                        qualifier: None,
+                        name,
+                        ty: key.ty,
+                    }
+                }
+            } else {
+                t.columns.get(*n - 1)?.clone()
+            };
+            let base = col.name.clone();
             for k in 1..=attrs.len() {
                 if used.insert(col.name.clone()) {
                     return Some(col);
                 }
-                col.name = format!("{}{k}", t.columns[*n - 1].name);
+                col.name = format!("{base}{k}");
             }
             None
         })
@@ -122,4 +150,76 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
             .and_then(|o| o[k].class);
         btree_class::class_oid(oid, alt)
     }))
+}
+
+pub(super) fn statistics(
+    catalog: &mut Catalog,
+    name: RelationName,
+    pos: i64,
+    target: i64,
+    context: EvaluationContext,
+) -> Result<Output> {
+    require_writable_with_path(&name, context.search_path, "index")?;
+    let mut staged = catalog.clone();
+    let key = &name.name;
+    let Some(t) = staged
+        .tables
+        .values_mut()
+        .find(|t| t.index_names().any(|n| n == key))
+    else {
+        return Err(SqlError::new(
+            "42P01",
+            format!("relation \"{key}\" does not exist"),
+        ));
+    };
+    let Some(idx) = t
+        .ordered_indexes
+        .iter_mut()
+        .find(|i| i.name.as_ref() == key)
+    else {
+        return Err(SqlError::new(
+            "0A000",
+            "statistics require ordinary btree indexes",
+        ));
+    };
+    let (keys, attrs) = idx.attributes(t.columns.len());
+    if pos < 1 || pos > attrs.len() as i64 {
+        return Err(SqlError::new(
+            "42703",
+            format!("column number {pos} of relation \"{key}\" does not exist"),
+        ));
+    }
+    let k = pos as usize - 1;
+    if attrs[k] != 0 {
+        let col = &t.columns[attrs[k] - 1].name;
+        if k >= keys {
+            return Err(SqlError::new(
+                "0A000",
+                format!("cannot alter statistics on included column \"{col}\" of index \"{key}\""),
+            ));
+        }
+        return Err(SqlError::new(
+            "0A000",
+            format!(
+                "cannot alter statistics on non-expression column \"{col}\" of index \"{key}\""
+            ),
+        )
+        .hint("Alter statistics on table column instead."));
+    }
+    if !(-1..=10000).contains(&target) {
+        return Err(SqlError::new("22023", "statistics target out of range"));
+    }
+    let stats = idx.statistics.get_or_insert_with(Default::default);
+    if target < 0 {
+        stats.remove(&k);
+    } else {
+        stats.insert(k, target as i16);
+    }
+    if stats.is_empty() {
+        idx.statistics = None;
+    }
+    staged.column_catalogs = Default::default();
+    staged.validate()?;
+    *catalog = staged;
+    Ok(Output::command("ALTER INDEX"))
 }

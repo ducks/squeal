@@ -19,6 +19,8 @@ pub(super) struct Definition {
     // Expression slots follow the physical columns in the comparison row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) expressions: Option<Box<[String]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) statistics: Option<Box<std::collections::BTreeMap<usize, i16>>>,
     pub(super) positions: Vec<usize>,
     // One key and starting position per distinct integer. Reconstruct from
     // validated positions on recovery rather than duplicating keys in WAL.
@@ -164,6 +166,7 @@ impl Definition {
                 .then(|| order.into_boxed_slice()),
             predicate: predicate.map(String::into_boxed_str),
             expressions: (!expressions.is_empty()).then(|| expressions.into_boxed_slice()),
+            statistics: None,
             positions: Vec::new(),
             directory: OnceLock::new(),
         };
@@ -188,7 +191,8 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         // Keep the original catalog charge for stores without expression metadata.
-        let base = std::mem::size_of::<Self>()
+        let base = std::mem::size_of::<Self>() - std::mem::size_of_val(&self.statistics)
+            + self.statistics.as_ref().map_or(0, |s| 64 + s.len() * 32)
             - std::mem::size_of_val(&self.expressions)
             - std::mem::size_of_val(&self.directory);
         self.name.len()
@@ -283,6 +287,15 @@ impl Definition {
                     "0A000",
                     "unsupported ordinary btree column type",
                 ));
+            }
+        }
+        if let Some(stats) = &self.statistics {
+            let (keys, attrs) = self.attributes(table.columns.len());
+            if stats
+                .iter()
+                .any(|(&i, v)| i >= keys || attrs[i] != 0 || !(0..=10000).contains(v))
+            {
+                return Err(limit("invalid index statistics target"));
             }
         }
         let expressions = self.expressions.as_deref();

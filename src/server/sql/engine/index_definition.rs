@@ -97,7 +97,7 @@ pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
         ExprKind::Binary(op, left, right)
             if matches!(
                 op.as_str(),
-                "and" | "or" | "->>" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
+                "and" | "or" | "+" | "->>" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
             ) =>
         {
             let mut a = child(left)?;

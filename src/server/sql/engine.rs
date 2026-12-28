@@ -1593,6 +1593,9 @@ pub(super) fn execute_from(
             table_with_path(catalog, &name, context.search_path)?;
             Ok(Output::command("LOCK TABLE"))
         }
+        Statement::IndexStatistics(name, pos, target) => {
+            index_attribute::statistics(catalog, name, pos, target, context)
+        }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }

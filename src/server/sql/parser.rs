@@ -369,6 +369,7 @@ pub enum Statement {
     LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
     HashMaintenance(RelationName, Option<u8>),
+    IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName),
     Truncate(Vec<RelationName>),
     Checkpoint,
@@ -3897,6 +3898,18 @@ impl Parser<'_> {
             }
             if self.eat("index") {
                 let name = self.relation_name()?;
+                if self.eat("alter") {
+                    self.eat("column");
+                    let pos = self.sequence_integer()?;
+                    self.expect("set")?;
+                    self.expect("statistics")?;
+                    let target = if self.eat("default") {
+                        -1
+                    } else {
+                        self.sequence_integer()?
+                    };
+                    return Ok(Statement::IndexStatistics(name, pos, target));
+                }
                 self.expect("set")?;
                 return Ok(Statement::HashMaintenance(
                     name,
@@ -6510,6 +6523,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)
