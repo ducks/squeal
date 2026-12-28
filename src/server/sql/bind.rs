@@ -939,6 +939,27 @@ fn bind_depth(
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
     }
+    // Long boolean chains should not retain a full scalar frame per term.
+    if let ExprKind::Binary(op, left, right) = &expr.kind {
+        if matches!(op.as_str(), "and" | "or") {
+            let operand = |expr: &Expr| {
+                boolean_expr(bind_depth(
+                    expr,
+                    columns,
+                    depth + 1,
+                    inaccessible,
+                    aliases,
+                    context,
+                )?)
+                .map(Box::new)
+            };
+            return Ok(Bound {
+                kind: Kind::Binary(op.clone(), operand(left)?, operand(right)?),
+                ty: Type::Bool,
+                label: "?column?".into(),
+            });
+        }
+    }
     // Nested records need only their fields. Keep the full scalar binder off this path.
     if let ExprKind::Row(args) = &expr.kind {
         super::record::check_width(args.len())?;
@@ -1379,10 +1400,7 @@ fn bind_scalar(
                     label: "?column?".into(),
                 });
             }
-            if ["and", "or"].contains(&op.as_str()) {
-                a = boolean_expr(a)?;
-                b = boolean_expr(child(b_expr)?)?;
-            } else if op == "<<=" {
+            if op == "<<=" {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty]
                     .iter()
