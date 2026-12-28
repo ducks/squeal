@@ -1508,12 +1508,13 @@ impl Session {
         let notice;
         let mut notices = Vec::new();
         let select_rows = |select, catalog: &Catalog, failure: &mut Option<SqlError>| {
-            let plan = engine::prepare_select_with_parameters_with_context(
+            let mut plan = engine::prepare_select_with_parameters_with_context(
                 select,
                 catalog,
                 &[],
                 context.into(),
             )?;
+            plan.fold_cases()?;
             let (output, error) = plan.execute_partial(&[], context);
             *failure = error;
             Ok::<_, SqlError>(output)

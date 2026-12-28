@@ -364,6 +364,7 @@ impl Mutation {
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
         let checks = checks::compile(&target.checks, &target.columns)?;
         let mut rows = Vec::with_capacity(target.rows.len());
+        let mut updated = Vec::new();
         let mut output = Output::command("");
         output.columns = self.describe();
         let mut count = 0;
@@ -435,10 +436,17 @@ impl Mutation {
             for value in row {
                 retained = write::budget(retained, value.bytes())?;
             }
+            let append = self.from.is_some() && replacement.is_some();
             let mut stored = replacement.unwrap_or_else(|| old.to_vec());
             generation.clear_virtual(&mut stored);
-            rows.push(stored);
+            if append {
+                updated.push(stored);
+            } else {
+                rows.push(stored);
+            }
         }
+        // Unchanged heap tuples precede replacement tuples in UPDATE FROM scans.
+        rows.append(&mut updated);
         drop(keys);
         drop(plans);
         output.relations = relations;

@@ -5,6 +5,12 @@ pub(super) fn plan(
     query: &PreparedSelect<'_>,
     scans: crate::sql::settings::ScanSettings,
 ) -> Result<Output> {
+    if folding::empty(query)? {
+        let mut lines = Vec::new();
+        node(&mut lines, 0, "Result");
+        detail(&mut lines, 0, "One-Time Filter", "false");
+        return Ok(output(lines));
+    }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
     } else {

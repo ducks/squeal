@@ -1,0 +1,16 @@
+what = "Plan constant CASE results and execute the query portions of the upstream case regression."
+why = "Potentially reachable constant errors must surface before rows are emitted, while unreachable CASE arms remain unevaluated."
+how = "Fold constant integer and Boolean expressions in projected CASE arms. Skip single-table scans with constant false filters, explain the Result node, use the smaller cross join input as inner, append UPDATE FROM replacements and concatenate equal-rank arrays."
+backup = "Keep folding restricted to context-independent expressions and preserve the array size and memory limits."
+
+[context]
+id = "131-case-queries"
+status = "complete"
+branch = "feature/case-queries"
+depends_on = ["005g-searched-case", "011b168-simple-case", "011b81-array-constructors", "011b149-update", "103-explain-series", "124-comma-equijoin"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/util/clauses.c", "src/backend/executor/nodeResult.c", "src/backend/executor/nodeNestloop.c", "src/backend/executor/nodeModifyTable.c", "src/backend/utils/adt/array_userfuncs.c", "src/test/regress/sql/case.sql", "src/test/regress/expected/case.out"]
+acceptance = ["Compare constant errors, short circuiting, NULLIF filters, cross joins, UPDATE FROM and enum array casts with PostgreSQL. Report remaining procedural language and domain gaps separately."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/case_queries.py", "python3 tests/simple_case.py", "python3 tests/update.py", "python3 tests/comma_equijoin.py", "python3 tests/explain_series.py"]
+evidence = ["docs/CASE-QUERIES.md"]

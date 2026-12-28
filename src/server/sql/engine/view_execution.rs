@@ -94,6 +94,9 @@ impl PreparedSelect<'_> {
         context: EvaluationContext,
         visit: &mut Visitor<'_>,
     ) -> Result<()> {
+        if folding::empty(self)? {
+            return Ok(());
+        }
         let inputs = membership::Inputs::new(&self.memberships, context.memberships);
         let context = EvaluationContext {
             memberships: Some(&inputs),
