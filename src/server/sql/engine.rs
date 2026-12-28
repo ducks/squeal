@@ -3218,10 +3218,7 @@ fn prepare_select_arm<'a>(
         for inner in &mut memberships {
             finish_nested_inference(inner)?;
         }
-        for argument in aggregates
-            .iter_mut()
-            .filter_map(|plan| plan.argument.as_mut())
-        {
+        for argument in aggregates.iter_mut().flat_map(|plan| plan.arguments()) {
             super::inference::finish(argument)?;
         }
         for projection in projections
@@ -3309,11 +3306,7 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
         .chain(&mut plan.filter)
         .chain(&mut plan.group_by)
         .chain(&mut plan.having)
-        .chain(
-            plan.aggregates
-                .iter_mut()
-                .filter_map(|plan| plan.argument.as_mut()),
-        )
+        .chain(plan.aggregates.iter_mut().flat_map(|plan| plan.arguments()))
         .chain(&mut plan.offset)
         .chain(&mut plan.count)
     {
