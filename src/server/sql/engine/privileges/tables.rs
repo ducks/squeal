@@ -20,6 +20,17 @@ const MAINTAIN: u8 = 128;
 impl Privileges {
     pub(super) fn validate_table_rights(&self, catalog: &Catalog) -> Result<()> {
         let roles = self.role_oids().into_values().collect::<BTreeSet<_>>();
+        if self.defaults.iter().any(|(owner, schema, recipient)| {
+            !roles.contains(owner)
+                || !roles.contains(recipient)
+                || !catalog
+                    .namespaces
+                    .grants()
+                    .into_keys()
+                    .any(|n| catalog.namespaces.oid(&n) == Some(*schema))
+        }) {
+            return Err(limit("invalid default privilege metadata"));
+        }
         for (&oid, entries) in &self.table_rights {
             let mut keys = BTreeSet::new();
             if !catalog.relation_oids.iter().any(|(n, id)| {
@@ -278,6 +289,8 @@ impl Catalog {
             )?;
         }
         let acl = &mut self.namespaces.acls;
+        acl.defaults
+            .retain(|(owner, _, recipient)| !ids.contains(owner) && !ids.contains(recipient));
         for role in acl.roles.values_mut() {
             if ids.contains(&role.oid) {
                 role.database = None;
@@ -308,5 +321,66 @@ impl Catalog {
             )?;
         }
         Ok(())
+    }
+}
+
+impl Catalog {
+    pub(super) fn default_grant(
+        &mut self,
+        actor: u32,
+        owner: &str,
+        schema: &str,
+        recipient: &str,
+        grant: bool,
+    ) -> Result<()> {
+        let creator = self.resolve_role(self.namespaces.acls.owner(), owner)?;
+        let role = self.resolve_role(self.namespaces.acls.owner(), recipient)?;
+        if !self.namespaces.acls.inherits(actor, creator) {
+            return Err(SqlError::new(
+                "42501",
+                "permission denied to change default privileges",
+            ));
+        }
+        let ns = self
+            .namespaces
+            .oid(schema)
+            .ok_or_else(|| SqlError::new("3F000", format!("schema \"{schema}\" does not exist")))?;
+        if creator == role || creator == 10 || role == 10 {
+            return Err(SqlError::new(
+                "0A000",
+                "default grants require two distinct non-bootstrap roles",
+            ));
+        }
+        let entry = (creator, ns, role);
+        if grant {
+            self.namespaces.acls.defaults.insert(entry);
+        } else {
+            self.namespaces.acls.defaults.remove(&entry);
+        }
+        Ok(())
+    }
+    pub(in crate::sql::engine) fn apply_default_grants(&mut self, name: &str, actor: u32) {
+        if !self.tables.contains_key(name) && !self.views.contains_key(name) {
+            return;
+        }
+        let ns = scoped::unpack(name).map_or(2200, |(id, _)| id);
+        let oid = self.relation_oids[name];
+        let acl = &mut self.namespaces.acls;
+        for &(owner, schema, grantee) in &acl.defaults {
+            if owner == actor && schema == ns {
+                let entries = acl.table_rights.entry(oid).or_default();
+                if !entries
+                    .iter()
+                    .any(|e| e.grantee == grantee && e.grantor == actor)
+                {
+                    entries.push(Entry {
+                        grantor: actor,
+                        grantee,
+                        rights: u8::MAX,
+                        options: 0,
+                    });
+                }
+            }
+        }
     }
 }

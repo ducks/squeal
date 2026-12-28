@@ -285,6 +285,10 @@ impl Catalog {
             RoleCommand(cmd) => {
                 use crate::sql::parser::RoleCommand as Command;
                 match *cmd {
+                    Command::DefaultGrant(owner, schema, recipient, grant) => {
+                        candidate.default_grant(actor, &owner, &schema, &recipient, grant)?;
+                        "ALTER DEFAULT PRIVILEGES"
+                    }
                     Command::Reassign(old, new) => {
                         candidate.reassign(actor, &old, &new)?;
                         "REASSIGN OWNED"
@@ -537,6 +541,7 @@ impl Catalog {
                 for r in acl.roles.values_mut() {
                     r.memberships.remove(&role.oid);
                 }
+                let acl = &candidate.namespaces.acls;
                 let mut dependency = Vec::new();
                 if role.database.is_some() {
                     dependency.push(format!(
@@ -550,6 +555,30 @@ impl Catalog {
                             .any(|g| g.grantor == role.oid || g.grantee == role.oid)
                     }) {
                         dependency.push(format!("privileges for table {}", regclass::quote(name)));
+                    }
+                }
+                for &(creator, schema, recipient) in &acl.defaults {
+                    if creator == role.oid || recipient == role.oid {
+                        let creator_name = if creator == role.oid {
+                            &name
+                        } else {
+                            acl.roles
+                                .iter()
+                                .find(|(_, r)| r.oid == creator)
+                                .map_or(&name, |(n, _)| n)
+                        };
+                        let kind = if creator == role.oid {
+                            "owner of"
+                        } else {
+                            "privileges for"
+                        };
+                        let schema_name = candidate
+                            .namespaces
+                            .grants()
+                            .into_keys()
+                            .find(|n| candidate.namespaces.oid(n) == Some(schema))
+                            .ok_or_else(|| limit("invalid default grant schema"))?;
+                        dependency.push(format!("{kind} default privileges on new relations belonging to role {creator_name} in schema {schema_name}"));
                     }
                 }
                 if !dependency.is_empty() {

@@ -613,6 +613,7 @@ pub struct MemberOptions {
 }
 #[derive(Clone, Debug)]
 pub enum RoleCommand {
+    DefaultGrant(String, String, String, bool),
     DropOwned(Vec<String>),
     TableGrant(TableGrant),
     Reassign(String, String),

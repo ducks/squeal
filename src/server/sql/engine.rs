@@ -1426,6 +1426,7 @@ pub(super) fn execute_with_notices(
         let output = execute_from(statement, catalog, context, notices, None)?;
         if let Some(name) = new {
             catalog.own_relation(&name, actor)?;
+            catalog.apply_default_grants(&name, actor);
         }
         return Ok(output);
     }

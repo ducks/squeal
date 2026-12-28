@@ -4244,6 +4244,23 @@ impl Parser<'_> {
                 self.expect("for")?;
                 self.expect("role")?;
                 let role = self.identifier()?;
+                if self.eat("in") {
+                    self.expect("schema")?;
+                    let schema = self.identifier()?;
+                    let grant = self.eat("grant");
+                    if !grant {
+                        self.expect("revoke")?;
+                    }
+                    self.expect("all")?;
+                    self.eat("privileges");
+                    self.expect("on")?;
+                    self.expect("tables")?;
+                    self.expect(if grant { "to" } else { "from" })?;
+                    return Ok(
+                        RoleCommand::DefaultGrant(role, schema, self.identifier()?, grant)
+                            .statement(),
+                    );
+                }
                 let grant = self.eat("grant");
                 if !grant {
                     self.expect("revoke")?;

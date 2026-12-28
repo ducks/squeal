@@ -31,14 +31,23 @@ impl Catalog {
             Create(name, ..) | CreateSequence(name, ..) | CreateView(name, ..)
                 if name.schema.as_deref() != Some("pg_temp") =>
             {
+                let schema = if let Some((id, _)) = scoped::unpack(&name.name) {
+                    self.namespaces
+                        .grants()
+                        .into_keys()
+                        .find(|n| self.namespaces.oid(n) == Some(id))
+                        .ok_or_else(|| limit("missing schema"))?
+                } else {
+                    "public".into()
+                };
                 if !self
                     .namespaces
                     .acls
-                    .schema_create(actor, "public", &self.namespaces)
+                    .schema_create(actor, &schema, &self.namespaces)
                 {
                     return Err(SqlError::new(
                         "42501",
-                        "permission denied for schema public",
+                        format!("permission denied for schema {schema}"),
                     ));
                 }
                 if self.relation_oids.contains_key(&name.name) {
@@ -158,6 +167,7 @@ impl Privileges {
         }
     }
     pub(in crate::sql::engine) fn remove_schema(&mut self, id: u32) {
+        self.defaults.retain(|(_, schema, _)| *schema != id);
         self.schema_owners.remove(&id);
         self.schema_rights.remove(&id);
     }
@@ -169,6 +179,8 @@ impl Privileges {
     ) -> bool {
         let direct = n.oid(schema).and_then(|id| self.schema_rights.get(&id));
         actor == 10
+            || n.oid(schema)
+                .is_some_and(|id| self.inherits(actor, self.schema_owner(id)))
             || n.grants().get(schema).is_some_and(|v| v & 2 != 0)
             || direct.is_some_and(|r| {
                 r.iter()
