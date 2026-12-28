@@ -1304,7 +1304,7 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
-        self.validate_role_scope(&statement)?;
+        self.validate_role_scope(&statement).await?;
         if !matches!(self.ownership, Ownership::Idle) {
             let tag = match &statement {
                 Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),

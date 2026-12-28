@@ -7,6 +7,7 @@ pub enum Administration {
         name: String,
         login: bool,
         create_role: bool,
+        superuser: bool,
     },
     DropRole(String, bool),
     Owner(RelationName, String),
@@ -75,11 +76,16 @@ impl Parser<'_> {
         let with = self.eat("with");
         let mut login = None;
         let mut create_role = None;
+        let mut superuser = None;
         loop {
             let (slot, value) = if self.eat("login") {
                 (&mut login, true)
             } else if self.eat("nologin") {
                 (&mut login, false)
+            } else if self.eat("superuser") {
+                (&mut superuser, true)
+            } else if self.eat("nosuperuser") {
+                (&mut superuser, false)
             } else if self.eat("createrole") {
                 (&mut create_role, true)
             } else if self.eat("nocreaterole") {
@@ -91,13 +97,14 @@ impl Parser<'_> {
                 return Err(self.fail("conflicting or redundant options"));
             }
         }
-        if with && login.is_none() && create_role.is_none() {
+        if with && login.is_none() && create_role.is_none() && superuser.is_none() {
             return Err(self.fail("expected role option"));
         }
         Ok(Administration::CreateRole {
             name,
             login: login.unwrap_or(user),
             create_role: create_role.unwrap_or(false),
+            superuser: superuser.unwrap_or(false),
         }
         .statement())
     }
