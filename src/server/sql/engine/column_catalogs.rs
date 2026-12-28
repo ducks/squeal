@@ -49,6 +49,7 @@ pub(super) struct ColumnCatalogs {
     prepared: Option<Box<Table>>,
     cursors: Option<Box<Table>>,
     memory: Option<Box<Table>>,
+    settings: Option<Box<Table>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: CachedTable,
 }
@@ -162,6 +163,7 @@ impl ColumnCatalogs {
                     .get()
                     .map(|entry| entry.as_deref().map_err(|e| (**e).clone()));
             }
+            "pg_settings" => return self.settings.as_deref().map(Ok),
             "pg_backend_memory_contexts" => return self.memory.as_deref().map(Ok),
             "pg_cursors" => return self.cursors.as_deref().map(Ok),
             "pg_prepared_statements" => return self.prepared.as_deref().map(Ok),
@@ -853,6 +855,33 @@ fn extra_catalog(catalog: &Catalog, name: &str) -> Table {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn with_planner_settings(&self, rows: Vec<Vec<Value>>) -> Self {
+        let mut catalog = self.clone();
+        catalog.column_catalogs.settings = Some(Box::new(relation(
+            "pg_settings",
+            &[
+                ("name", Type::Text),
+                ("setting", Type::Text),
+                ("unit", Type::Text),
+                ("category", Type::Text),
+                ("short_desc", Type::Text),
+                ("extra_desc", Type::Text),
+                ("context", Type::Text),
+                ("vartype", Type::Text),
+                ("source", Type::Text),
+                ("min_val", Type::Text),
+                ("max_val", Type::Text),
+                ("enumvals", Type::Array(crate::sql::array::Element::Text)),
+                ("boot_val", Type::Text),
+                ("reset_val", Type::Text),
+                ("sourcefile", Type::Text),
+                ("sourceline", Type::Int4),
+                ("pending_restart", Type::Bool),
+            ],
+            rows,
+        )));
+        catalog
+    }
     pub(in crate::sql) fn with_memory_contexts(&self, rows: Vec<Vec<Value>>) -> Self {
         let mut catalog = self.clone();
         catalog.column_catalogs.memory = Some(Box::new(relation(

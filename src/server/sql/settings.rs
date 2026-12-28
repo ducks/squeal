@@ -1,3 +1,4 @@
+mod planner;
 mod timeout;
 
 use super::types::{Result, SqlError};
@@ -86,6 +87,7 @@ pub struct Settings {
     pub(super) authorization: Option<(String, u32)>,
     pub(super) role: Option<(String, u32)>,
     scans: ScanSettings,
+    preferences: std::collections::BTreeMap<&'static str, bool>,
     synchronous_commit: String,
     default_tablespace: String,
     xmloption: String,
@@ -114,6 +116,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             scans: ScanSettings::default(),
+            preferences: Default::default(),
             authorization: None,
             role: None,
             synchronous_commit: "on".into(),
@@ -252,12 +255,7 @@ impl Settings {
             "max_parallel_maintenance_workers" => Ok("max_parallel_maintenance_workers"),
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
             "work_mem" => Ok("work_mem"),
-            "enable_hashagg" => Ok("enable_hashagg"),
-            "enable_hashjoin" => Ok("enable_hashjoin"),
-            "enable_seqscan" => Ok("enable_seqscan"),
-            "enable_indexscan" => Ok("enable_indexscan"),
-            "enable_indexonlyscan" => Ok("enable_indexonlyscan"),
-            "enable_bitmapscan" => Ok("enable_bitmapscan"),
+            key if planner::preference(key).is_some() => Ok(planner::preference(key).unwrap().0),
             "row_security" => Ok("row_security"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
@@ -350,6 +348,18 @@ impl Settings {
             }
             "enable_bitmapscan" => {
                 if self.scans.bitmapscan {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
+            key if planner::preference(key).is_some() => {
+                if self
+                    .preferences
+                    .get(key)
+                    .copied()
+                    .unwrap_or_else(|| planner::preference(key).unwrap().3)
+                {
                     "on"
                 } else {
                     "off"
@@ -537,16 +547,14 @@ impl Settings {
                 }
                 self.xmloption = mode;
             }
-            "allow_in_place_tablespaces"
-            | "md5_password_warnings"
-            | "check_function_bodies"
-            | "row_security"
-            | "enable_hashagg"
-            | "enable_hashjoin"
-            | "enable_seqscan"
-            | "enable_indexscan"
-            | "enable_indexonlyscan"
-            | "enable_bitmapscan" => {
+            key if matches!(
+                key,
+                "allow_in_place_tablespaces"
+                    | "md5_password_warnings"
+                    | "check_function_bodies"
+                    | "row_security"
+            ) || planner::preference(key).is_some() =>
+            {
                 let parsed = match value.to_ascii_lowercase().as_str() {
                     "t" | "tr" | "tru" | "true" | "y" | "ye" | "yes" | "on" | "1" => true,
                     "f" | "fa" | "fal" | "fals" | "false" | "n" | "no" | "of" | "off" | "0" => {
@@ -570,7 +578,9 @@ impl Settings {
                     "enable_indexscan" => self.scans.indexscan = parsed,
                     "enable_indexonlyscan" => self.scans.indexonlyscan = parsed,
                     "enable_bitmapscan" => self.scans.bitmapscan = parsed,
-                    _ => unreachable!("boolean setting"),
+                    _ => {
+                        self.preferences.insert(name, parsed);
+                    }
                 }
             }
             "client_encoding" => {

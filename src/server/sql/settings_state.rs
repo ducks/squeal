@@ -16,6 +16,9 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn planner_rows(&self) -> Result<Vec<Vec<Value>>, SqlError> {
+        self.current.planner_rows(&self.defaults)
+    }
     pub fn active_role(&self) -> Option<u32> {
         self.current
             .role

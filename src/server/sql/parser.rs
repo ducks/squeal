@@ -2080,6 +2080,15 @@ impl Parser<'_> {
                         self.enums?.collations.get(&collation.name).copied()
                     })
                     .ok_or_else(unsupported)?;
+                if locale == super::collation::Locale::C
+                    && matches!(left.kind, ExprKind::Column(..))
+                {
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Call("\0collate_c".into(), vec![left]),
+                    };
+                    continue;
+                }
                 let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
                     return Err(unsupported());
                 };
