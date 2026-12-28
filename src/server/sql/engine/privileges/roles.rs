@@ -142,11 +142,20 @@ impl Privileges {
                     || !ids.insert(r.oid)
             })
             || !self.membership_valid(&ids)
+            || self.schema_owners.iter().any(|(oid, id)| {
+                !ids.contains(id)
+                    || !catalog
+                        .namespaces
+                        .grants()
+                        .keys()
+                        .any(|n| catalog.namespaces.oid(n) == Some(*oid))
+            })
             || self.owners.iter().any(|(rel, id)| {
                 !ids.contains(id)
                     || !catalog
                         .tables
                         .keys()
+                        .chain(catalog.views.keys())
                         .any(|n| catalog.relation_oids.get(n) == Some(rel))
             })
         {
@@ -244,10 +253,72 @@ impl Catalog {
         candidate.bootstrap_user(user);
         let tag = match cmd {
             RoleCommand(cmd) => {
-                candidate
-                    .namespaces
-                    .acls
-                    .role_command(*cmd, actor, &candidate.database_name)?
+                use crate::sql::parser::RoleCommand as Command;
+                match *cmd {
+                    Command::Reassign(old, new) => {
+                        candidate.reassign(actor, &old, &new)?;
+                        "REASSIGN OWNED"
+                    }
+                    Command::SchemaOwner(n, owner, create) => {
+                        candidate.schema_owner(&n, &owner, actor, create)?
+                    }
+                    Command::ViewOwner(n, owner) => {
+                        require_writable_with_path(&n, path, "view")?;
+                        if !candidate.views.contains_key(&n.name) {
+                            return Err(SqlError::new(
+                                "42P01",
+                                format!("view \"{n}\" does not exist"),
+                            ));
+                        }
+                        candidate.change_owner(&n.name, &owner, "view", actor)?;
+                        "ALTER VIEW"
+                    }
+                    Command::AddColumn(n, col, ty) => {
+                        require_writable_with_path(&n, path, "table")?;
+                        candidate.check_relation_owner(actor, &n.name, "table")?;
+                        let t = candidate
+                            .tables
+                            .get_mut(&n.name)
+                            .ok_or_else(|| SqlError::new("42P01", "table does not exist"))?;
+                        if !t.rows.is_empty()
+                            || !t.parents.is_empty()
+                            || !matches!(ty, Type::Text | Type::Int4 | Type::Bool)
+                        {
+                            return Err(SqlError::new("0A000", "unsupported ADD COLUMN"));
+                        }
+                        if t.columns.iter().any(|c| c.name == col) {
+                            return Err(SqlError::new(
+                                "42701",
+                                format!("column \"{col}\" of relation \"{n}\" already exists"),
+                            ));
+                        }
+                        t.columns.push(Column {
+                            name: col,
+                            qualifier: Some(n.name),
+                            ty,
+                        });
+                        t.null_counts = None;
+                        "ALTER TABLE"
+                    }
+                    Command::RevokeAll(n) => {
+                        require_writable_with_path(&n, path, "table")?;
+                        candidate.check_relation_owner(actor, &n.name, "table")?;
+                        if let Some(entry) = candidate
+                            .namespaces
+                            .acls
+                            .objects
+                            .get_mut(&candidate.relation_oids[&n.name])
+                        {
+                            entry.public_select = false;
+                        }
+                        "REVOKE"
+                    }
+                    command => candidate.namespaces.acls.role_command(
+                        command,
+                        actor,
+                        &candidate.database_name,
+                    )?,
+                }
             }
             Grant(g) => candidate.object_grant(*g, path)?,
             Schema(command) => {
@@ -431,7 +502,8 @@ impl Catalog {
                 for r in acl.roles.values_mut() {
                     r.memberships.remove(&role.oid);
                 }
-                if role.database.is_some()
+                if acl.schema_owners.values().any(|o| *o == role.oid)
+                    || role.database.is_some()
                     || acl.role_rights(role.oid)
                     || candidate
                         .routines
@@ -451,6 +523,13 @@ impl Catalog {
                     .keys()
                     .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
                     .map(|n| format!("owner of table {}", regclass::quote(n)))
+                    .chain(
+                        candidate
+                            .views
+                            .keys()
+                            .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                            .map(|n| format!("owner of view {}", regclass::quote(n))),
+                    )
                     .chain(
                         candidate
                             .namespaces
@@ -473,28 +552,32 @@ impl Catalog {
             }
             Owner(name, owner) => {
                 require_writable_with_path(&name, path, "table")?;
-                let target = table_with_path(&candidate, &name, path)?;
-                let oid = candidate.relation_oids[&name.name];
-                if target.index_names().next().is_some()
-                    || candidate.namespaces.acls.objects.contains_key(&oid)
-                    || candidate
-                        .sequence_owners
-                        .values()
-                        .any(|s| s.table == name.name)
-                {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "ownership transfer with indexes, grants or owned sequences is unsupported",
-                    ));
-                }
-                let acl = &mut candidate.namespaces.acls;
-                if owner == user {
-                    acl.owners.remove(&oid);
+                if actor != 10 {
+                    candidate.change_owner(&name.name, &owner, "table", actor)?;
                 } else {
-                    let role = acl.roles.get(&owner).ok_or_else(|| {
-                        SqlError::new("42704", format!("role \"{owner}\" does not exist"))
-                    })?;
-                    acl.owners.insert(oid, role.oid);
+                    let target = table_with_path(&candidate, &name, path)?;
+                    let oid = candidate.relation_oids[&name.name];
+                    if target.index_names().next().is_some()
+                        || candidate.namespaces.acls.objects.contains_key(&oid)
+                        || candidate
+                            .sequence_owners
+                            .values()
+                            .any(|s| s.table == name.name)
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "ownership transfer with indexes, grants or owned sequences is unsupported",
+                        ));
+                    }
+                    let acl = &mut candidate.namespaces.acls;
+                    if owner == user {
+                        acl.owners.remove(&oid);
+                    } else {
+                        let role = acl.roles.get(&owner).ok_or_else(|| {
+                            SqlError::new("42704", format!("role \"{owner}\" does not exist"))
+                        })?;
+                        acl.owners.insert(oid, role.oid);
+                    }
                 }
                 "ALTER TABLE"
             }

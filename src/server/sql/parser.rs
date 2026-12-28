@@ -3869,6 +3869,13 @@ impl Parser<'_> {
                 }
             }
             self.expect("on")?;
+            if privileges == 3 && !grant && !self.is("schema") && !self.is("database") {
+                self.eat("table");
+                let name = self.relation_name()?;
+                self.expect("from")?;
+                self.expect("public")?;
+                return Ok(RoleCommand::RevokeAll(name).statement());
+            }
             if privileges == 2 && self.eat("database") {
                 let db = self.identifier()?;
                 self.expect(if grant { "to" } else { "from" })?;
@@ -4007,7 +4014,26 @@ impl Parser<'_> {
         if self.eat("security") {
             return self.security_label();
         }
+        if self.eat("reassign") {
+            self.expect("owned")?;
+            self.expect("by")?;
+            let old = self.identifier()?;
+            self.expect("to")?;
+            return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
+        }
         if self.eat("alter") {
+            if self.eat("view") {
+                let view = self.relation_name()?;
+                self.expect("owner")?;
+                self.expect("to")?;
+                return Ok(RoleCommand::ViewOwner(view, self.identifier()?).statement());
+            }
+            if self.eat("schema") {
+                let name = self.identifier()?;
+                self.expect("owner")?;
+                self.expect("to")?;
+                return Ok(RoleCommand::SchemaOwner(name, self.identifier()?, false).statement());
+            }
             if self.eat("operator") {
                 return self.alter_operator();
             }
@@ -4093,6 +4119,10 @@ impl Parser<'_> {
                 return Ok(Statement::DropConstraint(name, constraint));
             }
             if self.eat("add") {
+                if self.eat("column") {
+                    let column = self.identifier()?;
+                    return Ok(RoleCommand::AddColumn(name, column, self.datatype()?).statement());
+                }
                 let constraint = if self.eat("constraint") {
                     Some(self.identifier()?)
                 } else {

@@ -9,7 +9,14 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     let unlogged = catalog.unlogged_names();
     let mut methods = std::collections::BTreeMap::new();
     let mut referenced = std::collections::BTreeSet::new();
-    for table in catalog.tables.values() {
+    let mut index_owners = std::collections::BTreeMap::new();
+    for (name, table) in &catalog.tables {
+        if let Some(id) = catalog.relation_oids.get(name) {
+            let owner = catalog.relation_owner(*id);
+            for index in table.index_names() {
+                index_owners.insert(index, owner);
+            }
+        }
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
         for index in &table.gist_indexes {
             methods.insert(
@@ -122,7 +129,13 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
-            Value::Integer(catalog.relation_owner(oid).into()),
+            Value::Integer(
+                index_owners
+                    .get(name)
+                    .copied()
+                    .unwrap_or_else(|| catalog.relation_owner(oid))
+                    .into(),
+            ),
             Value::Bool(
                 catalog.has_children(name)
                     || catalog

@@ -1376,6 +1376,22 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
+    if let Some(actor) = context.role_oid.filter(|_| catalog.temporary.is_none()) {
+        catalog.authorize_ddl(&statement, actor)?;
+        let new = match &statement {
+            Statement::Create(name, ..) | Statement::CreateView(name, ..)
+                if !catalog.relation_oids.contains_key(&name.name) =>
+            {
+                Some(name.name.clone())
+            }
+            _ => None,
+        };
+        let output = execute_from(statement, catalog, context, notices, None)?;
+        if let Some(name) = new {
+            catalog.own_relation(&name, actor)?;
+        }
+        return Ok(output);
+    }
     execute_from(statement, catalog, context, notices, None)
 }
 

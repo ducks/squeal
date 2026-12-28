@@ -500,6 +500,15 @@ impl Parser<'_> {
         } else {
             Some(self.identifier()?)
         };
+        if !self.is("create") {
+            let owner = owner.ok_or_else(|| self.fail("explicit authorization is required"))?;
+            return Ok(RoleCommand::SchemaOwner(
+                name.unwrap_or_else(|| owner.clone()),
+                owner,
+                true,
+            )
+            .statement());
+        }
         self.expect("create")?;
         let table = self.eat("table");
         if self.eat("index") {
@@ -564,6 +573,11 @@ pub struct MemberOptions {
 }
 #[derive(Clone, Debug)]
 pub enum RoleCommand {
+    Reassign(String, String),
+    SchemaOwner(String, String, bool),
+    ViewOwner(RelationName, String),
+    AddColumn(RelationName, String, Type),
+    RevokeAll(RelationName),
     Comment(String, Option<String>),
     Grant(String, String, MemberOptions),
     RevokeInherit(String, String),

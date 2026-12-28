@@ -1,0 +1,16 @@
+what = "Track public tables, views and empty schema ownership under delegated roles."
+why = "Object changes depend on owner privileges and grants to change ownership are independent of privileges inherited by a member."
+how = "Check current role privileges before scoped DDL, record owner IDs, and implement validated ALTER OWNER and REASSIGN OWNED for supported objects."
+backup = "Limit ownership changes to supported relation kinds and empty schemas in the current database."
+
+[context]
+id = "253-owned-relations"
+status = "complete"
+branch = "feature/owned-relations"
+depends_on = ["252-role-membership"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/user.c","src/backend/commands/alter.c","src/test/regress/sql/create_role.sql"]
+acceptance = ["Compare denied and allowed ownership changes with PostgreSQL and run unchanged create_role.sql after setup."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/owned_relations.py"]
+evidence = ["docs/OWNED-RELATIONS.md"]

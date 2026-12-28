@@ -197,6 +197,7 @@ impl Privileges {
                 }
                 self.require_admin(r, name, "drop")
             }
+            Owner(..) => Ok(()),
             RoleCommand(command) => match command.as_ref() {
                 crate::sql::parser::RoleCommand::Comment(name, _) => {
                     self.require_admin(r, name, "comment")
@@ -209,6 +210,13 @@ impl Privileges {
             )),
         }
     }
+    pub(in crate::sql::engine) fn database_create(&self, actor: u32) -> bool {
+        actor == 10
+            || self
+                .roles
+                .values()
+                .any(|r| r.database.is_some() && self.inherits(actor, r.oid))
+    }
     pub(super) fn role_command(
         &mut self,
         cmd: RoleCommand,
@@ -217,6 +225,13 @@ impl Privileges {
     ) -> Result<&'static str> {
         let missing = |n: &str| SqlError::new("42704", format!("role \"{n}\" does not exist"));
         match cmd {
+            RoleCommand::Reassign(..)
+            | RoleCommand::SchemaOwner(..)
+            | RoleCommand::AddColumn(..)
+            | RoleCommand::ViewOwner(..)
+            | RoleCommand::RevokeAll(..) => {
+                Err(SqlError::new("XX000", "object command requires a catalog"))
+            }
             RoleCommand::Comment(n, comment) => {
                 if comment.as_ref().is_some_and(|c| c.len() > 8192) {
                     return Err(limit("role comment limit exceeded"));

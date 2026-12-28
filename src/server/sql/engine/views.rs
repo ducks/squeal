@@ -215,6 +215,7 @@ impl Catalog {
         let mut candidate = self.clone();
         candidate.views.remove(&name.name);
         if let Some(oid) = candidate.relation_oids.remove(&name.name) {
+            candidate.namespaces.acls.remove(oid);
             candidate.relation_comments.remove(&oid);
         }
         candidate.description_catalog.take();
@@ -281,7 +282,6 @@ impl Catalog {
                     || matches!(
                         column.ty,
                         Type::Unknown
-                            | Type::PgNodeTree
                             | Type::Record
                             | Type::Base(_)
                             | Type::Cstring

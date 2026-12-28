@@ -1,5 +1,6 @@
 use super::*;
 mod objects;
+mod owned;
 mod roles;
 use crate::sql::{
     array::{Array, Dimension, Element},
@@ -23,6 +24,8 @@ pub(super) struct Privileges {
     rights: BTreeMap<u32, BTreeSet<u32>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     schema_rights: BTreeMap<u32, BTreeMap<u32, u8>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    schema_owners: BTreeMap<u32, u32>,
     owner: String,
     objects: BTreeMap<u32, Grants>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -87,6 +90,7 @@ impl Privileges {
             && self.schema_rights.is_empty()
             && self.objects.is_empty()
             && self.roles.is_empty()
+            && self.schema_owners.is_empty()
             && self.owners.is_empty()
     }
     pub(super) fn bytes(&self) -> usize {
@@ -114,7 +118,7 @@ impl Privileges {
                 .values()
                 .map(|r| 128 + r.len() * 96)
                 .sum::<usize>()
-            + self.owners.len() * 96
+            + (self.schema_owners.len() + self.owners.len()) * 96
     }
     pub(super) fn remove(&mut self, oid: u32) {
         self.objects.remove(&oid);

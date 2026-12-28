@@ -85,7 +85,8 @@ impl Session {
         };
         let allowed = match statement {
             Administration(
-                crate::sql::parser::Administration::Operator(_)
+                crate::sql::parser::Administration::Owner(..)
+                | crate::sql::parser::Administration::Operator(_)
                 | crate::sql::parser::Administration::CreateRole { .. }
                 | crate::sql::parser::Administration::RoleCommand(_)
                 | crate::sql::parser::Administration::DropRole(..)
@@ -99,19 +100,30 @@ impl Session {
                 superuser
             }
             Create(name, _, _, opts) => {
-                name.schema.as_deref() == Some("pg_temp")
+                (name.schema.as_deref() == Some("pg_temp")
+                    || opts.parents.is_empty() && opts.like.is_empty())
                     && opts.parents.iter().all(owned)
                     && opts.like.iter().all(|item| owned(&item.source))
             }
-            Drop(names) => names.iter().all(owned),
-            Insert(name, ..) | CreateIndex(_, name, ..) => owned(name),
+            Drop(names) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
+            CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
+            DropIndex(_) | DropView(_) => true,
+            CreateView(_, q, _, false) => {
+                let mut names = std::collections::BTreeSet::new();
+                engine::collect_query_sources(q, &mut names)?;
+                names
+                    .into_iter()
+                    .all(|n| n.catalog_visible() && n.name == "pg_class")
+            }
+
+            Insert(name, ..) => owned(name),
             Select(query) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(query, &mut names)?;
                 names.into_iter().all(|n| {
                     owned(n)
                         || (n.catalog_visible()
-                            && (n.name == "pg_class"
+                            && (matches!(n.name.as_str(), "pg_class" | "pg_namespace")
                                 || superuser
                                     && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })
