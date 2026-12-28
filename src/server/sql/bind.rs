@@ -34,6 +34,7 @@ pub enum Kind {
     Size(super::functions::Function, Box<Bound>),
     UnaryPlus(Box<Bound>),
     UnaryMinus(Box<Bound>),
+    IntegerNot(Box<Bound>),
     Not(Box<Bound>),
     Binary(String, Box<Bound>, Box<Bound>),
     Is(Box<Bound>, Option<bool>, bool),
@@ -177,6 +178,7 @@ pub(super) fn validate_enum_references(
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
         | Kind::TidOutput(_, e)
+        | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
@@ -287,6 +289,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
         | Kind::TidOutput(_, e)
+        | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
@@ -1074,7 +1077,12 @@ fn bind_scalar(
             )
         }
         ExprKind::BitNot(inner) => {
-            return super::mac::bind_unary(None, child(inner)?, "?column?", expr.position);
+            let input = child(inner)?;
+            if !matches!(input.ty, Type::Int2 | Type::Int4 | Type::Int8) {
+                return super::mac::bind_unary(None, input, "?column?", expr.position);
+            }
+            let ty = input.ty;
+            (Kind::IntegerNot(Box::new(input)), ty, "?column?".into())
         }
         ExprKind::UnaryPlus(inner) | ExprKind::UnaryMinus(inner) => {
             let negative = matches!(expr.kind, ExprKind::UnaryMinus(_));
@@ -1397,8 +1405,16 @@ fn bind_scalar(
                     label: "?column?".into(),
                 });
             }
-            if matches!(op.as_str(), "@@" | "|" | "&") {
+            if matches!(op.as_str(), "@@" | "|" | "&" | "#") {
                 let b = child(b_expr)?;
+                if op == "#"
+                    || (op != "@@"
+                        && [a.ty, b.ty]
+                            .iter()
+                            .any(|t| matches!(t, Type::Int2 | Type::Int4 | Type::Int8)))
+                {
+                    return super::integer::bind_bitwise(op, a, b, expr.position, context);
+                }
                 if op != "@@" && (a.ty.is_mac() || b.ty.is_mac()) {
                     return super::mac::bind_binary(op, a, b, expr.position);
                 }
@@ -1765,6 +1781,23 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if name == "float8" && args.len() == 1 {
+                let input = child(&args[0])?;
+                if matches!(
+                    input.ty.numeric_base(),
+                    Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Float4
+                        | Type::Float8
+                        | Type::Numeric
+                        | Type::Unknown
+                ) {
+                    let mut result = coerce_mode(input, Type::Float8, true)?;
+                    result.label = name.clone();
+                    return Ok(result);
+                }
+            }
             if name == "array_eq" && args.len() == 2 {
                 return array_eq(args, expr.position, context, child);
             }
@@ -2850,6 +2883,9 @@ fn evaluate_scalar(
                 {
                     super::money::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
+                "#" | "&" | "|" if matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8) => {
+                    super::integer::binary(op, a, evaluate(b, row, parameters, context)?, expr.ty)?
+                }
                 "&" | "|" if types.0.is_mac() => {
                     super::mac::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
@@ -3188,7 +3224,7 @@ fn evaluate_scalar(
                 .iter()
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
-            super::identifiers::evaluate(*function, &values, context)?
+            super::identifiers::evaluate(*function, &values, args.first().map(|a| a.ty), context)?
         }
         Kind::Zone(op, args) => super::zone_call::evaluate(*op, args, row, parameters, context)?,
         Kind::TimePart(args, float) => super::clock_types::time_part(
@@ -3426,6 +3462,11 @@ fn evaluate_scalar(
             }
             Value::Tid(b, o) => Value::Text(format!("({b},{o})")),
             _ => return Err(SqlError::new("XX000", "invalid tid operand")),
+        },
+        Kind::IntegerNot(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(n) => Value::Integer(!n),
+            _ => return Err(SqlError::new("XX000", "invalid integer complement operand")),
         },
         Kind::MacFunction(function, input) => {
             super::mac::unary(*function, evaluate(input, row, parameters, context)?)?

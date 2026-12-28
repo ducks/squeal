@@ -184,7 +184,8 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
         || super::keywords::QUOTED.contains(&name)
         || matches!(
             name,
-            "array_eq"
+            "float8"
+                | "array_eq"
                 | "count"
                 | "sum"
                 | "min"

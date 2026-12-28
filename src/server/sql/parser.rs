@@ -758,6 +758,48 @@ impl Parser<'_> {
         }
         Ok(Type::Array(element))
     }
+    fn cast_expression(&mut self, position: usize) -> Result<ExprKind> {
+        let value = self.expr(0)?;
+        self.expect("as")?;
+        let (ty, label) = self.cast_datatype()?;
+        self.expect(")")?;
+        Ok(ExprKind::Cast(
+            Box::new(value),
+            ty,
+            Some(position),
+            Some(label),
+        ))
+    }
+
+    fn case_expression(&mut self, position: usize) -> Result<ExprKind> {
+        let test = if self.is("when") {
+            None
+        } else {
+            Some(Box::new(self.expr(0)?))
+        };
+        let mut branches = Vec::new();
+        loop {
+            self.expect("when")?;
+            let condition = self.expr(0)?;
+            self.expect("then")?;
+            let result = self.expr(0)?;
+            branches.push((condition, result));
+            if !self.is("when") {
+                break;
+            }
+        }
+        let fallback = if self.eat("else") {
+            self.expr(0)?
+        } else {
+            Expr {
+                kind: ExprKind::Literal(Value::Null, Type::Unknown),
+                position,
+            }
+        };
+        self.expect("end")?;
+        Ok(ExprKind::Case(branches, Box::new(fallback), test))
+    }
+
     fn cast_datatype(&mut self) -> Result<(Type, String)> {
         let start = self.cursor;
         let ty = self.datatype()?;
@@ -1370,34 +1412,8 @@ impl Parser<'_> {
             TokenKind::Word(s) if s == "current_timestamp" => {
                 self.timestamp_expression(position)?
             }
-            TokenKind::Word(s) if s == "case" => {
-                let test = if self.is("when") {
-                    None
-                } else {
-                    Some(Box::new(self.expr(0)?))
-                };
-                let mut branches = Vec::new();
-                loop {
-                    self.expect("when")?;
-                    let condition = self.expr(0)?;
-                    self.expect("then")?;
-                    let result = self.expr(0)?;
-                    branches.push((condition, result));
-                    if !self.is("when") {
-                        break;
-                    }
-                }
-                let fallback = if self.eat("else") {
-                    self.expr(0)?
-                } else {
-                    Expr {
-                        kind: ExprKind::Literal(Value::Null, Type::Unknown),
-                        position,
-                    }
-                };
-                self.expect("end")?;
-                ExprKind::Case(branches, Box::new(fallback), test)
-            }
+            TokenKind::Word(s) if s == "cast" && self.eat("(") => self.cast_expression(position)?,
+            TokenKind::Word(s) if s == "case" => self.case_expression(position)?,
             TokenKind::Word(s) if s == "coalesce" && self.is("(") => {
                 self.expect("(")?;
                 if self.is(")") {
@@ -1779,8 +1795,8 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "&", "|", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/",
-                "%", "*", "^",
+                "<@", "<->", "&", "|", "#", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-",
+                "/", "%", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1800,7 +1816,7 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" | "<<" | ">>" => 6,
+                | "!~" | "<<=" | "<<" | ">>" | "#" => 6,
                 _ => 4,
             };
             if precedence < minimum {
