@@ -2,6 +2,74 @@ use super::*;
 
 use super::super::routines::conflicts_with_public_function;
 
+fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
+    use super::super::functions::{Function, name_for_oid};
+    use Type::{
+        AnyArray, AnyEnum, Bool, Float4, Float8, Int2, Int4, Int8, Numeric, Oid, PgNodeTree,
+        Record, Regclass, Text,
+    };
+    // Keep the SQL name tied to the executable inventory, including overloads.
+    let signatures: &[(u32, &str, Type, &[Type], u8)] = &[
+        (1394, "float4abs", Float4, &[Float4], b'i'),
+        (1395, "float8abs", Float8, &[Float8], b'i'),
+        (1396, "int8abs", Int8, &[Int8], b'i'),
+        (1397, "int4abs", Int4, &[Int4], b'i'),
+        (1398, "int2abs", Int2, &[Int2], b'i'),
+        (1705, "numeric_abs", Numeric, &[Numeric], b'i'),
+        (60, "booleq", Bool, &[Bool, Bool], b'i'),
+        (84, "boolne", Bool, &[Bool, Bool], b'i'),
+        (6210, "pg_input_is_valid", Bool, &[Text, Text], b's'),
+        (6211, "pg_input_error_info", Record, &[Text, Text], b's'),
+        (1716, "pg_get_expr", Text, &[PgNodeTree, Oid], b's'),
+        (
+            2509,
+            "pg_get_expr_ext",
+            Text,
+            &[PgNodeTree, Oid, Bool],
+            b's',
+        ),
+        (2079, "pg_table_is_visible", Bool, &[Oid], b's'),
+        (3425, "pg_partition_ancestors", Regclass, &[Regclass], b'v'),
+        (3528, "enum_first", AnyEnum, &[AnyEnum], b's'),
+        (3529, "enum_last", AnyEnum, &[AnyEnum], b's'),
+        (
+            3530,
+            "enum_range_bounds",
+            AnyArray,
+            &[AnyEnum, AnyEnum],
+            b's',
+        ),
+        (3531, "enum_range_all", AnyArray, &[AnyEnum], b's'),
+    ];
+    signatures
+        .iter()
+        .map(|&(oid, src, result, args, volatility)| {
+            let name = name_for_oid(oid).expect("registered builtin procedure");
+            vec![
+                Value::Integer(oid.into()),
+                Value::Text(name.into()),
+                Value::Integer(11),
+                Value::Integer(result.oid().into()),
+                Value::Integer(args.len() as i64),
+                Value::Text(src.into()),
+                Value::Byte(volatility),
+                Value::Bool(!matches!(oid, 3528..=3531)),
+                Value::Bool(false),
+                Value::Byte(b's'),
+                Value::Byte(b'f'),
+                Value::Bool(oid == Function::PartitionAncestors as u32),
+                Value::Bool(matches!(oid, 60 | 84)),
+                Value::Scalar(
+                    super::super::discovery::Kind::OidVector,
+                    args.iter()
+                        .map(|ty| ty.oid().to_string())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+            ]
+        })
+}
+
 // domain_in also checks NULL inputs.
 // Their SQL return type can differ from the concrete type accepted by a cast.
 fn input_row(
@@ -403,6 +471,7 @@ impl Catalog {
                     ]
                 })
                 .chain(input_rows(self))
+                .chain(builtin_rows())
                 .collect::<Vec<_>>()
                 .into(),
             checks: Default::default(),
