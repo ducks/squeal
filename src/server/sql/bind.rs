@@ -142,7 +142,8 @@ pub(super) fn validate_enum_references(
             ));
         }
     }
-    if matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
+    if !registry.valid_domain(expr.ty)
+        || matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
         || matches!(&expr.kind, Kind::Literal(Value::Hstore(oid,_)) if registry.hstore_oid()!=Some(*oid))
         || matches!(expr.ty,Type::Range(k) if !k.registered(registry))
         || matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
@@ -1692,7 +1693,7 @@ fn bind_scalar(
                 let time = child(&args[1])?;
                 if matches!(
                     time.ty.string_cast_type(),
-                    Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+                    Type::Date | Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
                 ) && matches!(
                     unit.ty,
                     Type::Text | Type::Unknown | Type::Varchar(_) | Type::Name
@@ -1949,7 +1950,9 @@ fn bind_scalar(
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::identifiers::bind(function, name, args, expr.position);
             }
-            if let Some(f @ (Function::Sha256 | Function::Encode | Function::Substr)) = named(name)
+            if let Some(
+                f @ (Function::Sha256 | Function::Decode | Function::Encode | Function::Substr),
+            ) = named(name)
             {
                 return super::binary_string::bind(
                     f,
@@ -2002,7 +2005,7 @@ fn bind_scalar(
                     SqlError::new("42883", format!("{name} requires {arity} text arguments"))
                         .at(expr.position)
                 };
-                if args.len() != arity {
+                if args.len() != arity && !(arity == 4 && args.len() == 3) {
                     return Err(invalid());
                 }
                 let mut values = Vec::with_capacity(arity);
@@ -2019,6 +2022,13 @@ fn bind_scalar(
                         return Err(invalid());
                     }
                     values.push(coerce(value, Type::Text)?);
+                }
+                if values.len() < arity {
+                    values.push(Bound {
+                        kind: Kind::Literal(Value::Text(String::new())),
+                        ty: Type::Text,
+                        label: String::new(),
+                    });
                 }
                 return Ok(Bound {
                     kind: if function == Function::SchemaPrivilege {
@@ -2179,6 +2189,15 @@ fn bind_scalar(
                     return Err(invalid());
                 };
                 let input = child(arg)?;
+                if input.ty == Type::Bytea
+                    && matches!(function, Function::Length | Function::OctetLength)
+                {
+                    return Ok(Bound {
+                        kind: Kind::CharLength(Box::new(input), true),
+                        ty: Type::Int4,
+                        label: name.clone(),
+                    });
+                }
                 if !matches!(
                     input.ty.string_cast_type(),
                     Type::Unknown
@@ -3254,6 +3273,7 @@ fn evaluate_scalar(
         },
         Kind::CharLength(input, bytes) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
+            Value::Bytes(data) if *bytes => Value::Integer(data.len() as i64),
             Value::Text(text) => Value::Integer(if *bytes {
                 text.len()
             } else {

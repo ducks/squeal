@@ -20,6 +20,7 @@ pub(crate) struct PreparedInsert {
     indexes: Vec<usize>,
     evaluation_order: Vec<usize>,
     rows: Vec<Vec<Bound>>,
+    projected: Vec<Vec<Value>>,
     parameter_types: Vec<Type>,
     regclass_targets: Vec<u32>,
 }
@@ -96,6 +97,59 @@ pub(in super::super) fn prepare_insert_select(
         &[],
         context.into(),
     )?;
+    // For a type-identical, full-width series projection retain just the
+    // produced values. Binding a new expression tree per cell would exceed
+    // the statement budget even when all the rows fit easily in the table.
+    if let [
+        SourcePlan {
+            kind: SourceKind::Series(args),
+            ..
+        },
+    ] = plan.plans.as_slice()
+    {
+        if columns.is_none()
+            && conflict.is_none()
+            && plan.union.is_none()
+            && plan.memberships.is_empty()
+            && !plan.distinct
+            && plan.filter.is_none()
+            && plan.order.is_empty()
+            && plan.group_by.is_empty()
+            && plan.having.is_none()
+            && plan.aggregates.is_empty()
+            && plan.offset.is_none()
+            && plan.count.is_none()
+            && empty.schema.len() == plan.projections.len()
+            && empty
+                .schema
+                .iter()
+                .zip(&plan.projections)
+                .all(|((_, ty), expr)| {
+                    matches!(
+                        ty,
+                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool | Type::Text
+                    ) && (*ty == expr.ty || (*ty == Type::Text && expr.ty == Type::Unknown))
+                })
+        {
+            let context = context.with_relations(&plan.relations);
+            let mut bytes = 0;
+            empty.rows.clear();
+            series::visit(args, &[], context, MAX_TABLE_ROWS, |n| {
+                let row = [Value::Integer(n)];
+                let mut projected = Vec::with_capacity(plan.projections.len());
+                let context = context.with_row_number(empty.projected.len() as u64);
+                bytes = budget(bytes, std::mem::size_of::<Vec<Value>>())?;
+                for expr in &plan.projections {
+                    let value = bind::evaluate(expr, &row, &[], context)?;
+                    bytes = budget(bytes, value.bytes().max(std::mem::size_of::<Value>()))?;
+                    projected.push(value);
+                }
+                empty.projected.push(projected);
+                Ok(())
+            })?;
+            return Ok(empty);
+        }
+    }
     let mut inputs = Vec::new();
     let mut bytes = 0;
     plan.visit_rows(&[], context.with_relations(&plan.relations), &mut |row| {
@@ -386,6 +440,7 @@ fn prepare_bound(
             .collect(),
         indexes,
         evaluation_order,
+        projected: Vec::new(),
         rows,
         parameter_types,
     })
@@ -652,7 +707,8 @@ impl PreparedInsert {
         let target = table(catalog, &self.target)?;
         if self.conflict.is_none()
             && target.triggers.is_empty()
-            && self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len())
+            && self.rows.len() + self.projected.len()
+                > MAX_TABLE_ROWS.saturating_sub(target.rows.len())
         {
             return Err(limit("table row limit exceeded"));
         }
@@ -737,7 +793,7 @@ impl PreparedInsert {
         let mut staged = Vec::with_capacity(self.rows.len());
         let target = table(catalog, &self.target)?;
         let has_triggers = !target.triggers.is_empty();
-        let remaining = MAX_ROWS.saturating_sub(target.rows.len());
+        let remaining = MAX_TABLE_ROWS.saturating_sub(target.rows.len());
         let not_null = target.not_null.clone();
         if self.conflict.is_some() && target.primary_key.as_ref().is_some_and(|key| key.deferred) {
             return Err(SqlError::new(
@@ -809,16 +865,24 @@ impl PreparedInsert {
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
         let mut keys = UniqueKeys::new(target)?;
         let columns = self.describe();
-        for input in self.rows {
+        let prepared = self.rows.into_iter().map(|input| (input, Vec::new()));
+        let projected = self.projected.into_iter().map(|row| (Vec::new(), row));
+        for (input, mut row) in prepared.chain(projected) {
             let before_row = bytes;
-            // Count NULL placeholders before allocating, then replace their charge per field.
-            bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
-            let mut row = vec![Value::Null; self.schema.len()];
-            for index in &self.evaluation_order {
-                let expr = &input[*index];
-                let value = effects::evaluate(expr, catalog, values, context, allocate)?;
-                bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
-                row[*index] = value;
+            if input.is_empty() {
+                for value in &row {
+                    bytes = budget(bytes, value.bytes())?;
+                }
+            } else {
+                // Count NULL placeholders before allocating, then replace their charge per field.
+                bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
+                row = vec![Value::Null; self.schema.len()];
+                for index in &self.evaluation_order {
+                    let expr = &input[*index];
+                    let value = effects::evaluate(expr, catalog, values, context, allocate)?;
+                    bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
+                    row[*index] = value;
+                }
             }
             if has_triggers {
                 let target = table(catalog, &self.target)?;
@@ -1020,6 +1084,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateView(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)
+        | Statement::Administration(..)
         | Statement::CreateSchema(..)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
@@ -1053,6 +1118,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
+        | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Setting(_) => Ok(PreparedUtility { statement, columns }),
         _ => Err(SqlError::new(

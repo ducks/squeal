@@ -1,0 +1,16 @@
+what = "Verify fixture-dependent files and independent regression scripts on the full schedule."
+why = "Setup previously blocked four matching files and the native function tests were unsupported."
+how = "Exercise the manifest-verified module, bitmap scans, ownership and crosstab behavior on both engines."
+backup = "Preserve setup dependencies and exclude skipped or incomplete results."
+
+[context]
+id = "133-upstream-regression-functions"
+status = "complete"
+branch = "feature/upstream-regression-functions"
+depends_on = ["125-bitmapops","126-security-label","127-psql-crosstab","128-regress-module","132-pglz"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Complete the full unchanged schedule and compare both standalone batches."]
+validation = ["make lint test test-upstream-sql test-sql","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone-reference test-standalone test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/133-upstream-regression-functions.json"]

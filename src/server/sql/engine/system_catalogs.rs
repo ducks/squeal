@@ -87,6 +87,20 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 b'n'
             }),
             Value::Bool(false), // No declarative partitions.
+            if table.is_some_and(|t| t.autovacuum_disabled) {
+                use crate::sql::array::{Array, Dimension, Element};
+                Value::Array(Box::new(Array {
+                    element: Element::Text,
+                    dimensions: vec![Dimension {
+                        length: 1,
+                        lower: 1,
+                    }],
+                    values: vec![Value::Text("autovacuum_enabled=false".into())],
+                }))
+            } else {
+                Value::Null
+            },
+            Value::Integer(catalog.namespaces.acls.owner_id(oid).into()),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -118,6 +132,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     });
     Table {
         tablespace: None,
+        autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -157,6 +172,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relforcerowsecurity", Type::Bool),
                 ("relreplident", Type::Char),
                 ("relispartition", Type::Bool),
+                ("reloptions", Type::Array(crate::sql::array::Element::Text)),
+                ("relowner", Type::Oid),
             ],
         ),
         rows: builtins
@@ -214,6 +231,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_range" => Some(RANGES.get_or_init(|| {
             Table {
                 tablespace: None,
+                autovacuum_disabled: false,
                 estimated_rows: None,
                 null_counts: None,
                 primary_key: None,
@@ -298,9 +316,11 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
-        Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Scalar(Kind::Bpchar) => {
-            DEFAULT_COLLATION
-        }
+        Type::Domain(Domain::UserText(_))
+        | Type::Text
+        | Type::Character(_)
+        | Type::Varchar(_)
+        | Type::Scalar(Kind::Bpchar) => DEFAULT_COLLATION,
         // information_schema explicitly uses C even for its varchar domains.
         Type::Name
         | Type::Domain(Domain::CharacterData | Domain::SqlIdentifier | Domain::YesOrNo) => {
@@ -329,6 +349,7 @@ fn collations() -> Table {
     };
     Table {
         tablespace: None,
+        autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -376,6 +397,7 @@ fn type_catalog() -> Table {
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
         tablespace: None,
+        autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -529,8 +551,8 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             Value::Byte(b','),
             Value::Procedure(input),
             Value::Byte(kind),
-            Value::Integer(0),
-            Value::Integer(0),
+            Value::Integer(if kind == b'd' { 25 } else { 0 }),
+            Value::Integer(if kind == b'd' { 100 } else { 0 }),
         ]);
     };
     for (kind, name) in [
@@ -545,7 +567,9 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if definition.range.is_some() {
+        if definition.text_domain {
+            add(oid, &definition.name, 2597, b'd');
+        } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');
         } else {
             add(oid, &definition.name, 3506, b'e');
@@ -569,7 +593,7 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
                 Value::Procedure(750),
                 Value::Byte(b'b'),
                 Value::Integer(0),
-                Value::Integer(0),
+                Value::Integer(if def.text_domain { 100 } else { 0 }),
             ]);
         }
     }
@@ -605,6 +629,7 @@ pub(super) fn enum_labels(registry: &super::super::enums::Registry) -> Table {
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
         tablespace: None,
+        autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -673,6 +698,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
 pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
         tablespace: None,
+        autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,

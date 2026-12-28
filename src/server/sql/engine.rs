@@ -31,6 +31,7 @@ mod foreign_key;
 mod generated;
 mod gin_array;
 mod grouping;
+mod window;
 use super::parser::Generation;
 mod btree_class;
 mod hash_class;
@@ -104,6 +105,7 @@ const MAX_COLUMNS: usize = 128;
 const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
+const MAX_TABLE_ROWS: usize = 100_000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -285,6 +287,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    autovacuum_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tablespace: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -758,11 +762,13 @@ impl Catalog {
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
                 || table.columns.is_empty()
                 || table.columns.len() > MAX_COLUMNS
-                || table.rows.len() > MAX_ROWS
-                || table.estimated_rows.is_some_and(|rows| rows > MAX_ROWS)
+                || table.rows.len() > MAX_TABLE_ROWS
+                || table
+                    .estimated_rows
+                    .is_some_and(|rows| rows > MAX_TABLE_ROWS)
                 || table.null_counts.as_ref().is_some_and(|(sample, counts)| {
                     *sample == 0
-                        || *sample > MAX_ROWS
+                        || *sample > MAX_TABLE_ROWS
                         || counts.len() != table.columns.len()
                         || counts.iter().any(|n| n > sample)
                 })
@@ -1298,7 +1304,7 @@ pub(super) fn execute_with_notices(
             Ok(Output::command("CREATE FUNCTION"))
         }
         Statement::DropFunction(name, types) => {
-            catalog.drop_function(name, &types, context.search_path)?;
+            catalog.drop_function(name, types.as_deref(), context.search_path)?;
             Ok(Output::command("DROP FUNCTION"))
         }
         Statement::CommentExtension(name, comment) => {
@@ -1340,6 +1346,9 @@ pub(super) fn execute_with_notices(
             catalog.namespaces = candidate.namespaces;
             Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
         }
+        Statement::Administration(command, user) => {
+            catalog.administer(command, &user, context.search_path, notices)
+        }
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.create(name)?;
@@ -1366,6 +1375,7 @@ pub(super) fn execute_with_notices(
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
+        | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Setting(_) => Err(SqlError::new(
             "0A000",
@@ -1461,6 +1471,7 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut autovacuum_disabled = false;
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut generation = BTreeMap::new();
@@ -1468,6 +1479,7 @@ pub(super) fn execute_with_notices(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        autovacuum_disabled = options.autovacuum_disabled;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -1789,6 +1801,7 @@ pub(super) fn execute_with_notices(
                 name.clone(),
                 Table {
                     tablespace,
+                    autovacuum_disabled,
                     estimated_rows: None,
                     null_counts: None,
                     primary_key: None,
@@ -2672,6 +2685,7 @@ fn scan_rows<'a>(
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
     union: Option<Box<union::Tail<'a>>>,
+    window: Option<window::Plan>,
     memberships: Vec<PreparedSelect<'a>>,
     relations: super::regclass::RelationNames,
     parameter_types: Vec<Type>,
@@ -2877,6 +2891,7 @@ fn prepare_select_arm<'a>(
         None
     };
     let mut aggregates = Vec::new();
+    let mut window = None;
     let mut projections: Vec<Bound> = Vec::new();
     let mut positions = Vec::new();
     for item in select.items {
@@ -2885,11 +2900,16 @@ fn prepare_select_arm<'a>(
             _ => None,
         };
         match item {
-            Item::RowNumber(alias, _) => projections.push(Bound {
-                kind: Kind::RowNumber,
-                ty: Type::Int8,
-                label: alias.unwrap_or_else(|| "row_number".into()),
-            }),
+            Item::RowNumber(alias, _, order) => {
+                if order.is_some() {
+                    window = order;
+                }
+                projections.push(Bound {
+                    kind: Kind::RowNumber,
+                    ty: Type::Int8,
+                    label: alias.unwrap_or_else(|| "row_number".into()),
+                });
+            }
             Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
                 &query, alias, &columns, &aliases, binding,
             )?),
@@ -3162,7 +3182,11 @@ fn prepare_select_arm<'a>(
                 });
         grouping::validate(&group_by, checks.chain(ordering), &plans, &columns)?;
     }
+    let window = window
+        .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
+        .transpose()?;
     let mut plan = view_projection::inline(PreparedSelect {
+        window,
         union: None,
         memberships,
         relations: catalog.relation_names(),
@@ -3384,6 +3408,7 @@ impl PreparedSelect<'_> {
         let Self {
             relations,
             union: _,
+            window,
             memberships: _,
             parameter_types: _,
             plans,
@@ -3423,8 +3448,16 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
-        let table = table_plan::Plan::build(self, context.scans);
-        let physical = series_plan::Plan::build(self);
+        let table = if window.is_none() {
+            table_plan::Plan::build(self, context.scans)
+        } else {
+            None
+        };
+        let physical = if window.is_none() {
+            series_plan::Plan::build(self)
+        } else {
+            None
+        };
         let mut groups = physical
             .as_ref()
             .filter(|plan| plan.hash_distinct())
@@ -3482,6 +3515,7 @@ impl PreparedSelect<'_> {
             };
             results.push((projected, keys, source));
             if !distinct
+                && window.is_none()
                 && order.is_empty()
                 && count.is_some_and(|count| results.len() as u64 >= offset.saturating_add(count))
             {
@@ -3502,6 +3536,9 @@ impl PreparedSelect<'_> {
             } else {
                 grouping::scan(self, parameters, context, &mut visit)?;
             }
+        }
+        if let Some(window) = window {
+            window.number(&mut results, order);
         }
         if *distinct && physical.is_none() {
             // All values in a column have one bound type. NULLs compare equal here,

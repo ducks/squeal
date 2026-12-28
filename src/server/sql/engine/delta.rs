@@ -120,7 +120,7 @@ impl CatalogDelta {
             ensure!(table.rows.is_empty(), "delta metadata contains rows");
             let previous = match change {
                 RowChange::Keep { expected_rows } => {
-                    ensure!(*expected_rows <= MAX_ROWS, "invalid delta row count");
+                    ensure!(*expected_rows <= MAX_TABLE_ROWS, "invalid delta row count");
                     *expected_rows
                 }
                 RowChange::Append {
@@ -128,7 +128,8 @@ impl CatalogDelta {
                     values,
                 } => {
                     ensure!(
-                        *expected_rows <= MAX_ROWS && values.len() <= MAX_ROWS - expected_rows,
+                        *expected_rows <= MAX_TABLE_ROWS
+                            && values.len() <= MAX_TABLE_ROWS - expected_rows,
                         "invalid delta append count"
                     );
                     table.rows = values.clone();

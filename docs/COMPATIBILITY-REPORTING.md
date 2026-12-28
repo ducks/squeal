@@ -14,12 +14,12 @@ nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-setup'
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core-release'
 ```
 
-Omit the override when .cache/reference is clean. At 479484d both standalone
-batches passed all 30. The schedule completed with pg_regress exit 1,
-200 mismatches and 35 raw matches. The ICU collation test
+Omit the override when .cache/reference is clean. At e8243db both standalone
+batches passed all 35. The schedule completed with pg_regress exit 1,
+195 mismatches and 40 raw matches. The ICU collation test
 exited early because ICU collations were absent. Its raw match remains blocked.
-The char, varchar, int2 and int4 files still depend on test_setup. NUMA exercised the unsupported-platform allocation check. Setup fails on four C function declarations.
-The [milestone](../evidence/milestones/123-upstream-scan-settings.json) records the
+Setup passed and qualified char, varchar, int2 and int4. The shared catalog reached its memory limit during bitmapops index creation.
+The [milestone](../evidence/milestones/133-upstream-regression-functions.json) records the
 revision, selections, checksums and status counts.
 
 ## Report fields
@@ -42,8 +42,8 @@ Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
 The standalone audit in `src/main.rs` covers
-`boolean`, `name`, `oid`, `pg_lsn`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `async`, `dbsize`, `psql_pipeline`, `json_encoding`, `jsonpath_encoding`, `numa`. These use built-ins and literal expressions or
-tables they create themselves. The encoding test requires the runner's UTF8
+`boolean`, `name`, `oid`, `pg_lsn`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `security_label`, `async`, `dbsize`, `psql_crosstab`, `psql_pipeline`, `bitmapops`, `json_encoding`, `jsonpath_encoding`, `numa`, `compression_pglz`. These files use built-ins, their own objects or the pinned
+[regression module](REGRESS-MODULE.md). The encoding test requires the runner's UTF8
 database. The standalone batch passes the selected names to pg_regress in
 schedule order in one fresh database. Use an individual name as the profile
 for a fresh database per file or a negative control. Other tests retain

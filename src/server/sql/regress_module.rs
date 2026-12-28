@@ -1,0 +1,153 @@
+// Rust implementations of selected PostgreSQL regression extension exports.
+// Only the operator-supplied file is inspected. Never dlopen it.
+use super::{routines::Signature, types::*};
+use std::{collections::BTreeSet, path::Path, sync::OnceLock};
+
+struct Module {
+    path: String,
+    exports: BTreeSet<String>,
+}
+
+static MODULE: OnceLock<Module> = OnceLock::new();
+
+pub(crate) fn configure(path: String) -> anyhow::Result<()> {
+    let file = Path::new(&path);
+    anyhow::ensure!(
+        file.is_absolute() && file.is_file() && file.metadata()?.len() <= 16 << 20,
+        "expected absolute regression library path"
+    );
+    let bytes = std::fs::read(file)?;
+    let exports: BTreeSet<_> = bytes
+        .split(|b| *b == 0)
+        .filter_map(|name| name.strip_prefix(b"pg_finfo_"))
+        .filter_map(|s| std::str::from_utf8(s).ok())
+        .map(str::to_owned)
+        .collect();
+    anyhow::ensure!(
+        exports.contains("binary_coercible") && exports.contains("expanded_record_identity"),
+        "missing regression module exports"
+    );
+    anyhow::ensure!(
+        MODULE.set(Module { path, exports }).is_ok(),
+        "duplicate regression module"
+    );
+    Ok(())
+}
+
+fn lookup(path: &str) -> Result<&'static Module> {
+    let module = MODULE.get().ok_or_else(|| {
+        SqlError::new(
+            "0A000",
+            "LANGUAGE C requires PostgreSQL binary module support",
+        )
+    })?;
+    if path != module.path {
+        return Err(SqlError::new(
+            "58P01",
+            format!("could not access file \"{path}\": No such file or directory"),
+        ));
+    }
+    Ok(module)
+}
+
+pub(super) fn load(path: &str) -> Result<()> {
+    // Like repeated LOAD of a preloaded library, resolve the existing mapping.
+    lookup(path).map(|_| ())
+}
+
+pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> {
+    let module = lookup(path)?;
+    if !module.exports.contains(symbol) {
+        return Err(SqlError::new(
+            "42883",
+            format!("could not find function \"{symbol}\" in file \"{path}\""),
+        ));
+    }
+    use Type::*;
+    if !sig.strict
+        || sig.return_body
+        || !matches!(sig.volatility, b'i' | b's' | b'v')
+        || !matches!(sig.parallel, b'r' | b's' | b'u')
+        || !matches!(
+            (symbol, sig.types().as_slice(), sig.result),
+            ("binary_coercible", [Oid, Oid], Bool)
+                | ("test_pglz_compress", [Bytea], Bytea)
+                | ("test_pglz_decompress", [Bytea, Int4, Bool], Bytea)
+                | ("expanded_record_identity", [AnyElement], AnyElement)
+                | ("expanded_record_info", [AnyElement], Text)
+                | ("expanded_record_field_text", [AnyElement, Int4], Text)
+        )
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "unsupported regression module function or signature",
+        ));
+    }
+    Ok(())
+}
+
+fn binary_coercible(source: i64, target: i64) -> Result<bool> {
+    if source == target || matches!(target, 2276 | 2283 | 5077) {
+        return Ok(true);
+    }
+    if matches!(
+        target,
+        2277 | 2776 | 3500 | 3831 | 4537 | 5078..=5080 | 4538 | 2249 | 2287
+    ) {
+        return Err(SqlError::new(
+            "0A000",
+            "unsupported polymorphic coercion target",
+        ));
+    }
+    // Implicit binary casts in pg_cast.dat. Assignment casts are excluded.
+    const REG_TYPES: &[i64] = &[
+        24, 2202, 2203, 2204, 2205, 2206, 3734, 3769, 4089, 4096, 4191,
+    ];
+    Ok(match (source, target) {
+        (23, 26)
+        | (24, 2202)
+        | (2202, 24)
+        | (2203, 2204)
+        | (2204, 2203)
+        | (25, 1042 | 1043)
+        | (1043, 25 | 1042)
+        | (194, 25)
+        | (3361 | 3402 | 5017, 17)
+        | (650, 869)
+        | (1560, 1562)
+        | (1562, 1560) => true,
+        (23 | 26, t) => REG_TYPES.contains(&t),
+        (s, 26) => REG_TYPES.contains(&s),
+        _ => false,
+    })
+}
+
+pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext) -> Result<Value> {
+    match (symbol, values) {
+        ("test_pglz_compress", [Value::Bytes(b)]) => super::pglz::compress(b),
+        (
+            "test_pglz_decompress",
+            [Value::Bytes(b), Value::Integer(size), Value::Bool(complete)],
+        ) => super::pglz::decompress(b, *size, *complete),
+        ("binary_coercible", [Value::Integer(a), Value::Integer(b)]) => {
+            Ok(Value::Bool(binary_coercible(*a, *b)?))
+        }
+        ("expanded_record_identity", [value @ Value::Record(_)]) => Ok(value.clone()),
+        ("expanded_record_info", [Value::Record(record)]) => Ok(Value::Text(format!(
+            "type record, typmod is default: no, natts {}",
+            record.len()
+        ))),
+        ("expanded_record_field_text", [Value::Record(record), Value::Integer(n)]) => {
+            let (_, value) = record
+                .field(*n as usize)
+                .ok_or_else(|| SqlError::new("XX000", format!("field number {n} out of range")))?;
+            Ok(value
+                .wire_with_context(context)
+                .map_or(Value::Null, Value::Text))
+        }
+        _ => Err(SqlError::new(
+            "0A000",
+            "unsupported regression module arguments",
+        )),
+    }
+}

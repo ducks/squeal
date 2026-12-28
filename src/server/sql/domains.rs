@@ -5,13 +5,13 @@ use super::types::*;
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
-#[repr(i32)]
 pub enum Domain {
-    CardinalNumber = 12437,
-    CharacterData = 12440,
-    SqlIdentifier = 12442,
-    TimeStamp = 12448,
-    YesOrNo = 12450,
+    UserText(u32),
+    CardinalNumber,
+    CharacterData,
+    SqlIdentifier,
+    TimeStamp,
+    YesOrNo,
 }
 use Domain::*;
 pub const ALL: [Domain; 5] = [
@@ -23,8 +23,25 @@ pub const ALL: [Domain; 5] = [
 ];
 
 impl Domain {
+    pub fn oid(self) -> i32 {
+        match self {
+            CardinalNumber => 12437,
+            CharacterData => 12440,
+            SqlIdentifier => 12442,
+            TimeStamp => 12448,
+            YesOrNo => 12450,
+            UserText(oid) => oid as i32,
+        }
+    }
+    pub fn array_oid(self) -> i32 {
+        match self {
+            UserText(oid) => oid.wrapping_add(1) as i32,
+            _ => self.oid() - 1,
+        }
+    }
     pub fn name(self) -> &'static str {
         match self {
+            UserText(_) => "domain",
             CardinalNumber => "cardinal_number",
             CharacterData => "character_data",
             SqlIdentifier => "sql_identifier",
@@ -34,6 +51,7 @@ impl Domain {
     }
     pub fn array_name(self) -> &'static str {
         match self {
+            UserText(_) => "_domain",
             CardinalNumber => "_cardinal_number",
             CharacterData => "_character_data",
             SqlIdentifier => "_sql_identifier",
@@ -43,6 +61,7 @@ impl Domain {
     }
     pub fn array_display_name(self) -> &'static str {
         match self {
+            UserText(_) => "domain[]",
             CardinalNumber => "information_schema.cardinal_number[]",
             CharacterData => "information_schema.character_data[]",
             SqlIdentifier => "information_schema.sql_identifier[]",
@@ -52,6 +71,7 @@ impl Domain {
     }
     pub fn base(self) -> Type {
         match self {
+            UserText(_) => Type::Text,
             CardinalNumber => Type::Int4,
             CharacterData => Type::Varchar(None),
             SqlIdentifier => Type::Name,
@@ -83,7 +103,8 @@ pub fn input(values: &[Value], context: EvaluationContext) -> Result<Value> {
     };
     let domain = ALL
         .into_iter()
-        .find(|d| *d as i64 == *oid)
+        .find(|d| i64::from(d.oid()) == *oid)
+        .or_else(|| context.enums?.domain(*oid as u32))
         .ok_or_else(|| SqlError::new("42804", "type is not a domain"))?;
     let result = cast_context(
         value.clone(),

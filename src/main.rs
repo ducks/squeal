@@ -178,6 +178,15 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 
 fn standalone_audit(name: &str) -> Option<&'static str> {
     Some(match name {
+        "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
+        "security_label" => "standalone: creates and drops its own roles, domain and relations",
+        "psql_crosstab" => "standalone: client pivots use only locally created tables",
+        "compression_pglz" => {
+            "standalone: binds two private functions from the pinned regression library"
+        }
+        "create_function_c" => {
+            "standalone: uses the pinned regression library and built-in diagnostics"
+        }
         "boolean" => "standalone: creates and drops BOOLTBL1-4, no external tables or C modules",
         "async" => "standalone: session notification commands and built-in queue functions",
         "comments" => "standalone: six literal SELECTs with aliases and SQL comments",
@@ -527,6 +536,22 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
             "--database".into(),
             "regression".into(),
         ];
+        if matches!(
+            opt.profile.as_str(),
+            "core"
+                | "core-diagnostic"
+                | "test_setup"
+                | "standalone"
+                | "create_function_c"
+                | "compression_pglz"
+        ) {
+            args.push("--regress-module".into());
+            args.push(
+                base.join("build/src/test/regress/regress.so")
+                    .display()
+                    .to_string(),
+            );
+        }
         if matches!(
             opt.profile.as_str(),
             "core" | "core-diagnostic" | "test_setup"

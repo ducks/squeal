@@ -1,6 +1,8 @@
 use super::relation::RelationName;
 use super::types::*;
+mod administration;
 mod anonymous;
+pub use administration::Administration;
 mod escape;
 pub(super) mod exists;
 mod function;
@@ -62,7 +64,7 @@ pub enum ExprKind {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     #[serde(skip)]
-    RowNumber(Option<String>, usize),
+    RowNumber(Option<String>, usize, Option<Box<WindowOrder>>),
     #[serde(skip)]
     ArraySelect(usize, Option<String>, usize),
     #[serde(skip)]
@@ -70,6 +72,13 @@ pub enum Item {
     Star(Option<String>),
     Expr(Expr, Option<String>),
 }
+#[derive(Clone, Debug)]
+pub struct WindowOrder {
+    pub key: Expr,
+    pub descending: bool,
+    pub nulls_first: bool,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum JoinType {
     Inner,
@@ -225,6 +234,7 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub autovacuum_disabled: bool,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
@@ -258,9 +268,10 @@ pub enum Statement {
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
     DropTrigger(String, RelationName),
     CreateSchema(String),
+    Administration(Administration, String),
     CreateHashClass(RelationName, Type, RelationName),
     CreateFunction(RelationName, super::routines::Body, bool),
-    DropFunction(RelationName, Vec<Type>),
+    DropFunction(RelationName, Option<Vec<Type>>),
     CreateView(RelationName, Select, Vec<String>, bool),
     DropView(RelationName),
     CommentView(RelationName, Option<String>),
@@ -268,6 +279,7 @@ pub enum Statement {
     CommentExtension(String, Option<String>),
     CommentRelation(RelationName, Option<String>, Option<String>),
     Setting(super::settings::SettingsCommand),
+    Load(String),
     Notify(super::notify::Command),
     Begin,
     Savepoint(String),
@@ -654,13 +666,13 @@ impl Parser<'_> {
             Err(self.fail(&format!("expected {value}")))
         }
     }
-    fn enum_label(&mut self) -> Result<String> {
+    fn string_literal(&mut self) -> Result<String> {
         let Some(Token {
             kind: TokenKind::String(label),
             ..
         }) = self.tokens.get(self.cursor)
         else {
-            return Err(self.fail("expected enum label string"));
+            return Err(self.fail("expected string literal"));
         };
         self.cursor += 1;
         Ok(label.clone())
@@ -722,7 +734,9 @@ impl Parser<'_> {
         let internal_name = matches!(self.tokens.get(name_position).map(|token| &token.kind),
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
-            Type::Enum(_) | Type::Range(super::ranges::Kind::User(..)) => {
+            Type::Enum(_)
+            | Type::Domain(super::domains::Domain::UserText(_))
+            | Type::Range(super::ranges::Kind::User(..)) => {
                 match &self.tokens[self.cursor - 1].kind {
                     TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
                     _ => unreachable!("user datatype ends with its identifier"),
@@ -822,6 +836,9 @@ impl Parser<'_> {
             .filter(|_| self.search_path.public_visible(schema))
             .and_then(|enums| enums.resolve(schema, name))
         {
+            if let Some(domain) = self.enums.and_then(|r| r.domain(oid)) {
+                return Ok(Type::Domain(domain));
+            }
             return Ok(self
                 .enums
                 .and_then(|r| r.range(oid))
@@ -2023,7 +2040,9 @@ impl Parser<'_> {
                 };
                 if rows.is_empty() {
                     types.push(*ty);
-                } else if types[i] != *ty {
+                } else if types[i] == Type::Unknown {
+                    types[i] = *ty;
+                } else if types[i] != *ty && *ty != Type::Unknown {
                     return Err(SqlError::new(
                         "0A000",
                         "mixed VALUES types are not supported",
@@ -2047,6 +2066,18 @@ impl Parser<'_> {
             });
             if !self.eat(",") {
                 break;
+            }
+        }
+        // VALUES resolves each column across all rows before folding UNION ALL.
+        for row in &mut rows {
+            for (item, ty) in row.items.iter_mut().zip(&types) {
+                let Item::Expr(expr, _) = item else {
+                    unreachable!()
+                };
+                if *ty != Type::Unknown && matches!(expr.kind, ExprKind::Literal(_, Type::Unknown))
+                {
+                    expr.kind = ExprKind::Cast(Box::new(expr.clone()), *ty, None, None);
+                }
             }
         }
         let mut rows = rows.into_iter();
@@ -2448,6 +2479,51 @@ impl Parser<'_> {
         query
     }
 
+    fn row_number_window(&mut self) -> Result<Option<Box<WindowOrder>>> {
+        let unsupported = || {
+            SqlError::new(
+                "0A000",
+                "row_number requires an empty window or a single ORDER BY column",
+            )
+        };
+        if !self.eat("(") {
+            return Err(unsupported());
+        }
+        if self.eat(")") {
+            return Ok(None);
+        }
+        if !self.eat("order") {
+            return Err(unsupported());
+        }
+        self.expect("by")?;
+        let key = self.expr(0)?;
+        if !matches!(key.kind, ExprKind::Column(..)) {
+            return Err(unsupported());
+        }
+        let descending = self.eat("desc");
+        if !descending {
+            self.eat("asc");
+        }
+        let nulls_first = if self.eat("nulls") {
+            if self.eat("first") {
+                true
+            } else {
+                self.expect("last")?;
+                false
+            }
+        } else {
+            descending
+        };
+        if !self.eat(")") {
+            return Err(unsupported());
+        }
+        Ok(Some(Box::new(WindowOrder {
+            key,
+            descending,
+            nulls_first,
+        })))
+    }
+
     fn select_arm(&mut self) -> Result<Select> {
         let outer = self.memberships.replace(Vec::new());
         let distinct = self.eat("distinct");
@@ -2509,13 +2585,11 @@ impl Parser<'_> {
                         )
                         .at(expr.position));
                     }
-                    if !self.eat("(") || !self.eat(")") {
-                        return Err(SqlError::new("0A000", "row_number supports only OVER ()")
-                            .at(expr.position));
-                    }
+                    let window = self.row_number_window()?;
                     items.push(Item::RowNumber(
                         self.optional_relation_alias()?,
                         expr.position,
+                        window,
                     ));
                 } else {
                     let alias = self.optional_relation_alias()?;
@@ -2960,6 +3034,14 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("load") {
+            let Some(TokenKind::String(path)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+            else {
+                return Err(self.fail("expected library path"));
+            };
+            self.cursor += 1;
+            return Ok(Statement::Load(path.clone()));
+        }
         if self.is("listen") || self.is("unlisten") || self.is("notify") {
             return self.notify_statement();
         }
@@ -3046,6 +3128,14 @@ impl Parser<'_> {
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
+            if vacuum && self.eat("(") {
+                if !self.eat("freeze") {
+                    return Err(SqlError::new("0A000", "VACUUM options are not supported"));
+                }
+                self.expect(")")?;
+            } else if vacuum {
+                self.eat("freeze");
+            }
             let analyze = self.eat("analyze") || self.eat("analyse");
             if ["full", "freeze", "verbose", "("]
                 .iter()
@@ -3067,6 +3157,9 @@ impl Parser<'_> {
         if self.eat("do") {
             return anonymous::statement(self);
         }
+        if self.eat("security") {
+            return self.security_label();
+        }
         if self.eat("alter") {
             if self.eat("type") {
                 let name = self.relation_name()?;
@@ -3081,11 +3174,11 @@ impl Parser<'_> {
                     self.expect("not")?;
                     self.expect("exists")?;
                 }
-                let label = self.enum_label()?;
+                let label = self.string_literal()?;
                 let neighbor = if self.eat("before") {
-                    Some((self.enum_label()?, false))
+                    Some((self.string_literal()?, false))
                 } else if self.eat("after") {
-                    Some((self.enum_label()?, true))
+                    Some((self.string_literal()?, true))
                 } else {
                     None
                 };
@@ -3117,6 +3210,10 @@ impl Parser<'_> {
             self.expect("table")?;
             self.eat("only");
             let name = self.relation_name()?;
+            if self.eat("owner") {
+                self.expect("to")?;
+                return Ok(Administration::Owner(name, self.identifier()?).statement());
+            }
             if self.eat("drop") {
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
@@ -3330,6 +3427,20 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.is("role") || self.is("user") {
+                return self.create_role();
+            }
+            if self.eat("domain") {
+                let name = self.relation_name()?;
+                self.eat("as");
+                if self.datatype()? != Type::Text {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only unconstrained text domains are supported",
+                    ));
+                }
+                return Ok(Administration::CreateDomain(name).statement());
+            }
             if self.eat("operator") {
                 return self.hash_class();
             }
@@ -3745,7 +3856,7 @@ impl Parser<'_> {
                 let mut labels = Vec::new();
                 if !self.eat(")") {
                     loop {
-                        labels.push(self.enum_label()?);
+                        labels.push(self.string_literal()?);
                         if self.eat(")") {
                             break;
                         }
@@ -3810,8 +3921,13 @@ impl Parser<'_> {
                 }
                 self.expect("as")?;
                 let wrapped = self.eat("(");
-                self.expect("select")?;
-                let query = self.select()?;
+                let query = if self.eat("values") {
+                    let values = self.values_query()?;
+                    self.select_tail(values)?
+                } else {
+                    self.expect("select")?;
+                    self.select()?
+                };
                 if wrapped {
                     self.expect(")")?;
                 }
@@ -4087,6 +4203,21 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
+            if self.eat("with") {
+                self.expect("(")?;
+                if !self.eat("autovacuum_enabled") {
+                    return Err(SqlError::new("0A000", "unsupported table storage option"));
+                }
+                self.expect("=")?;
+                if !self.setting_value(false)?.eq_ignore_ascii_case("false") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "background autovacuum is not available",
+                    ));
+                }
+                self.expect(")")?;
+                options.autovacuum_disabled = true;
+            }
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)
             } else {
@@ -4266,6 +4397,18 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("role") || self.eat("user") {
+                let missing_ok = self.eat("if");
+                if missing_ok {
+                    self.expect("exists")?;
+                }
+                return Ok(Administration::DropRole(self.identifier()?, missing_ok).statement());
+            }
+            if self.eat("domain") {
+                let name = self.relation_name()?;
+                self.eat("restrict");
+                return Ok(Administration::DropDomain(name).statement());
+            }
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));
             }
@@ -4288,11 +4431,16 @@ impl Parser<'_> {
             }
             if self.eat("function") {
                 let name = self.relation_name()?;
-                let types = self
-                    .function_arguments(false)?
-                    .into_iter()
-                    .map(|(_, ty)| ty)
-                    .collect();
+                let types = if self.is("(") {
+                    Some(
+                        self.function_arguments(false)?
+                            .into_iter()
+                            .map(|(_, ty)| ty)
+                            .collect(),
+                    )
+                } else {
+                    None
+                };
                 self.eat("restrict");
                 return Ok(Statement::DropFunction(name, types));
             }
@@ -5050,6 +5198,7 @@ pub(super) fn validate_enum_references(
             validate_enum_expression(expression, enums)
         }
         Statement::Setting(_)
+        | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Savepoint(_)
         | Statement::Release(_)
@@ -5066,6 +5215,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
+        | Statement::Administration(..)
         | Statement::CreateSchema(_)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
@@ -5133,6 +5283,9 @@ pub(super) fn validate_select_enum_references(
 }
 
 fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
+    if !enums.valid_domain(ty) {
+        return Err(SqlError::new("42704", "domain type no longer exists"));
+    }
     if matches!(ty, Type::Vector(identity) if !identity.registered(enums)) {
         return Err(SqlError::new(
             "42704",

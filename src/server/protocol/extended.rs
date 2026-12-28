@@ -90,7 +90,7 @@ fn expand_formats(formats: &[i16], count: usize) -> Result<Vec<i16>> {
 }
 
 fn type_oid(oid: i32) -> Result<Type> {
-    if let Some(d) = sql::domains::ALL.into_iter().find(|d| *d as i32 == oid) {
+    if let Some(d) = sql::domains::ALL.into_iter().find(|d| d.oid() == oid) {
         return Ok(Type::Domain(d));
     }
     if let Some(k) = sql::discovery::KINDS.into_iter().find(|k| k.oid() == oid) {
@@ -774,6 +774,8 @@ impl State {
                             oid: oid as u32,
                             dimensions: None,
                         })
+                    } else if let Some(domain) = registry.domain(oid as u32) {
+                        Type::Domain(domain)
                     } else if let Some(kind) = registry.range(oid as u32) {
                         Type::Range(kind)
                     } else if let Some(element) = registry.enum_array(oid as u32) {

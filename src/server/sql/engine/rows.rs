@@ -11,6 +11,7 @@ pub(super) struct Rows(Arc<Data>);
 #[derive(Clone, Default)]
 struct Data {
     values: Vec<Vec<Value>>,
+    frozen: bool,
     bytes: usize,
     encoded_bytes: OnceLock<usize>,
     encoded_prefix: Option<(usize, usize)>,
@@ -32,7 +33,14 @@ impl Rows {
         // DELETE rebuilds live rows eagerly. Avoid copying a pinned portal snapshot.
         if let Some(data) = Arc::get_mut(&mut self.0) {
             data.values.shrink_to_fit();
+            data.frozen = true;
         }
+    }
+
+    // Compaction proves visibility for the entire immutable snapshot. A
+    // write or recovery discards the proof and resumes tuple rechecks.
+    pub(super) fn frozen(&self) -> bool {
+        self.0.frozen
     }
 
     pub(super) fn shares_storage(&self, other: &Self) -> bool {
@@ -164,6 +172,7 @@ impl Rows {
         if let Some(bytes) = data.encoded_bytes.take() {
             data.encoded_prefix = Some((data.values.len(), bytes));
         }
+        data.frozen = false;
         data.validated.take();
         data.primary.take();
         data.enum_positions.take();
@@ -203,6 +212,7 @@ impl From<Vec<Vec<Value>>> for Rows {
         let bytes = payload_bytes(&values);
         Self(Arc::new(Data {
             values,
+            frozen: false,
             bytes,
             encoded_bytes: OnceLock::new(),
             encoded_prefix: None,

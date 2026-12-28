@@ -62,6 +62,7 @@ mod parameter_tests;
 mod parameters;
 mod parser;
 mod path;
+mod pglz;
 mod plpgsql;
 #[cfg(test)]
 mod prepare_tests;
@@ -73,6 +74,7 @@ pub(crate) mod ranges;
 pub(crate) mod record;
 pub mod regclass;
 mod regproc;
+pub(crate) mod regress_module;
 pub(crate) mod regtype;
 mod relation;
 pub(crate) mod routines;

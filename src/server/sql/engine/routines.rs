@@ -358,7 +358,7 @@ impl Catalog {
     pub(super) fn drop_function(
         &mut self,
         name: RelationName,
-        types: &[Type],
+        types: Option<&[Type]>,
         path: super::super::SearchPath,
     ) -> Result<()> {
         if name.schema.is_none() && path == super::super::SearchPath::Empty {
@@ -368,10 +368,20 @@ impl Catalog {
             ));
         }
         let schema = self.function_schema(&name, path)?;
-        let oid = self
-            .routines
-            .resolve_signature(&schema, &name.name, types)
-            .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
+        let oid = if let Some(types) = types {
+            self.routines.resolve_signature(&schema, &name.name, types)
+        } else {
+            let mut candidates = self.routines.named(&schema, &name.name);
+            let first = candidates.next();
+            if candidates.next().is_some() {
+                return Err(SqlError::new(
+                    "42725",
+                    format!("function name \"{name}\" is not unique"),
+                ));
+            }
+            first.map(|(oid, _)| oid)
+        }
+        .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
         if self
             .tables
             .values()
@@ -419,6 +429,7 @@ impl Catalog {
         ];
         Table {
             tablespace: None,
+            autovacuum_disabled: false,
             estimated_rows: None,
             null_counts: None,
             primary_key: None,

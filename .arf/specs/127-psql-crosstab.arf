@@ -1,0 +1,16 @@
+what = "Execute the SQL feeding psql crosstab views."
+why = "The unchanged psql_crosstab regression requires typed VALUES, date formatting, aggregate composition and window order."
+how = "Resolve unknown cells across rows, use the existing CTAS executor, accumulate integer averages and text concatenations, then assign row numbers after grouping and before the final ordering."
+backup = "Limit windows to a single projected source key, require a constant delimiter and reject unsupported masks and frames."
+
+[context]
+id = "127-psql-crosstab"
+status = "complete"
+branch = "feature/psql-crosstab"
+depends_on = ["038-setup-ctas", "011b169-row-number", "063-select-having"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/crosstabview.c", "src/backend/parser/analyze.c", "src/backend/utils/adt/date.c", "src/backend/utils/adt/formatting.c", "src/backend/utils/adt/numeric.c", "src/backend/utils/adt/varlena.c", "src/backend/utils/adt/windowfuncs.c", "src/test/regress/sql/psql_crosstab.sql", "src/test/regress/expected/psql_crosstab.out"]
+acceptance = ["Match typed VALUES, aggregates, dates and ordered row numbering against PostgreSQL and pass the unchanged psql_crosstab regression."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/psql_crosstab.py", "python3 tests/row_number.py", "python3 tests/group_by.py", "python3 tests/derived_tables.py", "python3 tests/create_table_as.py", "python3 tests/union.py"]
+evidence = ["docs/PSQL-CROSSTAB.md"]

@@ -397,6 +397,7 @@ pub(super) fn epoch(input: Value) -> Result<Value> {
 pub(super) fn time_part(unit: Value, input: Value, float: bool) -> Result<Value> {
     let (field, micros, offset) = match (unit, input) {
         (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Text(field), Value::Date(v)) => return super::date::part(&field, v, float),
         (Value::Text(field), Value::Scalar(Kind::Time, text)) => {
             (field, clock(&text, false)?, None)
         }

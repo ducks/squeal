@@ -87,6 +87,7 @@ pub(super) fn bind(
     };
     for (i, arg) in args.iter_mut().enumerate() {
         let target = match (function, i) {
+            (Function::ToChar, 0) if arg.ty == Type::Date => Type::Date,
             (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
             (Function::ToChar, 0) => return Err(invalid()),
             (Function::ToChar, 1) => Type::Text,
@@ -159,6 +160,9 @@ pub(super) fn evaluate(
         (_, args) if args.contains(&Value::Null) => Ok(Value::Null),
         (Function::ParseIdent, [Value::Text(input)]) => parse(input, true),
         (Function::ParseIdent, [Value::Text(input), Value::Bool(strict)]) => parse(input, *strict),
+        (Function::ToChar, [Value::Date(d), Value::Text(mask)]) => {
+            super::date::month_name(*d, mask)
+        }
         (Function::ToChar, [Value::Integer(n), Value::Text(mask)]) => integer_format(*n, mask),
         (Function::Repeat, [Value::Text(text), Value::Integer(count)]) => {
             let count = (*count).max(0) as usize;

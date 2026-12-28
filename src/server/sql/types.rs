@@ -452,7 +452,7 @@ impl Type {
     pub fn oid(self) -> i32 {
         match self {
             Self::Any => 2276,
-            Self::Domain(d) => d as i32,
+            Self::Domain(d) => d.oid(),
             Self::Scalar(k) => k.oid(),
             Self::Array(element) => element.oid(),
             Self::AnyArray => 2277,
