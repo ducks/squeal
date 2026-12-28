@@ -8,17 +8,18 @@ build directory. The recorded run used a copy containing just the original
 manifest and the files it lists, preserving their contents and permissions.
 
 ```sh
-nix-shell --run 'make lint test test-upstream-sql'
+nix-shell --run 'make lint test test-upstream-sql test-sql'
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-standalone-reference test-standalone'
+nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-setup'
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core-release'
 ```
 
-Omit the override when .cache/reference is clean. At 27e5c04 both standalone
+Omit the override when .cache/reference is clean. At 4e0ff8b both standalone
 batches passed all 30. The schedule completed with pg_regress exit 1,
 200 mismatches and 35 raw matches. The ICU collation test
 exited early because ICU collations were absent. Its raw match remains blocked.
 The char, varchar, int2 and int4 files still depend on test_setup. NUMA exercised the unsupported-platform allocation check. Setup fails on four C function declarations.
-The [milestone](../evidence/milestones/105-upstream-series.json) records the
+The [milestone](../evidence/milestones/111-upstream-table-plans.json) records the
 revision, selections, checksums and status counts.
 
 ## Report fields

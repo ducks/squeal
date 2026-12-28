@@ -2,11 +2,16 @@
 
 Updated 2026-12-28 UTC.
 
-[Full PostgreSQL 18.7 schedule](../evidence/milestones/105-upstream-series.json)
-at 27e5c04 qualified **30/235**. The same files matched on both engines
+[Full PostgreSQL 18.7 schedule](../evidence/milestones/111-upstream-table-plans.json)
+at 4e0ff8b qualified **30/235**. The same files matched on both engines
 in fresh standalone batches. Setup still fails. The ICU test took its skip
 path and receives no credit. [Reproduction](COMPATIBILITY-REPORTING.md).
 
+
+Slices 106 through 111 add [identity and generated columns](IDENTITY-GENERATED.md),
+[regtype and enum operations](REGTYPE-ENUMS.md), [table scans and EXPLAIN](TABLE-PLANS.md),
+[relation visibility](RELATION-VISIBILITY.md) and [catalog details](RELATION-DETAILS.md).
+See [regression gaps](REGRESSION-GAPS.md) for the remaining differences.
 
 011b175 and 011b176 add [UTF-8 words, hyphenation and punctuation](SEARCH-VECTOR.md).
 Chromium finds a newly posted Café-style compound after indexing.

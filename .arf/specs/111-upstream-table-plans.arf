@@ -5,7 +5,7 @@ backup = "Keep partial script improvements separate from the qualified score."
 
 [context]
 id = "111-upstream-table-plans"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-table-plans"
 depends_on = ["106-identity-generated","107-regtype-enums","108-table-plans","109-qualified-operators","110-relation-details"]
 spec = ".arf/SPEC.md"

@@ -20,6 +20,7 @@ Slice 084 raises the verified total to 23/235.
 Slice 089 raises the verified total to 27/235.
 Slice 099 raises the verified total to 28/235.
 Slice 105 raises the verified total to 30/235.
+Slice 111 retains 30/235 with improved table, enum and planner coverage.
 See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work

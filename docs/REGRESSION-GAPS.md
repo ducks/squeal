@@ -63,3 +63,27 @@ difference was an error on GENERATED ALWAYS AS IDENTITY. The following
 psql table description also needs schema-qualified operators in catalog
 queries. The DDL probe separately checks 62 observations across both
 storage layouts, including restart.
+
+## Table plans, generated values and enums
+
+The [4e0ff8b run](../evidence/milestones/111-upstream-table-plans.json)
+retained the same 30 qualified files and 35 raw matches as 27e5c04.
+Across the 200 differing files, the total number of added ERROR lines in
+regression.diffs fell from 41,102 to 40,209. Counts fell in 58 files and
+rose in none. One unsupported statement can cause many subsequent errors,
+so this count cannot measure statement compatibility.
+
+| File | Added errors at 27e5c04 | Added errors at 4e0ff8b |
+| --- | ---: | ---: |
+| generated_stored | 440 | 297 |
+| generated_virtual | 460 | 353 |
+| identity | 258 | 179 |
+| create_table_like | 162 | 117 |
+| enum | 123 | 94 |
+| btree_index | 81 | 77 |
+
+The first 70 lines of enum matched, up from 8. ALTER TYPE ADD VALUE is
+the next difference. In create_table_like, psql can now find the relation
+and read table details. Its column query still needs outer references in
+scalar subqueries and the three-argument pg_get_expr. The btree_index
+script still diverges at explicit operator classes after 42 matching lines.
