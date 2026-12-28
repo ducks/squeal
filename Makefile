@@ -490,6 +490,12 @@ test-upstream-sql:
 	python3 tests/row_trigger_events.py
 	python3 tests/write_rules.py
 	python3 tests/whole_row.py
+	python3 tests/typed_tables.py
+	python3 tests/covering_scan.py
+	python3 tests/index_attribute.py
+	python3 tests/index_statistics.py
+	python3 tests/rewrite_unique.py
+	python3 tests/spatial_payloads.py
 	python3 tests/builtin_collations.py
 	python3 tests/xid.py
 	python3 tests/range_routing.py

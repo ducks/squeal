@@ -190,6 +190,8 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "collate.utf8" => {
             "standalone: uses builtin collations, local aliases and local text tables in UTF8"
         }
+        "typed_table" => "standalone: creates its own type, typed tables and functions",
+        "index_including" => "standalone: creates its own covering index tables and constraints",
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
