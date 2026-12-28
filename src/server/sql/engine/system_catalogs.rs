@@ -81,7 +81,12 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             },
             Value::Integer(0), // No typed tables.
             Value::Integer(method),
-            Value::Integer(0), // No separate TOAST relations.
+            Value::Integer(
+                crate::sql::regclass::bootstrap::TOAST
+                    .iter()
+                    .find_map(|&(id, toast)| (id == oid).then_some(i64::from(toast)))
+                    .unwrap_or(0),
+            ),
             Value::Bool(indexed || (namespace == 11 && kind == b'r')),
             Value::Byte(if namespace != 11 && catalog.temporary.is_some() {
                 b't'
@@ -141,9 +146,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             },
         )
     });
-    let indexes = super::super::regclass::OID_INDEXES
+    let indexes = crate::sql::regclass::bootstrap::PRIMARY
         .iter()
-        .map(|&(_, name, oid)| row(name, oid, 11, b'i'));
+        .map(|p| row(p.name, p.index, 11, b'i'));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.materialized(name) {
             b'm'

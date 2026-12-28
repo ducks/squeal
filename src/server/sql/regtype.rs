@@ -51,6 +51,7 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
 pub fn output(oid: u32, context: EvaluationContext) -> String {
     match oid {
         2278 => "void".into(),
+        1034 => Type::AclArray.display_name().into(),
         2249 => "record".into(),
         _ => match column_functions::format_type(oid, None, context) {
             Ok(name) if name != "???" => name,
