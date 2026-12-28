@@ -2002,7 +2002,7 @@ fn bind_scalar(
                     SqlError::new("42883", format!("{name} requires {arity} text arguments"))
                         .at(expr.position)
                 };
-                if args.len() != arity {
+                if args.len() != arity && !(arity == 4 && args.len() == 3) {
                     return Err(invalid());
                 }
                 let mut values = Vec::with_capacity(arity);
@@ -2019,6 +2019,13 @@ fn bind_scalar(
                         return Err(invalid());
                     }
                     values.push(coerce(value, Type::Text)?);
+                }
+                if values.len() < arity {
+                    values.push(Bound {
+                        kind: Kind::Literal(Value::Text(String::new())),
+                        ty: Type::Text,
+                        label: String::new(),
+                    });
                 }
                 return Ok(Bound {
                     kind: if function == Function::SchemaPrivilege {

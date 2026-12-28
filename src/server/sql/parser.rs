@@ -268,6 +268,7 @@ pub enum Statement {
     CommentExtension(String, Option<String>),
     CommentRelation(RelationName, Option<String>, Option<String>),
     Setting(super::settings::SettingsCommand),
+    Load(String),
     Notify(super::notify::Command),
     Begin,
     Savepoint(String),
@@ -2960,6 +2961,14 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("load") {
+            let Some(TokenKind::String(path)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+            else {
+                return Err(self.fail("expected library path"));
+            };
+            self.cursor += 1;
+            return Ok(Statement::Load(path.clone()));
+        }
         if self.is("listen") || self.is("unlisten") || self.is("notify") {
             return self.notify_statement();
         }
@@ -5050,6 +5059,7 @@ pub(super) fn validate_enum_references(
             validate_enum_expression(expression, enums)
         }
         Statement::Setting(_)
+        | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Savepoint(_)
         | Statement::Release(_)

@@ -1,0 +1,16 @@
+what = "Bind a restricted native implementation of the PostgreSQL regression module."
+why = "Four functions missing from test_setup block fixtures for integer and character tests."
+how = "Configure one verified library path at startup, inspect its declared exports and implement supported symbols in Rust."
+backup = "Never run external code or open paths supplied by SQL. Reject unimplemented exports and signatures."
+
+[context]
+id = "128-regress-module"
+status = "complete"
+branch = "feature/regress-module"
+depends_on = ["100-function-diagnostics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/regress.c","src/backend/parser/parse_coerce.c","src/include/catalog/pg_cast.dat"]
+acceptance = ["Compare callable aliases with PostgreSQL and run unchanged test_setup."]
+validation = ["make lint test","cargo build && python3 tests/regress_module.py && python3 tests/query_regex.py && python3 tests/sql_functions.py","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone"]
+evidence = ["docs/REGRESS-MODULE.md"]

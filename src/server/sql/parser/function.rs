@@ -56,7 +56,7 @@ impl Parser<'_> {
             (None, None, None, None, None);
         let mut leakproof = None;
         let mut return_body = false;
-        let mut has_symbol = false;
+        let mut symbol = None;
         while self.cursor < self.tokens.len() && !self.is(";") {
             if self.eat("language") {
                 unique(&mut language, self.identifier()?)?;
@@ -68,13 +68,11 @@ impl Parser<'_> {
                 unique(&mut body, s.clone())?;
                 self.cursor += 1;
                 if self.eat(",") {
-                    if !matches!(
-                        self.tokens.get(self.cursor).map(|t| &t.kind),
-                        Some(TokenKind::String(_))
-                    ) {
+                    let Some(TokenKind::String(s)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+                    else {
                         return Err(self.fail("expected link symbol string"));
-                    }
-                    has_symbol = true;
+                    };
+                    symbol = Some(s.clone());
                     self.cursor += 1;
                 }
             } else if self.eat("leakproof") {
@@ -121,21 +119,35 @@ impl Parser<'_> {
             }
         }
         if let Some(language) = language.as_deref() {
-            if language == "c" && body.is_some() {
+            if let Some(builtin) = body
+                .as_ref()
+                .filter(|b| language == "internal" && crate::sql::functions::named(b).is_none())
+            {
                 return Err(SqlError::new(
-                    "0A000",
-                    "LANGUAGE C requires PostgreSQL binary module support",
+                    "42883",
+                    format!("there is no built-in function named \"{builtin}\""),
                 ));
             }
-            if has_symbol {
+            if symbol.is_some() && language != "c" {
                 return Err(SqlError::new(
                     "42P13",
                     format!("only one AS item needed for language \"{language}\""),
                 ));
             }
         }
+        let module = if language.as_deref() == Some("c") {
+            let path = body
+                .take()
+                .ok_or_else(|| self.fail("no function body specified"))?;
+            crate::sql::regress_module::load(&path)?;
+            body = Some(symbol.unwrap_or_else(|| name.name.clone()));
+            Some(path)
+        } else {
+            None
+        };
         let sql = match (language.as_deref(), result) {
-            (Some("sql"), Some(result)) => Some(Signature {
+            (Some("sql" | "c"), Some(result)) => Some(Signature {
+                module,
                 args,
                 result,
                 strict: strict.unwrap_or(false),
