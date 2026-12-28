@@ -42,7 +42,7 @@ pub enum Kind {
     ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>, bool),
     PathFunction(super::functions::Function, Box<Bound>),
-    CircleFunction(super::functions::Function, Box<Bound>),
+    GeometryProperty(super::geometry::Property, Box<Bound>),
     ScalarOutput(super::functions::Function, Box<Bound>),
     MacFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
@@ -187,7 +187,7 @@ pub(super) fn validate_enum_references(
         | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
-        | Kind::CircleFunction(_, e)
+        | Kind::GeometryProperty(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -304,7 +304,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
-        | Kind::CircleFunction(_, e)
+        | Kind::GeometryProperty(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -1297,6 +1297,30 @@ fn bind_scalar(
                 });
             }
             let b_expr = b;
+            if a.ty == Type::Scalar(super::discovery::Kind::Box)
+                && matches!(op.as_str(), "=" | "<" | ">" | "<=" | ">=")
+            {
+                return super::geometry::polygon::bind_op(op, a, child(b_expr)?, expr.position);
+            }
+            if super::geometry::polygon::region(a.ty)
+                && matches!(
+                    op.as_str(),
+                    "<<" | ">>"
+                        | "&<"
+                        | "&>"
+                        | "&<|"
+                        | "|&>"
+                        | "&&"
+                        | "~="
+                        | "<<|"
+                        | "|>>"
+                        | "<@"
+                        | "@>"
+                        | "<->"
+                )
+            {
+                return super::geometry::polygon::bind_op(op, a, child(b_expr)?, expr.position);
+            }
             if a.ty.is_bits() && matches!(op.as_str(), "<<" | ">>") {
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
@@ -1935,6 +1959,13 @@ fn bind_scalar(
                     context,
                 );
             }
+            if matches!(name.as_str(), "circle" | "polygon" | "box") {
+                return super::geometry::polygon::constructor(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    expr.position,
+                );
+            }
             if name == "float8" && args.len() == 1 {
                 let input = child(&args[0])?;
                 if matches!(
@@ -2435,6 +2466,9 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if matches!(name.as_str(), "width" | "height") && args.len() == 1 {
+                return super::geometry::box_property(name, child(&args[0])?, expr.position);
+            }
             if let Some(
                 function @ (Function::CircleArea
                 | Function::Center
@@ -2449,12 +2483,13 @@ fn bind_scalar(
                     )
                     .at(expr.position));
                 };
-                return super::geometry::circle::bind_unary(
-                    function,
-                    child(arg)?,
-                    name,
-                    arg.position,
-                );
+                let input = child(arg)?;
+                if input.ty == Type::Scalar(super::discovery::Kind::Box)
+                    && matches!(function, Function::CircleArea | Function::Center)
+                {
+                    return super::geometry::box_property(name, input, expr.position);
+                }
+                return super::geometry::circle::bind_unary(function, input, name, arg.position);
             }
             if let Some(
                 function @ (Function::IsOpen
@@ -3118,6 +3153,26 @@ fn evaluate_scalar(
                 "+" | "-" | "/" if matches!(expr.ty, Type::Float4 | Type::Float8) => {
                     super::product::float_arithmetic(op, a, evaluate(b, row, parameters, context)?)?
                 }
+                "=" | "<" | ">" | "<=" | ">="
+                    if types.0 == Type::Scalar(super::discovery::Kind::Box) =>
+                {
+                    super::geometry::box_compare(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "circle" | "polygon" | "box" | "single_box" => super::geometry::polygon::construct(
+                    op,
+                    a,
+                    evaluate(b, row, parameters, context)?,
+                )?,
+                "<<" | ">>" | "&<" | "&>" | "&<|" | "|&>" | "&&" | "~=" | "<<|" | "|>>" | "<@"
+                | "@>" | "<->"
+                    if super::geometry::polygon::region(types.0) =>
+                {
+                    super::geometry::polygon::evaluate(
+                        op,
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                    )?
+                }
                 "[]" | "<<" | ">>" | "<<|" | "|>>" | "~=" | "<->" | "<@" | "@>"
                     if types.0 == super::geometry::spatial::POINT
                         || types.1 == super::geometry::spatial::POINT =>
@@ -3761,10 +3816,9 @@ fn evaluate_scalar(
         Kind::MacFunction(function, input) => {
             super::mac::unary(*function, evaluate(input, row, parameters, context)?)?
         }
-        Kind::CircleFunction(function, input) => super::geometry::circle::property(
-            *function,
-            evaluate(input, row, parameters, context)?,
-        )?,
+        Kind::GeometryProperty(function, input) => {
+            super::geometry::property(*function, evaluate(input, row, parameters, context)?)?
+        }
         Kind::PathFunction(function, input) => {
             super::path::evaluate(*function, evaluate(input, row, parameters, context)?)?
         }

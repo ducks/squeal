@@ -254,30 +254,69 @@ pub(super) fn explain(query: &PreparedSelect<'_>) -> Result<Option<Output>> {
     Ok(Some(explain::output(lines)))
 }
 
+pub(super) fn full_key(on: &Bound, width: usize) -> Option<(usize, usize)> {
+    if let Kind::Binary(op, left, right) = &on.kind {
+        if op == "and" {
+            return full_key(left, width).or_else(|| full_key(right, width));
+        }
+    }
+    equality_pair(on, width)
+}
+
 pub(super) fn full_join(
     left: &SourcePlan<'_>,
     right: &SourcePlan<'_>,
     on: &Bound,
+    parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
     let (SourceKind::Table(a, _), SourceKind::Table(b, _)) = (&left.kind, &right.kind) else {
         return Err(unsupported());
     };
-    let (x, y) = equality_pair(on, left.columns.len()).ok_or_else(unsupported)?;
-    if a.rows.len().max(b.rows.len()) > MAX_ROWS {
+    fn collect(expr: &Bound, width: usize, keys: &mut Vec<(usize, usize)>) {
+        if let Kind::Binary(op, l, r) = &expr.kind {
+            if op == "and" {
+                collect(l, width, keys);
+                collect(r, width, keys);
+                return;
+            }
+        }
+        if let Some(pair) = equality_pair(expr, width) {
+            keys.push(pair);
+        }
+    }
+    let mut keys = Vec::new();
+    collect(on, left.columns.len(), &mut keys);
+    if keys.is_empty() {
+        return Err(unsupported());
+    }
+    if a.rows.len().max(b.rows.len()) > MAX_TABLE_ROWS {
         return Err(limit("full join row limit exceeded"));
     }
+    // Duplicate ranks can create a quadratic candidate set. Merge on every
+    // available conjunctive integer equality before checking residual clauses.
+    let compare = |a: &[Value], left_a: bool, b: &[Value], left_b: bool| {
+        keys.iter()
+            .map(|&(x, y)| {
+                super::super::order::compare(
+                    &a[if left_a { x } else { y }],
+                    &b[if left_b { x } else { y }],
+                )
+            })
+            .find(|o| !o.is_eq())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    };
     let mut lhs: Vec<_> = a.rows.iter().collect();
     let mut rhs: Vec<_> = b.rows.iter().collect();
-    lhs.sort_by(|a, b| super::super::order::compare(&a[x], &b[x]));
-    rhs.sort_by(|a, b| super::super::order::compare(&a[y], &b[y]));
+    lhs.sort_by(|a, b| compare(a, true, b, true));
+    rhs.sort_by(|a, b| compare(a, false, b, false));
     let lnull = vec![Value::Null; left.columns.len()];
     let rnull = vec![Value::Null; right.columns.len()];
     let mut rows = Vec::new();
     let mut bytes = 0usize;
     let mut emit = |l: &[Value], r: &[Value]| -> Result<()> {
         context.check_timeout()?;
-        if rows.len() == MAX_ROWS {
+        if rows.len() == MAX_TABLE_ROWS {
             return Err(limit("full join row limit exceeded"));
         }
         for value in l.iter().chain(r) {
@@ -289,11 +328,12 @@ pub(super) fn full_join(
         rows.push(l.iter().chain(r).cloned().collect());
         Ok(())
     };
+    let mut candidates = 0;
     let (mut i, mut j) = (0, 0);
     while i < lhs.len() && j < rhs.len() {
-        let key = &lhs[i][x];
-        let ord = super::super::order::compare(key, &rhs[j][y]);
-        if ord.is_lt() || *key == Value::Null && ord.is_eq() {
+        let key = lhs[i];
+        let ord = compare(key, true, rhs[j], false);
+        if ord.is_lt() || ord.is_eq() && keys.iter().any(|&(x, _)| key[x] == Value::Null) {
             emit(lhs[i], &rnull)?;
             i += 1;
         } else if ord.is_gt() {
@@ -301,14 +341,33 @@ pub(super) fn full_join(
             j += 1;
         } else {
             let start = j;
-            while j < rhs.len() && rhs[j][y] == *key {
+            while j < rhs.len() && compare(key, true, rhs[j], false).is_eq() {
                 j += 1;
             }
-            while i < lhs.len() && lhs[i][x] == *key {
-                for row in &rhs[start..j] {
-                    emit(lhs[i], row)?;
+            let mut matched = vec![false; j - start];
+            while i < lhs.len() && compare(key, true, lhs[i], true).is_eq() {
+                let mut found = false;
+                for (k, row) in rhs[start..j].iter().enumerate() {
+                    candidates += 1;
+                    if candidates > MAX_TABLE_ROWS {
+                        return Err(limit("full join candidate limit exceeded"));
+                    }
+                    let pair = lhs[i].iter().chain(row.iter()).cloned().collect::<Vec<_>>();
+                    if bind::evaluate(on, &pair, parameters, context)? == Value::Bool(true) {
+                        found = true;
+                        matched[k] = true;
+                        emit(lhs[i], row)?;
+                    }
+                }
+                if !found {
+                    emit(lhs[i], &rnull)?;
                 }
                 i += 1;
+            }
+            for (k, found) in matched.into_iter().enumerate() {
+                if !found {
+                    emit(&lnull, rhs[start + k])?;
+                }
             }
         }
     }

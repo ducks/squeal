@@ -1,0 +1,222 @@
+// Partition the four box coordinates in turn using a balanced k-d tree.
+// Polygon keys use their envelope and always need a heap recheck.
+use super::*;
+use crate::sql::geometry::polygon;
+type Entry = (Rect, usize);
+const LEAF: usize = 16;
+
+pub(super) struct Partition {
+    entries: Vec<Entry>,
+}
+
+fn axis(rect: &Rect, d: usize) -> f64 {
+    rect[d / 2][d % 2]
+}
+fn divide(entries: &mut [Entry], d: usize) {
+    if entries.len() <= LEAF {
+        return;
+    }
+    let mid = entries.len() / 2;
+    entries.select_nth_unstable_by(mid, |(a, i), (b, j)| {
+        axis(a, d).total_cmp(&axis(b, d)).then(i.cmp(j))
+    });
+    let (left, right) = entries.split_at_mut(mid);
+    divide(left, (d + 1) % 4);
+    divide(&mut right[1..], (d + 1) % 4);
+}
+
+fn search_range(op: &str, [lo, hi]: Rect) -> [[f64; 4]; 2] {
+    let mut min = [f64::NEG_INFINITY; 4];
+    let mut max = [f64::INFINITY; 4];
+    match op {
+        "<<" => max[2] = lo[0],
+        ">>" => min[0] = hi[0],
+        "&<" => max[2] = hi[0],
+        "&>" => min[0] = lo[0],
+        "<<|" => max[3] = lo[1],
+        "|>>" => min[1] = hi[1],
+        "&<|" => max[3] = hi[1],
+        "|&>" => min[1] = lo[1],
+        "<@" => {
+            min[..2].copy_from_slice(&lo);
+            max[2..].copy_from_slice(&hi);
+        }
+        "@>" => {
+            max[..2].copy_from_slice(&lo);
+            min[2..].copy_from_slice(&hi);
+        }
+        "&&" => {
+            max[..2].copy_from_slice(&hi);
+            min[2..].copy_from_slice(&lo);
+        }
+        "~=" => {
+            let epsilon = 2. * crate::sql::geometry::EPSILON;
+            let key = [lo[0], lo[1], hi[0], hi[1]];
+            min = key.map(|v| v - epsilon);
+            max = key.map(|v| v + epsilon);
+        }
+        _ => unreachable!(),
+    }
+    [min, max]
+}
+fn walk(entries: &[Entry], d: usize, range: &[[f64; 4]; 2], emit: &mut impl FnMut(&Entry)) {
+    if entries.len() <= LEAF {
+        entries.iter().for_each(emit);
+        return;
+    }
+    let mid = entries.len() / 2;
+    let pivot = &entries[mid];
+    let split = axis(&pivot.0, d);
+    let next = (d + 1) % 4;
+    if split >= range[0][d] {
+        walk(&entries[..mid], next, range, emit);
+    }
+    emit(pivot);
+    if split <= range[1][d] {
+        walk(&entries[mid + 1..], next, range, emit);
+    }
+}
+
+impl Partition {
+    pub(super) fn bytes(rows: usize) -> usize {
+        std::mem::size_of::<Self>() + rows * std::mem::size_of::<Entry>()
+    }
+}
+impl Definition {
+    pub(super) fn partition(&self, table: &Table) -> Result<&Partition> {
+        if let Some(p) = self.space.get() {
+            return Ok(p);
+        }
+        let mut entries = Vec::with_capacity(table.rows.len());
+        for (slot, row) in table.rows.iter().enumerate() {
+            let key = row
+                .get(self.column)
+                .ok_or_else(|| limit("invalid spatial key"))?;
+            if *key != Value::Null {
+                let bounds = polygon::bounds(key)?;
+                if bounds.iter().flatten().any(|x| x.is_nan()) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "SP-GiST does not support NaN bounds",
+                    ));
+                }
+                entries.push((bounds, slot));
+            }
+        }
+        divide(&mut entries, 0);
+        Ok(self.space.get_or_init(|| Arc::new(Partition { entries })))
+    }
+}
+
+impl Probe<'_> {
+    pub(in crate::sql::engine) fn partitioned(&self) -> bool {
+        self.index.partitioned
+    }
+    pub(in crate::sql::engine) fn covers(&self, table: &Table) -> bool {
+        self.index.partitioned
+            && table.columns.len() == 1
+            && table.columns[0].ty == Type::Scalar(BoxType)
+            && self.distance.is_none()
+    }
+
+    pub(super) fn space_scan(
+        &self,
+        table: &Table,
+        bitmap: bool,
+        emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        let p = self.index.partition(table)?;
+        let mut slots = Vec::new();
+        if self.op == "<->" {
+            slots.extend(p.entries.iter().map(|entry| entry.1));
+        } else {
+            let bounds = polygon::bounds(self.key)?;
+            let range = search_range(self.op, bounds);
+            if !bitmap && self.covers(table) {
+                let mut matches = Vec::new();
+                walk(&p.entries, 0, &range, &mut |&(key, slot)| {
+                    if polygon::relation(self.op, key, bounds) {
+                        matches.push((slot, key));
+                    }
+                });
+                matches.sort_unstable_by_key(|item| item.0);
+                for (_, key) in matches {
+                    if !emit(&[crate::sql::geometry::box_value(key)])? {
+                        break;
+                    }
+                }
+                return Ok(());
+            }
+            let mut bits = if bitmap {
+                vec![false; table.rows.len()]
+            } else {
+                Vec::new()
+            };
+
+            walk(&p.entries, 0, &range, &mut |&(key, slot)| {
+                if polygon::relation(self.op, key, bounds) {
+                    if bitmap {
+                        bits[slot] = true;
+                    } else {
+                        slots.push(slot);
+                    }
+                }
+            });
+            if bitmap {
+                slots.extend(
+                    bits.into_iter()
+                        .enumerate()
+                        .filter_map(|(slot, set)| set.then_some(slot)),
+                );
+            } else {
+                slots.sort_unstable();
+            }
+        }
+        if let Some(key) = self.distance {
+            // Exact reordering of lossy polygon envelope candidates. Null
+            // entries omitted from the partition come last on an open scan.
+            let mut ranked = Vec::with_capacity(slots.len());
+            for slot in slots.drain(..) {
+                let distance = polygon::evaluate(
+                    "<->",
+                    table.rows[slot][self.index.column].clone(),
+                    key.clone(),
+                )?;
+                ranked.push((distance, slot));
+            }
+            ranked.sort_unstable();
+            slots.extend(ranked.into_iter().map(|(_, slot)| slot));
+            if self.op == "<->" {
+                slots.extend(table.rows.iter().enumerate().filter_map(|(slot, row)| {
+                    matches!(row[self.index.column], Value::Null).then_some(slot)
+                }));
+            }
+        }
+        for slot in slots {
+            if !emit(&table.rows[slot])? {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn kd_walk_prunes_and_retains_duplicate_coordinates() {
+    let mut entries = (0..1024)
+        .map(|i| ([[i as f64; 2]; 2], i))
+        .collect::<Vec<_>>();
+    entries.extend([([[9.0; 2]; 2], 1024), ([[9.; 2]; 2], 1025)]);
+    divide(&mut entries, 0);
+    let q = [[9.; 2]; 2];
+    let mut visits = 0;
+    let mut matches = 0;
+    walk(&entries, 0, &search_range("~=", q), &mut |&(r, _)| {
+        visits += 1;
+        if polygon::relation("~=", r, q) {
+            matches += 1;
+        }
+    });
+    assert!(visits < 128);
+    assert_eq!(matches, 3);
+}

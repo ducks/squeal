@@ -1,0 +1,15 @@
+what = "Partition polygon and box envelopes for SP-GiST probes"
+why = "The upstream polygon and box tests issue both plain and bitmap index scans against geometric relations."
+how = "Build a balanced four-dimensional k-d tree from non-null bounds. Traverse only intersecting coordinate ranges and recheck heap predicates after bitmap or index lookup."
+backup = "Keep unsupported keys and NaN bounds explicit. Reconstruct the tree on restart and invalidate on mutation."
+[context]
+id = "181-region-spgist"
+status = "complete"
+branch = "feature/region-spgist"
+depends_on = ["180-polygon-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/polygon.sql","src/test/regress/sql/box.sql","src/backend/utils/adt/geo_spgist.c"]
+acceptance = ["Compare counts through plain and bitmap scans, mutations and restart. Test duplicate coordinates and pruned search."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/polygon_operators.py"]
+evidence = ["docs/REGION-SPGIST.md"]

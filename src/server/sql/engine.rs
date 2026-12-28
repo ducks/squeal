@@ -1359,6 +1359,16 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
+    execute_from(statement, catalog, context, notices, None)
+}
+
+pub(super) fn execute_from(
+    statement: Statement,
+    catalog: &mut Catalog,
+    context: EvaluationContext,
+    notices: &mut Vec<crate::sql::Notice>,
+    source_catalog: Option<&Catalog>,
+) -> Result<Output> {
     if serial::needs_expansion(&statement) {
         return serial::expand(statement, catalog, context.search_path, |step, staged| {
             execute_with_notices(step, staged, context, notices)
@@ -1695,7 +1705,7 @@ pub(super) fn execute_with_notices(
                     Statement::CreateAs(name, aliases, select, data) => {
                         let plan = prepare_select_with_parameters_with_context(
                             *select,
-                            catalog,
+                            source_catalog.unwrap_or(catalog),
                             &[],
                             context.into(),
                         )?;
@@ -1944,7 +1954,7 @@ pub(super) fn execute_with_notices(
                     let context = context.with_relations(&plan.relations);
                     plan.validate_execution(&[], context)?;
                     plan.visit_rows(&[], context, &mut |row| {
-                        if values.len() == MAX_ROWS {
+                        if values.len() == MAX_TABLE_ROWS {
                             return Err(limit("CREATE TABLE AS row limit exceeded"));
                         }
                         // Catch unsupported projected representations before the WAL commit.
@@ -2473,7 +2483,7 @@ fn bind_source_columns<'a>(
             if matches!(join_type, super::parser::JoinType::Full)
                 && (!matches!(left.kind, SourceKind::Table(..))
                     || !matches!(right.kind, SourceKind::Table(..))
-                    || equality_pair(&on, left.columns.len()).is_none())
+                    || predicate::full_key(&on, left.columns.len()).is_none())
             {
                 return Err(SqlError::new(
                     "0A000",
@@ -2877,7 +2887,7 @@ fn source_rows(
         }
         SourceKind::Join(left, right, on, join_type) => {
             if matches!(join_type, super::parser::JoinType::Full) {
-                return predicate::full_join(left, right, on, context);
+                return predicate::full_join(left, right, on, parameters, context);
             }
             if matches!(join_type, super::parser::JoinType::Left)
                 && matches!(on.kind, Kind::Literal(Value::Bool(false)))
@@ -2933,6 +2943,15 @@ fn scan_rows<'a>(
                 .ok_or_else(|| limit("cross join memory limit exceeded"))?;
         }
         return Ok(Cow::Borrowed(rows));
+    }
+    if let [
+        plan @ SourcePlan {
+            kind: SourceKind::Join(_, _, _, super::parser::JoinType::Full),
+            ..
+        },
+    ] = plans
+    {
+        return Ok(Cow::Owned(source_rows(plan, 0, parameters, context)?));
     }
     // Use the smaller stored input as the materialized inner of a cross join.
     // Restore the original column slots before evaluating bound expressions.
@@ -3259,13 +3278,20 @@ fn prepare_select_arm<'a>(
                 });
             }
             Item::RowNumber(alias, _, order) => {
+                let rank = order.as_ref().is_some_and(|w| w.rank);
                 if order.is_some() {
                     window = order;
                 }
                 projections.push(Bound {
                     kind: Kind::RowNumber,
                     ty: Type::Int8,
-                    label: alias.unwrap_or_else(|| "row_number".into()),
+                    label: alias.unwrap_or_else(|| {
+                        if rank {
+                            "rank".into()
+                        } else {
+                            "row_number".into()
+                        }
+                    }),
                 });
             }
             Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
@@ -3857,7 +3883,7 @@ impl PreparedSelect<'_> {
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
         let unique = distinct_on.map(|keys| distinct_on::Plan::build(self, keys, context.scans));
-        let table = if window.is_none() && unique.is_none() {
+        let table = if window.as_ref().is_none_or(|w| w.rank) && unique.is_none() {
             table_plan::Plan::build(self, context.scans)
         } else {
             None

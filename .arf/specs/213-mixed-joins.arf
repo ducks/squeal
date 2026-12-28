@@ -1,0 +1,15 @@
+what = "Read temporary and permanent relations in one join."
+why = "Ranked index results in temporary tables need comparison with a shared baseline."
+how = "Resolve distinct direct inputs against the session and transaction snapshots in a disposable catalog."
+backup = "Reject ambiguous shadowed names and mixed writes."
+[context]
+id = "213-mixed-joins"
+status = "complete"
+branch = "feature/mixed-joins"
+depends_on = ["178-temp-ctas","211-full-join-conditions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_relation.c","src/test/regress/sql/box.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/mixed_joins.py"]
+evidence = ["docs/MIXED-JOINS.md"]

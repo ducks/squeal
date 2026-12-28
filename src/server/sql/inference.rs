@@ -302,7 +302,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
-        | Kind::CircleFunction(_, e)
+        | Kind::GeometryProperty(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)

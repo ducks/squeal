@@ -80,6 +80,7 @@ pub enum Item {
 }
 #[derive(Clone, Debug)]
 pub struct WindowOrder {
+    pub rank: bool,
     pub key: Expr,
     pub descending: bool,
     pub nulls_first: bool,
@@ -177,6 +178,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
+    SpGist,
     Gin,
     Hash {
         class: Option<IndexClass>,
@@ -603,7 +605,13 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         } else {
             let mut symbol = chars[i].to_string();
             i += 1;
-            if symbol == "|" && chars.get(i..i + 2) == Some(&['>', '>']) {
+            if symbol == "&" && chars.get(i..i + 2) == Some(&['<', '|']) {
+                symbol.push_str("<|");
+                i += 2;
+            } else if symbol == "|" && chars.get(i..i + 2) == Some(&['&', '>']) {
+                symbol.push_str("&>");
+                i += 2;
+            } else if symbol == "|" && chars.get(i..i + 2) == Some(&['>', '>']) {
                 symbol.push_str(">>");
                 i += 2;
             } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '|']) {
@@ -618,7 +626,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             } else if i < chars.len()
                 && [
                     "..", "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||",
-                    "~~", "!~", "~=", "^+", "^-",
+                    "~~", "!~", "~=", "&&", "&<", "&>", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -1491,6 +1499,9 @@ impl Parser<'_> {
                 ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
             }
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "@@" => {
+                ExprKind::Call("center".into(), vec![self.expr(7)?])
+            }
             TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
             TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
             TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
@@ -1938,8 +1949,8 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "<<|", "|>>", "~=", "&", "|", "#", "||", "~~", "~", "!~", "<<=", "<<",
-                ">>", "+", "-", "/", "%", "*", "^",
+                "<@", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>", "&", "|", "#",
+                "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/", "%", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1959,7 +1970,8 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" => 6,
+                | "!~" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&" | "&<" | "&>"
+                | "&<|" | "|&>" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -2815,7 +2827,7 @@ impl Parser<'_> {
         }
         self.expect("by")?;
         let key = self.expr(0)?;
-        if !matches!(key.kind, ExprKind::Column(..)) {
+        if !matches!(key.kind, ExprKind::Column(..) | ExprKind::Binary(..)) {
             return Err(unsupported());
         }
         let descending = self.eat("desc");
@@ -2836,6 +2848,7 @@ impl Parser<'_> {
             return Err(unsupported());
         }
         Ok(Some(Box::new(WindowOrder {
+            rank: false,
             key,
             descending,
             nulls_first,
@@ -2911,16 +2924,28 @@ impl Parser<'_> {
                 items.push(Item::Star(Some(name)));
             } else {
                 let expr = self.expr(0)?;
-                if matches!(&expr.kind, ExprKind::Call(name, args) if name == "row_number" && args.is_empty())
+                if matches!(&expr.kind, ExprKind::Call(name, args) if matches!(name.as_str(),"row_number"|"rank") && args.is_empty())
                 {
+                    let rank = matches!(&expr.kind,ExprKind::Call(name,_) if name=="rank");
                     if !self.eat("over") {
                         return Err(SqlError::new(
                             "42809",
-                            "window function row_number requires an OVER clause",
+                            format!(
+                                "window function {} requires an OVER clause",
+                                if rank { "rank" } else { "row_number" }
+                            ),
                         )
                         .at(expr.position));
                     }
-                    let window = self.window_order()?;
+                    let mut window = self.window_order()?;
+                    if rank {
+                        window
+                            .as_mut()
+                            .ok_or_else(|| {
+                                SqlError::new("0A000", "rank requires one ordering expression")
+                            })?
+                            .rank = true;
+                    }
                     items.push(Item::RowNumber(
                         self.optional_relation_alias()?,
                         expr.position,
@@ -4051,8 +4076,8 @@ impl Parser<'_> {
                 };
                 match method.as_str() {
                     "btree" => (),
-                    "hash" | "brin" | "gin" | "gist" if !unique => (),
-                    "hash" | "brin" | "gin" | "gist" => {
+                    "hash" | "brin" | "gin" | "gist" | "spgist" if !unique => (),
+                    "hash" | "brin" | "gin" | "gist" | "spgist" => {
                         return Err(SqlError::new(
                             "0A000",
                             format!("{method} does not support unique indexes"),
@@ -4339,6 +4364,8 @@ impl Parser<'_> {
                         }
                     } else if method == "gin" {
                         IndexKind::Gin
+                    } else if method == "spgist" {
+                        IndexKind::SpGist
                     } else if method == "gist" {
                         IndexKind::Gist
                     } else if method == "brin" {
@@ -4557,12 +4584,6 @@ impl Parser<'_> {
                 }
             }
             if !aliases.is_empty() || self.is("as") {
-                if name.schema.as_deref() == Some("pg_temp") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "temporary CREATE TABLE AS is not supported",
-                    ));
-                }
                 self.expect("as")?;
                 let wrapped = self.eat("(");
                 let query = if self.eat("values") {
