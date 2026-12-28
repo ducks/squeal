@@ -433,3 +433,44 @@ impl<'a> Probes<'a> {
         })
     }
 }
+
+impl PreparedSelect<'_> {
+    pub(in crate::sql) fn record_reads(
+        &self,
+        catalog: &Catalog,
+        scans: crate::sql::settings::ScanSettings,
+        locks: &mut BTreeSet<(u32, Option<Tid>)>,
+    ) -> Result<()> {
+        // The transaction already owns the database mutex. Keep the finer
+        // read targets separately for the transaction's lock snapshot.
+        let scan = Scan::plan(self, scans);
+        for source in &self.plans {
+            let name = match &source.kind {
+                SourceKind::Table(_, name) | SourceKind::Heap(_, name, _) => name,
+                _ => continue,
+            };
+            let Some(&oid) = catalog.relation_oids.get(name) else {
+                continue;
+            };
+            let mut lock = |target| {
+                if locks.len() >= 4096 && !locks.contains(&(oid, target)) {
+                    return Err(limit("predicate lock limit exceeded"));
+                }
+                locks.insert((oid, target));
+                Ok(())
+            };
+            if let Some(s) = &scan {
+                if let Some(probes) = &s.probes {
+                    for &tid in &s.table.layout().live {
+                        if probes.addresses.contains(&tid) {
+                            lock(Some(tid))?;
+                        }
+                    }
+                    continue;
+                }
+            }
+            lock(None)?;
+        }
+        Ok(())
+    }
+}

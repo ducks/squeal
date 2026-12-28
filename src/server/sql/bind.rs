@@ -17,6 +17,7 @@ pub struct Bound {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    BackendPid,
     RowNumber,
     Lag(Box<Bound>),
     TransactionTimestamp(Option<u8>),
@@ -375,6 +376,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TransactionTimestamp(_)
         | Kind::InferredParameter(_)
         | Kind::Parameter(_)
+        | Kind::BackendPid
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
@@ -1898,6 +1900,13 @@ fn bind_scalar(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
+            if name == "pg_backend_pid" && args.is_empty() {
+                return Ok(Bound {
+                    kind: Kind::BackendPid,
+                    ty: Type::Int4,
+                    label: name.clone(),
+                });
+            }
             if name == "current_database" && args.is_empty() {
                 let db = context.database.ok_or_else(|| {
                     SqlError::new("0A000", "current_database needs a database context")
@@ -2967,6 +2976,7 @@ fn evaluate_scalar(
         }
         Kind::Literal(value) => value.clone(),
         Kind::Lag(input) => evaluate(input, row, parameters, context)?,
+        Kind::BackendPid => Value::Integer(context.backend_pid.into()),
         Kind::RowNumber => Value::Integer(
             context
                 .row_number

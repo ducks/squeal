@@ -309,7 +309,9 @@ struct Savepoint {
     settings: super::settings_state::SettingsState,
 }
 
+type ReadLocks = std::collections::BTreeSet<(u32, Option<(u32, u16)>)>;
 struct Transaction {
+    reads: Option<ReadLocks>,
     held: advisory::Held,
     cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
@@ -527,6 +529,7 @@ impl Session {
 
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         let mut context = self.settings.evaluation_context();
+        context.backend_pid = self.endpoint.id;
         context.statement_deadline = self.statement_deadline;
         context.statement_timestamp = self.message_time.map(super::clock::MessageTime::micros);
         context.transaction_timestamp = match &self.ownership {
@@ -950,6 +953,7 @@ impl Session {
                 let working = committed.catalog.clone();
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
+                    reads: None,
                     held: Default::default(),
                     notifications: Vec::new(),
                     cursors: Default::default(),
@@ -1543,7 +1547,7 @@ impl Session {
                 return Ok((output, None));
             }
         }
-        if matches!(statement, Statement::Begin) {
+        if matches!(statement, Statement::Begin | Statement::Serializable) {
             if matches!(self.ownership, Ownership::Explicit(_)) {
                 return Ok((
                     Output::command("BEGIN"),
@@ -1556,10 +1560,14 @@ impl Session {
             if matches!(self.ownership, Ownership::Idle) {
                 self.start_extended_command().await?;
             }
-            let Ownership::Implicit(tx) = std::mem::replace(&mut self.ownership, Ownership::Idle)
+            let Ownership::Implicit(mut tx) =
+                std::mem::replace(&mut self.ownership, Ownership::Idle)
             else {
                 unreachable!()
             };
+            if matches!(statement, Statement::Serializable) {
+                tx.reads = Some(Default::default())
+            }
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
         }
@@ -1713,28 +1721,39 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
-        let select_rows =
-            |select, catalog: &Catalog, local: Option<&Catalog>, failure: &mut Option<SqlError>| {
-                let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
-                let catalog = combined.as_ref().unwrap_or(catalog);
-                let mut plan = engine::prepare_select_with_parameters_with_context(
-                    select,
-                    catalog,
-                    &[],
-                    context.into(),
-                )?;
-                plan.fold_cases()?;
-                let (output, error) = plan.execute_partial(&[], context);
-                *failure = error;
-                Ok::<_, SqlError>(output)
-            };
+        let select_rows = |select,
+                           catalog: &Catalog,
+                           local: Option<&Catalog>,
+                           failure: &mut Option<SqlError>,
+                           reads: Option<&mut ReadLocks>| {
+            let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
+            let catalog = combined.as_ref().unwrap_or(catalog);
+            let mut plan = engine::prepare_select_with_parameters_with_context(
+                select,
+                catalog,
+                &[],
+                context.into(),
+            )?;
+            plan.fold_cases()?;
+            if let Some(locks) = reads {
+                plan.record_reads(catalog, context.scans, locks)?
+            }
+            let (output, error) = plan.execute_partial(&[], context);
+            *failure = error;
+            Ok::<_, SqlError>(output)
+        };
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
                 notice = notice_for(&tx.working);
                 if let Statement::Select(select) = statement {
-                    let output =
-                        select_rows(select, &tx.working, tx.temporary.as_deref(), failure)?;
+                    let output = select_rows(
+                        select,
+                        &tx.working,
+                        tx.temporary.as_deref(),
+                        failure,
+                        tx.reads.as_mut(),
+                    )?;
                     tx.executed = true;
                     return Ok((output, notice));
                 }
@@ -1767,7 +1786,13 @@ impl Session {
                 notice = notice_for(&catalog.catalog);
                 if let Statement::Select(select) = statement {
                     return Ok((
-                        select_rows(select, &catalog.catalog, self.temporary.as_deref(), failure)?,
+                        select_rows(
+                            select,
+                            &catalog.catalog,
+                            self.temporary.as_deref(),
+                            failure,
+                            None,
+                        )?,
                         notice,
                     ));
                 }

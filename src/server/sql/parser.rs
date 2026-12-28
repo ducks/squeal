@@ -358,6 +358,7 @@ pub enum Statement {
     Load(String),
     Notify(super::notify::Command),
     Begin,
+    Serializable,
     Savepoint(String),
     Release(String),
     RollbackTo(String),
@@ -3897,6 +3898,11 @@ impl Parser<'_> {
             if !self.eat("work") {
                 self.eat("transaction");
             }
+            if matches!(control, Statement::Begin) && self.eat("isolation") {
+                self.expect("level")?;
+                self.expect("serializable")?;
+                return Ok(Statement::Serializable);
+            }
             if matches!(control, Statement::Rollback) && self.eat("to") {
                 self.eat("savepoint");
                 return Ok(Statement::RollbackTo(self.identifier()?));
@@ -6028,6 +6034,7 @@ pub(super) fn validate_enum_references(
         | Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
+        | Statement::Serializable
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
