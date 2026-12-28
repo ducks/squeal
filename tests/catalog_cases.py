@@ -122,7 +122,7 @@ def check_protocol(reference_port, squeal_port):
             ['3904', 'int4range'], ['3905', '_int4range'], ['3906', 'numrange'], ['3907', '_numrange'],
             ['3908', 'tsrange'], ['3909', '_tsrange'], ['3910', 'tstzrange'], ['3911', '_tstzrange'],
             ['3912', 'daterange'], ['3913', '_daterange'], ['3926', 'int8range'], ['3927', '_int8range'],
-            ['4072', 'jsonpath'], ['4073', '_jsonpath'],
+            ['4072', 'jsonpath'], ['4073', '_jsonpath'], ['4089', 'regnamespace'],
             ['12436', '_cardinal_number'], ['12437', 'cardinal_number'],
             ['12439', '_character_data'], ['12440', 'character_data'],
             ['12441', '_sql_identifier'], ['12442', 'sql_identifier'],

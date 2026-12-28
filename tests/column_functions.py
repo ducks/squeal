@@ -36,6 +36,14 @@ def observe(port):
         check('SELECT format_type(NULL, 1), format_type(23::int2, 1::int2)')
         check('SELECT format_type(1186, 3)', 'XX000')
         check('SELECT format_type(true, 0)', '42883')
+        check('CREATE TABLE stored_nodes(tree pg_node_tree)')
+        check('INSERT INTO stored_nodes VALUES (NULL)')
+        check("CREATE TABLE node_source(i int DEFAULT 27)")
+        check("CREATE TABLE saved_defaults AS SELECT adbin FROM pg_attrdef WHERE adrelid='node_source'::regclass")
+        check("SELECT pg_get_expr(adbin, 0) FROM saved_defaults")
+        check("INSERT INTO stored_nodes VALUES ('fake')", '0A000')
+        check('CREATE TABLE copied_nodes AS SELECT relname,relpartbound FROM pg_class WHERE relkind = \'r\'')
+        check("SELECT relname,relpartbound IS NULL FROM copied_nodes WHERE relname='pg_proc'")
         check('SELECT pg_get_expr(NULL::pg_node_tree, 0), pg_get_expr(NULL, NULL)')
         check("SELECT pg_get_expr('fake', 0)", '0A000')
         check("SELECT pg_get_expr('fake'::text, 0)", '42883')
@@ -85,9 +93,13 @@ def main():
         server = Server(base / 's', base)
         try:
             actual = observe(server.port)
+        finally:
+            server.kill()
+        server = Server(base / 's', base)
+        try:
             with closing(Client(server.port)) as client:
-                events = query(client, 'CREATE TABLE forbidden (tree pg_node_tree)')
-                assert error_code(events) == '42P16', events
+                assert rows(query(client, "SELECT pg_get_expr(adbin, 0) FROM saved_defaults")) == [['27']]
+                assert rows(query(client, "SELECT relname FROM copied_nodes WHERE relname='pg_proc' AND relpartbound IS NULL")) == [['pg_proc']]
         finally:
             server.kill()
         for left, right in zip(expected, actual, strict=True):

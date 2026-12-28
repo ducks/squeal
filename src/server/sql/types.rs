@@ -641,7 +641,6 @@ impl Type {
 pub enum Value {
     #[serde(skip)]
     Record(Box<super::record::Record>),
-    #[serde(skip)]
     GeneratedExpression(Box<(String, String)>),
     Array(Box<super::array::Array>),
     Null,

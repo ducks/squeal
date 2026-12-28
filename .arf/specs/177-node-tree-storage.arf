@@ -1,0 +1,15 @@
+what = "Allow columns of pg_node_tree in ordinary and projected tables."
+why = "The partition bound catalog column prevented the upstream pg_class table copy from committing."
+how = "Keep direct text input rejected, store nulls and internal expression representations, and validate on recovery."
+backup = "Do not accept external text as a serialized expression tree."
+[context]
+id = "177-node-tree-storage"
+status = "complete"
+branch = "feature/node-tree-storage"
+depends_on = ["159-publication-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_type.dat","src/test/regress/sql/create_table.sql"]
+acceptance = ["Compare node column creation and catalog projection with PostgreSQL and reopen the store."]
+validation = ["make lint test","cargo build && python3 tests/column_functions.py && python3 tests/init_privs.py"]
+evidence = ["docs/NODE-TREE-STORAGE.md"]
