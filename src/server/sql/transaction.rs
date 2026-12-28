@@ -350,6 +350,19 @@ impl Transaction {
     }
 }
 
+type SequenceChanges = BTreeMap<u64, super::sequence::State>;
+
+fn publish_sequences(db: &mut Database, changes: SequenceChanges) -> Result<(), SqlError> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let mut published = db.catalog.clone();
+    for (id, state) in changes {
+        published.set_sequence_state(id, state)?;
+    }
+    db.publish(published)
+}
+
 fn mutate_sequence(
     committed: &mut Database,
     working: &mut Catalog,
@@ -357,6 +370,7 @@ fn mutate_sequence(
     last: &mut Option<u64>,
     id: u64,
     setting: Option<(i64, bool)>,
+    changes: Option<&mut SequenceChanges>,
 ) -> Result<i64, SqlError> {
     committed.available()?;
     let (name, definition, provisional) = working.sequence(id).ok_or_else(|| {
@@ -374,16 +388,23 @@ fn mutate_sequence(
             "session sequence cache limit exceeded",
         ));
     }
-    let committed_state = committed.catalog.sequence(id).map(|(_, _, state)| state);
+    let committed_state = changes
+        .as_ref()
+        .and_then(|map| map.get(&id).copied())
+        .or_else(|| committed.catalog.sequence(id).map(|(_, _, state)| state));
     let state = if let Some((value, called)) = setting {
         definition.set(&name, value, called)?
     } else {
         definition.next(&name, committed_state.unwrap_or(provisional))?
     };
     if committed_state.is_some() {
-        let mut published = committed.catalog.clone();
-        published.set_sequence_state(id, state)?;
-        committed.publish(published)?;
+        if let Some(changes) = changes {
+            changes.insert(id, state);
+        } else {
+            let mut published = committed.catalog.clone();
+            published.set_sequence_state(id, state)?;
+            committed.publish(published)?;
+        }
     }
     working.set_sequence_state(id, state)?;
     if update_currval {
@@ -488,6 +509,7 @@ impl Session {
                         &mut self.sequence_last,
                         id,
                         setting,
+                        None,
                     )?)
                 }
             }
@@ -1017,6 +1039,7 @@ impl Session {
             Ok(()) => match &mut self.ownership {
                 Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                     context.transaction_timestamp = Some(tx.started_at.micros());
+                    let mut changes = SequenceChanges::new();
                     let mut allocate = |working: &mut Catalog, id| {
                         mutate_sequence(
                             &mut tx.committed,
@@ -1025,6 +1048,7 @@ impl Session {
                             &mut self.sequence_last,
                             id,
                             None,
+                            Some(&mut changes),
                         )
                         .map(super::Value::Integer)
                     };
@@ -1039,6 +1063,9 @@ impl Session {
                             context.check_timeout()?;
                             Ok(output)
                         });
+                    // The transaction owns the database lock through publication.
+                    // An INSERT error rolls back rows but still consumes its defaults.
+                    let result = publish_sequences(&mut tx.committed, changes).and(result);
                     if result.is_ok() {
                         tx.dirty = true;
                         tx.executed = true;

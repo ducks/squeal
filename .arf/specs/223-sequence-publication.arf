@@ -1,0 +1,15 @@
+what = "Persist sequence default effects once per INSERT before returning its result."
+why = "A single multirow statement can otherwise run thousands of full catalog commits and exceed the standalone regression timeout."
+how = "Track each committed sequence by identity under the transaction lock. Flush allocations even after statement errors before exposing any output."
+backup = "Keep direct sequence calls synchronous and newly created sequences provisional."
+[context]
+id = "223-sequence-publication"
+status = "in_progress"
+branch = "feature/sequence-publication"
+depends_on = ["011b20-sequence-defaults","186-spatial-rescan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/sequence.c","src/test/regress/sql/spgist.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/sequence_publication.py"]
+evidence = ["docs/SEQUENCE-PUBLICATION.md"]
