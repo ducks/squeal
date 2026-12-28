@@ -279,6 +279,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)

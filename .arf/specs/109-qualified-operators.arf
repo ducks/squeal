@@ -1,0 +1,16 @@
+what = "Resolve pg_catalog binary operators and table visibility for catalog lookups."
+why = "psql filters relation names by a grouped pattern and the session search path."
+how = "Bind qualified operators at generic precedence and resolve OIDs from the statement relation registry."
+backup = "Reject unsupported namespaces and locale rules explicitly."
+
+[context]
+id = "109-qualified-operators"
+status = "complete"
+branch = "feature/qualified-operators"
+depends_on = ["011b24-regclass-type","011b118-collation-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c","src/fe_utils/string_utils.c","src/backend/catalog/namespace.c","src/backend/parser/gram.y"]
+acceptance = ["Compare relation lookups, patterns, operator precedence and visibility after search path changes."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/relation_visibility.py"]
+evidence = ["docs/RELATION-VISIBILITY.md"]
