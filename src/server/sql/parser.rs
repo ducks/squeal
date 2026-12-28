@@ -306,7 +306,15 @@ pub enum CursorCommand {
 }
 
 #[derive(Clone, Debug)]
+pub enum SqlPrepared {
+    Prepare(String, Vec<Type>, Box<Statement>),
+    Execute(String, Vec<Expr>, Option<(RelationName, Vec<String>, bool)>),
+    Deallocate(Option<String>),
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
     ChangeEnum(RelationName, EnumChange),
@@ -354,7 +362,13 @@ pub enum Statement {
         Vec<(String, String)>,
         Box<CreateOptions>,
     ),
-    CreateAs(RelationName, Vec<String>, Box<Select>, bool),
+    CreateAs(
+        RelationName,
+        Vec<String>,
+        Box<Select>,
+        bool,
+        Vec<(Type, Value)>,
+    ),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
@@ -994,6 +1008,8 @@ impl Parser<'_> {
         if schema.is_none() && !quoted {
             if name == "bit" && self.eat("varying") {
                 name = "varbit".into();
+            } else if name == "float" {
+                name = "float8".into();
             } else if name == "double" {
                 self.expect("precision")?;
                 name = "float8".into();
@@ -3381,7 +3397,62 @@ impl Parser<'_> {
         Ok((format.unwrap_or(false), encoding))
     }
 
+    fn execution(&mut self) -> Result<(String, Vec<Expr>)> {
+        let name = self.identifier()?;
+        let args = if self.eat("(") {
+            self.arguments()?
+        } else {
+            Vec::new()
+        };
+        Ok((name, args))
+    }
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("prepare") {
+            let name = self.identifier()?;
+            let mut types = Vec::new();
+            if self.eat("(") {
+                loop {
+                    let at = self.tokens.get(self.cursor).map_or(1, |t| t.position);
+                    types.push(if self.eat("unknown") {
+                        Type::Unknown
+                    } else {
+                        self.datatype().map_err(|e| e.at(at))?.base_type()
+                    });
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+            }
+            self.expect("as")?;
+            if !["select", "insert", "update", "delete", "values", "with"]
+                .iter()
+                .any(|word| self.is(word))
+            {
+                return Err(SqlError::new("0A000", "unsupported SQL prepared statement"));
+            }
+            let stmt = self.statement()?;
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Prepare(
+                name,
+                types,
+                Box::new(stmt),
+            ))));
+        }
+        if self.eat("execute") {
+            let (name, args) = self.execution()?;
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
+                name, args, None,
+            ))));
+        }
+        if self.eat("deallocate") {
+            self.eat("prepare");
+            let name = if self.eat("all") {
+                None
+            } else {
+                Some(self.identifier()?)
+            };
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Deallocate(name))));
+        }
         if self.eat("declare") {
             let name = self.identifier()?;
             self.expect("cursor")?;
@@ -4466,6 +4537,21 @@ impl Parser<'_> {
             }
             if !aliases.is_empty() || self.is("as") {
                 self.expect("as")?;
+                if self.eat("execute") {
+                    let (id, args) = self.execution()?;
+                    let data = if self.eat("with") {
+                        let data = !self.eat("no");
+                        self.expect("data")?;
+                        data
+                    } else {
+                        true
+                    };
+                    return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
+                        id,
+                        args,
+                        Some((name, aliases, data)),
+                    ))));
+                }
                 let wrapped = self.eat("(");
                 let query = if self.eat("values") {
                     let values = self.values_query()?;
@@ -4489,6 +4575,7 @@ impl Parser<'_> {
                     aliases,
                     Box::new(query),
                     with_data,
+                    Vec::new(),
                 ));
             }
             self.expect("(")?;
@@ -5805,7 +5892,7 @@ pub(super) fn validate_enum_references(
     enums: &super::enums::Registry,
 ) -> Result<()> {
     match statement {
-        Statement::CreateAs(_, _, select, _) | Statement::InsertSelect(_, _, select, _, _) => {
+        Statement::CreateAs(_, _, select, ..) | Statement::InsertSelect(_, _, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
         Statement::Select(select)
@@ -5846,6 +5933,7 @@ pub(super) fn validate_enum_references(
         }
         Statement::Setting(_)
         | Statement::Cursor(_)
+        | Statement::Prepared(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Savepoint(_)

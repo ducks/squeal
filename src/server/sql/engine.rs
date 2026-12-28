@@ -104,7 +104,7 @@ use super::relation::RelationName;
 use super::types::*;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-pub(super) use write::PreparedInsert;
+pub(super) use write::{PreparedInsert, validate_assignment};
 #[cfg(test)]
 pub(super) use write::{prepare_insert, prepare_insert_with_inferred_parameters};
 pub(super) use write::{prepare_insert_select, prepare_utility};
@@ -1645,11 +1645,12 @@ pub(super) fn execute_from(
                         )?;
                         (name, definitions, checks, None, parents, tablespace)
                     }
-                    Statement::CreateAs(name, aliases, select, data) => {
+                    Statement::CreateAs(name, aliases, select, data, parameters) => {
+                        let (types, args): (Vec<_>, Vec<_>) = parameters.into_iter().unzip();
                         let plan = prepare_select_with_parameters_with_context(
                             *select,
                             source_catalog.unwrap_or(catalog),
-                            &[],
+                            &types,
                             context.into(),
                         )?;
                         if aliases.len() > plan.projections.len() {
@@ -1670,7 +1671,7 @@ pub(super) fn execute_from(
                             name,
                             definitions,
                             Vec::new(),
-                            Some((plan, data)),
+                            Some((plan, data, args)),
                             Vec::new(),
                             None,
                         )
@@ -1890,13 +1891,13 @@ pub(super) fn execute_from(
                 return Err(limit("volatile catalog memory limit exceeded"));
             }
             // Build the complete row set before reserving an OID or publishing a table.
-            let (rows, tag) = if let Some((plan, data)) = source {
+            let (rows, tag) = if let Some((plan, data, args)) = source {
                 let initial_bytes = bytes;
                 let mut values = Vec::new();
                 if data {
                     let context = context.with_relations(&plan.relations);
-                    plan.validate_execution(&[], context)?;
-                    plan.visit_rows(&[], context, &mut |row| {
+                    plan.validate_execution(&args, context)?;
+                    plan.visit_rows(&args, context, &mut |row| {
                         if values.len() == MAX_ROWS {
                             return Err(limit("CREATE TABLE AS row limit exceeded"));
                         }
@@ -2125,6 +2126,10 @@ pub(super) fn execute_from(
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
                 .execute_with_context(&[], context)
         }
+        Statement::Prepared(_) => Err(SqlError::new(
+            "0A000",
+            "SQL prepared statements require a session",
+        )),
         Statement::CopyFrom(..) => Err(SqlError::new(
             "0A000",
             "COPY requires the simple-query COPY protocol",

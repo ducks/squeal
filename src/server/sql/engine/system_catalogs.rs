@@ -533,6 +533,7 @@ fn type_catalog() -> Table {
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
+                    | Type::RegtypeArray
                     | Type::AclArray
                     | Type::PgNodeTree
                     | Type::Json

@@ -809,6 +809,11 @@ pub(super) fn comparison(
         return super::record::bind_comparison(op, a, b, position, context);
     }
     for ty in [a.ty, b.ty] {
+        if ty == Type::Scalar(super::discovery::Kind::Path)
+            && matches!(op, "=" | "<" | ">" | "<=" | ">=")
+        {
+            continue;
+        }
         if !matches!(
             ty,
             Type::Scalar(

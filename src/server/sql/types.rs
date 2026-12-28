@@ -226,6 +226,7 @@ impl SqlError {
 #[serde(deny_unknown_fields)]
 pub enum Type {
     AclArray,
+    RegtypeArray,
     Record,
     Array(super::array::Element),
     AnyArray,
@@ -393,6 +394,7 @@ impl Type {
             Self::Name => "name",
             Self::Char => "char",
             Self::AclArray => "_aclitem",
+            Self::RegtypeArray => "_regtype",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
             Self::Record => "record",
@@ -457,6 +459,7 @@ impl Type {
             Self::Name => "name",
             Self::Unknown => "unknown",
             Self::AclArray => "aclitem[]",
+            Self::RegtypeArray => "regtype[]",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
             Self::Record => "record",
@@ -505,6 +508,7 @@ impl Type {
             Self::Name => 19,
             Self::Char => 18,
             Self::AclArray => 1034,
+            Self::RegtypeArray => 2211,
             Self::PgNodeTree => 194,
             Self::Cstring => 2275,
             Self::Record => 2249,
@@ -803,6 +807,9 @@ pub fn cast_context(
     context: EvaluationContext,
 ) -> Result<Value> {
     super::column_functions::validate_cast(source, target)?;
+    if source == Type::RegtypeArray && matches!(target, Type::Text | Type::RegtypeArray) {
+        return Ok(value);
+    }
     if source == Type::AclArray && matches!(target, Type::Text | Type::AclArray) {
         return Ok(value);
     }
@@ -1239,6 +1246,14 @@ pub fn compare_values(
     }
     if left_type == super::money::TYPE && right_type == super::money::TYPE {
         return Ok(Some(super::order::compare(left, right)));
+    }
+    if let (
+        Value::Scalar(super::discovery::Kind::Path, a),
+        Value::Scalar(super::discovery::Kind::Path, b),
+    ) = (left, right)
+    {
+        // PostgreSQL compares paths by vertex count. Canonical paths have 2n-1 commas.
+        return Ok(Some(a.matches(',').count().cmp(&b.matches(',').count())));
     }
     if let (
         Value::Scalar(super::discovery::Kind::OidVector, a),
