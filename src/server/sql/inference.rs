@@ -336,6 +336,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
+        | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)

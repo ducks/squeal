@@ -52,6 +52,7 @@ mod keywords;
 mod lsn;
 mod mac;
 mod minmax;
+mod money;
 mod notify;
 mod nullif;
 pub(crate) mod numeric;
