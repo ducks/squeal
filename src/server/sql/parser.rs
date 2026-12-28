@@ -254,7 +254,20 @@ pub struct AddEnumValue {
 }
 
 #[derive(Clone, Debug)]
+pub enum CursorCommand {
+    Declare(String, Box<Select>),
+    Fetch {
+        name: String,
+        count: usize,
+        backward: bool,
+        move_only: bool,
+    },
+    Close(Option<String>),
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
     CreateTablespace(String, String),
     DropTablespace(String),
@@ -3036,6 +3049,55 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("declare") {
+            let name = self.identifier()?;
+            self.expect("cursor")?;
+            self.expect("for")?;
+            self.expect("select")?;
+            return Ok(Statement::Cursor(Box::new(CursorCommand::Declare(
+                name,
+                Box::new(self.select()?),
+            ))));
+        }
+        let move_only = self.eat("move");
+        if move_only || self.eat("fetch") {
+            let backward = self.eat("backward");
+            if !backward {
+                self.eat("forward");
+            }
+            let count = if self.eat("all") {
+                usize::MAX
+            } else if let Some(TokenKind::Number(n)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+            {
+                let count = n
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| self.fail("expected positive fetch count"))?;
+                self.cursor += 1;
+                count
+            } else {
+                self.eat("next");
+                1
+            };
+            if !self.eat("in") {
+                self.eat("from");
+            }
+            return Ok(Statement::Cursor(Box::new(CursorCommand::Fetch {
+                name: self.identifier()?,
+                count,
+                backward,
+                move_only,
+            })));
+        }
+        if self.eat("close") {
+            let name = if self.eat("all") {
+                None
+            } else {
+                Some(self.identifier()?)
+            };
+            return Ok(Statement::Cursor(Box::new(CursorCommand::Close(name))));
+        }
         if self.eat("load") {
             let Some(TokenKind::String(path)) = self.tokens.get(self.cursor).map(|t| &t.kind)
             else {
@@ -5208,6 +5270,7 @@ pub(super) fn validate_enum_references(
             validate_enum_expression(expression, enums)
         }
         Statement::Setting(_)
+        | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Savepoint(_)

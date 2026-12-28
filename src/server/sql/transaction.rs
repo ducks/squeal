@@ -1,4 +1,5 @@
 mod copy_export;
+mod cursors;
 #[cfg(test)]
 mod lock_timeout_tests;
 mod maintenance;
@@ -256,6 +257,7 @@ impl Database {
 }
 
 struct Savepoint {
+    cursor_mark: u64,
     notification_count: usize,
     temporary: Option<Box<Catalog>>,
     name: String,
@@ -265,6 +267,7 @@ struct Savepoint {
 }
 
 struct Transaction {
+    cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
     temporary: Option<Box<Catalog>>,
     points: Vec<Savepoint>,
@@ -894,6 +897,7 @@ impl Session {
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
                     notifications: Vec::new(),
+                    cursors: Default::default(),
                     temporary: self.temporary.clone(),
                     started_at,
                     committed,
@@ -1271,6 +1275,7 @@ impl Session {
                     return Err(SqlError::new("54000", "savepoint nesting limit exceeded"));
                 }
                 tx.points.push(Savepoint {
+                    cursor_mark: tx.cursors.mark(),
                     notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
                     name: name.clone(),
@@ -1294,6 +1299,7 @@ impl Session {
             tx.points.truncate(index + 1);
             let point = &tx.points[index];
             tx.notifications.truncate(point.notification_count);
+            tx.cursors.rollback(point.cursor_mark);
             tx.temporary = point.temporary.clone();
             tx.working = point.working.clone();
             tx.working.merge_sequence_state(&tx.committed.catalog);
@@ -1302,6 +1308,35 @@ impl Session {
             tx.failed = false;
             self.settings.restore(&point.settings);
             return Ok((Output::command("ROLLBACK"), None));
+        }
+        if let Statement::Cursor(command) = statement {
+            let context = self.command_context();
+            if matches!(&*command, super::parser::CursorCommand::Declare(..))
+                && self.has_temporary_tables()
+            {
+                return Err(temporary::unsupported());
+            }
+            let Ownership::Explicit(tx) = &mut self.ownership else {
+                return match *command {
+                    super::parser::CursorCommand::Declare(..) => Err(SqlError::new(
+                        "25P01",
+                        "DECLARE CURSOR can only be used in transaction blocks",
+                    )),
+                    super::parser::CursorCommand::Close(None) => {
+                        Ok((Output::command("CLOSE CURSOR ALL"), None))
+                    }
+                    super::parser::CursorCommand::Close(Some(name))
+                    | super::parser::CursorCommand::Fetch { name, .. } => Err(SqlError::new(
+                        "34000",
+                        format!("cursor \"{name}\" does not exist"),
+                    )),
+                };
+            };
+            tx.executed = true;
+            return tx
+                .cursors
+                .run(*command, &tx.working, context)
+                .map(|out| (out, None));
         }
         if let Statement::Load(path) = &statement {
             super::regress_module::load(path)?;

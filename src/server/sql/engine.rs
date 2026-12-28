@@ -1388,6 +1388,7 @@ pub(super) fn execute_with_notices(
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
+        | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Setting(_) => Err(SqlError::new(
