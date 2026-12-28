@@ -1,4 +1,4 @@
-mod time;
+pub(super) mod time;
 use super::discovery::Kind;
 use super::types::*;
 
@@ -82,7 +82,7 @@ fn fraction(value: i128) -> String {
         .to_owned()
 }
 
-fn format_clock(value: i128) -> String {
+pub(super) fn format_clock(value: i128) -> String {
     let sign = if value < 0 { "-" } else { "" };
     let us = value.abs();
     format!(
@@ -395,12 +395,22 @@ pub(super) fn epoch(input: Value) -> Result<Value> {
 }
 
 pub(super) fn time_part(unit: Value, input: Value, float: bool) -> Result<Value> {
-    let (field, text) = match (unit, input) {
+    let (field, micros, offset) = match (unit, input) {
         (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
-        (Value::Text(field), Value::Scalar(Kind::Time, text)) => (field, text),
+        (Value::Text(field), Value::Scalar(Kind::Time, text)) => {
+            (field, clock(&text, false)?, None)
+        }
+        (Value::Text(field), Value::Timetz(v)) => {
+            (field, i128::from(v.micros), Some(i128::from(v.east)))
+        }
         _ => return Err(SqlError::new("XX000", "invalid time part operands")),
     };
-    let micros = clock(&text, false)?;
+    let ty = if offset.is_some() {
+        "time with time zone"
+    } else {
+        "time without time zone"
+    };
+    let east = offset.unwrap_or_default();
     let sec = micros % MINUTE;
     let (n, scale) = match field.to_ascii_lowercase().as_str() {
         "microsecond" | "microseconds" | "us" | "usec" | "usecs" => (sec, 0),
@@ -408,19 +418,22 @@ pub(super) fn time_part(unit: Value, input: Value, float: bool) -> Result<Value>
         "second" | "seconds" | "s" | "sec" | "secs" => (sec, 6),
         "minute" | "minutes" | "m" | "min" | "mins" => (micros / MINUTE % 60, 0),
         "hour" | "hours" | "h" | "hr" | "hrs" => (micros / HOUR, 0),
-        "epoch" => (micros, 6),
+        "epoch" => (micros - east * SECOND, 6),
+        "timezone" if offset.is_some() => (east, 0),
+        "timezone_hour" if offset.is_some() => (east / 3600, 0),
+        "timezone_minute" if offset.is_some() => (east / 60 % 60, 0),
         "day" | "days" | "week" | "month" | "year" | "quarter" | "decade" | "century"
         | "millennium" | "isoyear" | "timezone" | "timezone_hour" | "timezone_minute" | "dow"
         | "doy" | "isodow" | "julian" => {
             return Err(SqlError::new(
                 "0A000",
-                format!("unit \"{field}\" not supported for type time without time zone"),
+                format!("unit \"{field}\" not supported for type {ty}"),
             ));
         }
         _ => {
             return Err(SqlError::new(
                 "22023",
-                format!("unit \"{field}\" not recognized for type time without time zone"),
+                format!("unit \"{field}\" not recognized for type {ty}"),
             ));
         }
     };
@@ -437,11 +450,61 @@ pub(super) fn time_part(unit: Value, input: Value, float: bool) -> Result<Value>
         n.to_string()
     } else {
         format!(
-            "{}.{:0width$}",
-            n / factor,
-            n % factor,
+            "{}{}.{:0width$}",
+            if n < 0 { "-" } else { "" },
+            n.abs() / factor,
+            n.abs() % factor,
             width = scale as usize
         )
     };
     Ok(Value::Numeric(super::numeric::input(&number)?))
+}
+
+pub(super) fn zone_offset(text: &str) -> Result<i32> {
+    let invalid =
+        |reason: &str| SqlError::new("22023", format!("interval time zone \"{text}\" {reason}"));
+    if text.ends_with("infinity") {
+        return Err(invalid("must be finite"));
+    }
+    let v = Interval::read(text)?;
+    if v.months != 0 || v.days != 0 {
+        return Err(invalid("must not include months or days"));
+    }
+    let seconds = v.micros / SECOND;
+    if seconds.abs() >= 16 * 3600 {
+        return Err(SqlError::new(
+            "0A000",
+            "time zone displacement exceeds supported range",
+        ));
+    }
+    Ok(seconds as i32)
+}
+
+pub(super) fn verbose_zone_interval(text: &str) -> Result<String> {
+    let value = Interval::read(text)?;
+    if value.days != 0 || value.months != 0 {
+        return Err(unsupported());
+    }
+    let us = value.micros.abs();
+    let mut fields = Vec::new();
+    for (n, unit) in [(us / HOUR, "hour"), (us / MINUTE % 60, "min")] {
+        if n != 0 {
+            fields.push(format!("{n} {unit}{}", if n == 1 { "" } else { "s" }));
+        }
+    }
+    if us % MINUTE != 0 {
+        fields.push(format!(
+            "{}{} sec{}",
+            us / SECOND % 60,
+            fraction(us),
+            if us % MINUTE == SECOND { "" } else { "s" }
+        ));
+    }
+    if fields.is_empty() {
+        fields.push("0".into());
+    }
+    if value.micros < 0 {
+        fields.push("ago".into());
+    }
+    Ok(format!("@ {}", fields.join(" ")))
 }

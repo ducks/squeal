@@ -131,7 +131,12 @@ pub(super) fn stable_cast(source: Type, target: Type) -> bool {
     let stable_io = |ty| {
         matches!(
             ty,
-            Type::Date | Type::Timestamp(_) | Type::Timestamptz(_) | Type::Regproc | Type::Array(_)
+            Type::Date
+                | Type::Timestamp(_)
+                | Type::Timestamptz(_)
+                | Type::Timetz(_)
+                | Type::Regproc
+                | Type::Array(_)
         )
     };
     (string(source) && stable_io(target))
@@ -247,6 +252,7 @@ fn type_sql(ty: Type, catalog: &Catalog) -> Result<String> {
         Type::Timestamp(Some(n)) => format!("timestamp({n}) without time zone"),
         Type::Timestamptz(Some(n)) => format!("timestamp({n}) with time zone"),
         Type::NumericModified { precision, scale } => format!("numeric({precision},{scale})"),
+        Type::Timetz(Some(p)) => format!("time({p}) with time zone"),
         Type::TimeModified(p) => format!("time({p}) without time zone"),
         Type::Character(n) => format!("character({n})"),
         Type::Varchar(Some(n)) => format!("character varying({n})"),

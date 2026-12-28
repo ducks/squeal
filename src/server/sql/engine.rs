@@ -45,6 +45,7 @@ mod unaccent_tests;
 #[cfg(test)]
 mod vector_tests;
 mod view_cursor;
+mod view_definition;
 mod view_execution;
 mod view_projection;
 mod view_query;
@@ -896,6 +897,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
         (Value::Tid(..), super::tid::TYPE) => true,
+        (Value::Timetz(v), Type::Timetz(p)) => v.valid(p),
         (Value::Scalar(super::discovery::Kind::Time, s), Type::TimeModified(p)) => {
             super::discovery::Kind::Time.parse(s, i32::from(p)).as_ref() == Ok(value)
         }
@@ -2813,6 +2815,19 @@ fn prepare_select_arm<'a>(
                 if projections.len() == start {
                     return Err(SqlError::new("42P01", "wildcard has no matching source"));
                 }
+            }
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if name == "pg_get_viewdef" => {
+                let mut bound = view_definition::bind(&args, catalog, binding)?;
+                if let Some(alias) = alias {
+                    bound.label = alias;
+                }
+                projections.push(bound);
             }
             Item::Expr(expr, alias) => {
                 let mut bound = match aggregate::bind_aggregate(

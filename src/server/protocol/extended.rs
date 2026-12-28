@@ -107,6 +107,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         20 => Ok(Type::Int8),
         25 => Ok(Type::Text),
         1043 => Ok(Type::Varchar(None)),
+        1266 => Ok(Type::Timetz(None)),
         1114 => Ok(Type::Timestamp(None)),
         1184 => Ok(Type::Timestamptz(None)),
         700 => Ok(Type::Float4),
@@ -217,6 +218,9 @@ fn decode_with_relations(
             sql::hstore::decode(bytes)?
         };
         return Ok(Value::Hstore(oid, value));
+    }
+    if let (Type::Timetz(p), 0) = (ty, format) {
+        return Ok(Value::Timetz(sql::timetz::input(text(bytes)?, p, context)?));
     }
     if matches!(ty, Type::Timestamptz(_)) && format == 0 {
         return Ok(Value::Timestamptz(sql::timestamptz::input(
@@ -360,6 +364,16 @@ fn decode_with_relations(
         (Type::Float8, 8) => Ok(Value::Float8(sql::float8::Float8::from_bits(
             u64::from_be_bytes(bytes.try_into().expect("checked width")),
         ))),
+        (Type::Timetz(p), 12) => {
+            let micros = i64::from_be_bytes(bytes[..8].try_into().expect("eight timestamp bytes"));
+            let west = i32::from_be_bytes(bytes[8..].try_into().expect("four offset bytes"));
+            let east = west
+                .checked_neg()
+                .ok_or_else(|| SqlError::new("22009", "time zone displacement out of range"))?;
+            Ok(Value::Timetz(
+                sql::timetz::TimeTz { micros, east }.round(p)?,
+            ))
+        }
         (Type::Timestamp(_), 8) => {
             let value = i64::from_be_bytes(bytes.try_into().expect("checked width"));
             if !sql::timestamp::valid_input(value) {
@@ -477,6 +491,11 @@ pub(super) fn encode(
             Some(bytes)
         }
         (Value::Date(value), Type::Date) => Some(value.to_be_bytes().to_vec()),
+        (Value::Timetz(value), Type::Timetz(_)) => {
+            let mut bytes = value.micros.to_be_bytes().to_vec();
+            bytes.extend_from_slice(&(-value.east).to_be_bytes());
+            Some(bytes)
+        }
         (Value::Timestamp(value), Type::Timestamp(_)) => {
             if !sql::timestamp::valid(*value) {
                 return Err(SqlError::new("XX000", "invalid timestamp result"));

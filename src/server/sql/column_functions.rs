@@ -253,6 +253,7 @@ fn format_builtin(ty: Type, modifier: Option<i32>) -> Result<String> {
             let scale = (((n - 4) & 0x7ff) ^ 1024) - 1024;
             format!("numeric({precision},{scale})")
         }
+        Type::Timetz(_) if n >= 0 => format!("time({n}) with time zone"),
         Type::Scalar(Time) if n >= 0 => format!("time({n}) without time zone"),
         Type::Timestamp(_) if n >= 0 => format!("timestamp({n}) without time zone"),
         Type::Timestamptz(_) if n >= 0 => format!("timestamp({n}) with time zone"),
