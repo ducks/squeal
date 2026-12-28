@@ -1185,6 +1185,13 @@ pub fn compare_values(
         return Ok(None);
     }
     if let (
+        Value::Scalar(super::discovery::Kind::OidVector, a),
+        Value::Scalar(super::discovery::Kind::OidVector, b),
+    ) = (left, right)
+    {
+        return Ok(Some(super::discovery::oid_vector_order(a, b)));
+    }
+    if let (
         Value::Scalar(super::discovery::Kind::Bpchar, a),
         Value::Scalar(super::discovery::Kind::Bpchar, b),
     ) = (left, right)

@@ -3,6 +3,20 @@ use super::parser::{Expr, ExprKind};
 use super::types::*;
 use std::collections::BTreeMap;
 
+pub(super) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
+    use super::discovery::Kind::OidVector;
+    use std::cmp::Ordering;
+    match (a, b) {
+        (Value::Null, Value::Null) => Ordering::Equal,
+        (Value::Null, _) => Ordering::Greater,
+        (_, Value::Null) => Ordering::Less,
+        (Value::Scalar(OidVector, a), Value::Scalar(OidVector, b)) => {
+            super::discovery::oid_vector_order(a, b)
+        }
+        _ => a.cmp(b),
+    }
+}
+
 pub enum Key {
     Output(usize),
     Expression(Bound),
@@ -64,6 +78,9 @@ pub fn bind(
 }
 
 fn require_ordering(ty: Type, position: usize) -> Result<()> {
+    if ty == Type::Scalar(super::discovery::Kind::OidVector) {
+        return Ok(());
+    }
     super::array_cast::require_concrete(ty)?;
     if matches!(ty, Type::PgNodeTree | Type::Cstring | Type::Json) {
         return Err(SqlError::new(

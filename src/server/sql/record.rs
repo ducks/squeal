@@ -182,8 +182,7 @@ impl Record {
     }
 }
 
-// Value needs a total internal order. SQL comparison requires separate
-// operator resolution and is rejected for anonymous records.
+// Internal total ordering is independent of SQL row constructor comparisons.
 impl Ord for Record {
     fn cmp(&self, other: &Self) -> Ordering {
         self.key().cmp(other.key())
@@ -200,6 +199,92 @@ impl PartialEq for Record {
     }
 }
 impl Eq for Record {}
+
+pub(super) fn bind_comparison(
+    op: &str,
+    left: Bound,
+    right: Bound,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    let (Kind::Row(left), Kind::Row(right)) = (left.kind, right.kind) else {
+        return Err(SqlError::new(
+            "42883",
+            format!(
+                "operator does not exist: {} {op} {}",
+                left.ty.display_name(),
+                right.ty.display_name()
+            ),
+        )
+        .at(position));
+    };
+    if left.len() != right.len() {
+        return Err(
+            SqlError::new("42601", "unequal number of entries in row expressions").at(position),
+        );
+    }
+    if left.is_empty() && !matches!(op, "is distinct from" | "is not distinct from") {
+        return Err(SqlError::new("0A000", "cannot compare rows of zero length").at(position));
+    }
+    let mut pairs = Vec::with_capacity(left.len());
+    for (a, b) in left.into_iter().zip(right) {
+        if [a.ty, b.ty]
+            .iter()
+            .any(|t| matches!(t, Type::Record | Type::Hstore(_)))
+        {
+            return Err(
+                SqlError::new("0A000", "unsupported row comparison field type").at(position),
+            );
+        }
+        pairs.push(bind::comparison(op, a, b, position, context)?);
+    }
+    Ok(Bound {
+        kind: Kind::RowCompare(op.into(), pairs),
+        ty: Type::Bool,
+        label: "?column?".into(),
+    })
+}
+
+pub(super) fn compare(
+    op: &str,
+    pairs: &[Bound],
+    row: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Value> {
+    if matches!(
+        op,
+        "=" | "<>" | "!=" | "is distinct from" | "is not distinct from"
+    ) {
+        // A later unequal field overrides an earlier unknown equality.
+        let equal = matches!(op, "=" | "is not distinct from");
+        let mut result = Value::Bool(equal);
+        for pair in pairs {
+            let value = bind::evaluate(pair, row, parameters, context)?;
+            if value == Value::Bool(!equal) {
+                return Ok(value);
+            }
+            if value == Value::Null {
+                result = Value::Null;
+            }
+        }
+        return Ok(result);
+    }
+    for pair in pairs {
+        let Kind::Binary(_, left, right) = &pair.kind else {
+            return Err(SqlError::new("XX000", "invalid row comparison plan"));
+        };
+        let a = bind::evaluate(left, row, parameters, context)?;
+        let b = bind::evaluate(right, row, parameters, context)?;
+        match compare_values(&a, left.ty, &b, right.ty, context)? {
+            None => return Ok(Value::Null),
+            Some(Ordering::Less) => return Ok(Value::Bool(matches!(op, "<" | "<="))),
+            Some(Ordering::Greater) => return Ok(Value::Bool(matches!(op, ">" | ">="))),
+            Some(Ordering::Equal) => {}
+        }
+    }
+    Ok(Value::Bool(matches!(op, "<=" | ">=")))
+}
 
 #[test]
 fn one_based_fields_keep_null_types_and_modifiers() {

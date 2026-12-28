@@ -191,3 +191,14 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     }
     Ok(())
 }
+
+// oidvector compares argument count before elements. Canonical unsigned
+// decimal tokens compare numerically by digit count, then by byte order.
+pub(super) fn oid_vector_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let left = a.split_ascii_whitespace();
+    let right = b.split_ascii_whitespace();
+    left.clone()
+        .count()
+        .cmp(&right.clone().count())
+        .then_with(|| left.map(|s| (s.len(), s)).cmp(right.map(|s| (s.len(), s))))
+}
