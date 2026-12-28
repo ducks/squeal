@@ -755,6 +755,16 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
+        if !self.copy_from
+            && rules::suppress(
+                target,
+                &self.target.name,
+                rules::Event::Insert,
+                !self.returning.is_empty(),
+            )?
+        {
+            return Ok(Output::command("INSERT 0 0"));
+        }
         if self.conflict.is_none()
             && target.triggers.is_empty()
             && self.rows.len() + self.projected.len()
@@ -1190,6 +1200,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)

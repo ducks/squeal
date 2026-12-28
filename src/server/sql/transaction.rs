@@ -1762,6 +1762,7 @@ impl Session {
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)
                 | Statement::CreateTrigger(..)
+                | Statement::WriteRule(..)
                 | Statement::DropTrigger(..)
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)

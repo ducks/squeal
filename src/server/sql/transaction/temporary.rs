@@ -240,6 +240,7 @@ impl Session {
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
             | CreateTrigger(_, name, ..)
+            | WriteRule(_, name, _)
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
             | ReindexTable(name, _)

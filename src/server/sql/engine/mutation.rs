@@ -364,6 +364,23 @@ impl Mutation {
         conflict: Option<(usize, Vec<Value>)>,
     ) -> Result<Output> {
         self.validate_schema(catalog)?;
+        let updating = self.assignments.is_some();
+        if rules::suppress(
+            table(catalog, &self.target)?,
+            &self.target.name,
+            if updating {
+                rules::Event::Update
+            } else {
+                rules::Event::Delete
+            },
+            !self.returning.is_empty(),
+        )? {
+            return Ok(Output::command(if updating {
+                "UPDATE 0"
+            } else {
+                "DELETE 0"
+            }));
+        }
         if conflict.is_none() && catalog.has_children(&self.target.name) {
             return Err(SqlError::new(
                 "0A000",

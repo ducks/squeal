@@ -1,3 +1,4 @@
+mod write_rule;
 use super::relation::RelationName;
 use super::types::*;
 mod administration;
@@ -369,6 +370,11 @@ pub enum Statement {
     Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
+    WriteRule(
+        String,
+        RelationName,
+        Option<Box<super::engine::rules::Rule>>,
+    ),
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
@@ -4281,6 +4287,9 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("rule") {
+                return self.write_rule();
+            }
             if self.eat("event") {
                 return self.login_trigger("create");
             }
@@ -5504,6 +5513,11 @@ impl Parser<'_> {
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));
             }
+            if self.eat("rule") {
+                let name = self.identifier()?;
+                self.expect("on")?;
+                return Ok(Statement::WriteRule(name, self.relation_name()?, None));
+            }
             if self.eat("trigger") {
                 let name = self.identifier()?;
                 self.expect("on")?;
@@ -6216,8 +6230,16 @@ pub(super) fn simple_statements(sql: &str, path: super::SearchPath) -> Result<Ve
     let mut rest = sql;
     let mut offset = 0;
     let mut nonempty = false;
+    let mut nesting = 0usize;
     for token in tokenize(sql)? {
-        if !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";") {
+        if let TokenKind::Symbol(symbol) = &token.kind {
+            match symbol.as_str() {
+                "(" => nesting += 1,
+                ")" => nesting = nesting.saturating_sub(1),
+                _ => (),
+            }
+        }
+        if nesting != 0 || !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";") {
             nonempty = true;
             continue;
         }
@@ -6381,6 +6403,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::Materialized(..)
         | Statement::DropView(..)

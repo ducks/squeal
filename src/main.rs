@@ -178,6 +178,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 
 fn standalone_audit(name: &str) -> Option<&'static str> {
     Some(match name {
+        "copydml" => "standalone: creates its own serial table, rules, trigger function and row triggers",
         "case" => {
             "standalone: creates all tables, functions, operators and types used in conditional expressions"
         }

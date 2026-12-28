@@ -72,12 +72,27 @@ impl Session {
         let constant = match &export.statement {
             Statement::Select(query) => query.sources.is_empty() && query.unions.is_empty(),
             write => {
-                let returning = match write {
-                    Statement::Insert(_, _, _, columns, _)
-                    | Statement::InsertSelect(_, _, _, columns, _) => !columns.is_empty(),
-                    Statement::Mutation(_, _, _, scope, _) => !scope.returning.is_empty(),
+                let path = self.evaluation_context().search_path;
+                let (relation, returning) = match write {
+                    Statement::Insert(name, _, _, columns, _)
+                    | Statement::InsertSelect(name, _, _, columns, _) => {
+                        (name, !columns.is_empty())
+                    }
+                    Statement::Mutation(name, _, _, scope, _) => {
+                        (name, !scope.returning.is_empty())
+                    }
                     _ => return Err(SqlError::new("0A000", "unsupported COPY query")),
                 };
+                if self.is_temporary(relation) {
+                    self.local_catalog()
+                        .ok_or_else(|| SqlError::new("42P01", "unknown temporary relation"))?
+                        .check_copy_rules(write, returning, path)?;
+                } else {
+                    self.prepare_extended(|catalog| {
+                        catalog.check_copy_rules(write, returning, path)
+                    })
+                    .await?;
+                }
                 if !returning {
                     return Err(SqlError::new(
                         "0A000",
