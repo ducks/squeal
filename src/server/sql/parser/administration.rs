@@ -3,6 +3,7 @@ use crate::sql::operator::{Action, Command, Options};
 
 #[derive(Clone, Debug)]
 pub enum Administration {
+    DefaultInsert(String, bool),
     Grant(Box<crate::sql::operator::Grant>),
     Schema(Box<SchemaCommand>),
     Operator(Box<Command>),

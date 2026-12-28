@@ -94,8 +94,10 @@ impl Namespaces {
                 6171
             } else {
                 self.scoped
-                    .values()
-                    .find(|e| e.namespace == id as u32)
+                    .iter()
+                    .find_map(|(name, e)| {
+                        (!name.contains('\0') && e.namespace == id as u32).then_some(e)
+                    })
                     .map_or_else(|| self.acls.schema_owner(id as u32), |e| e.owner)
             };
             row.push(Value::Integer(owner.into()));
@@ -156,7 +158,7 @@ impl Namespaces {
             + self
                 .scoped
                 .values()
-                .map(|entry| 1024 + entry.table.columns.len() * 512)
+                .map(|entry| 1024 + entry.table.columns.len() * 512 + entry.table.rows.bytes())
                 .sum::<usize>()
             + self.acls.bytes()
             + 1536
@@ -166,7 +168,11 @@ impl Namespaces {
         let mut ids = BTreeSet::new();
         let mut relations = BTreeSet::new();
         for (schema, entry) in &self.scoped {
-            if self.entries.get(schema) != Some(&entry.namespace)
+            let (schema, child) = schema
+                .split_once('\0')
+                .map_or((schema.as_str(), None), |(a, b)| (a, Some(b)));
+            if child.is_some_and(|s| s != entry.name)
+                || self.entries.get(schema) != Some(&entry.namespace)
                 || !relations.insert(entry.oid)
                 || entry.oid < 16384
                 || entry.name.is_empty()
@@ -174,6 +180,14 @@ impl Namespaces {
                 || entry.table.columns.is_empty()
                 || entry.table.columns.len() > 64
                 || !entry.table.rows.is_empty()
+                    && (child.is_none()
+                        || entry.table.columns.len() != 1
+                        || entry.table.rows.len() > MAX_ROWS
+                        || entry
+                            .table
+                            .rows
+                            .iter()
+                            .any(|row| !matches!(row.as_slice(), [Value::Integer(_)])))
                 || entry.table.columns.iter().any(|c| {
                     c.name.is_empty()
                         || c.name.len() > 63
@@ -374,6 +388,8 @@ mod sql_tests {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ScopedTable {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) revoke_insert: bool,
     pub(super) oid: u32,
     pub(super) namespace: u32,
     pub(super) owner: u32,
@@ -500,6 +516,7 @@ impl Catalog {
                 self.namespaces.scoped.insert(
                     name,
                     ScopedTable {
+                        revoke_insert: false,
                         oid,
                         namespace,
                         owner: role,
@@ -510,6 +527,44 @@ impl Catalog {
                 Ok("CREATE SCHEMA")
             }
             SchemaCommand::Drop(name, cascade) => {
+                let mut children = self
+                    .namespaces
+                    .scoped
+                    .iter()
+                    .filter(|(key, _)| {
+                        key.split_once('\0')
+                            .is_some_and(|(schema, _)| schema == name)
+                    })
+                    .map(|(key, t)| (t.oid, key.clone(), t.name.clone()))
+                    .collect::<Vec<_>>();
+                if !children.is_empty() {
+                    if !cascade {
+                        return Err(SqlError::new("2BP01", "schema is not empty"));
+                    }
+                    children.sort_by_key(|c| c.0);
+                    let mut details = vec![];
+                    for (_, key, table) in children {
+                        self.namespaces.scoped.remove(&key);
+                        details.push(format!(
+                            "drop cascades to table {}.{}",
+                            crate::sql::regclass::quote(&name),
+                            crate::sql::regclass::quote(&table)
+                        ));
+                    }
+                    if details.len() == 1 {
+                        notices.push(SqlError::new("00000", details.remove(0)));
+                    } else {
+                        notices.push(
+                            SqlError::new(
+                                "00000",
+                                format!("drop cascades to {} other objects", details.len()),
+                            )
+                            .detail(details.join("\n")),
+                        );
+                    }
+                    self.class_catalog.take();
+                    self.column_catalogs = Default::default();
+                }
                 if !self.namespaces.scoped.contains_key(&name) {
                     let oid = self.namespaces.entries.get(&name).copied().ok_or_else(|| {
                         SqlError::new("3F000", format!("schema \"{name}\" does not exist"))
@@ -556,5 +611,84 @@ impl Catalog {
                 Ok("DROP SCHEMA")
             }
         }
+    }
+}
+
+impl Catalog {
+    pub(in crate::sql) fn scoped_insert_denied(&self, name: &RelationName, actor: u32) -> bool {
+        name.schema
+            .as_ref()
+            .and_then(|s| self.namespaces.scoped.get(&format!("{s}\0{}", name.name)))
+            .is_some_and(|t| t.owner == actor && t.revoke_insert)
+    }
+
+    pub(super) fn create_scoped_as(
+        &mut self,
+        mut statement: Statement,
+        ctx: EvaluationContext,
+        notices: &mut Vec<crate::sql::Notice>,
+    ) -> Result<Output> {
+        let Statement::CreateAs(name, _, query, _, _) = &mut statement else {
+            unreachable!()
+        };
+        let schema = name.schema.take().unwrap();
+        let owner = ctx.role_oid.unwrap_or(10);
+        let namespace = self
+            .namespaces
+            .oid(&schema)
+            .ok_or_else(|| SqlError::new("3F000", format!("schema \"{schema}\" does not exist")))?;
+        if namespace < 16384
+            || !query.simple_series()
+            || self.namespaces.scoped.len() >= MAX_RELATIONS
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "scoped CTAS requires an integer series in a user schema",
+            ));
+        }
+        if !self.effective_role(ctx.role_oid)?.1
+            && !self
+                .namespaces
+                .acls
+                .schema_create(owner, &schema, &self.namespaces)
+        {
+            return Err(SqlError::new(
+                "42501",
+                format!("permission denied for schema {schema}"),
+            ));
+        }
+        let name = name.name.clone();
+        if self
+            .namespaces
+            .scoped
+            .values()
+            .any(|e| e.namespace == namespace && e.name == name)
+        {
+            return Err(SqlError::new(
+                "42P07",
+                format!("relation \"{name}\" already exists"),
+            ));
+        }
+        let mut scratch = Catalog::default();
+        let out = execute_from(statement, &mut scratch, ctx, notices, None)?;
+        let table = scratch
+            .tables
+            .remove(&name)
+            .ok_or_else(|| limit("missing CTAS result"))?;
+        let entry = ScopedTable {
+            oid: self.reserve_relation_oid()?,
+            namespace,
+            owner,
+            name: name.clone(),
+            table,
+            revoke_insert: self.default_no_insert(owner),
+        };
+        self.namespaces
+            .scoped
+            .insert(format!("{schema}\0{name}"), entry);
+        self.class_catalog.take();
+        self.column_catalogs = Default::default();
+        self.validate()?;
+        Ok(out)
     }
 }
