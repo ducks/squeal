@@ -1,4 +1,4 @@
-"""Compare exact numeric multiplication and search weights with PostgreSQL."""
+"""Compare exact numeric addition, subtraction and multiplication with PostgreSQL."""
 from contextlib import closing
 from pathlib import Path
 import random
@@ -32,9 +32,14 @@ def observe(port):
               '(3,1.0,false,false),(4,NULL,true,true)')
         check('SELECT priority * CASE WHEN archived THEN 0.85 WHEN closed THEN 0.9 ELSE 1.0 END '
               'AS weight FROM weights ORDER BY id')
+        check('SELECT 5 + 1e-6, 114 - 5e-7, 5 - 5e-6, 9007199254740993.0 + 0.0007')
+        check('SELECT 1.000 - 1.0, -0.01 + 0.1, -1.2 - 2.0, 0.0 - NULL::numeric')
+        check("SELECT 'NaN'::numeric + 1, 'NaN'::numeric - 'NaN'::numeric, -9.9 - 0.1")
+        check('SELECT 23::numeric(6,2) + 123.456, 0.000 - 0.0001, 999 + .9999')
         rng = random.Random(170)
         for _ in range(32):
             a, b = [f'{rng.randrange(-10**60, 10**60)}e{rng.randrange(-80,40)}' for _ in range(2)]
+            check(f"SELECT '{a}'::numeric + '{b}'::numeric, '{a}'::numeric - '{b}'::numeric")
             check(f"SELECT '{a}'::numeric * '{b}'::numeric")
         sql = 'SELECT $1::numeric * 0.85 AS product'
         for value in (b'1.10', b'-.0000002', b'0.00', b'99999999999999.9999', None):
