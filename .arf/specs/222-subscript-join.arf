@@ -1,0 +1,15 @@
+what = "Allow equality joins with a constant array element check."
+why = "Larger bootstrap metadata makes constraint and attribute joins exceed the nested loop budget."
+how = "Probe the integer equality and recheck literal subscripts on typed array columns for each match."
+backup = "Keep fallible and volatile expressions out of the candidate pruning path."
+[context]
+id = "222-subscript-join"
+status = "complete"
+branch = "feature/subscript-join"
+depends_on = ["215-catalog-sanity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeHashjoin.c","src/backend/utils/adt/arrayfuncs.c"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/constraint_catalog.py"]
+evidence = ["docs/SUBSCRIPT-JOIN.md"]
