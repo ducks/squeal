@@ -63,6 +63,14 @@ fn width(columns: &[Column], row: &[Value]) -> usize {
 }
 
 impl Layout {
+    pub(super) fn allocated(&self) -> usize {
+        if self.tail.1 == 0 {
+            0
+        } else {
+            (self.tail.0 as usize + 1) * PAGE
+        }
+    }
+
     pub(super) fn inherit_tail(&mut self, src: &Self) {
         if src.tail > self.tail {
             self.tail = src.tail;

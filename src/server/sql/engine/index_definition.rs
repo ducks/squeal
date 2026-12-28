@@ -307,6 +307,9 @@ impl Catalog {
                     suffix = format!(" INCLUDE ({})", extra.join(", "));
                     columns.extend(extra.into_iter().map(IndexKey::from));
                 }
+                if let Some(n) = idx.fillfactor {
+                    suffix.push_str(&format!(" WITH (fillfactor='{n}')"));
+                }
                 if let Some(predicate) = &idx.predicate {
                     suffix.push_str(" WHERE ");
                     suffix.push_str(predicate.trim());

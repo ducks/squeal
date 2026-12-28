@@ -303,6 +303,7 @@ impl Database {
 
 struct Savepoint {
     held: advisory::Held,
+    relations: std::collections::BTreeSet<(u32, &'static str)>,
     cursor_mark: u64,
     notification_count: usize,
     temporary: Option<Box<Catalog>>,
@@ -317,6 +318,7 @@ struct Transaction {
     reads: Option<ReadLocks>,
     identity: super::txid::Transaction,
     held: advisory::Held,
+    relations: std::collections::BTreeSet<(u32, &'static str)>,
     cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
     temporary: Option<Box<Catalog>>,
@@ -1021,6 +1023,7 @@ impl Session {
                     reads: None,
                     identity: Default::default(),
                     held: Default::default(),
+                    relations: Default::default(),
                     notifications: Vec::new(),
                     cursors: Default::default(),
                     temporary: self.temporary.clone(),
@@ -1465,11 +1468,28 @@ impl Session {
         let in_block = self.simple_batch
             || matches!(self.ownership, Ownership::Explicit(_))
             || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
-        if matches!(statement, Statement::LockTable(_)) && !in_block {
-            return Err(SqlError::new(
-                "25P01",
-                "LOCK TABLE can only be used in transaction blocks",
-            ));
+        if let Statement::LockTable(name, mode, only) = &statement {
+            if !in_block {
+                return Err(SqlError::new(
+                    "25P01",
+                    "LOCK TABLE can only be used in transaction blocks",
+                ));
+            }
+            if self.is_temporary(name) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "locking temporary tables is not supported",
+                ));
+            }
+            self.start_extended_command().await?;
+            let context = self.command_context();
+            let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership else {
+                unreachable!()
+            };
+            let ids = tx.working.lock_targets(name, *only, mode, context)?;
+            tx.relations.extend(ids.into_iter().map(|id| (id, *mode)));
+            tx.executed = true;
+            return Ok((Output::command("LOCK TABLE"), None));
         }
         if matches!(
             statement,
@@ -1506,6 +1526,7 @@ impl Session {
                 }
                 tx.points.push(Savepoint {
                     held: tx.held.clone(),
+                    relations: tx.relations.clone(),
                     cursor_mark: tx.cursors.mark(),
                     notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
@@ -1531,6 +1552,7 @@ impl Session {
             let point = &tx.points[index];
             tx.notifications.truncate(point.notification_count);
             tx.held.clone_from(&point.held);
+            tx.relations.clone_from(&point.relations);
             tx.cursors.rollback(point.cursor_mark);
             let aborted = std::mem::replace(&mut tx.temporary, point.temporary.clone());
             if let (Some(base), Some(aborted)) = (&mut tx.temporary, aborted) {
@@ -1849,6 +1871,8 @@ impl Session {
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)
+                | Statement::CatalogOptions(..)
+                | Statement::StorageOptions(..)
                 | Statement::ChangeColumn(..)
                 | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)

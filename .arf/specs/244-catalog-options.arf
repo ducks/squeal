@@ -1,0 +1,15 @@
+what = "Allow superuser repairs to public heap option arrays"
+why = "Imported or stale catalog parameters may be unknown to current option validation."
+how = "Bind a pg_class filter normally and restrict raw replacement to reloptions on ordinary public heaps. Stage updates atomically and preserve unknown parameters for RESET."
+backup = "Only constant array assignments under superuser context are supported. Other catalog columns and relation kinds remain protected."
+[context]
+id = "244-catalog-options"
+status = "complete"
+branch = "feature/catalog-options"
+depends_on = ["243-btree-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/reloptions.sql"]
+acceptance = ["Compare nine catalog observations through repair, recovery and RESET."]
+validation = ["cargo build --bin squeal && python3 tests/catalog_options.py"]
+evidence = ["docs/CATALOG-OPTIONS.md"]

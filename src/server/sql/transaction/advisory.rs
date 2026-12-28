@@ -212,7 +212,7 @@ impl Session {
         &mut self,
         query: &Select,
     ) -> Result<Option<Output>, SqlError> {
-        let view = matches!(query.sources.as_slice(),[Source::Table(name,_)] if name.name=="pg_locks" && name.catalog_visible());
+        let view = query.sources.iter().any(|s|matches!(s,Source::Table(name,_) if name.name=="pg_locks" && name.catalog_visible()));
         let calls=query.items.iter().any(|item|matches!(item,Item::Expr(parser::Expr{kind:ExprKind::Call(n,_),..},_) if n.starts_with("pg_advisory_")||n.starts_with("pg_try_advisory_")));
         if !view && !calls {
             return Ok(None);
@@ -242,6 +242,21 @@ impl Session {
         let output = if view {
             let mut catalog = tx.working.clone();
             let mut rows = hub.rows(self.endpoint.id, &tx.held, catalog.database_oid);
+            for &(relation, mode) in &tx.relations {
+                rows.push(vec![
+                    Value::Text("relation".into()),
+                    Value::Integer(catalog.database_oid.into()),
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Integer(self.endpoint.id.into()),
+                    Value::Text(mode.into()),
+                    Value::Bool(true),
+                    Value::Integer(relation.into()),
+                    Value::Null,
+                    Value::Null,
+                ]);
+            }
             for (relation, tid) in tx.reads.iter().flatten() {
                 rows.push(vec![
                     Value::Text(if tid.is_some() { "tuple" } else { "relation" }.into()),

@@ -107,7 +107,7 @@ impl Session {
             }
             Drop(names) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
-            DropIndex(_) | DropView(_) => true,
+            DropIndex(_) | DropView(_) | LockTable(..) => true,
             CreateView(_, q, _, false) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(q, &mut names)?;
@@ -148,9 +148,11 @@ impl Session {
                 names.into_iter().all(|n| {
                     owned(n)
                         || (n.catalog_visible()
-                            && (matches!(n.name.as_str(), "pg_class" | "pg_namespace")
-                                || superuser
-                                    && crate::sql::regclass::catalog_oid(&n.name).is_some()))
+                            && (matches!(
+                                n.name.as_str(),
+                                "pg_class" | "pg_namespace" | "pg_locks"
+                            ) || superuser
+                                && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })
             }
             _ => false,
@@ -282,6 +284,10 @@ impl Session {
             AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
                 sources.table(self, name)
             }
+            StorageOptions(name, ..) if self.is_temporary(name) => {
+                name.schema = None;
+                return Ok(true);
+            }
             AddCheck(name, ..)
             | ChangeColumn(name, ..)
             | CommentRelation(name, ..)
@@ -292,7 +298,7 @@ impl Session {
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
             | ReindexTable(name, _)
-            | LockTable(name)
+            | LockTable(name, ..)
             | CopyFrom(name, ..)
                 if self.is_temporary(name) =>
             {
@@ -380,7 +386,10 @@ impl Session {
         let mut working = slot.clone().unwrap_or_default();
         let allocating = matches!(
             statement,
-            Statement::Create(..) | Statement::CreateIndex(..) | Statement::CreateAs(..)
+            Statement::Create(..)
+                | Statement::CreateIndex(..)
+                | Statement::CreateAs(..)
+                | Statement::StorageOptions(..)
         );
         let delete = match &statement {
             Statement::Create(name, _, _, options) if options.delete_on_commit => {
@@ -413,12 +422,18 @@ impl Session {
             _ => None,
         };
         let output =
-            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source);
-        // A failed insert still consumes sequence values in this session.
-        if let Some(local) = slot.as_deref_mut() {
-            local.merge_sequence_state(&working);
-        }
-        let output = output?;
+            match engine::execute_from(statement, &mut working, context, &mut Vec::new(), source) {
+                Ok(output) => output,
+                Err(error) => {
+                    if command.is_some() {
+                        if let Some(base) = slot.as_mut() {
+                            base.merge_sequence_state(&working);
+                            base.restore_headers(&working, idle);
+                        }
+                    }
+                    return Err(error);
+                }
+            };
         if let Some(target) = command {
             working.temp_command(slot.as_deref(), target.as_deref())?
         }

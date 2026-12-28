@@ -36,6 +36,7 @@ mod geometry;
 pub(crate) mod halfvec;
 mod halfvec_cast;
 pub(crate) mod halfvec_type;
+mod hash_functions;
 pub(crate) mod hstore;
 mod hstore_cast;
 mod hstore_functions;

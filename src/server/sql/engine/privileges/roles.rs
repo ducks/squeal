@@ -8,7 +8,7 @@ const MAX_ROLES: usize = 128;
 pub(super) struct Role {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     revoke_insert: bool,
-    oid: u32,
+    pub(super) oid: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) connections: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

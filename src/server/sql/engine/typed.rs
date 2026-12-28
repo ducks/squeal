@@ -28,6 +28,7 @@ impl Catalog {
                                 | Type::Date
                                 | Type::Float4
                                 | Type::Float8
+                                | Type::Varbit(_)
                         )
                 })
             {

@@ -661,6 +661,64 @@ impl<'de> Deserialize<'de> for Jsonb {
     }
 }
 
+impl Jsonb {
+    pub(super) fn hash(&self, seed: u64) -> Result<u64> {
+        use super::{
+            engine::hash_partition::lookup,
+            hash_functions::{int, numeric, rotate},
+        };
+        enum Part<'a> {
+            Key(&'a str),
+            Value(&'a Node),
+        }
+        const ARRAY: u64 = 0x4000000040000000;
+        const OBJECT: u64 = 0x2000000020000000;
+        let mut state = match &self.root {
+            Node::Array(a) if a.is_empty() => return Ok(seed),
+            Node::Object(a) if a.is_empty() => return Ok(seed),
+            Node::Array(_) | Node::Object(_) => 0,
+            _ => ARRAY,
+        };
+        let mut pending = vec![Part::Value(&self.root)];
+        while let Some(part) = pending.pop() {
+            let term = match part {
+                Part::Key(key) => lookup(key.as_bytes(), seed),
+                Part::Value(node) => match node {
+                    Node::Null => seed.wrapping_add(1),
+                    Node::String(s) => lookup(s.as_bytes(), seed),
+                    Node::Bool(b) if seed == 0 => {
+                        if *b {
+                            2
+                        } else {
+                            4
+                        }
+                    }
+                    Node::Bool(b) => int((*b).into(), seed),
+                    Node::Number(n) => {
+                        let mut s = String::new();
+                        n.write(&mut s);
+                        numeric(&super::numeric::input(&s)?, seed)
+                    }
+                    Node::Array(a) => {
+                        state ^= ARRAY;
+                        pending.extend(a.iter().rev().map(Part::Value));
+                        continue;
+                    }
+                    Node::Object(o) => {
+                        state ^= OBJECT;
+                        for (k, v) in o.iter().rev() {
+                            pending.push(Part::Value(v));
+                            pending.push(Part::Key(k))
+                        }
+                        continue;
+                    }
+                },
+            };
+            state = rotate(state) ^ term;
+        }
+        Ok(state)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

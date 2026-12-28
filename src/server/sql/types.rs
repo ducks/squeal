@@ -246,6 +246,8 @@ impl SqlError {
 #[serde(deny_unknown_fields)]
 pub enum Type {
     AclArray,
+    AclItem,
+    Int4MultiRange,
     RegtypeArray,
     Record,
     Array(super::array::Element),
@@ -339,6 +341,7 @@ impl Type {
             "anyrange" => Ok(Self::AnyRange),
             "anyelement" => Ok(Self::AnyElement),
             "anyenum" => Ok(Self::AnyEnum),
+            "int4multirange" => Ok(Self::Int4MultiRange),
             "int4range" => Ok(Self::Int4Range),
             "json" => Ok(Self::Json),
             "jsonb" => Ok(Self::Jsonb),
@@ -395,6 +398,8 @@ impl Type {
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
+            Self::AclItem => "aclitem",
+            Self::Int4MultiRange => "int4multirange",
             Self::Range(kind) => kind.name(),
             Self::Halfvec(_) => "halfvec",
             Self::Vector(_) => "vector",
@@ -456,6 +461,8 @@ impl Type {
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
+            Self::AclItem => "aclitem",
+            Self::Int4MultiRange => "int4multirange",
             Self::Range(kind) => kind.name(),
             Self::Halfvec(_) => "halfvec",
             Self::Vector(_) => "vector",
@@ -517,6 +524,8 @@ impl Type {
                 oid as i32
             }
             Self::Int4Range => 3904,
+            Self::AclItem => 1033,
+            Self::Int4MultiRange => 4451,
             Self::Range(kind) => kind.oid(),
             // Native extension-compatible type, not a PostgreSQL-wide identity.
             Self::Halfvec(identity) => identity.oid as i32,
@@ -581,6 +590,7 @@ impl Type {
             Self::Scalar(k) => k.size(),
             Self::TimeModified(_) => 8,
             Self::Timetz(_) => 12,
+            Self::AclItem => 16,
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4
@@ -864,6 +874,18 @@ pub fn cast_context(
     let (source, target) = (plain(source), plain(target));
     super::column_functions::validate_cast(source, target)?;
     if source == Type::RegtypeArray && matches!(target, Type::Text | Type::RegtypeArray) {
+        return Ok(value);
+    }
+    if target == Type::Int4MultiRange && matches!(source, Type::Text | Type::Unknown | Type::Name) {
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Text(s) => Ok(Value::Text(super::int4range::multi_output(&s)?)),
+            _ => Err(SqlError::new("42846", "invalid int4multirange input")),
+        };
+    }
+    if matches!(source, Type::AclItem | Type::Int4MultiRange)
+        && (target == Type::Text || target == source)
+    {
         return Ok(value);
     }
     if source == Type::AclArray && matches!(target, Type::Text | Type::AclArray) {

@@ -1,0 +1,15 @@
+what = "Validate and retain heap and TOAST storage options"
+why = "Storage parameters need stable ordering, typed diagnostics and independent namespaces."
+how = "Keep ordered options on the owning relation and reserve a durable overflow relation identity for explicit TOAST settings."
+backup = "The server stores option metadata and continues to use its native row storage. Background workers and PostgreSQL TOAST page encoding are outside this slice."
+[context]
+id = "242-heap-options"
+status = "complete"
+branch = "feature/heap-options"
+depends_on = ["241-covering-scan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/reloptions.sql"]
+acceptance = ["Compare 18 observations including option validation, reset and restart."]
+validation = ["cargo build --bin squeal && python3 tests/heap_options.py"]
+evidence = ["docs/HEAP-OPTIONS.md"]
