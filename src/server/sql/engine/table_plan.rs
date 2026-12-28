@@ -332,6 +332,9 @@ impl<'a> Plan<'a> {
         context: EvaluationContext,
         visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
+        if self.empty() {
+            return Ok(());
+        }
         let rows = &self.table.rows;
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
@@ -457,6 +460,12 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    fn empty(&self) -> bool {
+        self.filters
+            .iter()
+            .any(|expr| matches!(expr.kind, Kind::Literal(Value::Bool(false))))
+    }
+
     pub(super) fn explain(&self, query: &PreparedSelect<'_>) -> Result<Output> {
         let mut lines = Vec::new();
         let mut depth = 0;
@@ -471,6 +480,10 @@ impl<'a> Plan<'a> {
         if self.count_rows {
             explain::node(&mut lines, depth, "Aggregate");
             depth += 1;
+        }
+        if self.empty() {
+            predicate::empty(&mut lines, depth);
+            return Ok(explain::output(lines));
         }
         let mut target = quote(self.name);
         if let Some(alias) = query.plans[0]

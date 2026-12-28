@@ -83,6 +83,7 @@ pub struct WindowOrder {
 pub enum JoinType {
     Inner,
     Left,
+    Full,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Source {
@@ -2102,22 +2103,8 @@ impl Parser<'_> {
 
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
-            if self.eat("values") {
-                let query = self.values_query()?;
-                self.expect(")")?;
-                let alias = self.optional_relation_alias()?;
-                return self.derived_source(query, alias);
-            }
-            if self.is("select") || self.is("table") {
-                let query = if self.eat("table") {
-                    Self::all_columns(Source::Table(self.relation_name()?, None))
-                } else {
-                    self.expect("select")?;
-                    self.nested_select()?
-                };
-                self.expect(")")?;
-                let alias = self.optional_relation_alias()?;
-                return self.derived_source(query, alias);
+            if self.is("values") || self.is("table") || self.is("select") {
+                return self.subquery_source();
             }
             let source = self.joined_source(nesting + 1)?;
             self.expect(")")?;
@@ -2132,6 +2119,24 @@ impl Parser<'_> {
             }
             return Ok(source);
         }
+        self.named_source()
+    }
+
+    fn subquery_source(&mut self) -> Result<Source> {
+        let query = if self.eat("values") {
+            self.values_query()?
+        } else if self.eat("table") {
+            Self::all_columns(Source::Table(self.relation_name()?, None))
+        } else {
+            self.expect("select")?;
+            self.nested_select()?
+        };
+        self.expect(")")?;
+        let alias = self.optional_relation_alias()?;
+        self.derived_source(query, alias)
+    }
+
+    fn named_source(&mut self) -> Result<Source> {
         if self.eat("only") {
             let wrapped = self.eat("(");
             let name = self.relation_name()?;
@@ -2239,8 +2244,11 @@ impl Parser<'_> {
         }
         let mut source = self.source_atom(nesting)?;
         let mut depth = join_depth(&source);
-        while self.is("join") || self.is("inner") || self.is("left") {
-            let join_type = if self.eat("left") {
+        while self.is("join") || self.is("inner") || self.is("left") || self.is("full") {
+            let join_type = if self.eat("full") {
+                self.eat("outer");
+                JoinType::Full
+            } else if self.eat("left") {
                 self.eat("outer");
                 JoinType::Left
             } else {
@@ -2254,6 +2262,9 @@ impl Parser<'_> {
                 return Err(SqlError::new("54000", "join nesting limit exceeded"));
             }
             source = if self.eat("using") {
+                if matches!(join_type, JoinType::Full) {
+                    return Err(SqlError::new("0A000", "FULL JOIN USING is unsupported"));
+                }
                 self.expect("(")?;
                 let mut keys = vec![self.identifier()?];
                 while self.eat(",") {

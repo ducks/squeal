@@ -5,6 +5,9 @@ pub(super) fn plan(
     query: &PreparedSelect<'_>,
     scans: crate::sql::settings::ScanSettings,
 ) -> Result<Output> {
+    if let Some(plan) = predicate::explain(query)? {
+        return Ok(plan);
+    }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
     } else {
@@ -92,7 +95,7 @@ fn typed_expression(
                 .nth(*i)
                 .ok_or_else(unsupported)?;
             let name = quote(&col.name);
-            if qualify && sources.len() > 1 {
+            if qualify && (sources.len() > 1 || matches!(sources[0].kind, SourceKind::Join(..))) {
                 format!(
                     "{}.{name}",
                     quote(col.qualifier.as_deref().ok_or_else(unsupported)?)

@@ -18,6 +18,7 @@ mod explain;
 mod index_definition;
 mod join_using;
 mod mutation;
+mod predicate;
 mod series;
 mod series_plan;
 pub(super) mod subscripts;
@@ -2240,6 +2241,16 @@ fn bind_source_columns<'a>(
             } else {
                 join_using::bind(&keys, &columns, &mut visible, split, context)?
             };
+            if matches!(join_type, super::parser::JoinType::Full)
+                && (!matches!(left.kind, SourceKind::Table(..))
+                    || !matches!(right.kind, SourceKind::Table(..))
+                    || equality_pair(&on, left.columns.len()).is_none())
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "FULL JOIN requires a direct integer equality between two tables",
+                ));
+            }
             return Ok((
                 SourcePlan {
                     columns,
@@ -2631,6 +2642,28 @@ fn source_rows(
             Ok(vec![row])
         }
         SourceKind::Join(left, right, on, join_type) => {
+            if matches!(join_type, super::parser::JoinType::Full) {
+                return predicate::full_join(left, right, on, context);
+            }
+            if matches!(join_type, super::parser::JoinType::Left)
+                && matches!(on.kind, Kind::Literal(Value::Bool(false)))
+                && matches!(right.kind, SourceKind::Table(..))
+            {
+                let left = source_rows(left, depth + 1, parameters, context)?;
+                if let SourceKind::Table(table, _) = &right.kind {
+                    if left.len().saturating_mul(table.rows.len()) > MAX_ROWS {
+                        return Err(limit("cross join row limit exceeded"));
+                    }
+                }
+                return join_rows(
+                    left,
+                    &[],
+                    None,
+                    parameters,
+                    Some(right.columns.len()),
+                    context,
+                );
+            }
             let null_columns =
                 matches!(join_type, super::parser::JoinType::Left).then_some(right.columns.len());
             let left = source_rows(left, depth + 1, parameters, context)?;
@@ -3202,6 +3235,7 @@ fn prepare_select_arm<'a>(
         count,
         distinct: select.distinct,
     })?;
+    predicate::optimize(&mut plan);
     plan_comma_join(&mut plan);
     view_execution::inherit_parameters(&mut plan);
     Ok(plan)

@@ -108,6 +108,13 @@ impl<'a> Cursor<'a> {
                 finished: false,
                 failure: None,
             })),
+            SourceKind::Join(_, _, _, super::super::parser::JoinType::Full) => Self::Function {
+                plan,
+                parameters,
+                context,
+                rows: None,
+                position: 0,
+            },
             SourceKind::Join(left, right, on, kind) => {
                 let nullable = matches!(kind, super::super::parser::JoinType::Left);
                 Self::Join(Box::new(JoinCursor::new(

@@ -1,0 +1,16 @@
+what = "Use nullability proofs in scans, inheritance and outer join plans."
+why = "A stored NOT NULL proof can remove work before an outer join but cannot survive on a null-extended side."
+how = "Simplify provable null tests and ORs, prune inherited scans independently and preserve partial predicates. Materialize independent inner left join chains and sort integer inputs for a bounded merge full join."
+backup = "Reject unsupported FULL JOIN predicates, cap merge output and keep join nesting checks. Avoid reordering when the initially joined input could be empty."
+
+[context]
+id = "145-predicate-plans"
+status = "complete"
+branch = "feature/predicate-plans"
+depends_on = ["007i2b-left-joins", "011b16-not-null", "042-setup-inheritance", "108-table-plans"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/plan/initsplan.c", "src/backend/optimizer/util/restrictinfo.c", "src/backend/executor/nodeMergejoin.c", "src/backend/executor/nodeNestloop.c", "src/test/regress/sql/predicate.sql", "src/test/regress/expected/predicate.out"]
+acceptance = ["Compare simplification, join null extension, duplicates, empty inputs, inheritance and persisted schemas. Isolate the ALTER TABLE dependency in unchanged predicate.sql."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/predicate_plans.py", "python3 tests/grouped_joins.py", "python3 tests/join_using.py", "python3 tests/inheritance.py", "python3 tests/table_plans.py", "python3 tests/derived_tables.py"]
+evidence = ["docs/PREDICATE-PLANS.md"]
