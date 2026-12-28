@@ -187,6 +187,13 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "event_trigger_login" => {
             "standalone: creates a local event trigger and reconnects to the current database"
         }
+        "hash_index" => {
+            "standalone: loads hash.data from the pinned input directory into local tables"
+        }
+        "predicate" => "standalone: creates its own hierarchy and NOT NULL constraints",
+        "uuid" => "standalone: generates UUID values and uses its own table and index",
+        "money" => "standalone: exercises monetary operators on local values",
+        "advisory_lock" => "standalone: uses this database and locks acquired by its own session",
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
         "psql_crosstab" => "standalone: client pivots use only locally created tables",
@@ -582,7 +589,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
         }
         if matches!(
             opt.profile.as_str(),
-            "core" | "core-diagnostic" | "test_setup"
+            "core" | "core-diagnostic" | "test_setup" | "standalone" | "hash_index"
         ) {
             args.push("--copy-from-dir".into());
             args.push(source.join("src/test/regress/data").display().to_string());
