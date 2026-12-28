@@ -42,6 +42,7 @@ impl Database {
         let relations_migrated = catalog.migrate_relations()?;
         let not_null_migrated = catalog.migrate_not_null_names()?;
         let defaults_migrated = catalog.migrate_default_oids()?;
+        let constraints_migrated = catalog.migrate_constraint_oids()?;
         let mut database = Self {
             catalog: recovered,
             store: Some(store),
@@ -49,7 +50,12 @@ impl Database {
             generation: 0,
             notifications: Default::default(),
         };
-        if sequences_migrated || relations_migrated || not_null_migrated || defaults_migrated {
+        if sequences_migrated
+            || relations_migrated
+            || not_null_migrated
+            || defaults_migrated
+            || constraints_migrated
+        {
             database.publish(catalog)?;
         }
         Ok(database)
@@ -119,9 +125,6 @@ impl Database {
             );
         }
         let new_relation = match &statement {
-            Statement::Create(name, ..) | Statement::CreateAs(name, ..) => {
-                Some((name.name.clone(), false))
-            }
             Statement::CreateView(name, ..) if !working.has_view(&name.name) => {
                 Some((name.name.clone(), false))
             }
@@ -130,9 +133,6 @@ impl Database {
                 working.index_name(table, name.as_deref(), columns, kind)?,
                 false,
             )),
-            Statement::AddPrimaryKey(table, name, _) => {
-                Some((working.primary_key_name(table, name.as_deref())?, false))
-            }
             _ => None,
         };
         let new_hstore = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="hstore")
@@ -164,10 +164,16 @@ impl Database {
                 .resolve(Some("public"), &change.name.name),
             _ => None,
         };
-        // Enum label and hash class identities must survive transaction rollback.
+        // Reserve all identities for a multi-object DDL statement together across rollback.
         let reserve_ids = matches!(
             statement,
-            Statement::CreateHashClass(..) | Statement::AddEnumValue(_)
+            Statement::CreateHashClass(..)
+                | Statement::AddEnumValue(_)
+                | Statement::Create(..)
+                | Statement::CreateAs(..)
+                | Statement::AddPrimaryKey(..)
+                | Statement::AddCheck(..)
+                | Statement::AddForeignKey(..)
         );
         if reserve_ids {
             working.merge_relation_allocator(&self.catalog);

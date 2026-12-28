@@ -407,6 +407,7 @@ impl Catalog {
                 .into(),
             checks: Default::default(),
             not_null: Default::default(),
+            constraint_oids: Default::default(),
             not_null_format: Some(1),
             not_null_names: Some(Default::default()),
             defaults: Default::default(),

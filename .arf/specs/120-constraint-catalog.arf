@@ -1,0 +1,16 @@
+what = "Expose durable user constraint identities and definitions in pg_constraint"
+why = "PostgreSQL 18 psql describes constraints using catalog rows, attribute numbers, index links and pg_get_constraintdef."
+how = "Allocate OIDs alongside constraint DDL, derive catalog metadata from stored definitions, and retain rendered definitions in query snapshots."
+backup = "Reject references to unavailable catalog fields and report unsupported expression rendering explicitly."
+
+[context]
+id = "120-constraint-catalog"
+status = "complete"
+branch = "feature/constraint-catalog"
+depends_on = ["083-catalog-oid-indexes", "011b30-named-checks", "011b85-primary-keys", "011b112-foreign-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_constraint.h", "src/backend/utils/adt/ruleutils.c", "src/bin/psql/describe.c", "src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Compare real constraint rows, definitions, inherited NOT NULL metadata and attribute joins. Check identifier stability after rollback, drop and recreate, and restart."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/constraint_catalog.py"]
+evidence = ["docs/CONSTRAINT-CATALOG.md"]

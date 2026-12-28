@@ -192,6 +192,7 @@ pub(super) fn add(
     }
     let mut staged = catalog.clone();
     staged.tables.get_mut(&name.name).unwrap().checks = checks;
+    staged.refresh_constraints(&name.name)?;
     staged.validate()?;
     *catalog = staged;
     Ok(Output::command("ALTER TABLE"))

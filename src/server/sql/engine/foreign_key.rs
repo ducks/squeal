@@ -8,7 +8,7 @@ pub(super) struct Definition {
     pub(super) column: usize,
     pub(super) parent: u32,
     pub(super) parent_column: usize,
-    key: u32,
+    pub(super) key: u32,
     pub(super) on_delete: DeleteAction,
 }
 
@@ -134,6 +134,7 @@ pub(super) fn add(
         .expect("resolved child table")
         .foreign_keys
         .push(definition);
+    proposed.refresh_constraints(&child.name)?;
     proposed.validate()?;
     *catalog = proposed;
     Ok(Output::command("ALTER TABLE"))

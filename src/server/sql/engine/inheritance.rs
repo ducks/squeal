@@ -50,7 +50,13 @@ pub(super) fn columns(
         }
         names.push(parent.name);
         for (i, column) in table.columns.iter().enumerate() {
-            let required = table.not_null.contains(&i).then_some(None);
+            let required = table.not_null.contains(&i).then(|| {
+                table
+                    .not_null_names
+                    .as_ref()
+                    .and_then(|m| m.get(&i))
+                    .cloned()
+            });
             if let Some(existing) = result.iter_mut().find(|def| def.0 == column.name) {
                 notices.push((
                     "00000",
