@@ -1,0 +1,16 @@
+what = "Evaluate lag(column) over one ordered window with a one-row offset."
+why = "The UUID regression compares extracted timestamps with the previous year in a CTE over a generated series."
+how = "Bind a typed column and a single sort key. Materialize the argument once, retain hidden sort keys in the result budget, sort with null placement and shift values before final ordering and pagination."
+backup = "Reject extra arguments, frames, partitions, multiple windows, grouping, view inputs and UNION. Keep existing series and materialization limits."
+
+[context]
+id = "151-ordered-lag"
+status = "complete"
+branch = "feature/ordered-lag"
+depends_on = ["011b169-row-number", "095-integer-series", "127-psql-crosstab"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/backend/executor/nodeWindowAgg.c", "src/backend/utils/adt/windowfuncs.c", "src/test/regress/sql/uuid.sql", "src/test/regress/expected/uuid.out"]
+acceptance = ["Compare lag values, metadata, volatile column reuse, prepared execution, generated series and timestamp ordering with PostgreSQL. Run the unchanged UUID probe and separate unimplemented UUID and time features."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/ordered_lag.py", "python3 tests/row_number.py", "python3 tests/psql_crosstab.py", "python3 tests/derived_tables.py", "python3 tests/recursive_cte.py"]
+evidence = ["docs/ORDERED-LAG.md"]

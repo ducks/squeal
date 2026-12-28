@@ -18,6 +18,7 @@ pub struct Bound {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     RowNumber,
+    Lag(Box<Bound>),
     TransactionTimestamp(Option<u8>),
     RandomUuid(super::functions::Function),
     Random,
@@ -183,6 +184,7 @@ pub(super) fn validate_enum_references(
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
+        | Kind::Lag(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -287,6 +289,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
+        | Kind::Lag(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -2606,6 +2609,7 @@ fn evaluate_scalar(
             ));
         }
         Kind::Literal(value) => value.clone(),
+        Kind::Lag(input) => evaluate(input, row, parameters, context)?,
         Kind::RowNumber => Value::Integer(
             context
                 .row_number
