@@ -650,7 +650,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(nulls_not_distinct),
                     Value::Bool(primary),
                     Value::Bool(!primary || !primary_key.is_some_and(|key| key.deferred)),
-                    Value::Bool(true),
+                    Value::Bool(catalog.partition_index_valid(name, index)),
                     Value::Bool(true),
                     Value::Bool(true),
                     Value::Bool(
@@ -756,6 +756,25 @@ fn inherits(catalog: &Catalog) -> Result<Table> {
                 ],
             )?;
         }
+    }
+    for (index, parent) in &catalog.partitions.indexes {
+        let id = |n: &String| {
+            catalog
+                .relation_oids
+                .get(n)
+                .map(|id| Value::Integer((*id).into()))
+                .ok_or_else(|| limit("missing partition index"))
+        };
+        append(
+            &mut rows,
+            &mut bytes,
+            vec![
+                id(index)?,
+                id(parent)?,
+                Value::Integer(1),
+                Value::Bool(false),
+            ],
+        )?;
     }
     Ok(relation(
         "pg_inherits",

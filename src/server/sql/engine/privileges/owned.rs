@@ -1,7 +1,12 @@
 use super::*;
 
 impl Catalog {
-    pub(super) fn check_relation_owner(&self, actor: u32, name: &str, kind: &str) -> Result<()> {
+    pub(in crate::sql::engine) fn check_relation_owner(
+        &self,
+        actor: u32,
+        name: &str,
+        kind: &str,
+    ) -> Result<()> {
         let oid =
             self.relation_oids.get(name).copied().ok_or_else(|| {
                 SqlError::new("42P01", format!("relation \"{name}\" does not exist"))

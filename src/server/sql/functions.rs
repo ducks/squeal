@@ -191,6 +191,8 @@ pub enum Function {
     BoolNe = 84,
     InputIsValid = 6210,
     InputErrorInfo = 6211,
+    PartitionTree = 3423,
+    PartitionRoot = 3424,
     PartitionAncestors = 3425,
 }
 
@@ -393,6 +395,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
     ("pg_input_error_info", Function::InputErrorInfo),
+    ("pg_partition_tree", Function::PartitionTree),
+    ("pg_partition_root", Function::PartitionRoot),
     ("pg_partition_ancestors", Function::PartitionAncestors),
 ];
 
@@ -640,9 +644,12 @@ mod tests {
                 );
                 continue;
             }
-            if *function == Function::PartitionAncestors {
+            if matches!(
+                function,
+                Function::PartitionAncestors | Function::PartitionTree
+            ) {
                 assert!(
-                    run(&format!("SELECT {name}(NULL)"), &mut catalog)
+                    run(&format!("SELECT * FROM {name}(NULL)"), &mut catalog)
                         .unwrap()
                         .rows
                         .is_empty()

@@ -192,6 +192,7 @@ pub enum IndexKind {
         fillfactor: Option<u8>,
     },
     Ordinary {
+        only: bool,
         classes: Vec<IndexClass>,
         predicate: Option<String>,
         order: Vec<IndexOrder>,
@@ -309,6 +310,8 @@ pub struct CreateOptions {
     pub exclusion: Option<Vec<String>>,
     pub hash_ops: Vec<Option<String>>,
     pub range_bound: Option<(i64, i64)>,
+    pub list_key: bool,
+    pub list_bound: bool,
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
@@ -398,6 +401,7 @@ pub enum Statement {
     ReindexTable(RelationName, bool),
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
+    AttachIndex(RelationName, RelationName),
     IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName, &'static str, bool),
     Truncate(Vec<RelationName>),
@@ -2676,7 +2680,12 @@ impl Parser<'_> {
                     Some(alias),
                 ));
             }
-            if name.catalog_visible() && name.name == "pg_partition_ancestors" {
+            if name.catalog_visible()
+                && matches!(
+                    name.name.as_str(),
+                    "pg_partition_ancestors" | "pg_partition_tree"
+                )
+            {
                 let source = Source::Function(name.name, self.arguments()?);
                 if let Some(alias) = self.optional_relation_alias()? {
                     return self.derived_source(Self::all_columns(source), Some(alias));
@@ -4265,6 +4274,10 @@ impl Parser<'_> {
             }
             if self.eat("index") {
                 let name = self.relation_name()?;
+                if self.eat("attach") {
+                    self.expect("partition")?;
+                    return Ok(Statement::AttachIndex(name, self.relation_name()?));
+                }
                 if self.eat("alter") {
                     self.eat("column");
                     let pos = self.sequence_integer()?;
@@ -4825,12 +4838,19 @@ impl Parser<'_> {
                     Some(self.identifier()?)
                 };
                 self.expect("on")?;
+                let only = self.eat("only");
                 let table = self.relation_name()?;
                 let method = if self.eat("using") {
                     self.identifier()?
                 } else {
                     "btree".into()
                 };
+                if only && (unique || method != "btree") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "ONLY requires an ordinary B-tree index",
+                    ));
+                }
                 let obsolete = method == "rtree";
                 let method = if obsolete { "gist".to_owned() } else { method };
                 match method.as_str() {
@@ -5159,6 +5179,7 @@ impl Parser<'_> {
                         }
                     } else {
                         IndexKind::Ordinary {
+                            only,
                             classes,
                             predicate,
                             order,
@@ -5372,24 +5393,8 @@ impl Parser<'_> {
                 let parent = self.relation_name()?;
                 self.expect("for")?;
                 self.expect("values")?;
-                if self.eat("from") {
-                    self.expect("(")?;
-                    let start = self.sequence_integer()?;
-                    self.expect(")")?;
-                    self.expect("to")?;
-                    self.expect("(")?;
-                    let end = self.sequence_integer()?;
-                    self.expect(")")?;
-                    return Ok(Statement::Create(
-                        name,
-                        Vec::new(),
-                        Vec::new(),
-                        Box::new(CreateOptions {
-                            parents: vec![parent],
-                            range_bound: Some((start, end)),
-                            ..Default::default()
-                        }),
-                    ));
+                if self.is("in") || self.is("from") {
+                    return self.integer_partition(name, parent);
                 }
                 for token in ["with", "(", "modulus"] {
                     self.expect(token)?
@@ -5871,7 +5876,8 @@ impl Parser<'_> {
             if self.eat("partition") {
                 self.expect("by")?;
                 let hash = self.eat("hash");
-                if !hash {
+                options.list_key = !hash && self.eat("list");
+                if !hash && !options.list_key {
                     self.expect("range")?;
                 }
                 self.expect("(")?;
@@ -6267,6 +6273,53 @@ impl Parser<'_> {
         Ok(spec)
     }
 
+    fn integer_partition(&mut self, name: RelationName, parent: RelationName) -> Result<Statement> {
+        let list_bound = self.eat("in");
+        let bounds = if list_bound {
+            self.expect("(")?;
+            let value = self.sequence_integer()?;
+            self.expect(")")?;
+            (
+                value,
+                value
+                    .checked_add(1)
+                    .ok_or_else(|| SqlError::new("22003", "list bound exceeds supported range"))?,
+            )
+        } else {
+            self.expect("from")?;
+            self.expect("(")?;
+            let start = if self.eat("minvalue") {
+                i64::MIN
+            } else {
+                self.sequence_integer()?
+            };
+            self.expect(")")?;
+            self.expect("to")?;
+            self.expect("(")?;
+            let end = if self.eat("maxvalue") {
+                i64::MAX
+            } else {
+                self.sequence_integer()?
+            };
+            self.expect(")")?;
+            (start, end)
+        };
+        let mut options = CreateOptions {
+            parents: vec![parent],
+            range_bound: Some(bounds),
+            list_bound,
+            ..Default::default()
+        };
+        if !list_bound && self.eat("partition") {
+            self.expect("by")?;
+            self.expect("list")?;
+            self.expect("(")?;
+            options.range_keys.push(self.identifier()?);
+            self.expect(")")?;
+            options.list_key = true;
+        }
+        Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
+    }
     fn index_fillfactor(&mut self) -> Result<u8> {
         self.expect("(")?;
         self.expect("fillfactor")?;
@@ -7091,6 +7144,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::AttachIndex(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)

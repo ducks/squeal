@@ -1894,6 +1894,7 @@ impl Session {
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
+                | Statement::AttachIndex(..)
                 | Statement::IndexStatistics(..)
                 | Statement::HashMaintenance(..)
                 | Statement::Rewrite(..)

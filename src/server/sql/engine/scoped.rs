@@ -207,6 +207,10 @@ impl Scope<'_> {
             | Statement::DropIndex(n) => {
                 self.relation(n, false)?;
             }
+            Statement::AttachIndex(parent, child) => {
+                self.relation(parent, false)?;
+                self.relation(child, false)?;
+            }
             Statement::Rewrite(n, index) => {
                 if self.relation(n, false)? {
                     if let (Some(index), Some((oid, _))) = (index, unpack(&n.name)) {

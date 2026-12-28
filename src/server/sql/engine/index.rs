@@ -230,11 +230,19 @@ pub(super) fn create(
             owner.unique_indexes.push(definition);
         }
         IndexKind::Ordinary {
+            only,
             classes,
             predicate,
             mut order,
             expressions,
         } => {
+            if !only && catalog.partitioned(&relation.name) && catalog.has_children(&relation.name)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "recursive partition index creation is not supported",
+                ));
+            }
             for class in classes {
                 let position = class.position;
                 let ty = if order[position].lower {
@@ -280,6 +288,14 @@ pub(super) fn drop(
     context: EvaluationContext,
 ) -> Result<Output> {
     require_writable_with_path(&name, context.search_path, "index")?;
+    if catalog.partitions.indexes.contains_key(&name.name)
+        || catalog.partitions.indexes.values().any(|i| i == &name.name)
+    {
+        return Err(SqlError::new(
+            "2BP01",
+            "index is part of a partition hierarchy",
+        ));
+    }
     let identity = catalog.relation_identity(&name)?;
     if identity.kind != relation_identity::RelationKind::Index {
         return Err(SqlError::new(

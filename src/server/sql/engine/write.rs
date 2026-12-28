@@ -1257,6 +1257,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(..)
+        | Statement::AttachIndex(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
