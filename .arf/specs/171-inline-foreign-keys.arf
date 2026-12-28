@@ -1,0 +1,16 @@
+what = "Bind column REFERENCES and enforce foreign keys on identical enum types."
+why = "Upstream enum tables check inline references, cross-type rejection and deletes of referenced labels."
+how = "Expand inline references through the existing staged constraint DDL. Resolve implicit parent keys and compare typed key values for writes and deletes."
+backup = "Reject composite, deferred and unsupported referential-action shapes."
+
+[context]
+id = "171-inline-foreign-keys"
+status = "complete"
+branch = "feature/inline-foreign-keys"
+depends_on = ["011b112-foreign-keys", "164-enum-lifecycle"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c", "src/backend/utils/adt/ri_triggers.c", "src/test/regress/sql/enum.sql"]
+acceptance = ["Compare PostgreSQL inline names, referenced keys, violations, enum identity, restart and failed DDL atomicity."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/inline_foreign_keys.py", "python3 tests/foreign_keys.py"]
+evidence = ["docs/INLINE-FOREIGN-KEYS.md"]
