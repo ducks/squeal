@@ -174,7 +174,7 @@ pub(super) fn system_column(qualifier: Option<String>) -> Column {
         ty: crate::sql::tid::TYPE,
     }
 }
-pub(super) fn rows(table: &Table) -> Vec<Vec<Value>> {
+pub(super) fn rows(table: &Table, count: Option<&tid_plan::Count>) -> Vec<Vec<Value>> {
     let layout = table.layout();
     let mut positions: Vec<_> = layout.live.iter().copied().enumerate().collect();
     positions.sort_unstable_by_key(|p| p.1);
@@ -183,6 +183,9 @@ pub(super) fn rows(table: &Table) -> Vec<Vec<Value>> {
         .map(|(i, (b, o))| {
             let mut row = table.rows[i].clone();
             row.push(Value::Tid(b, o));
+            if let Some(count) = count {
+                row.push(count.value((b, o)));
+            }
             row
         })
         .collect()

@@ -29,6 +29,7 @@ mod series;
 mod series_plan;
 pub(super) mod subscripts;
 mod table_plan;
+mod tid_plan;
 mod truncate;
 mod update;
 pub(super) use mutation::Mutation;
@@ -2215,7 +2216,7 @@ struct SourcePlan<'a> {
 
 enum SourceKind<'a> {
     Table(&'a Table, String),
-    Heap(&'a Table),
+    Heap(&'a Table, String, Option<Box<tid_plan::Count>>),
     Inherited(Vec<inheritance::Part<'a>>),
     View(Box<PreparedSelect<'a>>),
     Derived(Box<PreparedSelect<'a>>, bool),
@@ -2293,7 +2294,11 @@ fn bind_source_columns<'a>(
                 kind: SourceKind::Working,
             })
         }
-        Source::Derived(query, alias, scalar, labels) => {
+        Source::Derived(query, alias, mode, labels) => {
+            if mode == super::parser::DerivedMode::Lateral {
+                return Err(SqlError::new("0A000", "unsupported LATERAL source"));
+            }
+            let scalar = mode == super::parser::DerivedMode::Scalar;
             if let Some(name) = &alias {
                 add_qualifier(qualifiers, name)?;
             }
@@ -2774,7 +2779,7 @@ fn source_rows(
     }
     match &plan.kind {
         SourceKind::Table(table, _) => Ok(table.rows.to_vec()),
-        SourceKind::Heap(table) => Ok(heap::rows(table)),
+        SourceKind::Heap(table, _, count) => Ok(heap::rows(table, count.as_deref())),
         SourceKind::Inherited(parts) => inheritance::rows(parts),
         SourceKind::Recursive(plan) => plan.rows(parameters, context),
         SourceKind::Working => Ok(context
@@ -3059,7 +3064,8 @@ fn prepare_select_arm<'a>(
     let mut originals = BTreeSet::new();
     let mut plans = Vec::new();
     let mut visible = Vec::new();
-    let need_tid = select.sources.len() == 1 && heap::needed(&mut select)?;
+    let mut count = tid_plan::lateral(&mut select, catalog, binding.search_path)?;
+    let need_tid = count.is_some() || select.sources.len() == 1 && heap::needed(&mut select)?;
     let mut system = None;
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = bind_source_columns(
@@ -3081,7 +3087,15 @@ fn prepare_select_arm<'a>(
                     let qualifier = plan.columns.first().and_then(|c| c.qualifier.clone());
                     plan.columns.push(heap::system_column(qualifier));
                     indices.push(slot);
-                    plan.kind = SourceKind::Heap(table);
+                    if let Some(count) = &count {
+                        add_qualifier(
+                            &mut qualifiers,
+                            count.output.qualifier.as_deref().expect("lateral alias"),
+                        )?;
+                        indices.push(plan.columns.len());
+                        plan.columns.push(count.output.clone());
+                    }
+                    plan.kind = SourceKind::Heap(table, name.clone(), count.take());
                 }
             }
         }
@@ -3091,6 +3105,12 @@ fn prepare_select_arm<'a>(
         visible.extend(indices.into_iter().map(|i| i + columns.len()));
         columns.extend(plan.columns.clone());
         plans.push(plan);
+    }
+    if count.is_some() {
+        return Err(SqlError::new(
+            "0A000",
+            "LATERAL requires a native outer table",
+        ));
     }
     correlated::resolve_exists(
         &mut select,

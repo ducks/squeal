@@ -96,7 +96,7 @@ pub enum Source {
     Table(RelationName, Option<String>),
     Only(RelationName, Option<String>),
     #[serde(skip)]
-    Derived(Box<Select>, Option<String>, bool, Vec<String>),
+    Derived(Box<Select>, Option<String>, DerivedMode, Vec<String>),
     #[serde(skip)]
     Recursive(Box<Select>, Vec<String>, String),
     #[serde(skip)]
@@ -109,6 +109,12 @@ pub enum Source {
     Join(Box<Source>, Box<Source>, Expr, JoinType),
     #[serde(skip)]
     Using(Box<Source>, Box<Source>, Vec<String>, JoinType),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DerivedMode {
+    Table,
+    Scalar,
+    Lateral,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -300,6 +306,7 @@ pub enum CursorCommand {
     Fetch {
         name: String,
         count: usize,
+        boundary: bool,
         backward: bool,
         move_only: bool,
     },
@@ -2339,7 +2346,12 @@ impl Parser<'_> {
             }
             self.expect(")")?;
         }
-        Ok(Source::Derived(Box::new(query), alias, false, labels))
+        Ok(Source::Derived(
+            Box::new(query),
+            alias,
+            DerivedMode::Table,
+            labels,
+        ))
     }
 
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
@@ -2452,7 +2464,7 @@ impl Parser<'_> {
                         offset: None,
                     }),
                     Some(alias),
-                    false,
+                    DerivedMode::Table,
                     Vec::new(),
                 ));
             }
@@ -2567,7 +2579,7 @@ impl Parser<'_> {
                             *source = Source::Derived(
                                 Box::new(values),
                                 Some(alias.take().unwrap_or(name)),
-                                false,
+                                DerivedMode::Table,
                                 labels,
                             );
                             break;
@@ -2612,7 +2624,7 @@ impl Parser<'_> {
                 outer.sources.push(Source::Derived(
                     Box::new(query),
                     Some(alias),
-                    false,
+                    DerivedMode::Table,
                     Vec::new(),
                 ));
                 return Ok(outer);
@@ -2623,7 +2635,7 @@ impl Parser<'_> {
             sources.push(Source::Derived(
                 Box::new(query),
                 Some(name),
-                true,
+                DerivedMode::Scalar,
                 Vec::new(),
             ));
             if !self.eat(",") {
@@ -2946,7 +2958,22 @@ impl Parser<'_> {
         let mut sources = Vec::new();
         if self.eat("from") {
             loop {
-                sources.push(self.joined_source(0)?);
+                if self.is("lateral")
+                    && self
+                        .tokens
+                        .get(self.cursor + 1)
+                        .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(s) if s=="("))
+                {
+                    self.cursor += 2;
+                    let mut derived = self.subquery_source()?;
+                    let Source::Derived(_, _, mode, _) = &mut derived else {
+                        unreachable!()
+                    };
+                    *mode = DerivedMode::Lateral;
+                    sources.push(derived);
+                } else {
+                    sources.push(self.joined_source(0)?);
+                }
                 if !self.eat(",") {
                     break;
                 }
@@ -3043,7 +3070,7 @@ impl Parser<'_> {
         Ok(Self::all_columns(Source::Derived(
             Box::new(query),
             None,
-            false,
+            DerivedMode::Table,
             Vec::new(),
         )))
     }
@@ -3081,7 +3108,12 @@ impl Parser<'_> {
                 if values.unions.is_empty() {
                     values
                 } else {
-                    Self::all_columns(Source::Derived(Box::new(values), None, false, vec![]))
+                    Self::all_columns(Source::Derived(
+                        Box::new(values),
+                        None,
+                        DerivedMode::Table,
+                        vec![],
+                    ))
                 }
             } else if self.eat("(") {
                 self.parenthesized_arm()?
@@ -3392,6 +3424,7 @@ impl Parser<'_> {
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("declare") {
             let name = self.identifier()?;
+            self.eat("scroll");
             self.expect("cursor")?;
             self.expect("for")?;
             self.expect("select")?;
@@ -3402,11 +3435,17 @@ impl Parser<'_> {
         }
         let move_only = self.eat("move");
         if move_only || self.eat("fetch") {
-            let backward = self.eat("backward");
-            if !backward {
+            let first = self.eat("first");
+            let last = !first && self.eat("last");
+            let boundary = first || last;
+            let prior = !boundary && self.eat("prior");
+            let backward = last || prior || (!first && self.eat("backward"));
+            if !backward && !first {
                 self.eat("forward");
             }
-            let count = if self.eat("all") {
+            let count = if boundary || prior {
+                1
+            } else if self.eat("all") {
                 usize::MAX
             } else if let Some(TokenKind::Number(n)) = self.tokens.get(self.cursor).map(|t| &t.kind)
             {
@@ -3427,6 +3466,7 @@ impl Parser<'_> {
             return Ok(Statement::Cursor(Box::new(CursorCommand::Fetch {
                 name: self.identifier()?,
                 count,
+                boundary,
                 backward,
                 move_only,
             })));
@@ -3847,14 +3887,20 @@ impl Parser<'_> {
             if !(self.eat("(")
                 && self.eat("costs")
                 && (self.eat("off") || self.eat("false"))
-                && self.eat(")")
-                && self.eat("select"))
+                && self.eat(")"))
             {
                 return Err(SqlError::new(
                     "0A000",
                     "only EXPLAIN (COSTS OFF) SELECT is supported",
                 ));
             }
+            if self.eat("declare") {
+                self.identifier()?;
+                self.eat("scroll");
+                self.expect("cursor")?;
+                self.expect("for")?;
+            }
+            self.expect("select")?;
             return self.select().map(Statement::Explain);
         }
         if self.eat("with") {

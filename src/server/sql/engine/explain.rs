@@ -17,6 +17,9 @@ pub(super) fn plan(
     if let Some(keys) = query.distinct_on {
         return distinct_on::Plan::build(query, keys, scans).explain();
     }
+    if let Some(scan) = tid_plan::Scan::plan(query, scans) {
+        return scan.explain(query);
+    }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
     } else {
@@ -119,6 +122,7 @@ fn typed_expression(
         )) => {
             format!("'{value}'::{}", expr.ty.name())
         }
+        Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
