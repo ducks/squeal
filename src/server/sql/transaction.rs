@@ -1912,6 +1912,10 @@ impl Session {
             };
             let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
             let catalog = combined.as_ref().unwrap_or(catalog);
+            let runtime=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_stat_slru"|"pg_stat_wal") && n.catalog_visible())){
+                Some(catalog.with_runtime_stats()?)
+            }else{None};
+            let catalog = runtime.as_ref().unwrap_or(catalog);
             let planner_catalog=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_settings" && n.catalog_visible())){
                 Some(catalog.with_planner_settings(self.settings.planner_rows()?))
             }else{None};

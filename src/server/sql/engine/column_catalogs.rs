@@ -50,6 +50,8 @@ pub(super) struct ColumnCatalogs {
     cursors: Option<Box<Table>>,
     memory: Option<Box<Table>>,
     settings: Option<Box<Table>>,
+    wal: Option<Box<Table>>,
+    slru: Option<Box<Table>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: CachedTable,
 }
@@ -163,6 +165,8 @@ impl ColumnCatalogs {
                     .get()
                     .map(|entry| entry.as_deref().map_err(|e| (**e).clone()));
             }
+            "pg_stat_wal" => return self.wal.as_deref().map(Ok),
+            "pg_stat_slru" => return self.slru.as_deref().map(Ok),
             "pg_settings" => return self.settings.as_deref().map(Ok),
             "pg_backend_memory_contexts" => return self.memory.as_deref().map(Ok),
             "pg_cursors" => return self.cursors.as_deref().map(Ok),
@@ -796,6 +800,8 @@ impl Catalog {
                 ("relation", Type::Oid),
                 ("page", Type::Int4),
                 ("tuple", Type::Int2),
+                ("virtualxid", Type::Text),
+                ("virtualtransaction", Type::Text),
             ],
             rows,
         ));
@@ -856,6 +862,50 @@ fn extra_catalog(catalog: &Catalog, name: &str) -> Table {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn with_runtime_stats(&self) -> Result<Self> {
+        use Value::Integer as I;
+        let mut catalog = self.clone();
+        let (records, bytes) = *crate::storage::WAL_TOTALS.lock().unwrap();
+        let bytes = Value::Numeric(crate::sql::numeric::input(&bytes.to_string())?);
+        catalog.column_catalogs.wal = Some(Box::new(relation(
+            "pg_stat_wal",
+            &[
+                ("wal_records", Type::Int8),
+                ("wal_fpi", Type::Int8),
+                ("wal_bytes", Type::Numeric),
+                ("wal_buffers_full", Type::Int8),
+                ("stats_reset", Type::Timestamptz(None)),
+            ],
+            vec![vec![I(records), I(0), bytes, I(0), Value::Null]],
+        )));
+        let (hits, reads) = crate::sql::txid::status_counts();
+        catalog.column_catalogs.slru = Some(Box::new(relation(
+            "pg_stat_slru",
+            &[
+                ("name", Type::Text),
+                ("blks_zeroed", Type::Int8),
+                ("blks_hit", Type::Int8),
+                ("blks_read", Type::Int8),
+                ("blks_written", Type::Int8),
+                ("blks_exists", Type::Int8),
+                ("flushes", Type::Int8),
+                ("truncates", Type::Int8),
+                ("stats_reset", Type::Timestamptz(None)),
+            ],
+            vec![vec![
+                Value::Text("transaction".into()),
+                I(0),
+                I(hits),
+                I(reads),
+                I(0),
+                I(0),
+                I(0),
+                I(0),
+                Value::Null,
+            ]],
+        )));
+        Ok(catalog)
+    }
     pub(in crate::sql) fn with_planner_settings(&self, rows: Vec<Vec<Value>>) -> Self {
         let mut catalog = self.clone();
         catalog.column_catalogs.settings = Some(Box::new(relation(
