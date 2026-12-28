@@ -265,6 +265,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Random
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
+        | Kind::BackendPid
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)

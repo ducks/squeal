@@ -198,6 +198,9 @@ impl Hub {
                     Value::Integer(id.into()),
                     Value::Text(k.mode().into()),
                     Value::Bool(true),
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
                 ]
             })
             .collect()
@@ -238,7 +241,22 @@ impl Session {
         hub.clean();
         let output = if view {
             let mut catalog = tx.working.clone();
-            let rows = hub.rows(self.endpoint.id, &tx.held, catalog.database_oid);
+            let mut rows = hub.rows(self.endpoint.id, &tx.held, catalog.database_oid);
+            for (relation, tid) in tx.reads.iter().flatten() {
+                rows.push(vec![
+                    Value::Text(if tid.is_some() { "tuple" } else { "relation" }.into()),
+                    Value::Integer(catalog.database_oid.into()),
+                    Value::Null,
+                    Value::Null,
+                    Value::Null,
+                    Value::Integer(self.endpoint.id.into()),
+                    Value::Text("SIReadLock".into()),
+                    Value::Bool(true),
+                    Value::Integer((*relation).into()),
+                    tid.map_or(Value::Null, |(b, _)| Value::Integer(b.into())),
+                    tid.map_or(Value::Null, |(_, o)| Value::Integer(o.into())),
+                ]);
+            }
             catalog.set_lock_snapshot(rows);
             let plan = engine::prepare_select_with_parameters_with_context(
                 query.clone(),

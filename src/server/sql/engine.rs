@@ -1530,6 +1530,7 @@ pub(super) fn execute_from(
         Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
+        | Statement::Serializable
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
