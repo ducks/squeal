@@ -33,7 +33,7 @@ pub(super) struct Definition {
 pub(super) struct Included {
     pub(super) columns: Box<[usize]>,
     // The nth payload belongs to positions[n], regardless of key direction.
-    payloads: Vec<Vec<Value>>,
+    pub(super) payloads: Vec<Vec<Value>>,
 }
 
 impl Included {
