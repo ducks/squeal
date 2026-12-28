@@ -40,6 +40,7 @@ mod login;
 mod window;
 use super::parser::Generation;
 mod btree_class;
+mod comparison;
 mod hash_class;
 #[cfg(test)]
 mod hstore_tests;
@@ -523,6 +524,7 @@ impl Catalog {
             "pg_stats",
             "pg_opclass",
             "pg_opfamily",
+            "pg_operator",
             "pg_amproc",
             "pg_amop",
             "pg_tablespace",

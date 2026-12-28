@@ -13,6 +13,7 @@ pub(super) struct ColumnCatalogs {
     stats: OnceLock<Result<Box<Table>>>,
     opclass: OnceLock<Result<Box<Table>>>,
     opfamily: OnceLock<Result<Box<Table>>>,
+    operators: OnceLock<Result<Box<Table>>>,
     amproc: OnceLock<Result<Box<Table>>>,
     amop: OnceLock<Result<Box<Table>>>,
     attributes: OnceLock<Result<Box<Table>>>,
@@ -87,6 +88,9 @@ impl ColumnCatalogs {
             "pg_amop" => self
                 .amop
                 .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
+            "pg_operator" => self
+                .operators
+                .get_or_init(|| Ok(Box::new(comparison::table(catalog)))),
             "pg_amproc" => self
                 .amproc
                 .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
@@ -148,6 +152,7 @@ impl ColumnCatalogs {
             "pg_init_privs" => &mut self.initial,
             "pg_stats" => &mut self.stats,
             "pg_amop" => &mut self.amop,
+            "pg_operator" => &mut self.operators,
             "pg_amproc" => &mut self.amproc,
             "pg_opfamily" => &mut self.opfamily,
             "pg_opclass" => &mut self.opclass,
