@@ -8,6 +8,8 @@ pub(super) struct Role {
     oid: u32,
     login: bool,
     create_role: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    superuser: bool,
 }
 
 impl Privileges {
@@ -15,20 +17,20 @@ impl Privileges {
         self.owners.get(&oid).copied().unwrap_or(10)
     }
     pub(super) fn auth_rows(&self) -> Vec<Vec<Value>> {
-        let row = |name: &str, oid: u32, create, login| {
+        let row = |name: &str, oid: u32, superuser, create, login| {
             vec![
                 Value::Integer(oid.into()),
                 Value::Text(name.to_owned()),
-                Value::Bool(oid == 10),
+                Value::Bool(superuser),
                 Value::Bool(create),
                 Value::Bool(login),
             ]
         };
-        std::iter::once(row(self.owner(), 10, true, true))
+        std::iter::once(row(self.owner(), 10, true, true, true))
             .chain(
                 self.roles
                     .iter()
-                    .map(|(n, r)| row(n, r.oid, r.create_role, r.login)),
+                    .map(|(n, r)| row(n, r.oid, r.superuser, r.create_role, r.login)),
             )
             .collect()
     }
@@ -75,10 +77,24 @@ impl Catalog {
             .map(|r| r.oid)
             .ok_or_else(|| SqlError::new("22023", format!("role \"{name}\" does not exist")))
     }
+    pub(in crate::sql) fn effective_role(&self, role: Option<u32>) -> Result<(&str, bool)> {
+        let acl = &self.namespaces.acls;
+        let oid = role.unwrap_or(10);
+        if oid == 10 {
+            return Ok((acl.owner(), true));
+        }
+        acl.roles
+            .iter()
+            .find(|(_, r)| r.oid == oid)
+            .map(|(name, r)| (name.as_str(), r.superuser))
+            .ok_or_else(|| SqlError::new("42704", format!("role with OID {oid} does not exist")))
+    }
+
     pub(in crate::sql::engine) fn administer(
         &mut self,
         cmd: Administration,
         user: &str,
+        role: Option<u32>,
         path: SearchPath,
         notices: &mut Vec<crate::sql::Notice>,
     ) -> Result<Output> {
@@ -92,7 +108,7 @@ impl Catalog {
                 },
             ));
         }
-        if user != self.namespaces.acls.owner() {
+        if user != self.namespaces.acls.owner() || !self.effective_role(role)?.1 {
             return Err(SqlError::new(
                 "0A000",
                 "administration requires the bootstrap user",
@@ -143,6 +159,7 @@ impl Catalog {
                 name,
                 login,
                 create_role,
+                superuser,
             } => {
                 let acl = &candidate.namespaces.acls;
                 if name == user || acl.roles.contains_key(&name) {
@@ -167,6 +184,7 @@ impl Catalog {
                         oid,
                         login,
                         create_role,
+                        superuser,
                     },
                 );
                 "CREATE ROLE"
