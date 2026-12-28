@@ -116,7 +116,32 @@ impl Session {
                     .all(|n| n.catalog_visible() && n.name == "pg_class")
             }
 
-            Insert(name, ..) => owned(name),
+            CreateAs(name, _, q, ..) => {
+                name.schema
+                    .as_deref()
+                    .is_some_and(|s| !matches!(s, "public" | "pg_temp" | "pg_catalog"))
+                    && q.simple_series()
+            }
+            Insert(name, ..) => {
+                if name.schema.is_some() && !self.is_temporary(name) {
+                    let denied = match &self.ownership {
+                        Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                            tx.working.scoped_insert_denied(name, role)
+                        }
+                        Ownership::Idle => {
+                            self.lock().await?.catalog.scoped_insert_denied(name, role)
+                        }
+                        Ownership::FailedExplicit => return Err(Self::aborted()),
+                    };
+                    if denied {
+                        return Err(SqlError::new(
+                            "42501",
+                            format!("permission denied for table {}", name.name),
+                        ));
+                    }
+                }
+                owned(name)
+            }
             Select(query) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(query, &mut names)?;
