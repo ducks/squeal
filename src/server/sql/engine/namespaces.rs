@@ -97,6 +97,7 @@ impl Namespaces {
             parents: Vec::new(),
             foreign_keys: Vec::new(),
             triggers: Vec::new(),
+            rules: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
             gist_indexes: Vec::new(),

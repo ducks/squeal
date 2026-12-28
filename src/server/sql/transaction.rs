@@ -751,7 +751,19 @@ impl Session {
                     else {
                         unreachable!("successful extended start owns a catalog")
                     };
-                    let output = plan.execute(&mut tx.working, values, context)?;
+                    let result = plan.execute(
+                        &mut tx.working,
+                        values,
+                        super::EvaluationContext {
+                            txid: Some(&tx.identity),
+                            ..context
+                        },
+                    );
+                    let messages = tx.identity.take_notices();
+                    if self.settings.allows_notice() {
+                        self.notices.extend(messages);
+                    }
+                    let output = result?;
                     context.check_timeout()?;
                     tx.dirty = true;
                     tx.executed = true;
@@ -1056,13 +1068,20 @@ impl Session {
                         .execute_with_sequence_access(
                             &mut tx.working,
                             values,
-                            context,
+                            super::EvaluationContext {
+                                txid: Some(&tx.identity),
+                                ..context
+                            },
                             &mut allocate,
                         )
                         .and_then(|output| {
                             context.check_timeout()?;
                             Ok(output)
                         });
+                    let messages = tx.identity.take_notices();
+                    if self.settings.allows_notice() {
+                        self.notices.extend(messages);
+                    }
                     // The transaction owns the database lock through publication.
                     // An INSERT error rolls back rows but still consumes its defaults.
                     let result = publish_sequences(&mut tx.committed, changes).and(result);
@@ -1743,6 +1762,7 @@ impl Session {
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)
                 | Statement::CreateTrigger(..)
+                | Statement::WriteRule(..)
                 | Statement::DropTrigger(..)
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
@@ -1837,12 +1857,17 @@ impl Session {
                     Statement::Analyze(target) => Some(target.clone()),
                     _ => None,
                 };
-                let output = tx.committed.execute_working(
+                let result = tx.committed.execute_working(
                     &mut tx.working,
                     statement,
                     &mut notices,
-                    context,
-                )?;
+                    super::EvaluationContext {
+                        txid: Some(&tx.identity),
+                        ..context
+                    },
+                );
+                notices.extend(tx.identity.take_notices());
+                let output = result?;
                 context.check_timeout()?;
                 if let Some(target) = analyzed {
                     // pg_class estimates survive rollback. Column samples do not.
@@ -1879,11 +1904,21 @@ impl Session {
                 }
                 if write {
                     let mut working = catalog.catalog.clone();
-                    let output =
-                        catalog.execute_working(&mut working, statement, &mut notices, context)?;
+                    let mut identity = super::txid::Transaction::default();
+                    let output = catalog.execute_working(
+                        &mut working,
+                        statement,
+                        &mut notices,
+                        super::EvaluationContext {
+                            txid: Some(&identity),
+                            ..context
+                        },
+                    )?;
+                    notices.extend(identity.take_notices());
                     super::encoding::check_output(&output, self.client_encoding(), context)?;
                     context.check_timeout()?;
                     catalog.publish_transaction(working)?;
+                    identity.complete(true);
                     output
                 } else {
                     engine::execute_with_context(statement, &mut catalog.catalog, context)?

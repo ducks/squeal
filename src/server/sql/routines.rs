@@ -217,13 +217,24 @@ impl Registry {
         columns: &[super::Column],
         row: &[Value],
         context: EvaluationContext<'_>,
+        operation: &str,
+        after: bool,
     ) -> Result<super::plpgsql::Action> {
         let definition = self
             .definitions
             .get(&oid)
             .filter(|d| d.sql.is_none() && !d.event)
             .ok_or_else(|| SqlError::new("42704", "trigger function identity no longer exists"))?;
-        super::plpgsql::Program::compile(&definition.body)?.invoke(columns, row, context)
+        super::plpgsql::Program::compile(&definition.body)?.invoke_event(
+            columns,
+            row,
+            EvaluationContext {
+                routines: Some(self),
+                ..context
+            },
+            operation,
+            after,
+        )
     }
 }
 

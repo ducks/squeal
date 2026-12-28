@@ -1,3 +1,4 @@
+mod write_rule;
 use super::relation::RelationName;
 use super::types::*;
 mod administration;
@@ -213,6 +214,12 @@ pub enum DeleteAction {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TriggerWhen {
+    Events {
+        after: bool,
+        insert: bool,
+        update: bool,
+        delete: bool,
+    },
     NotNull(String),
     AnyInt(String, Vec<i32>),
 }
@@ -363,6 +370,11 @@ pub enum Statement {
     Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
+    WriteRule(
+        String,
+        RelationName,
+        Option<Box<super::engine::rules::Rule>>,
+    ),
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
@@ -3358,14 +3370,8 @@ impl Parser<'_> {
 
     fn mutation_returning(&mut self) -> Result<Vec<(Expr, Option<String>)>> {
         self.returning_columns(|parser| {
-            let name = parser.identifier()?;
-            let position = parser.tokens[parser.cursor - 1].position;
-            let kind = if parser.eat(".") {
-                ExprKind::Column(Some(name), parser.identifier()?)
-            } else {
-                ExprKind::Column(None, name)
-            };
-            Ok((Expr { kind, position }, parser.optional_relation_alias()?))
+            let expr = parser.expr(0)?;
+            Ok((expr, parser.optional_relation_alias()?))
         })
     }
 
@@ -4275,6 +4281,9 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("rule") {
+                return self.write_rule();
+            }
             if self.eat("event") {
                 return self.login_trigger("create");
             }
@@ -4713,23 +4722,56 @@ impl Parser<'_> {
             }
             if self.eat("trigger") {
                 let name = self.identifier()?;
-                self.expect("before")?;
-                self.expect("insert")?;
-                self.expect("or")?;
-                self.expect("update")?;
-                self.expect("of")?;
-                let column = self.identifier()?;
+                let after = self.eat("after");
+                if !after {
+                    self.expect("before")?;
+                }
+                let (mut insert, mut update, mut delete) = (false, false, false);
+                loop {
+                    let event = if self.eat("insert") {
+                        &mut insert
+                    } else if self.eat("delete") {
+                        &mut delete
+                    } else {
+                        self.expect("update")?;
+                        &mut update
+                    };
+                    if *event {
+                        return Err(self.fail("duplicate trigger event"));
+                    }
+                    *event = true;
+                    if !self.eat("or") {
+                        break;
+                    }
+                }
+                let column = if !after && insert && update && !delete && self.eat("of") {
+                    self.identifier()?
+                } else {
+                    String::new()
+                };
                 self.expect("on")?;
                 let table = self.relation_name()?;
                 self.expect("for")?;
                 self.expect("each")?;
                 self.expect("row")?;
-                self.expect("when")?;
-                self.expect("(")?;
-                let condition = TriggerWhen::from_expr(self.expr(0)?)?;
-                self.expect(")")?;
+                let condition = if column.is_empty() {
+                    TriggerWhen::Events {
+                        after,
+                        insert,
+                        update,
+                        delete,
+                    }
+                } else {
+                    self.expect("when")?;
+                    self.expect("(")?;
+                    let condition = TriggerWhen::from_expr(self.expr(0)?)?;
+                    self.expect(")")?;
+                    condition
+                };
                 self.expect("execute")?;
-                self.expect("function")?;
+                if !self.eat("procedure") {
+                    self.expect("function")?;
+                }
                 let function = self.relation_name()?;
                 self.expect("(")?;
                 self.expect(")")?;
@@ -5465,6 +5507,11 @@ impl Parser<'_> {
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));
             }
+            if self.eat("rule") {
+                let name = self.identifier()?;
+                self.expect("on")?;
+                return Ok(Statement::WriteRule(name, self.relation_name()?, None));
+            }
             if self.eat("trigger") {
                 let name = self.identifier()?;
                 self.expect("on")?;
@@ -6027,7 +6074,7 @@ pub(super) struct ExportOptions {
 }
 
 pub(super) struct Export {
-    pub select: Select,
+    pub statement: Statement,
     pub table: Option<RelationName>,
     pub columns: Option<Vec<String>>,
     pub path: Option<String>,
@@ -6075,10 +6122,14 @@ fn export_query(
     mut parser: Parser<'_>,
     source: Option<(RelationName, Option<Vec<String>>)>,
 ) -> Result<Export> {
-    let (select, table, columns) = if let Some((name, columns)) = source {
+    let (statement, table, columns) = if let Some((name, columns)) = source {
         // Direct COPY of an inheritance parent excludes descendant tables.
         let select = Parser::all_columns(Source::Only(name.clone(), None));
-        (select, Some(name), columns)
+        (Statement::Select(select), Some(name), columns)
+    } else if parser.is("insert") || parser.is("update") || parser.is("delete") {
+        let statement = parser.statement()?;
+        parser.expect(")")?;
+        (statement, None, None)
     } else {
         parser.expect("select")?;
         let select = parser.select()?;
@@ -6126,7 +6177,7 @@ fn export_query(
                 .collect::<String>();
             return Err(parser.fail(&format!("syntax error at or near \"{word}\"")));
         }
-        (select, None, None)
+        (Statement::Select(select), None, None)
     };
     parser.expect("to")?;
     let path = if parser.eat("stdout") {
@@ -6154,7 +6205,7 @@ fn export_query(
         return Err(parser.fail("unexpected trailing COPY clause"));
     }
     Ok(Export {
-        select,
+        statement,
         table,
         columns,
         path,
@@ -6173,8 +6224,16 @@ pub(super) fn simple_statements(sql: &str, path: super::SearchPath) -> Result<Ve
     let mut rest = sql;
     let mut offset = 0;
     let mut nonempty = false;
+    let mut nesting = 0usize;
     for token in tokenize(sql)? {
-        if !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";") {
+        if let TokenKind::Symbol(symbol) = &token.kind {
+            match symbol.as_str() {
+                "(" => nesting += 1,
+                ")" => nesting = nesting.saturating_sub(1),
+                _ => (),
+            }
+        }
+        if nesting != 0 || !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";") {
             nonempty = true;
             continue;
         }
@@ -6338,6 +6397,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::Materialized(..)
         | Statement::DropView(..)

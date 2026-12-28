@@ -1,0 +1,15 @@
+what = "Export rows returned by INSERT, UPDATE and DELETE through COPY."
+why = "COPY currently accepts only SELECT as a query source."
+how = "Use the existing write executor inside the COPY transaction and stream the returned rows."
+backup = "Reject missing RETURNING before any mutation and preserve rollback on export failure."
+[context]
+id = "225-copy-returning"
+status = "complete"
+branch = "feature/copy-returning"
+depends_on = ["069-sql-copy-export"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/copyto.c","src/test/regress/sql/copydml.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/copy_returning.py"]
+evidence = ["docs/COPY-RETURNING.md"]

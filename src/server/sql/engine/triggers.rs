@@ -18,6 +18,7 @@ impl Definition {
             + self.name.len()
             + self.update_column.len()
             + match &self.when {
+                TriggerWhen::Events { .. } => 0,
                 TriggerWhen::NotNull(name) => name.len(),
                 TriggerWhen::AnyInt(name, values) => {
                     name.len() + std::mem::size_of_val(values.as_slice())
@@ -27,6 +28,7 @@ impl Definition {
 
     fn field(&self, table: &Table) -> Result<usize> {
         let (name, values) = match &self.when {
+            TriggerWhen::Events { .. } => return Err(limit("trigger has no field")),
             TriggerWhen::NotNull(name) => (name, None),
             TriggerWhen::AnyInt(name, values) => (name, Some(values)),
         };
@@ -66,6 +68,19 @@ pub(super) fn validate(catalog: &Catalog, table: &Table) -> Result<()> {
                 .is_none_or(|d| d.sql.is_some() || d.event)
         {
             return Err(limit("invalid stored trigger identity or order"));
+        }
+        if let TriggerWhen::Events {
+            insert,
+            update,
+            delete,
+            ..
+        } = trigger.when
+        {
+            if !(insert || update || delete) || !trigger.update_column.is_empty() {
+                return Err(limit("invalid trigger events"));
+            }
+            previous = Some(&trigger.name);
+            continue;
         }
         if !table
             .columns
@@ -162,14 +177,67 @@ pub(super) fn drop_trigger(
     Ok(())
 }
 
+pub(super) fn has_after(table: &Table) -> bool {
+    table
+        .triggers
+        .iter()
+        .any(|t| matches!(t.when, TriggerWhen::Events { after: true, .. }))
+}
+
 pub(super) fn retain(
     catalog: &Catalog,
     table: &Table,
     row: &[Value],
     context: EvaluationContext<'_>,
     updated: Option<&[(usize, Bound)]>,
+    operation: &str,
+    after: bool,
 ) -> Result<bool> {
     for trigger in &table.triggers {
+        if let TriggerWhen::Events {
+            insert,
+            update,
+            delete,
+            after: timing,
+        } = trigger.when
+        {
+            if timing != after
+                || !match operation {
+                    "DELETE" => delete,
+                    "UPDATE" => update,
+                    _ => insert,
+                }
+            {
+                continue;
+            }
+            let action = catalog.routines.invoke(
+                trigger.function,
+                &table.columns,
+                row,
+                context,
+                operation,
+                after,
+            )?;
+            if !after {
+                match (operation, action) {
+                    ("DELETE", Action::Old) => (),
+                    ("DELETE", _) | (_, Action::Skip) | ("INSERT", Action::Old) => {
+                        return Ok(false);
+                    }
+                    (_, Action::Old) => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "returning OLD from a before update trigger is not supported",
+                        ));
+                    }
+                    _ => (),
+                }
+            }
+            continue;
+        }
+        if after || operation == "DELETE" {
+            continue;
+        }
         if updated.is_some_and(|assignments| {
             !assignments
                 .iter()
@@ -187,10 +255,14 @@ pub(super) fn retain(
             _ => return Err(limit("invalid trigger field type")),
         };
         if fires
-            && catalog
-                .routines
-                .invoke(trigger.function, &table.columns, row, context)?
-                == Action::Skip
+            && catalog.routines.invoke(
+                trigger.function,
+                &table.columns,
+                row,
+                context,
+                operation,
+                after,
+            )? != Action::Keep
         {
             return Ok(false);
         }
