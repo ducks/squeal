@@ -208,7 +208,7 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
     // The exposed columns in these catalogs omit fields or use a different order.
     let positions: &[i16] = match name {
         "pg_class" => &[
-            1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6, 23,
+            1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6, 23, 34,
         ],
         "pg_authid" => &[1, 2, 3, 5, 7],
         "pg_database" => &[2, 8],

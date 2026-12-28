@@ -868,6 +868,29 @@ pub fn cast_context(
                 explicit,
                 context,
             ),
+            (Value::Scalar(_, text), Type::Array(element)) => {
+                let values = super::discovery::vector_values(&text)?;
+                let dimensions = if values.is_empty() {
+                    vec![]
+                } else {
+                    vec![super::array::Dimension {
+                        lower: 0,
+                        length: values.len(),
+                    }]
+                };
+                let result = super::array::Array {
+                    element,
+                    dimensions,
+                    values,
+                };
+                if !super::array::valid(&result, element) {
+                    return Err(SqlError::new(
+                        "54000",
+                        "catalog vector exceeds array bounds",
+                    ));
+                }
+                Ok(Value::Array(Box::new(result)))
+            }
             (v @ Value::Scalar(k, _), _) => {
                 let mut text = v.wire_with_context(context).unwrap();
                 if k == super::discovery::Kind::Bpchar {

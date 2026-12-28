@@ -30,6 +30,9 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_extension", 3079),
     ("pg_collation", 3456),
     ("pg_range", 3541),
+    ("pg_publication", 6104),
+    ("pg_publication_namespace", 6237),
+    ("pg_publication_rel", 6106),
 ];
 
 // Catalog, primary index name and index OID from the pinned PostgreSQL 18 catalogs.
@@ -51,6 +54,13 @@ pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
     ("pg_opfamily", "pg_opfamily_oid_index", 2755),
     ("pg_extension", "pg_extension_oid_index", 3080),
     ("pg_collation", "pg_collation_oid_index", 3085),
+    ("pg_publication", "pg_publication_oid_index", 6110),
+    (
+        "pg_publication_namespace",
+        "pg_publication_namespace_oid_index",
+        6238,
+    ),
+    ("pg_publication_rel", "pg_publication_rel_oid_index", 6112),
 ];
 
 pub(super) fn oid_index(name: &str) -> Option<(&'static str, u32)> {
@@ -83,6 +93,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) publishable: std::sync::Arc<std::collections::BTreeSet<u32>>,
     pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
     pub(crate) temporary: BTreeMap<String, u32>,
     pub(crate) schema_grants: BTreeMap<String, u8>,
@@ -142,6 +153,7 @@ impl RelationNames {
                 .values()
                 .map(|entries| 256 + entries.values().map(|text| 512 + text.len()).sum::<usize>())
                 .sum::<usize>()
+            + self.publishable.len() * 32
             + self.sizes.len() * 64
             + self.indexes.bytes
             + self.enums.bytes()
@@ -224,6 +236,27 @@ pub(super) fn quote(name: &str) -> String {
 #[cfg(test)]
 fn output(oid: u32, relations: Option<&RelationNames>) -> String {
     output_with_path(oid, relations, super::SearchPath::default())
+}
+
+pub(super) fn publishable(oid: u32, context: EvaluationContext) -> Value {
+    if catalog_name(oid).is_some() {
+        return Value::Bool(false);
+    }
+    let Some(r) = context.relations else {
+        return Value::Null;
+    };
+    if r.publishable.contains(&oid) {
+        Value::Bool(true)
+    } else if r
+        .names
+        .values()
+        .chain(r.temporary.values())
+        .any(|id| *id == oid)
+    {
+        Value::Bool(false)
+    } else {
+        Value::Null
+    }
 }
 
 pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
@@ -386,7 +419,12 @@ fn resolve_expr_collect(
             resolve_expr_collect(left, relations, targets, path)?;
             resolve_expr_collect(right, relations, targets, path)?;
         }
-        ExprKind::Call(name, args) if name == "pg_relation_size" && args.len() == 1 => {
+        ExprKind::Call(name, args)
+            if matches!(
+                name.as_str(),
+                "pg_relation_size" | "pg_relation_is_publishable"
+            ) && args.len() == 1 =>
+        {
             let arg = &mut args[0];
             if matches!(arg.kind, ExprKind::Literal(Value::Text(_), Type::Unknown)) {
                 arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);

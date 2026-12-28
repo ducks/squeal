@@ -46,6 +46,8 @@ pub enum Kind {
     Upper(Box<Bound>),
     Md5(Box<Bound>),
     TableIsVisible(Box<Bound>),
+    Publishable(Box<Bound>),
+    ArrayUpper(Box<Bound>, Box<Bound>),
     CurrentSchemas(Box<Bound>),
     Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -168,6 +170,7 @@ pub(super) fn validate_enum_references(
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
@@ -194,6 +197,7 @@ pub(super) fn validate_enum_references(
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -272,6 +276,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
@@ -298,6 +303,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
@@ -1975,6 +1981,21 @@ fn bind_scalar(
                 };
                 return super::mac::bind_unary(Some(function), child(arg)?, name, expr.position);
             }
+            if named(name) == Some(Function::Publishable) {
+                let [arg] = args.as_slice() else {
+                    return Err(SqlError::new(
+                        "42883",
+                        "pg_relation_is_publishable requires one argument",
+                    )
+                    .at(expr.position));
+                };
+                let arg = coerce(child(arg)?, Type::Regclass)?;
+                return Ok(Bound {
+                    kind: Kind::Publishable(Box::new(arg)),
+                    ty: Type::Bool,
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::TableIsVisible) {
                 let invalid = || {
                     SqlError::new("42883", "pg_table_is_visible requires one oid argument")
@@ -2510,6 +2531,22 @@ fn bind_scalar(
                         expr.position,
                     );
                 }
+                Some(Function::ArrayUpper) => {
+                    if !matches!(a.ty, Type::Array(_))
+                        || !matches!(b.ty, Type::Int2 | Type::Int4 | Type::Unknown)
+                    {
+                        return Err(SqlError::new(
+                            "42883",
+                            "array_upper requires an array and integer",
+                        )
+                        .at(expr.position));
+                    }
+                    return Ok(Bound {
+                        kind: Kind::ArrayUpper(Box::new(a), Box::new(coerce(b, Type::Int4)?)),
+                        ty: Type::Int4,
+                        label: name.clone(),
+                    });
+                }
                 Some(Function::ArrayPosition) => {
                     return super::array_position::bind(a, b, expr.position, context);
                 }
@@ -2647,7 +2684,7 @@ fn evaluate_scalar(
         Kind::ScalarSelect(slot) => context
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
-            .scalar(*slot, parameters, context)?,
+            .scalar(*slot, row, parameters, context)?,
         Kind::Field(inner, index) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Record(record) => record
@@ -3314,6 +3351,29 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::Publishable(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Relation(oid) => super::regclass::publishable(oid, context),
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "invalid publishable relation argument",
+                ));
+            }
+        },
+        Kind::ArrayUpper(a, b) => match (
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
+        ) {
+            (Value::Null, _) | (_, Value::Null) => Value::Null,
+            (Value::Array(array), Value::Integer(n)) => array
+                .dimensions
+                .get((n - 1) as usize)
+                .map_or(Value::Null, |dim| {
+                    Value::Integer(i64::from(dim.lower) + dim.length as i64 - 1)
+                }),
+            _ => return Err(SqlError::new("XX000", "invalid array_upper arguments")),
+        },
         Kind::TableIsVisible(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Integer(oid) => super::regclass::visible(oid as u32, context),

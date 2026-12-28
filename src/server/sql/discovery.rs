@@ -158,6 +158,9 @@ fn catalog_vector(kind: Kind, mut input: &str) -> Result<String> {
 }
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    if vector_element(source).map(Type::Array) == Some(target) {
+        return Ok(());
+    }
     let source = if matches!(source, Type::TimeModified(_)) {
         source.base_type()
     } else {

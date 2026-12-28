@@ -201,6 +201,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                             aggregates: Vec::new(),
                             union: None,
                             relations: Default::default(),
+                            outer_parameters: Vec::new(),
                             parameter_types: Vec::new(),
                             plans: vec![physical_right],
                             filter: right_filter,
@@ -398,6 +399,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                         aggregates: Vec::new(),
                         union: None,
                         relations: Default::default(),
+                        outer_parameters: Vec::new(),
                         parameter_types: Vec::new(),
                         plans: vec![original],
                         filter: Some(filter),
@@ -634,6 +636,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
@@ -660,6 +663,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -767,6 +771,7 @@ fn rewrite(
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
@@ -793,6 +798,7 @@ fn rewrite(
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {

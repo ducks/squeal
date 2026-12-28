@@ -24,6 +24,9 @@ pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
     }
     for inner in &mut plan.memberships {
         inner.parameter_types.clone_from(&plan.parameter_types);
+        inner
+            .parameter_types
+            .extend(inner.outer_parameters.iter().map(|&(_, ty)| ty));
         inherit_parameters(inner);
     }
     if let Some(tail) = &mut plan.union {

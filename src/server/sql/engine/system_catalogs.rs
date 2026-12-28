@@ -112,6 +112,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                         .as_ref()
                         .is_some_and(|t| t.had_children.contains(&oid)),
             ),
+            Value::Null, // No declarative partition bounds.
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -194,6 +195,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("reloptions", Type::Array(crate::sql::array::Element::Text)),
                 ("relowner", Type::Oid),
                 ("relhassubclass", Type::Bool),
+                ("relpartbound", Type::PgNodeTree),
             ],
         ),
         rows: builtins
@@ -205,6 +207,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
+    static PUBLICATIONS: OnceLock<Table> = OnceLock::new();
+    static PUBLICATION_NAMESPACES: OnceLock<Table> = OnceLock::new();
+    static PUBLICATION_RELATIONS: OnceLock<Table> = OnceLock::new();
     static ACCESS_METHODS: OnceLock<Table> = OnceLock::new();
     static COLLATIONS: OnceLock<Table> = OnceLock::new();
     static TYPES: OnceLock<Table> = OnceLock::new();
@@ -212,6 +217,51 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     static EXTENSIONS: OnceLock<Table> = OnceLock::new();
     static DESCRIPTIONS: OnceLock<Table> = OnceLock::new();
     match name {
+        "pg_publication" => Some(PUBLICATIONS.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_publication",
+                &[
+                    ("oid", Type::Oid),
+                    ("pubname", Type::Name),
+                    ("pubowner", Type::Oid),
+                    ("puballtables", Type::Bool),
+                    ("pubinsert", Type::Bool),
+                    ("pubupdate", Type::Bool),
+                    ("pubdelete", Type::Bool),
+                    ("pubtruncate", Type::Bool),
+                    ("pubviaroot", Type::Bool),
+                    ("pubgencols", Type::Char),
+                ],
+                vec![],
+            )
+        })),
+        "pg_publication_namespace" => Some(PUBLICATION_NAMESPACES.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_publication_namespace",
+                &[
+                    ("oid", Type::Oid),
+                    ("pnpubid", Type::Oid),
+                    ("pnnspid", Type::Oid),
+                ],
+                vec![],
+            )
+        })),
+        "pg_publication_rel" => Some(PUBLICATION_RELATIONS.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_publication_rel",
+                &[
+                    ("oid", Type::Oid),
+                    ("prpubid", Type::Oid),
+                    ("prrelid", Type::Oid),
+                    ("prqual", Type::PgNodeTree),
+                    (
+                        "prattrs",
+                        Type::Scalar(crate::sql::discovery::Kind::Int2Vector),
+                    ),
+                ],
+                vec![],
+            )
+        })),
         "pg_description" => {
             Some(DESCRIPTIONS.get_or_init(|| descriptions(super::super::enums::empty_registry())))
         }
