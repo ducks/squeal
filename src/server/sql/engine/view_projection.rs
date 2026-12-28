@@ -196,6 +196,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                     let right = SourcePlan {
                         columns: logical_right,
                         kind: SourceKind::View(Box::new(PreparedSelect {
+                            xip: None,
                             window: None,
                             memberships: Vec::new(),
                             aggregates: Vec::new(),
@@ -395,6 +396,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                 *input = SourcePlan {
                     columns,
                     kind: SourceKind::View(Box::new(PreparedSelect {
+                        xip: None,
                         window: None,
                         memberships: Vec::new(),
                         aggregates: Vec::new(),
@@ -634,6 +636,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -672,7 +675,8 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
             referenced_columns(a, used);
             referenced_columns(b, used);
         }
-        Kind::ArrayConstructor(_, args, _)
+        Kind::Txid(_, args)
+        | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::CorrelatedScalar(_, args, _)
         | Kind::RowCompare(_, args)
@@ -775,6 +779,7 @@ fn rewrite(
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -813,7 +818,8 @@ fn rewrite(
             child(a)?;
             child(b)?;
         }
-        Kind::ArrayConstructor(_, args, _)
+        Kind::Txid(_, args)
+        | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::CorrelatedScalar(_, args, _)
         | Kind::RowCompare(_, args)

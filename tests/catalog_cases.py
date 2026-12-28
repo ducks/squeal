@@ -117,7 +117,7 @@ def check_protocol(reference_port, squeal_port):
             ['1185', '_timestamptz'], ['1186', 'interval'], ['1187', '_interval'], ['1231', '_numeric'], ['1266', 'timetz'],
             ['1560', 'bit'], ['1561', '_bit'], ['1562', 'varbit'], ['1563', '_varbit'],
             ['1700', 'numeric'], ['2205', 'regclass'], ['2206', 'regtype'], ['2275', 'cstring'], ['2276', 'any'], ['2277', 'anyarray'], ['2283', 'anyelement'],
-            ['2950', 'uuid'], ['2951', '_uuid'], ['3220', 'pg_lsn'], ['3221', '_pg_lsn'], ['3500', 'anyenum'], ['3614', 'tsvector'],
+            ['2950', 'uuid'], ['2951', '_uuid'], ['2970', 'txid_snapshot'], ['3220', 'pg_lsn'], ['3221', '_pg_lsn'], ['3500', 'anyenum'], ['3614', 'tsvector'],
             ['3615', 'tsquery'], ['3643', '_tsvector'], ['3645', '_tsquery'], ['3802', 'jsonb'], ['3807', '_jsonb'], ['3831', 'anyrange'],
             ['3904', 'int4range'], ['3905', '_int4range'], ['3906', 'numrange'], ['3907', '_numrange'],
             ['3908', 'tsrange'], ['3909', '_tsrange'], ['3910', 'tstzrange'], ['3911', '_tstzrange'],

@@ -292,6 +292,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -330,7 +331,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(a)?;
             finish(b)?;
         }
-        Kind::ArrayConstructor(_, args, _)
+        Kind::Txid(_, args)
+        | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)
         | Kind::Row(args)

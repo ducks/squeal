@@ -1044,6 +1044,9 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
                 && super::timestamptz::round(*value, precision)
                     .is_ok_and(|rounded| rounded == *value)
         }
+        (Value::Text(text), Type::TxidSnapshot) => {
+            super::txid::input(text).is_ok_and(|s| s == *text)
+        }
         (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
         (Value::Text(text), Type::Text) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
@@ -2880,6 +2883,7 @@ fn scan_rows<'a>(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    xip: Option<u16>,
     outer_parameters: Vec<(usize, Type)>,
     union: Option<Box<union::Tail<'a>>>,
     window: Option<window::Plan>,
@@ -3463,7 +3467,18 @@ fn prepare_select_arm<'a>(
             "DISTINCT ON with grouping, windows or UNION is unsupported",
         ));
     }
+    let xip = snapshot_projection(
+        &mut projections,
+        count.is_some()
+            || offset.is_some()
+            || select.distinct
+            || union_arm
+            || !group_by.is_empty()
+            || window.is_some()
+            || !aggregates.is_empty(),
+    )?;
     let mut plan = view_projection::inline(PreparedSelect {
+        xip,
         distinct_on,
         outer_parameters: Vec::new(),
         window,
@@ -3488,6 +3503,25 @@ fn prepare_select_arm<'a>(
     Ok(plan)
 }
 
+fn snapshot_projection(projections: &mut [Bound], unsupported: bool) -> Result<Option<u16>> {
+    let mut xip = None;
+    for (index, p) in projections.iter_mut().enumerate() {
+        if let Kind::Txid(super::txid::Function::Xip, args) = &mut p.kind {
+            let index = u16::try_from(index)
+                .map_err(|_| limit("snapshot projection index limit exceeded"))?;
+            if xip.replace(index).is_some() || unsupported {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported set returning projection",
+                ));
+            }
+            let label = p.label.clone();
+            *p = args.pop().unwrap();
+            p.label = label;
+        }
+    }
+    Ok(xip)
+}
 fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
     for projection in projections {
         if projection.ty == Type::Unknown {
@@ -3571,10 +3605,15 @@ impl PreparedSelect<'_> {
     pub(super) fn describe(&self) -> Vec<Column> {
         self.projections
             .iter()
-            .map(|p| Column {
+            .enumerate()
+            .map(|(i, p)| Column {
                 qualifier: None,
                 name: p.label.clone(),
-                ty: p.ty,
+                ty: if self.xip.map(usize::from) == Some(i) {
+                    Type::Int8
+                } else {
+                    p.ty
+                },
             })
             .collect()
     }
@@ -3685,6 +3724,7 @@ impl PreparedSelect<'_> {
         let Self {
             relations,
             union: _,
+            xip: _,
             outer_parameters: _,
             window,
             distinct_on,
