@@ -19,6 +19,7 @@ enum Operation {
 pub(super) struct Plan {
     pub(super) argument: Option<Bound>,
     operation: Operation,
+    filter: Option<Bound>,
 }
 
 impl Plan {
@@ -28,11 +29,14 @@ impl Plan {
         } else {
             None
         };
-        self.argument.iter_mut().chain(key)
+        self.argument
+            .iter_mut()
+            .chain(key)
+            .chain(self.filter.iter_mut())
     }
 
     pub(super) fn counts_rows(&self) -> bool {
-        self.operation == Operation::Count && self.argument.is_none()
+        self.operation == Operation::Count && self.argument.is_none() && self.filter.is_none()
     }
 }
 
@@ -133,7 +137,26 @@ pub(super) fn bind_aggregate(
         return Ok(None);
     };
     let bind_arg = |arg| bind::bind_with_aliases(arg, columns, aliases, context);
-    let (operation, argument) = match (name.as_str(), args.as_slice()) {
+    let (name, args, filter) = if let Some(aggregate) = name.strip_prefix("\0filtered.") {
+        let Some((predicate, args)) = args.split_last() else {
+            return Err(SqlError::new("42601", "missing FILTER predicate"));
+        };
+        let bound = bind_arg(predicate)?;
+        if !matches!(bound.ty, Type::Bool | Type::Unknown) {
+            return Err(SqlError::new(
+                "42804",
+                format!(
+                    "argument of FILTER must be type boolean, not type {}",
+                    bound.ty.display_name()
+                ),
+            )
+            .at(predicate.position));
+        }
+        (aggregate, args, Some(bind::boolean_expr(bound)?))
+    } else {
+        (name.as_str(), args.as_slice(), None)
+    };
+    let (operation, argument) = match (name, args) {
         ("format" | "\0variadic.format", args) => {
             let mut totals = Vec::new();
             for arg in args {
@@ -316,11 +339,13 @@ pub(super) fn bind_aggregate(
     let label = match operation {
         Operation::Collect(..) => "array_agg".into(),
         Operation::DistinctCount => "count".into(),
-        _ => name.clone(),
+        _ => name.to_owned(),
     };
     let index = if let Some(index) = plans.iter().position(|p| {
         p.operation == operation
             && !matches!(&operation,Operation::Collect(_,Some(k),..) if bind::volatile(k))
+            && p.filter == filter
+            && !filter.as_ref().is_some_and(bind::volatile)
             && p.argument == argument
             && !argument.as_ref().is_some_and(bind::volatile)
     }) {
@@ -330,6 +355,7 @@ pub(super) fn bind_aggregate(
             return Err(limit("aggregate column limit exceeded"));
         }
         plans.push(Plan {
+            filter,
             argument,
             operation,
         });
@@ -394,6 +420,11 @@ impl State {
     ) -> Result<()> {
         self.totals.resize(plans.len(), None);
         for (index, (total, plan)) in self.totals.iter_mut().zip(plans).enumerate() {
+            if let Some(filter) = &plan.filter {
+                if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
+                    continue;
+                }
+            }
             let value = plan
                 .argument
                 .as_ref()

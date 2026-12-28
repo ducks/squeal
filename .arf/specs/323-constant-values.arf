@@ -1,0 +1,15 @@
+what = "Bind constant VALUES expressions and reuse catalog snapshots in WITH scans"
+why = "Computed VALUES rows and multiple aliases of a catalog scan need correct expression types and visibility."
+how = "Infer nonvolatile expression types against an empty input. Validate literal integer arithmetic during planning. Reuse one catalog snapshot for every direct alias of an unmodified catalog projection."
+backup = "Mixed concrete types, volatile expressions and repeated arbitrary WITH subqueries remain unsupported."
+[context]
+id = "323-constant-values"
+status = "complete"
+branch = "feature/constant-values"
+depends_on = ["322-aggregate-filter"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/sysviews.sql"]
+acceptance = ["Compare 12 observations including a large text sort, grouped filter, division error and catalog self-join on PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/constant_values.py"]
+evidence = ["docs/CONSTANT-VALUES.md"]

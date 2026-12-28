@@ -2370,6 +2370,45 @@ impl Parser<'_> {
     }
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
+        let result = self.call_arguments(name)?;
+        if !self.is("filter")
+            || !matches!(self.tokens.get(self.cursor+1).map(|t|&t.kind),Some(TokenKind::Symbol(s)) if s=="(")
+        {
+            return Ok(result);
+        }
+        let position = self.tokens[self.cursor].position;
+        let ExprKind::Call(name, mut args) = result else {
+            return Err(SqlError::new("0A000", "unsupported FILTER expression").at(position));
+        };
+        if !matches!(
+            name.as_str(),
+            "count"
+                | "sum"
+                | "avg"
+                | "bool_or"
+                | "min"
+                | "max"
+                | "array_agg"
+                | "string_agg"
+                | "json_agg"
+                | "\0distinct_count"
+        ) && !name.starts_with("\0array_")
+        {
+            return Err(SqlError::new(
+                "42809",
+                format!("FILTER specified, but {name} is not an aggregate function"),
+            )
+            .at(position));
+        }
+        self.cursor += 1;
+        self.expect("(")?;
+        self.expect("where")?;
+        args.push(self.expr(0)?);
+        self.expect(")")?;
+        Ok(ExprKind::Call(format!("\0filtered.{name}"), args))
+    }
+
+    fn call_arguments(&mut self, name: String) -> Result<ExprKind> {
         // These internal names contain NUL and cannot be SQL identifiers.
         if matches!(
             name.as_str(),
@@ -2492,7 +2531,7 @@ impl Parser<'_> {
         }
     }
 
-    // Reuse the bounded UNION ALL executor for literal VALUES tables.
+    // Reuse the bounded UNION ALL executor for constant VALUES tables.
     fn values_query(&mut self) -> Result<Select> {
         let mut rows = Vec::new();
         let mut types = Vec::new();
@@ -2507,6 +2546,7 @@ impl Parser<'_> {
             }
             let mut items = Vec::new();
             for (i, arg) in args.into_iter().enumerate() {
+                let inferred;
                 let mut inner = &arg;
                 let mut cast = None;
                 let ty = loop {
@@ -2532,7 +2572,25 @@ impl Parser<'_> {
                             break cast.unwrap_or(&Type::Int4Range);
                         }
                         ExprKind::Row(_) => break cast.unwrap_or(&Type::Record),
-                        _ => return Err(SqlError::new("0A000", "VALUES requires literals")),
+                        _ => {
+                            let bound = super::bind::bind(inner, &[])?;
+                            if super::bind::volatile(&bound) {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "volatile VALUES expressions are unsupported",
+                                ));
+                            }
+                            if let ExprKind::Binary(op, a, b) = &inner.kind {
+                                if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%")
+                                    && matches!(a.kind, ExprKind::Literal(Value::Integer(_), _))
+                                    && matches!(b.kind, ExprKind::Literal(Value::Integer(_), _))
+                                {
+                                    super::bind::evaluate(&bound, &[], &[], Default::default())?;
+                                }
+                            }
+                            inferred = bound.ty;
+                            break cast.unwrap_or(&inferred);
+                        }
                     }
                 };
                 if rows.is_empty() {
@@ -2866,14 +2924,12 @@ impl Parser<'_> {
                 self.expect("select")?;
                 let mut outer = self.select()?;
                 let unsupported = || SqlError::new("0A000", "expected a single direct WITH scan");
-                let [Source::Table(table, alias)] = outer.sources.as_slice() else {
-                    return Err(unsupported());
-                };
-                if table.schema.is_some() || table.name != name || !outer.unions.is_empty() {
+                if !outer.unions.is_empty() || outer.sources.is_empty() || !outer.sources.iter().all(|source| {
+                    matches!(source, Source::Table(table,_) if table.schema.is_none() && table.name == name)
+                }) {
                     return Err(unsupported());
                 }
-                let alias = alias.clone().unwrap_or_else(|| name.clone());
-                outer.sources.clear();
+                let sources = std::mem::take(&mut outer.sources);
                 // A nested reference to this CTE must not fall through to a physical table.
                 let mut names = std::collections::BTreeSet::new();
                 super::engine::collect_query_sources(&outer, &mut names)?;
@@ -2883,12 +2939,27 @@ impl Parser<'_> {
                 {
                     return Err(unsupported());
                 }
-                outer.sources.push(Source::Derived(
-                    Box::new(query),
-                    Some(alias),
-                    DerivedMode::Table,
-                    Vec::new(),
-                ));
+                if let [Source::Table(_, alias)] = sources.as_slice() {
+                    outer.sources.push(Source::Derived(
+                        Box::new(query),
+                        Some(alias.clone().unwrap_or_else(|| name.clone())),
+                        DerivedMode::Table,
+                        Vec::new(),
+                    ));
+                } else {
+                    // Reading the same catalog snapshot through aliases avoids
+                    // cloning or re-running an arbitrary WITH body.
+                    let source = query.projected_catalog().ok_or_else(unsupported)?;
+                    for reference in sources {
+                        let Source::Table(_, alias) = reference else {
+                            unreachable!()
+                        };
+                        outer.sources.push(Source::Table(
+                            source.clone(),
+                            Some(alias.unwrap_or_else(|| name.clone())),
+                        ));
+                    }
+                }
                 return Ok(outer);
             }
             if query.sources.iter().any(|source| !matches!(source,Source::Table(table,_) if table.schema.is_some() || !names.contains(&table.name))) || !query.unions.is_empty() || !query.memberships.is_empty() {
@@ -7783,6 +7854,25 @@ mod enum_tests {
 }
 
 impl Select {
+    fn projected_catalog(&self) -> Option<&RelationName> {
+        let [Source::Table(name, _)] = self.sources.as_slice() else {
+            return None;
+        };
+        (name.catalog_visible()
+            && super::regclass::catalog_oid(&name.name).is_some()
+            && matches!(self.items.as_slice(), [Item::Star(None)])
+            && !self.distinct
+            && self.unions.is_empty()
+            && self.memberships.is_empty()
+            && self.filter.is_none()
+            && self.group_by.is_empty()
+            && self.having.is_none()
+            && self.order.is_empty()
+            && self.limit.is_none()
+            && self.offset.is_none())
+        .then_some(name)
+    }
+
     pub(in crate::sql) fn simple_series(&self) -> bool {
         matches!(self.sources.as_slice(),[Source::Series(_,args)] if args.iter().all(|e|matches!(e.kind,ExprKind::Literal(Value::Integer(_),_))))
             && matches!(

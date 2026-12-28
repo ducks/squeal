@@ -31,6 +31,7 @@ mod mutation;
 mod predicate;
 mod series;
 mod series_plan;
+mod server_views;
 pub(super) mod subscripts;
 mod table_key;
 mod table_plan;

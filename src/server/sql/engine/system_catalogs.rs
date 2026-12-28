@@ -174,6 +174,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             oid,
             11,
             if name == super::super::regclass::NUMA_VIEW
+                || super::server_views::NAMES.contains(&name)
                 || matches!(name, "pg_stats" | "pg_roles" | "pg_indexes")
             {
                 b'v'
@@ -294,6 +295,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
+    if let Some(view) = super::server_views::fixed(name) {
+        return Some(view);
+    }
     static PUBLICATIONS: OnceLock<Table> = OnceLock::new();
     static PUBLICATION_NAMESPACES: OnceLock<Table> = OnceLock::new();
     static PUBLICATION_RELATIONS: OnceLock<Table> = OnceLock::new();

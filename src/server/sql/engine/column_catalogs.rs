@@ -19,6 +19,7 @@ impl From<Table> for CachedTable {
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
+    available: OnceLock<Box<[Table; 2]>>,
     spaces: CachedTable,
     initial: CachedTable,
     roles: CachedTable,
@@ -53,6 +54,11 @@ pub(super) struct ColumnCatalogs {
 
 impl ColumnCatalogs {
     pub(super) fn get<'a>(&'a self, name: &str, catalog: &Catalog) -> Option<Result<&'a Table>> {
+        if let Some(i) = server_views::NAMES[..2].iter().position(|v| *v == name) {
+            return Some(Ok(&self
+                .available
+                .get_or_init(|| Box::new(server_views::extensions(catalog)))[i]));
+        }
         let entry = match name {
             "pg_init_privs" => self
                 .initial
