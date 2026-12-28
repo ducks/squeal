@@ -114,7 +114,9 @@ fn typed_expression(
             }
         }
         Kind::Literal(Value::Scalar(
-            crate::sql::discovery::Kind::Point | crate::sql::discovery::Kind::Box,
+            crate::sql::discovery::Kind::Point
+            | crate::sql::discovery::Kind::Box
+            | crate::sql::discovery::Kind::Polygon,
             value,
         )) => {
             format!("'{value}'::{}", expr.ty.name())

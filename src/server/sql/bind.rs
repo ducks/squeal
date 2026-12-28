@@ -1293,6 +1293,25 @@ fn bind_scalar(
                 });
             }
             let b_expr = b;
+            if super::geometry::polygon::region(a.ty)
+                && matches!(
+                    op.as_str(),
+                    "<<" | ">>"
+                        | "&<"
+                        | "&>"
+                        | "&<|"
+                        | "|&>"
+                        | "&&"
+                        | "~="
+                        | "<<|"
+                        | "|>>"
+                        | "<@"
+                        | "@>"
+                        | "<->"
+                )
+            {
+                return super::geometry::polygon::bind_op(op, a, child(b_expr)?, expr.position);
+            }
             if a.ty.is_bits() && matches!(op.as_str(), "<<" | ">>") {
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
@@ -1900,6 +1919,13 @@ fn bind_scalar(
                     args.iter().map(child).collect::<Result<_>>()?,
                     expr.position,
                     context,
+                );
+            }
+            if matches!(name.as_str(), "circle" | "polygon" | "box") {
+                return super::geometry::polygon::constructor(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    expr.position,
                 );
             }
             if name == "float8" && args.len() == 1 {
@@ -3075,6 +3101,21 @@ fn evaluate_scalar(
                 }
                 "+" | "-" | "/" if matches!(expr.ty, Type::Float4 | Type::Float8) => {
                     super::product::float_arithmetic(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "circle" | "polygon" | "box" | "single_box" => super::geometry::polygon::construct(
+                    op,
+                    a,
+                    evaluate(b, row, parameters, context)?,
+                )?,
+                "<<" | ">>" | "&<" | "&>" | "&<|" | "|&>" | "&&" | "~=" | "<<|" | "|>>" | "<@"
+                | "@>" | "<->"
+                    if super::geometry::polygon::region(types.0) =>
+                {
+                    super::geometry::polygon::evaluate(
+                        op,
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                    )?
                 }
                 "[]" | "<<" | ">>" | "<<|" | "|>>" | "~=" | "<->" | "<@" | "@>"
                     if types.0 == super::geometry::spatial::POINT

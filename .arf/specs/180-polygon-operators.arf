@@ -1,0 +1,15 @@
+what = "Evaluate polygon and box spatial predicates and circle tessellation"
+why = "PostgreSQL's polygon and box scans require directional bounds, exact polygon rechecks and distance to points."
+how = "Use canonical geometric inputs, winding tests, segment intersections, cyclic equality and closest-point projections. Apply the same predicates in table scans and indexed rechecks."
+backup = "Bound pairwise polygon work and reject nonfinite polygon predicates. Keep spatial index traversal and window ranking separate."
+[context]
+id = "180-polygon-operators"
+status = "complete"
+branch = "feature/polygon-operators"
+depends_on = ["160-point-regression"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/polygon.sql","src/test/regress/sql/box.sql","src/backend/utils/adt/geo_ops.c","src/backend/catalog/system_functions.sql"]
+acceptance = ["Compare constructors, clipping, directional counts, cyclic equality and distances with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/polygon_operators.py"]
+evidence = ["docs/POLYGON-OPERATORS.md"]
