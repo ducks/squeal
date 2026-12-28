@@ -1115,6 +1115,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
         | Statement::CommentRelation(..)
+        | Statement::ChangeEnum(..)
         | Statement::AddEnumValue(_)
         | Statement::CreateEnum(..)
         | Statement::CreateRange(..)

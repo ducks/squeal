@@ -272,6 +272,13 @@ pub struct AddEnumValue {
 }
 
 #[derive(Clone, Debug)]
+pub enum EnumChange {
+    Rename(String),
+    RenameValue(String, String),
+    Drop,
+}
+
+#[derive(Clone, Debug)]
 pub enum CursorCommand {
     Declare(String, Box<Select>),
     Fetch {
@@ -287,6 +294,7 @@ pub enum CursorCommand {
 pub enum Statement {
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
+    ChangeEnum(RelationName, EnumChange),
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
@@ -3421,11 +3429,19 @@ impl Parser<'_> {
             }
             if self.eat("type") {
                 let name = self.relation_name()?;
+                if self.eat("rename") {
+                    let change = if self.eat("value") {
+                        let old = self.string_literal()?;
+                        self.expect("to")?;
+                        EnumChange::RenameValue(old, self.string_literal()?)
+                    } else {
+                        self.expect("to")?;
+                        EnumChange::Rename(self.identifier()?)
+                    };
+                    return Ok(Statement::ChangeEnum(name, change));
+                }
                 if !self.eat("add") || !self.eat("value") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only ALTER TYPE ADD VALUE is supported",
-                    ));
+                    return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
                 }
                 let if_not_exists = self.eat("if");
                 if if_not_exists {
@@ -4786,8 +4802,16 @@ impl Parser<'_> {
                 self.eat("restrict");
                 return Ok(Statement::DropFunction(name, types));
             }
-            if self.is("type") {
-                return Err(SqlError::new("0A000", "DROP TYPE is not supported"));
+            if self.eat("type") {
+                if self.is("if") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "DROP TYPE IF EXISTS is not supported",
+                    ));
+                }
+                let name = self.relation_name()?;
+                self.eat("restrict");
+                return Ok(Statement::ChangeEnum(name, EnumChange::Drop));
             }
             if self.eat("sequence") {
                 if self.is("if") {
@@ -5591,6 +5615,7 @@ pub(super) fn validate_enum_references(
         | Statement::CommentRelation(..)
         | Statement::CreateSequence(_, _)
         | Statement::CreateRange(..)
+        | Statement::ChangeEnum(..)
         | Statement::AddEnumValue(_)
         | Statement::CreateEnum(_, _)
         | Statement::Checkpoint
@@ -6021,8 +6046,8 @@ mod enum_tests {
             "CREATE TYPE mood AS ENUM ('ok') garbage",
             "ALTER TYPE mood ADD VALUE new",
             "ALTER TYPE mood ADD VALUE 'new' AFTER",
-            "ALTER TYPE mood RENAME VALUE 'old' TO 'new'",
-            "DROP TYPE mood",
+            "ALTER TYPE mood RENAME VALUE 'old' TO new",
+            "DROP TYPE mood CASCADE",
         ] {
             assert!(parse(sql).is_err(), "{sql}");
         }

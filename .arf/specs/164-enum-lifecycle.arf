@@ -1,0 +1,16 @@
+what = "Rename enum types and values and drop unused enums."
+why = "The enum regression changes names inside and outside transactions, then checks reuse and dependency cleanup."
+how = "Maintain type and label identities, propagate labels to rows and defaults, rebuild affected indexes, and validate the staged catalog before publishing."
+backup = "Restrict operations to public enum types and reject unsupported drops, dependencies and invalid labels."
+
+[context]
+id = "164-enum-lifecycle"
+status = "complete"
+branch = "feature/enum-lifecycle"
+depends_on = ["112-enum-add-value"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/pg_enum.c", "src/backend/commands/typecmds.c", "src/test/regress/sql/enum.sql"]
+acceptance = ["Compare catalog labels and ordering, table contents, identity continuity, failed drops, transaction rollback and restart with PostgreSQL 18.7."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/enum_lifecycle.py", "python3 tests/enum_add_value.py"]
+evidence = ["docs/ENUM-LIFECYCLE.md"]

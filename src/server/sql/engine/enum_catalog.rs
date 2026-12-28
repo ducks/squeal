@@ -1,5 +1,116 @@
 use super::*;
 
+pub(super) fn rename_label(value: &mut Value, oid: u32, old: &str, new: &str) {
+    match value {
+        Value::Enum(v) if v.oid == oid && v.label == old => v.label = new.to_owned(),
+        Value::Array(a) if matches!(a.element,crate::sql::array::Element::Enum(id,_) if id==oid) => {
+            for v in &mut a.values {
+                rename_label(v, oid, old, new)
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Catalog {
+    pub(super) fn change_enum(
+        &mut self,
+        name: RelationName,
+        change: crate::sql::parser::EnumChange,
+        path: crate::sql::SearchPath,
+    ) -> Result<()> {
+        use crate::sql::{array::Element, parser::EnumChange};
+        name.require_public_write()?;
+        let oid = self
+            .enum_types()
+            .resolve(name.schema.as_deref(), &name.name)
+            .filter(|_| path.public_visible(name.schema.as_deref()))
+            .ok_or_else(|| SqlError::new("42704", format!("type \"{name}\" does not exist")))?;
+        if self.enum_types().definition(oid).is_none() {
+            return Err(SqlError::new("42809", format!("\"{name}\" is not an enum")));
+        }
+        self.enum_type_catalog.take();
+        self.enum_label_catalog.take();
+        self.column_catalogs = Default::default();
+        let registry = self.enums.as_mut().unwrap();
+        let uses_type =
+            |ty| matches!(ty,Type::Enum(id)|Type::Array(Element::Enum(id,_)) if id==oid);
+        match change {
+            EnumChange::Drop => {
+                let dependent = || {
+                    SqlError::new(
+                        "2BP01",
+                        format!("cannot drop type {name} because other objects depend on it"),
+                    )
+                    .hint("Use DROP ... CASCADE to drop the dependent objects too.")
+                };
+                for (table, t) in &self.tables {
+                    if let Some(col) = t.columns.iter().find(|c| uses_type(c.ty)) {
+                        return Err(dependent().detail(format!(
+                            "column {} of table {table} depends on type {name}",
+                            col.name
+                        )));
+                    }
+                }
+                registry.definitions.remove(&oid);
+                return self.validate().map_err(|_| dependent());
+            }
+            EnumChange::Rename(new) => {
+                if self.tables.contains_key(&new)
+                    || self.views.contains_key(&new)
+                    || registry.resolve(Some("public"), &new).is_some()
+                {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("type \"{new}\" already exists"),
+                    ));
+                }
+                registry.definitions.get_mut(&oid).unwrap().name = new;
+            }
+            EnumChange::RenameValue(old, new) => {
+                if new.len() > 63 {
+                    return Err(
+                        SqlError::new("42602", format!("invalid enum label \"{new}\""))
+                            .detail("Labels must be 63 bytes or less."),
+                    );
+                }
+                let labels = &mut registry.definitions.get_mut(&oid).unwrap().labels;
+                let i = labels
+                    .iter()
+                    .position(|label| *label == old)
+                    .ok_or_else(|| {
+                        SqlError::new("22023", format!("\"{old}\" is not an existing enum label"))
+                    })?;
+                if labels.contains(&new) {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("enum label \"{new}\" already exists"),
+                    ));
+                }
+                labels[i] = new.clone();
+                // Stored enum values include the display label alongside their stable ordering key.
+                for table in self.tables.values_mut() {
+                    for default in table.defaults.values_mut() {
+                        default.rename_enum_value(oid, &old, &new)
+                    }
+                    if !table.columns.iter().any(|col| uses_type(col.ty)) {
+                        continue;
+                    }
+                    let mut rows = table.rows.to_vec();
+                    for row in &mut rows {
+                        for value in row {
+                            rename_label(value, oid, &old, &new)
+                        }
+                    }
+                    table.rows = rows.into();
+                    table.rebuild_indexes()?;
+                }
+            }
+        }
+        self.validate()
+    }
+}
+
 impl Catalog {
     pub(super) fn create_domain(
         &mut self,

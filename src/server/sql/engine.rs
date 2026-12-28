@@ -1413,6 +1413,17 @@ pub(super) fn execute_with_notices(
             catalog.namespace_catalog.take();
             Ok(Output::command("CREATE SCHEMA"))
         }
+        Statement::ChangeEnum(name, change) => {
+            let tag = if matches!(change, super::parser::EnumChange::Drop) {
+                "DROP TYPE"
+            } else {
+                "ALTER TYPE"
+            };
+            let mut staged = catalog.clone();
+            staged.change_enum(name, change, context.search_path)?;
+            *catalog = staged;
+            Ok(Output::command(tag))
+        }
         Statement::AddEnumValue(change) => {
             catalog.add_enum_value(change, context.search_path, notices)?;
             Ok(Output::command("ALTER TYPE"))
