@@ -83,6 +83,7 @@ pub enum Kind {
     Case(Vec<(Bound, Bound)>, Box<Bound>, Option<Box<Bound>>),
     In(Box<super::in_list::Plan>),
     Row(Vec<Bound>),
+    RowCompare(String, Vec<Bound>),
     Field(Box<Bound>, usize),
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
@@ -199,6 +200,7 @@ pub(super) fn validate_enum_references(
         }
         Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
+        | Kind::RowCompare(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
@@ -298,6 +300,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
+        | Kind::RowCompare(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
@@ -756,8 +759,14 @@ pub(super) fn comparison(
     position: usize,
     context: BindingContext,
 ) -> Result<Bound> {
+    if a.ty == Type::Record || b.ty == Type::Record {
+        return super::record::bind_comparison(op, a, b, position, context);
+    }
     for ty in [a.ty, b.ty] {
-        if ty != Type::Scalar(super::discovery::Kind::Bpchar) {
+        if !matches!(
+            ty,
+            Type::Scalar(super::discovery::Kind::Bpchar | super::discovery::Kind::OidVector)
+        ) {
             super::array_cast::require_concrete(ty)?;
         }
     }
@@ -2543,6 +2552,7 @@ fn evaluate_scalar(
                 .clone(),
             _ => return Err(SqlError::new("XX000", "expected record value")),
         },
+        Kind::RowCompare(op, pairs) => super::record::compare(op, pairs, row, parameters, context)?,
         Kind::Row(_) => unreachable!("rows are evaluated before scalar dispatch"),
         Kind::JsonBuildObject(fields) => super::json::object(fields, row, parameters, context)?,
         Kind::GroupedSelect(key, slot) => {

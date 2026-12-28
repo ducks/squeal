@@ -21,8 +21,11 @@ pub(super) fn comparison_type(
     negate: bool,
     position: usize,
 ) -> Result<Type> {
-    super::array_cast::require_concrete(left)?;
-    super::array_cast::require_concrete(right)?;
+    for ty in [left, right] {
+        if ty != Type::Scalar(super::discovery::Kind::OidVector) {
+            super::array_cast::require_concrete(ty)?;
+        }
+    }
     super::json::no_operator(left, right, if negate { "<>" } else { "=" }, position)?;
     if left == Type::PgNodeTree || right == Type::PgNodeTree {
         return Err(SqlError::new(

@@ -319,6 +319,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         }
         Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
+        | Kind::RowCompare(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)

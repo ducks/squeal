@@ -3435,12 +3435,7 @@ impl PreparedSelect<'_> {
         if !table.as_ref().is_some_and(|plan| plan.ordered()) {
             results.sort_by(|(_, a, _), (_, b, _)| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
-                    let ordering = match (a, b) {
-                        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
-                        (Value::Null, _) => std::cmp::Ordering::Greater,
-                        (_, Value::Null) => std::cmp::Ordering::Less,
-                        _ => a.cmp(b),
-                    };
+                    let ordering = super::order::compare(a, b);
                     let ordering = if *descending {
                         ordering.reverse()
                     } else {

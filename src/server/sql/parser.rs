@@ -455,17 +455,24 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         } else if chars[i].is_ascii_digit()
             || chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)
         {
+            // SQL digit separators occur only between decimal digits.
+            let digits = |i: &mut usize| {
+                while chars.get(*i).is_some_and(char::is_ascii_digit) {
+                    *i += 1;
+                    if chars.get(*i) == Some(&'_')
+                        && chars.get(*i + 1).is_some_and(char::is_ascii_digit)
+                    {
+                        *i += 1;
+                    }
+                }
+            };
             let start = i;
-            while chars.get(i).is_some_and(char::is_ascii_digit) {
-                i += 1;
-            }
+            digits(&mut i);
             let mut decimal = false;
             if chars.get(i) == Some(&'.') && chars.get(i + 1) != Some(&'.') {
                 decimal = true;
                 i += 1;
-                while chars.get(i).is_some_and(char::is_ascii_digit) {
-                    i += 1;
-                }
+                digits(&mut i);
             }
             if matches!(chars.get(i), Some('e' | 'E')) {
                 decimal = true;
@@ -474,19 +481,24 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                     i += 1;
                 }
                 let exponent = i;
-                while chars.get(i).is_some_and(char::is_ascii_digit) {
-                    i += 1;
-                }
+                digits(&mut i);
                 if exponent == i {
                     return Err(SqlError::new("42601", "invalid numeric exponent").at(position));
                 }
             }
             if chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
-                return Err(
-                    SqlError::new("42601", "trailing junk after numeric literal").at(position),
-                );
+                let end = i + chars[i..]
+                    .iter()
+                    .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '$')
+                    .count();
+                let token = chars[start..end].iter().collect::<String>();
+                return Err(SqlError::new(
+                    "42601",
+                    format!("trailing junk after numeric literal at or near \"{token}\""),
+                )
+                .at(position));
             }
-            let value = chars[start..i].iter().collect();
+            let value = chars[start..i].iter().filter(|c| **c != '_').collect();
             if decimal {
                 TokenKind::Decimal(value)
             } else {
@@ -1212,6 +1224,42 @@ impl Parser<'_> {
         Ok(kind)
     }
 
+    fn parenthesized(&mut self, position: usize) -> Result<Expr> {
+        let mut e = self.expr(0)?;
+        if self.eat(",") {
+            let mut fields = vec![e];
+            loop {
+                fields.push(self.expr(0)?);
+                super::record::check_width(fields.len())?;
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            e = Expr {
+                kind: ExprKind::Row(fields),
+                position,
+            };
+        }
+        self.expect(")")?;
+        if self.is(".") {
+            let position = e.position;
+            let mut count = 0;
+            while self.eat(".") {
+                count += 1;
+                if count > 64 {
+                    return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+                }
+                e = Expr {
+                    kind: ExprKind::Field(Box::new(e), self.identifier()?),
+                    position,
+                };
+            }
+            return Ok(e);
+        }
+        e.position = position;
+        Ok(e)
+    }
+
     fn expression_atom(&mut self) -> Result<Expr> {
         let token = self
             .tokens
@@ -1233,29 +1281,7 @@ impl Parser<'_> {
             TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
                 self.subquery_expression(false)?
             }
-            TokenKind::Symbol(s) if s == "(" => {
-                let mut e = self.expr(0)?;
-                self.expect(")")?;
-                if self.is(".") {
-                    let position = e.position;
-                    let mut count = 0;
-                    while self.eat(".") {
-                        count += 1;
-                        if count > 64 {
-                            return Err(SqlError::new(
-                                "54000",
-                                "expression nesting limit exceeded",
-                            ));
-                        }
-                        e = Expr {
-                            kind: ExprKind::Field(Box::new(e), self.identifier()?),
-                            position,
-                        };
-                    }
-                    return Ok(e);
-                }
-                e.kind
-            }
+            TokenKind::Symbol(s) if s == "(" => return self.parenthesized(position),
             TokenKind::Word(s)
                 if matches!(s.as_str(), "b" | "x")
                     && self.tokens.get(self.cursor).is_some_and(|t| {
@@ -1612,6 +1638,7 @@ impl Parser<'_> {
                 continue;
             }
             if self.is("is") && minimum <= 3 {
+                let is_position = self.tokens[self.cursor].position;
                 self.cursor += 1;
                 let negate = self.eat("not");
                 if ["normalized", "nfc", "nfd", "nfkc", "nfkd"]
@@ -1635,6 +1662,13 @@ impl Parser<'_> {
                 if self.eat("distinct") {
                     self.expect("from")?;
                     let right = self.expr(4)?;
+                    let position = if matches!(left.kind, ExprKind::Row(_))
+                        || matches!(right.kind, ExprKind::Row(_))
+                    {
+                        is_position
+                    } else {
+                        position
+                    };
                     // A bare NULL needs no equality operator on the other type.
                     let kind =
                         if matches!(right.kind, ExprKind::Literal(Value::Null, Type::Unknown)) {
@@ -1748,7 +1782,10 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position: if matches!(operator, "+" | "~" | "!~") {
+                position: if matches!(operator, "+" | "~" | "!~")
+                    || matches!(left.kind, ExprKind::Row(_))
+                    || matches!(right.kind, ExprKind::Row(_))
+                {
                     operator_position
                 } else {
                     position

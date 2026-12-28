@@ -217,12 +217,7 @@ impl Tail<'_> {
         if !self.order.is_empty() {
             rows.sort_by(|a, b| {
                 for &(index, descending) in &self.order {
-                    let cmp = match (&a[index], &b[index]) {
-                        (Value::Null, Value::Null) => Ordering::Equal,
-                        (Value::Null, _) => Ordering::Greater,
-                        (_, Value::Null) => Ordering::Less,
-                        (x, y) => x.cmp(y),
-                    };
+                    let cmp = order::compare(&a[index], &b[index]);
                     if !cmp.is_eq() {
                         return if descending { cmp.reverse() } else { cmp };
                     }
