@@ -1,0 +1,15 @@
+what = "Read radix integer constants and evaluate arithmetic over grouped numeric results"
+why = "Numeric literals must preserve exact values across int4 and int8 boundaries. Aggregated sums and differences need ordinary expression coercions."
+how = "Convert prefixed magnitudes to decimal digits, share arithmetic binding across aggregate and scalar expressions, and emit integer loop notices."
+backup = "Bound literal width and notice memory while retaining existing loop and arithmetic limits."
+[context]
+id = "189-numerology"
+status = "complete"
+branch = "feature/numerology"
+depends_on = ["184-numeric-addition","041-aggregate-comparisons"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/numerology.sql","src/backend/parser/scan.l"]
+acceptance = ["Compare numeric widths, errors and positions, casts, grouped arithmetic and loop notices with PostgreSQL. Run unchanged test_setup and numerology."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/numerology.py"]
+evidence = ["docs/NUMEROLOGY.md"]

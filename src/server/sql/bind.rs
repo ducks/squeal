@@ -817,6 +817,140 @@ pub fn bind_with_context(
 ) -> Result<Bound> {
     bind_depth(expr, columns, 0, None, None, context)
 }
+
+pub(super) fn arithmetic(
+    op: &str,
+    mut a: Bound,
+    mut b: Bound,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    if a.ty == super::money::TYPE || b.ty == super::money::TYPE {
+        return super::money::bind_binary(op, a, b, position, context);
+    }
+    if op == "+" && matches!((a.ty, b.ty), (Type::Timetz(_), Type::Timetz(_))) {
+        return Err(SqlError::new("42883","operator does not exist: time with time zone + time with time zone").at(position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+    }
+    if op == "+"
+        && [a.ty, b.ty]
+            .iter()
+            .all(|t| t.string_cast_type() == Type::Scalar(super::discovery::Kind::Time))
+    {
+        return Err(SqlError::new("42725","operator is not unique: time without time zone + time without time zone").at(position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
+    }
+    if matches!(op, "-" | "*") {
+        match (a.ty, b.ty) {
+            (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
+                a = coerce_with_context(a, ty, context)?
+            }
+            (ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
+                b = coerce_with_context(b, ty, context)?
+            }
+            _ => {}
+        }
+    }
+    let ty = match (op, a.ty, b.ty) {
+        ("+" | "-", left, right)
+            if super::product::result_type(left, right) == Some(Type::Numeric) =>
+        {
+            a = coerce_with_context(a, Type::Numeric, context)?;
+            b = coerce_with_context(b, Type::Numeric, context)?;
+            Type::Numeric
+        }
+        ("+" | "-" | "/", left, right)
+            if [left, right]
+                .iter()
+                .any(|ty| matches!(ty, Type::Float4 | Type::Float8))
+                && super::product::result_type(left, right).is_some() =>
+        {
+            let ty = super::product::result_type(left, right).unwrap();
+            a = coerce_with_context(a, ty, context)?;
+            b = coerce_with_context(b, ty, context)?;
+            ty
+        }
+        (
+            "^",
+            Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
+            Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
+        ) => {
+            a = coerce_with_context(a, Type::Float8, context)?;
+            b = coerce_with_context(b, Type::Float8, context)?;
+            Type::Float8
+        }
+        ("-", Type::PgLsn, Type::PgLsn | Type::Unknown) | ("-", Type::Unknown, Type::PgLsn) => {
+            a = coerce_with_context(a, Type::PgLsn, context)?;
+            b = coerce_with_context(b, Type::PgLsn, context)?;
+            Type::Numeric
+        }
+        ("+" | "-", Type::PgLsn, ty)
+            if ty.is_numeric()
+                || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown) =>
+        {
+            b = coerce_with_context(b, Type::Numeric, context)?;
+            Type::PgLsn
+        }
+        ("+", ty, Type::PgLsn)
+            if ty.is_numeric()
+                || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown) =>
+        {
+            a = coerce_with_context(a, Type::Numeric, context)?;
+            Type::PgLsn
+        }
+        ("%", Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8))
+        | ("%", ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
+            a = coerce_with_context(a, ty, context)?;
+            b = coerce_with_context(b, ty, context)?;
+            ty
+        }
+        (
+            "+" | "/" | "-" | "*" | "%",
+            left @ (Type::Int2 | Type::Int4 | Type::Int8),
+            right @ (Type::Int2 | Type::Int4 | Type::Int8),
+        ) => {
+            if left == Type::Int8 || right == Type::Int8 {
+                Type::Int8
+            } else if left == Type::Int4 || right == Type::Int4 {
+                Type::Int4
+            } else {
+                Type::Int2
+            }
+        }
+        (
+            "-",
+            Type::Timestamp(_) | Type::Timestamptz(_),
+            Type::Timestamp(_) | Type::Timestamptz(_),
+        ) => Type::Scalar(super::discovery::Kind::Interval),
+        (
+            "*",
+            interval @ Type::Scalar(super::discovery::Kind::Interval),
+            Type::Int2 | Type::Int4,
+        ) => interval,
+        ("*", left, right) => {
+            let ty = super::product::result_type(left, right).ok_or_else(|| {
+                SqlError::new("0A000", "unsupported multiplication operands").at(position)
+            })?;
+            a = coerce_with_context(a, ty, context)?;
+            b = coerce_with_context(b, ty, context)?;
+            ty
+        }
+        ("+", Type::Timestamptz(_), Type::Scalar(super::discovery::Kind::Interval)) => {
+            Type::Timestamptz(None)
+        }
+        ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
+            Type::Timestamp(None)
+        }
+        ("/", ty, Type::Int2 | Type::Int4 | Type::Int8) if ty.is_numeric() => Type::Numeric,
+        _ => {
+            return Err(SqlError::new("0A000", "unsupported arithmetic operands").at(position));
+        }
+    };
+    Ok(Bound {
+        kind: Kind::Binary(op.to_owned(), Box::new(a), Box::new(b)),
+        ty,
+        label: "?column?".into(),
+    })
+}
+
 pub(super) fn comparison(
     op: &str,
     mut a: Bound,
@@ -1393,141 +1527,7 @@ fn bind_scalar(
             }
             if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
                 b = child(b_expr)?;
-                if a.ty == super::money::TYPE || b.ty == super::money::TYPE {
-                    return super::money::bind_binary(op, a, b, expr.position, context);
-                }
-                if op == "+" && matches!((a.ty, b.ty), (Type::Timetz(_), Type::Timetz(_))) {
-                    return Err(SqlError::new("42883","operator does not exist: time with time zone + time with time zone").at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
-                }
-                if op == "+"
-                    && [a.ty, b.ty]
-                        .iter()
-                        .all(|t| t.string_cast_type() == Type::Scalar(super::discovery::Kind::Time))
-                {
-                    return Err(SqlError::new("42725","operator is not unique: time without time zone + time without time zone").at(expr.position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
-                }
-                if matches!(op.as_str(), "-" | "*") {
-                    match (a.ty, b.ty) {
-                        (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
-                            a = coerce_with_context(a, ty, context)?
-                        }
-                        (ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
-                            b = coerce_with_context(b, ty, context)?
-                        }
-                        _ => {}
-                    }
-                }
-                let ty = match (op.as_str(), a.ty, b.ty) {
-                    ("+" | "-", left, right)
-                        if super::product::result_type(left, right) == Some(Type::Numeric) =>
-                    {
-                        a = coerce_with_context(a, Type::Numeric, context)?;
-                        b = coerce_with_context(b, Type::Numeric, context)?;
-                        Type::Numeric
-                    }
-                    ("+" | "-" | "/", left, right)
-                        if [left, right]
-                            .iter()
-                            .any(|ty| matches!(ty, Type::Float4 | Type::Float8))
-                            && super::product::result_type(left, right).is_some() =>
-                    {
-                        let ty = super::product::result_type(left, right).unwrap();
-                        a = coerce_with_context(a, ty, context)?;
-                        b = coerce_with_context(b, ty, context)?;
-                        ty
-                    }
-                    (
-                        "^",
-                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
-                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
-                    ) => {
-                        a = coerce_with_context(a, Type::Float8, context)?;
-                        b = coerce_with_context(b, Type::Float8, context)?;
-                        Type::Float8
-                    }
-                    ("-", Type::PgLsn, Type::PgLsn | Type::Unknown)
-                    | ("-", Type::Unknown, Type::PgLsn) => {
-                        a = coerce_with_context(a, Type::PgLsn, context)?;
-                        b = coerce_with_context(b, Type::PgLsn, context)?;
-                        Type::Numeric
-                    }
-                    ("+" | "-", Type::PgLsn, ty)
-                        if ty.is_numeric()
-                            || matches!(
-                                ty,
-                                Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown
-                            ) =>
-                    {
-                        b = coerce_with_context(b, Type::Numeric, context)?;
-                        Type::PgLsn
-                    }
-                    ("+", ty, Type::PgLsn)
-                        if ty.is_numeric()
-                            || matches!(
-                                ty,
-                                Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown
-                            ) =>
-                    {
-                        a = coerce_with_context(a, Type::Numeric, context)?;
-                        Type::PgLsn
-                    }
-                    ("%", Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8))
-                    | ("%", ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
-                        a = coerce_with_context(a, ty, context)?;
-                        b = coerce_with_context(b, ty, context)?;
-                        ty
-                    }
-                    (
-                        "+" | "/" | "-" | "*" | "%",
-                        left @ (Type::Int2 | Type::Int4 | Type::Int8),
-                        right @ (Type::Int2 | Type::Int4 | Type::Int8),
-                    ) => {
-                        if left == Type::Int8 || right == Type::Int8 {
-                            Type::Int8
-                        } else if left == Type::Int4 || right == Type::Int4 {
-                            Type::Int4
-                        } else {
-                            Type::Int2
-                        }
-                    }
-                    (
-                        "-",
-                        Type::Timestamp(_) | Type::Timestamptz(_),
-                        Type::Timestamp(_) | Type::Timestamptz(_),
-                    ) => Type::Scalar(super::discovery::Kind::Interval),
-                    (
-                        "*",
-                        interval @ Type::Scalar(super::discovery::Kind::Interval),
-                        Type::Int2 | Type::Int4,
-                    ) => interval,
-                    ("*", left, right) => {
-                        let ty = super::product::result_type(left, right).ok_or_else(|| {
-                            SqlError::new("0A000", "unsupported multiplication operands")
-                                .at(expr.position)
-                        })?;
-                        a = coerce_with_context(a, ty, context)?;
-                        b = coerce_with_context(b, ty, context)?;
-                        ty
-                    }
-                    ("+", Type::Timestamptz(_), Type::Scalar(super::discovery::Kind::Interval)) => {
-                        Type::Timestamptz(None)
-                    }
-                    ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
-                        Type::Timestamp(None)
-                    }
-                    ("/", ty, Type::Int2 | Type::Int4 | Type::Int8) if ty.is_numeric() => {
-                        Type::Numeric
-                    }
-                    _ => {
-                        return Err(SqlError::new("0A000", "unsupported arithmetic operands")
-                            .at(expr.position));
-                    }
-                };
-                return Ok(Bound {
-                    kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
-                    ty,
-                    label: "?column?".into(),
-                });
+                return arithmetic(op, a, b, expr.position, context);
             }
             if matches!(op.as_str(), "@@" | "|" | "&" | "#") {
                 let b = child(b_expr)?;
@@ -2044,7 +2044,7 @@ fn bind_scalar(
                     label: local.into(),
                 });
             }
-            if name == "float8" && args.len() == 1 {
+            if matches!(name.as_str(), "float8" | "int2" | "int4") && args.len() == 1 {
                 let input = child(&args[0])?;
                 if matches!(
                     input.ty.numeric_base(),
@@ -2056,7 +2056,12 @@ fn bind_scalar(
                         | Type::Numeric
                         | Type::Unknown
                 ) {
-                    let mut result = coerce_mode(input, Type::Float8, true)?;
+                    let ty = match name.as_str() {
+                        "int2" => Type::Int2,
+                        "int4" => Type::Int4,
+                        _ => Type::Float8,
+                    };
+                    let mut result = coerce_mode(input, ty, true)?;
                     result.label = name.clone();
                     return Ok(result);
                 }

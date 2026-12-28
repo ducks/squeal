@@ -3,6 +3,7 @@ use super::types::*;
 mod administration;
 mod anonymous;
 mod casts;
+mod number;
 pub use administration::{Administration, RoleOptions, SchemaCommand};
 mod escape;
 pub(super) mod exists;
@@ -535,17 +536,24 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 1;
             }
             if chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
-                return Err(SqlError::new("42601", "trailing junk after parameter").at(position));
+                return Err(number::junk(&chars, start - 1, i, "parameter"));
             }
             let number: String = chars[start..i].iter().collect();
-            let index = number
-                .parse::<i32>()
-                .map_err(|_| SqlError::new("42601", "parameter number too large").at(position))?
-                as usize;
+            let index = number.parse::<i32>().map_err(|_| {
+                SqlError::new(
+                    "42601",
+                    format!("parameter number too large at or near \"${number}\""),
+                )
+                .at(position)
+            })? as usize;
             if index > super::parameters::MAX_PARAMETERS {
                 return Err(SqlError::new("54000", "parameter index limit exceeded").at(position));
             }
             TokenKind::Parameter(index)
+        } else if chars[i] == '0'
+            && matches!(chars.get(i + 1), Some('x' | 'X' | 'o' | 'O' | 'b' | 'B'))
+        {
+            TokenKind::Number(number::radix(&chars, &mut i)?)
         } else if chars[i].is_ascii_digit()
             || chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)
         {
@@ -577,20 +585,16 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 let exponent = i;
                 digits(&mut i);
                 if exponent == i {
-                    return Err(SqlError::new("42601", "invalid numeric exponent").at(position));
+                    let token = if matches!(chars[i - 1], '+' | '-') {
+                        &chars[..i]
+                    } else {
+                        &chars[..]
+                    };
+                    return Err(number::junk(token, start, i, "numeric literal"));
                 }
             }
             if chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
-                let end = i + chars[i..]
-                    .iter()
-                    .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '$')
-                    .count();
-                let token = chars[start..end].iter().collect::<String>();
-                return Err(SqlError::new(
-                    "42601",
-                    format!("trailing junk after numeric literal at or near \"{token}\""),
-                )
-                .at(position));
+                return Err(number::junk(&chars, start, i, "numeric literal"));
             }
             let value = chars[start..i].iter().filter(|c| **c != '_').collect();
             if decimal {
@@ -5997,6 +6001,17 @@ pub fn parse_with_path(
     let result = parser.statement()?;
     parser.eat(";");
     if parser.cursor != parser.tokens.len() {
+        let token = &parser.tokens[parser.cursor];
+        if matches!(token.kind, TokenKind::Decimal(_)) {
+            let literal = parser.source[token.position - 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '_'))
+                .collect::<String>();
+            return Err(
+                SqlError::new("42601", format!("syntax error at or near \"{literal}\""))
+                    .at(token.position),
+            );
+        }
         return Err(SqlError::new(
             "0A000",
             "trailing clauses or multiple statements are not supported",

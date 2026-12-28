@@ -1149,12 +1149,17 @@ impl Session {
             Ownership::Explicit(tx) | Ownership::Implicit(tx) => tx.working.clone(),
             _ => unreachable!(),
         };
-        let dirty = program.run(&mut working, context, |statement| {
+        let mut notices = Vec::new();
+        let result = program.run(&mut working, context, &mut notices, |statement| {
             if self.uses_temporary(statement)? {
                 return Err(temporary::unsupported());
             }
             Ok(())
-        })?;
+        });
+        if self.settings.allows_notice() {
+            self.notices.extend(notices);
+        }
+        let dirty = result?;
         let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
             unreachable!()
         };
