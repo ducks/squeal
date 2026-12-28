@@ -3044,6 +3044,7 @@ fn bind_scalar(
                 ),
                 Some(
                     function @ (Function::FormatType
+                    | Function::ShobjDescription
                     | Function::ObjDescription
                     | Function::ColDescription
                     | Function::PgGetExpr),

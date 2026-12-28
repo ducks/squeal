@@ -8,8 +8,12 @@ pub enum Administration {
     Operator(Box<Command>),
     Comparison(String, Option<(String, Option<String>, Option<String>)>),
     DomainEquality(Type, Option<RelationName>),
-    CreateRole { name: String, options: RoleOptions },
-    AlterRole(String, RoleOptions),
+    RoleCommand(Box<RoleCommand>),
+    CreateRole {
+        name: String,
+        options: Box<RoleOptions>,
+    },
+    AlterRole(String, Box<RoleOptions>),
     RenameRole(String, String),
     DropRole(String, bool),
     Owner(RelationName, String),
@@ -20,6 +24,9 @@ pub enum Administration {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoleOptions {
+    pub connections: Option<i32>,
+    pub sysid: bool,
+    pub memberships: Vec<(String, String)>,
     pub password: Option<Option<crate::sql::password::Input>>,
     pub login: Option<bool>,
     pub create_role: Option<bool>,
@@ -337,7 +344,7 @@ impl Parser<'_> {
 
     pub(super) fn role_statement(&mut self, alter: bool) -> Result<Statement> {
         let user = self.eat("user");
-        if !user {
+        if !user && !self.eat("group") {
             self.expect("role")?
         }
         let name = self.identifier()?;
@@ -346,12 +353,47 @@ impl Parser<'_> {
             return Ok(Administration::RenameRole(name, self.identifier()?).statement());
         }
         let with = self.eat("with");
-        let mut options = RoleOptions::default();
+        let mut options = Box::<RoleOptions>::default();
         while let Some(Token {
             kind: TokenKind::Word(word),
             ..
         }) = self.tokens.get(self.cursor)
         {
+            if matches!(
+                word.as_str(),
+                "connection" | "sysid" | "role" | "in" | "admin"
+            ) {
+                let key = self.identifier()?;
+                match key.as_str() {
+                    "connection" => {
+                        self.expect("limit")?;
+                        let v = self.sequence_integer()?;
+                        if !(-1..=i32::MAX as i64).contains(&v) {
+                            return Err(SqlError::new("22023", "invalid connection limit"));
+                        }
+                        if options.connections.replace(v as i32).is_some() {
+                            return Err(self.fail("duplicate connection limit"));
+                        }
+                    }
+                    "sysid" if !alter => {
+                        self.sequence_integer()?;
+                        options.sysid = true
+                    }
+                    "role" | "in" | "admin" if !alter => {
+                        if key == "in" && !self.eat("group") {
+                            self.expect("role")?
+                        }
+                        loop {
+                            options.memberships.push((key.clone(), self.identifier()?));
+                            if !self.eat(",") {
+                                break;
+                            }
+                        }
+                    }
+                    _ => return Err(self.fail("invalid role attribute")),
+                }
+                continue;
+            }
             if matches!(word.as_str(), "password" | "encrypted") {
                 self.eat("encrypted");
                 self.expect("password")?;
@@ -382,7 +424,7 @@ impl Parser<'_> {
             }
             self.cursor += 1;
         }
-        if (alter || with) && options == RoleOptions::default() {
+        if (alter || with) && *options == RoleOptions::default() {
             return Err(self.fail("expected role option"));
         }
         Ok(if alter {
@@ -458,6 +500,15 @@ impl Parser<'_> {
         } else {
             Some(self.identifier()?)
         };
+        if !self.is("create") {
+            let owner = owner.ok_or_else(|| self.fail("explicit authorization is required"))?;
+            return Ok(RoleCommand::SchemaOwner(
+                name.unwrap_or_else(|| owner.clone()),
+                owner,
+                true,
+            )
+            .statement());
+        }
         self.expect("create")?;
         let table = self.eat("table");
         if self.eat("index") {
@@ -511,5 +562,68 @@ impl Parser<'_> {
             columns,
         }))
         .statement())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MemberOptions {
+    pub admin: Option<bool>,
+    pub inherit: Option<bool>,
+    pub set: Option<bool>,
+}
+#[derive(Clone, Debug)]
+pub enum RoleCommand {
+    Reassign(String, String),
+    SchemaOwner(String, String, bool),
+    ViewOwner(RelationName, String),
+    AddColumn(RelationName, String, Type),
+    RevokeAll(RelationName),
+    Comment(String, Option<String>),
+    Grant(String, String, MemberOptions),
+    RevokeInherit(String, String),
+    Database(String, String, bool, bool),
+    CreateDatabase(String),
+}
+impl RoleCommand {
+    pub(super) fn statement(self) -> Statement {
+        Administration::RoleCommand(Box::new(self)).statement()
+    }
+}
+impl Parser<'_> {
+    pub(super) fn role_grant(&mut self, grant: bool) -> Result<Statement> {
+        if !grant {
+            self.expect("inherit")?;
+            self.expect("option")?;
+            self.expect("for")?
+        }
+        let role = self.identifier()?;
+        self.expect(if grant { "to" } else { "from" })?;
+        let member = self.identifier()?;
+        if !grant {
+            return Ok(RoleCommand::RevokeInherit(role, member).statement());
+        }
+        let mut opts = MemberOptions::default();
+        if self.eat("with") {
+            loop {
+                let target = if self.eat("admin") {
+                    &mut opts.admin
+                } else if self.eat("inherit") {
+                    &mut opts.inherit
+                } else {
+                    self.expect("set")?;
+                    &mut opts.set
+                };
+                *target = Some(if self.eat("option") || self.eat("true") {
+                    true
+                } else {
+                    self.expect("false")?;
+                    false
+                });
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        Ok(RoleCommand::Grant(role, member, opts).statement())
     }
 }

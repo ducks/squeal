@@ -84,26 +84,46 @@ impl Session {
                     .is_some_and(|c| c.owns_temporary(role, &n.name))
         };
         let allowed = match statement {
-            Administration(crate::sql::parser::Administration::Operator(_), _) => true,
+            Administration(
+                crate::sql::parser::Administration::Owner(..)
+                | crate::sql::parser::Administration::Operator(_)
+                | crate::sql::parser::Administration::CreateRole { .. }
+                | crate::sql::parser::Administration::RoleCommand(_)
+                | crate::sql::parser::Administration::DropRole(..)
+                | crate::sql::parser::Administration::AlterRole(..)
+                | crate::sql::parser::Administration::RenameRole(..),
+                _,
+            ) => true,
             Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
             | Analyze(_) => true,
             CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
                 superuser
             }
             Create(name, _, _, opts) => {
-                name.schema.as_deref() == Some("pg_temp")
+                (name.schema.as_deref() == Some("pg_temp")
+                    || opts.parents.is_empty() && opts.like.is_empty())
                     && opts.parents.iter().all(owned)
                     && opts.like.iter().all(|item| owned(&item.source))
             }
-            Drop(names) => names.iter().all(owned),
-            Insert(name, ..) | CreateIndex(_, name, ..) => owned(name),
+            Drop(names) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
+            CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
+            DropIndex(_) | DropView(_) => true,
+            CreateView(_, q, _, false) => {
+                let mut names = std::collections::BTreeSet::new();
+                engine::collect_query_sources(q, &mut names)?;
+                names
+                    .into_iter()
+                    .all(|n| n.catalog_visible() && n.name == "pg_class")
+            }
+
+            Insert(name, ..) => owned(name),
             Select(query) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(query, &mut names)?;
                 names.into_iter().all(|n| {
                     owned(n)
                         || (n.catalog_visible()
-                            && (n.name == "pg_class"
+                            && (matches!(n.name.as_str(), "pg_class" | "pg_namespace")
                                 || superuser
                                     && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })
@@ -408,24 +428,22 @@ impl Session {
             _ => return Ok(false),
         };
         let role = if let Some(name) = value {
+            let actor = if key == "role" {
+                self.settings.authorized()
+            } else {
+                None
+            };
             let id = match &self.ownership {
                 Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
-                    tx.working.resolve_role(&self.user, name)?
+                    tx.working.switch_role(&self.user, actor, name)?
                 }
-                Ownership::Idle => self.lock().await?.catalog.resolve_role(&self.user, name)?,
+                Ownership::Idle => self
+                    .lock()
+                    .await?
+                    .catalog
+                    .switch_role(&self.user, actor, name)?,
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             };
-            if key == "role"
-                && self
-                    .settings
-                    .authorized()
-                    .is_some_and(|a| a != 10 && a != id)
-            {
-                return Err(SqlError::new(
-                    "42501",
-                    format!("permission denied to set role \"{name}\""),
-                ));
-            }
             Some((name.to_owned(), id))
         } else {
             None

@@ -684,7 +684,7 @@ fn unsupported_alter_forms_leave_metadata_unchanged() {
     for sql in [
         "ALTER TABLE bounded_alter ALTER id SET DEFAULT 2, ALTER id DROP DEFAULT",
         "ALTER TABLE bounded_alter ALTER id TYPE bigint",
-        "ALTER TABLE bounded_alter ADD COLUMN extra int",
+        "ALTER TABLE bounded_alter ADD COLUMN extra int DEFAULT 0",
         "ALTER TABLE bounded_alter ALTER id SET DEFAULT id",
         "ALTER TABLE bounded_alter ALTER id SET DEFAULT $1",
         "ALTER TABLE bounded_alter ALTER id SET DEFAULT DEFAULT",
@@ -692,4 +692,19 @@ fn unsupported_alter_forms_leave_metadata_unchanged() {
         assert!(run(sql, &mut catalog).is_err(), "{sql}");
         assert_eq!(serde_json::to_value(&catalog).unwrap(), original, "{sql}");
     }
+}
+
+#[test]
+fn empty_table_add_column_keeps_existing_default() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE altered (id int DEFAULT 1)", &mut catalog).unwrap();
+    run("ALTER TABLE altered ADD COLUMN extra int", &mut catalog).unwrap();
+    run("INSERT INTO altered (extra) VALUES (4)", &mut catalog).unwrap();
+    assert_eq!(
+        run("SELECT * FROM altered", &mut catalog).unwrap().rows,
+        vec![vec![Value::Integer(1), Value::Integer(4)]]
+    );
+    let original = serde_json::to_value(&catalog).unwrap();
+    assert!(run("ALTER TABLE altered ADD COLUMN another int", &mut catalog).is_err());
+    assert_eq!(serde_json::to_value(&catalog).unwrap(), original);
 }

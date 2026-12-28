@@ -34,7 +34,10 @@ pub(super) fn bind(
         (Type::PgNodeTree, Type::Oid)
     } else if function == Function::PgGetConstraintdef {
         (Type::Oid, Type::Bool)
-    } else if function == Function::ObjDescription {
+    } else if matches!(
+        function,
+        Function::ShobjDescription | Function::ObjDescription
+    ) {
         (Type::Oid, Type::Name)
     } else {
         (Type::Oid, Type::Int4)
@@ -50,6 +53,7 @@ pub(super) fn bind(
                         | Type::Int4
                         | Type::Int8
                         | Type::Regclass
+                        | Type::Registered(super::reg_alias::Alias::Role)
                         | Type::Regproc
                         | Type::Regtype,
                     Type::Oid
@@ -136,6 +140,17 @@ pub(super) fn evaluate(
                 }
                 .clone(),
             )
+        }
+        (Function::ShobjDescription, Value::Integer(oid), Value::Text(class)) => {
+            if class == "pg_authid" {
+                context
+                    .relations
+                    .and_then(|r| r.role_comments.get(&(oid as u32)))
+                    .cloned()
+                    .map_or(Value::Null, Value::Text)
+            } else {
+                Value::Null
+            }
         }
         (Function::ObjDescription, Value::Integer(oid), Value::Text(class)) => {
             if class == "pg_class" {
