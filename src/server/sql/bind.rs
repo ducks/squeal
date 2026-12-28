@@ -43,7 +43,7 @@ pub enum Kind {
     CharLength(Box<Bound>, bool),
     PathFunction(super::functions::Function, Box<Bound>),
     CircleFunction(super::functions::Function, Box<Bound>),
-    TidOutput(super::functions::Function, Box<Bound>),
+    ScalarOutput(super::functions::Function, Box<Bound>),
     MacFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
@@ -177,7 +177,7 @@ pub(super) fn validate_enum_references(
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
-        | Kind::TidOutput(_, e)
+        | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -288,7 +288,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
-        | Kind::TidOutput(_, e)
+        | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -1306,17 +1306,22 @@ fn bind_scalar(
                     }
                 }
                 let ty = match (op.as_str(), a.ty, b.ty) {
+                    ("+" | "-" | "/", left, right)
+                        if [left, right]
+                            .iter()
+                            .any(|ty| matches!(ty, Type::Float4 | Type::Float8))
+                            && super::product::result_type(left, right).is_some() =>
+                    {
+                        let ty = super::product::result_type(left, right).unwrap();
+                        a = coerce_with_context(a, ty, context)?;
+                        b = coerce_with_context(b, ty, context)?;
+                        ty
+                    }
                     (
                         "^",
                         Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
                         Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
-                    )
-                    | (
-                        "-",
-                        Type::Float8,
-                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
-                    )
-                    | ("-", Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Float8) => {
+                    ) => {
                         a = coerce_with_context(a, Type::Float8, context)?;
                         b = coerce_with_context(b, Type::Float8, context)?;
                         Type::Float8
@@ -2022,16 +2027,22 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::TidOut | Function::TidSend)) = named(name) {
+            if let Some(function @ (Function::TidOut | Function::TidSend | Function::Float4Send)) =
+                named(name)
+            {
                 let [arg] = args.as_slice() else {
                     return Err(
-                        SqlError::new("42883", "expected one tid argument").at(expr.position)
+                        SqlError::new("42883", "expected one output argument").at(expr.position)
                     );
                 };
-                let input = super::tid::argument(child(arg)?, expr.position)?;
+                let input = if function == Function::Float4Send {
+                    coerce_with_context(child(arg)?, Type::Float4, context)?
+                } else {
+                    super::tid::argument(child(arg)?, expr.position)?
+                };
                 return Ok(Bound {
-                    kind: Kind::TidOutput(function, Box::new(input)),
-                    ty: if function == Function::TidSend {
+                    kind: Kind::ScalarOutput(function, Box::new(input)),
+                    ty: if function != Function::TidOut {
                         Type::Bytea
                     } else {
                         Type::Cstring
@@ -2893,6 +2904,9 @@ fn evaluate_scalar(
                 {
                     super::money::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
+                "+" | "-" | "/" if matches!(expr.ty, Type::Float4 | Type::Float8) => {
+                    super::product::float_arithmetic(op, a, evaluate(b, row, parameters, context)?)?
+                }
                 "#" | "&" | "|" if matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8) => {
                     super::integer::binary(op, a, evaluate(b, row, parameters, context)?, expr.ty)?
                 }
@@ -2957,14 +2971,10 @@ fn evaluate_scalar(
                     _ => return Err(SqlError::new("XX000", "invalid addition operands")),
                 },
                 "*" => super::product::evaluate(a, evaluate(b, row, parameters, context)?)?,
-                "^" | "-" if expr.ty == Type::Float8 => {
+                "^" if expr.ty == Type::Float8 => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
-                        (Value::Float8(x), Value::Float8(y)) => Value::Float8(if op == "^" {
-                            x.power(y)?
-                        } else {
-                            x.subtract(y)?
-                        }),
+                        (Value::Float8(x), Value::Float8(y)) => Value::Float8(x.power(y)?),
                         _ => return Err(SqlError::new("XX000", "invalid float8 operands")),
                     }
                 }
@@ -3465,8 +3475,11 @@ fn evaluate_scalar(
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
         }
-        Kind::TidOutput(function, input) => match evaluate(input, row, parameters, context)? {
+        Kind::ScalarOutput(function, input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
+            Value::Float4(x) if *function == super::functions::Function::Float4Send => {
+                Value::Bytes(x.get().to_be_bytes().to_vec())
+            }
             Value::Tid(b, o) if *function == super::functions::Function::TidSend => {
                 Value::Bytes(super::tid::binary(b, o))
             }
