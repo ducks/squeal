@@ -72,7 +72,7 @@ pub(super) fn bind_aggregate(
     if let ExprKind::Binary(op, left, right) = &expr.kind {
         if !matches!(
             op.as_str(),
-            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or" | "+" | "-"
+            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or" | "+" | "-" | "*"
         ) {
             return Ok(None);
         }
@@ -94,7 +94,7 @@ pub(super) fn bind_aggregate(
                 Box::new(bind::boolean_expr(b)?),
             )));
         }
-        if matches!(op.as_str(), "+" | "-") {
+        if matches!(op.as_str(), "+" | "-" | "*") {
             return bind::arithmetic(op, a, b, expr.position, context).map(Some);
         }
         return bind::comparison(op, a, b, expr.position, context).map(Some);
