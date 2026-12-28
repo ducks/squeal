@@ -84,7 +84,8 @@ impl Session {
                     .is_some_and(|c| c.owns_temporary(role, &n.name))
         };
         let allowed = match statement {
-            Setting(_) | Begin | Savepoint(_) | Release(_) | RollbackTo(_) | Analyze(_) => true,
+            Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
+            | Analyze(_) => true,
             CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
                 superuser
             }

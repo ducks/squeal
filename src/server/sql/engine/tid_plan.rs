@@ -307,3 +307,39 @@ pub(super) fn lateral(
     query.sources.pop();
     Ok(Some(Box::new(count)))
 }
+
+impl PreparedSelect<'_> {
+    pub(in crate::sql) fn record_reads(
+        &self,
+        catalog: &Catalog,
+        scans: crate::sql::settings::ScanSettings,
+        locks: &mut BTreeSet<(u32, Option<Tid>)>,
+    ) -> Result<()> {
+        // The transaction already owns the database mutex. Keep the finer
+        // read targets separately for the transaction's lock snapshot.
+        let scan = Scan::plan(self, scans);
+        for source in &self.plans {
+            let name = match &source.kind {
+                SourceKind::Table(_, name) | SourceKind::Heap(_, name, _) => name,
+                _ => continue,
+            };
+            let Some(&oid) = catalog.relation_oids.get(name) else {
+                continue;
+            };
+            let mut target = None;
+            if let Some(s) = &scan {
+                if let (true, Endpoint::Included(tid)) = (s.equality, s.lower) {
+                    if !s.table.layout().live.contains(&tid) {
+                        continue;
+                    }
+                    target = Some(tid);
+                }
+            }
+            if locks.len() >= 4096 {
+                return Err(limit("predicate lock limit exceeded"));
+            }
+            locks.insert((oid, target));
+        }
+        Ok(())
+    }
+}

@@ -13,6 +13,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
     pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
+    pub(crate) backend_pid: i32,
     pub(crate) role_oid: Option<u32>,
     pub(crate) scans: super::settings::ScanSettings,
     pub(crate) sql_depth: u8,
@@ -41,6 +42,7 @@ impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
             resolver: None,
+            backend_pid: 0,
             role_oid: None,
             working_rows: None,
             sql_depth: 0,
@@ -96,6 +98,7 @@ impl<'a> EvaluationContext<'a> {
     {
         EvaluationContext {
             resolver: self.resolver,
+            backend_pid: self.backend_pid,
             role_oid: self.role_oid,
             working_rows: self.working_rows,
             sql_depth: self.sql_depth,

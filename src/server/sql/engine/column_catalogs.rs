@@ -676,6 +676,9 @@ impl Catalog {
                 ("pid", Type::Int4),
                 ("mode", Type::Text),
                 ("granted", Type::Bool),
+                ("relation", Type::Oid),
+                ("page", Type::Int4),
+                ("tuple", Type::Int2),
             ],
             rows,
         ));
