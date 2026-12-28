@@ -4,7 +4,7 @@ macro_rules! scalar_types {
     ($($kind:ident, $name:literal, $display:literal, $oid:literal, $elem:literal, $array:literal, $size:literal;)+) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
         pub enum Kind { $($kind,)+ }
-        pub const KINDS: [Kind; 19] = [$(Kind::$kind,)+];
+        pub const KINDS: [Kind; 20] = [$(Kind::$kind,)+];
         impl Kind {
             pub fn name(self)-> &'static str { match self { $(Self::$kind => $name,)+ } }
             pub fn display_name(self)-> &'static str { match self { $(Self::$kind => $display,)+ } }
@@ -19,6 +19,7 @@ macro_rules! scalar_types {
 }
 scalar_types! {
     Int2Vector, "int2vector", "int2vector", 22, 21, 1006, -1;
+    Cid, "cid", "cid", 29, 0, 1012, 4;
     Tid, "tid", "tid", 27, 0, 1010, 6;
     OidVector, "oidvector", "oidvector", 30, 26, 1013, -1;
     Xml, "xml", "xml", 142, 0, 143, -1;
@@ -51,6 +52,7 @@ impl Kind {
             Self::Int2Vector | Self::OidVector => catalog_vector(self, text)?,
             Self::Time | Self::Interval => super::clock_types::parse(self, text, typmod)?,
             Self::JsonPath => super::jsonpath::parse(text)?,
+            Self::Cid => super::oid::parse(text)?.to_string(),
             Self::Tid => return super::tid::input(text),
             Self::Macaddr8 => super::mac::input8(text)?,
             Self::Cidr | Self::Macaddr | Self::Money => super::address_money::parse(self, text)?,
