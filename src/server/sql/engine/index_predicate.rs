@@ -31,9 +31,10 @@ fn compile(sql: &str, columns: &[Column]) -> Result<Bound> {
 
 pub(super) fn key(sql: &str, columns: &[Column]) -> Result<Bound> {
     let bound = compile(sql, columns)?;
-    if !matches!(bound.ty, Type::Bool | Type::Text)
-        && !matches!(bound.kind, Kind::Literal(Value::Integer(_)))
-    {
+    if !matches!(
+        bound.ty,
+        Type::Bool | Type::Text | Type::Int2 | Type::Int4 | Type::Int8
+    ) {
         return Err(SqlError::new("0A000", "unsupported index expression type"));
     }
     Ok(bound)
@@ -93,6 +94,16 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
                 "0A000",
                 "left index expressions require a text column and an integer literal",
             ))
+        }
+        ExprKind::Binary(op, left, right)
+            if op == "+"
+                && matches!(
+                    bind::bind(expr, columns)?.ty,
+                    Type::Int2 | Type::Int4 | Type::Int8
+                ) =>
+        {
+            child(left)?;
+            child(right)
         }
         ExprKind::Binary(op, left, right) if op == "->>" => {
             let input = match &left.kind {

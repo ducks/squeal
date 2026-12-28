@@ -1,0 +1,15 @@
+what = "Expose index attributes, predicates and key operator classes"
+why = "Index descriptions require column rows and key operator class IDs separate from payload metadata."
+how = "Build attributes from key and payload positions and derive default operator classes from PostgreSQL 18.7 catalog identities."
+backup = "Unknown operator classes return NULL. Expression attributes and provider-specific storage types remain outside this slice."
+[context]
+id = "237-index-attribute"
+status = "complete"
+branch = "feature/index-attribute"
+depends_on = ["236-covering-constraints"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including.sql"]
+acceptance = ["Compare 23 attribute and operator class observations before and after restart."]
+validation = ["cargo build --bin squeal && python3 tests/index_attribute.py"]
+evidence = ["docs/INDEX-ATTRIBUTE.md"]

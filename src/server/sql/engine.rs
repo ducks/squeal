@@ -23,6 +23,7 @@ mod explain;
 mod folding;
 mod gist;
 mod heap;
+mod index_attribute;
 mod index_definition;
 mod join_using;
 mod mutation;
@@ -1634,6 +1635,9 @@ pub(super) fn execute_from(
             table_with_path(catalog, &name, context.search_path)?;
             Ok(Output::command("LOCK TABLE"))
         }
+        Statement::IndexStatistics(name, pos, target) => {
+            index_attribute::statistics(catalog, name, pos, target, context)
+        }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
@@ -1731,6 +1735,12 @@ pub(super) fn execute_from(
             primary_key::add(catalog, name, constraint, columns, context)
         }
         Statement::CreateIndex(name, table, columns, kind, _) => {
+            if matches!(kind, crate::sql::parser::IndexKind::Rtree) {
+                notices.push(SqlError::new(
+                    "00000",
+                    "substituting access method \"gist\" for obsolete method \"rtree\"",
+                ));
+            }
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),

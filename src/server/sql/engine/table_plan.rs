@@ -1,5 +1,6 @@
 use super::*;
 mod bitmap;
+mod covering;
 use crate::sql::{order::Key, regclass::quote};
 
 struct Index<'a> {
@@ -42,6 +43,7 @@ pub(super) struct Plan<'a> {
     window: bool,
     spatial_order: Option<&'a Bound>,
     pair: Option<bitmap::Pair<'a>>,
+    composite: Option<covering::Scan<'a>>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
     conditions: Vec<&'a Bound>,
@@ -173,6 +175,7 @@ fn simple(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
         Kind::Is(arg, None, _) => simple(arg),
+        Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
         Kind::Cast(arg, _)
             if expr.ty == Type::Text && arg.ty.domain_base().string_cast_type() == Type::Text =>
         {
@@ -276,11 +279,19 @@ impl<'a> Plan<'a> {
             window: query.window.is_some(),
             spatial_order: None,
             pair: None,
+            composite: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
             conditions: Vec::new(),
             filters: terms,
         };
+        if query.order.is_empty() && query.window.is_none() && !count_rows {
+            plan.composite =
+                covering::Scan::resolve(table, &plan.filters, scans, query.count.is_some());
+            if plan.composite.is_some() {
+                return Some(plan);
+            }
+        }
         // Avoid index setup on small analyzed relations. With no statistics,
         // prefer equality probes, then bounded ranges or ordered access.
         if (scans.seqscan && table.estimated_rows.is_some_and(|rows| rows < 128))
@@ -485,6 +496,9 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(scan) = &self.composite {
+            return scan.run(self.table, context, &mut emit);
+        }
         if let Some(probe) = &self.spatial {
             return probe.scan(self.table, self.bitmap, &mut emit);
         }
@@ -669,6 +683,10 @@ impl<'a> Plan<'a> {
         {
             target.push(' ');
             target.push_str(&quote(alias));
+        }
+        if let Some(scan) = &self.composite {
+            scan.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
         }
         if let Some(pair) = &self.pair {
             pair.explain(query, &target, &mut lines, depth)?;

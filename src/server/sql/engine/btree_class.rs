@@ -154,3 +154,39 @@ pub(super) fn append(name: &str, rows: &mut Vec<Vec<Value>>) {
         }
     }
 }
+
+pub(super) fn class_oid(input: i32, alternate: Option<TextOrder>) -> Option<i64> {
+    let oid = match input {
+        17 => 10006,
+        18 => 10007,
+        26 | 2205 | 2206 => 1981,
+        30 => 10032,
+        790 => 10047,
+        1083 => 10038,
+        1186 => 10022,
+        1266 => 10041,
+        1560 => 10002,
+        1562 => 10043,
+        1700 => 3125,
+        2277 => 10000,
+        2950 => 10065,
+        3220 => 10067,
+        3500 => 10069,
+        3614 => 10071,
+        3615 => 10074,
+        3802 => 10088,
+        _ => {
+            return CLASSES
+                .iter()
+                .find(|c| {
+                    if let Some(alt) = alternate {
+                        c.alternate == Some(alt)
+                    } else {
+                        c.input == if input == 1043 { 25 } else { input }
+                    }
+                })
+                .map(|c| c.oid);
+        }
+    };
+    Some(oid)
+}

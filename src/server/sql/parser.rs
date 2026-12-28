@@ -182,6 +182,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
+    Rtree,
     SpGist(Option<u8>),
     Gin,
     Hash {
@@ -379,6 +380,7 @@ pub enum Statement {
     LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
     HashMaintenance(RelationName, Option<u8>),
+    IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName),
     Truncate(Vec<RelationName>),
     Checkpoint,
@@ -4055,6 +4057,18 @@ impl Parser<'_> {
             }
             if self.eat("index") {
                 let name = self.relation_name()?;
+                if self.eat("alter") {
+                    self.eat("column");
+                    let pos = self.sequence_integer()?;
+                    self.expect("set")?;
+                    self.expect("statistics")?;
+                    let target = if self.eat("default") {
+                        -1
+                    } else {
+                        self.sequence_integer()?
+                    };
+                    return Ok(Statement::IndexStatistics(name, pos, target));
+                }
                 self.expect("set")?;
                 return Ok(Statement::HashMaintenance(
                     name,
@@ -4569,6 +4583,8 @@ impl Parser<'_> {
                 } else {
                     "btree".into()
                 };
+                let obsolete = method == "rtree";
+                let method = if obsolete { "gist".to_owned() } else { method };
                 match method.as_str() {
                     "btree" => (),
                     "hash" | "brin" | "gin" | "gist" | "spgist" if !unique => (),
@@ -4767,16 +4783,16 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
-                if method == "gist" && columns.len() != 1 {
+                if matches!(method.as_str(), "gist" | "spgist") && columns.len() != 1 {
                     return Err(SqlError::new("0A000", "GiST requires one key column"));
                 }
                 // Generated names use the complete list. Only key columns have order entries.
                 let key_count = columns.len();
                 if self.eat("include") {
-                    if method != "btree" && method != "gist" {
+                    if !matches!(method.as_str(), "btree" | "gist" | "spgist") {
                         return Err(SqlError::new(
                             "0A000",
-                            "INCLUDE requires an ordinary btree or GiST index",
+                            format!("access method \"{method}\" does not support included columns"),
                         ));
                     }
                     self.expect("(")?;
@@ -4867,6 +4883,8 @@ impl Parser<'_> {
                         IndexKind::Gin
                     } else if method == "spgist" {
                         IndexKind::SpGist(fillfactor)
+                    } else if obsolete {
+                        IndexKind::Rtree
                     } else if method == "gist" {
                         IndexKind::Gist
                     } else if method == "brin" {
@@ -6796,6 +6814,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)

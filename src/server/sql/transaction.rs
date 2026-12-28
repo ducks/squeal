@@ -1803,6 +1803,7 @@ impl Session {
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
+                | Statement::IndexStatistics(..)
                 | Statement::HashMaintenance(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
