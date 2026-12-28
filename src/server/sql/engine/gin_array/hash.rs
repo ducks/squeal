@@ -127,7 +127,8 @@ impl Definition {
             equality,
             fillfactor,
             buckets: Default::default(),
-            postings: Vec::new(),
+            postings: Arc::default(),
+            validated: OnceLock::new(),
         }
         .rebuild(table)
     }
@@ -136,7 +137,14 @@ impl Definition {
         self.check_column(table)?;
         self.buckets.take();
         let mut budget = MAX_BYTES;
-        self.postings = extract(self.column, &table.rows, 0, &mut budget, self.equality)?;
+        self.validated.take();
+        self.postings = Arc::new(extract(
+            self.column,
+            &table.rows,
+            0,
+            &mut budget,
+            self.equality,
+        )?);
         Ok(self)
     }
 
