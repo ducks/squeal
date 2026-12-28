@@ -33,6 +33,8 @@ pub struct Definition {
     pub text_domain: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub int_array_domain: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enum_domain: Option<(u32, BTreeSet<u32>)>,
     pub labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     order: Vec<Order>,
@@ -129,10 +131,14 @@ impl Registry {
                 && d.range.is_none()
                 && !d.text_domain
                 && !d.int_array_domain
+                && d.enum_domain.is_none()
         })
     }
     pub fn domain(&self, oid: u32) -> Option<super::domains::Domain> {
         let d = self.definitions.get(&oid)?;
+        if let Some((base, _)) = &d.enum_domain {
+            return Some(super::domains::Domain::UserEnum(oid, *base));
+        }
         if d.int_array_domain {
             Some(super::domains::Domain::UserIntArray(oid))
         } else {
@@ -144,7 +150,8 @@ impl Registry {
         match ty {
             Type::Base(id) => self.base.types.contains_key(&id),
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
-                super::domains::Domain::UserText(oid)
+                super::domains::Domain::UserEnum(oid, _)
+                | super::domains::Domain::UserText(oid)
                 | super::domains::Domain::UserIntArray(oid) => self.domain(oid) == Some(d),
                 _ => true,
             },
@@ -171,6 +178,10 @@ impl Registry {
                     224 + definition.name.len()
                         + definition.order_bytes()
                         + definition.label_oids.len() * 4
+                        + definition
+                            .enum_domain
+                            .as_ref()
+                            .map_or(0, |(_, ids)| ids.len() * 16)
                         + definition
                             .labels
                             .iter()
@@ -259,8 +270,22 @@ impl Registry {
                 || definition.name.contains('\0')
                 || !names.insert(definition.name.clone())
                 || (definition.range.is_some() && !definition.labels.is_empty())
+                || definition
+                    .enum_domain
+                    .as_ref()
+                    .is_some_and(|(base, allowed)| {
+                        definition.text_domain
+                            || definition.int_array_domain
+                            || allowed.is_empty()
+                            || allowed.len() > MAX_LABELS
+                            || !self
+                                .definition(*base)
+                                .is_some_and(|d| allowed.iter().all(|id| d.label_oids.contains(id)))
+                    })
                 || (definition.text_domain && definition.int_array_domain)
-                || ((definition.text_domain || definition.int_array_domain)
+                || ((definition.text_domain
+                    || definition.int_array_domain
+                    || definition.enum_domain.is_some())
                     && (!definition.labels.is_empty()
                         || definition.range.is_some()
                         || definition.array_oid != oid.checked_add(1)))
@@ -402,6 +427,7 @@ impl Registry {
             Definition {
                 text_domain: false,
                 int_array_domain: false,
+                enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
                 array_oid: None,
@@ -620,6 +646,7 @@ mod tests {
             Definition {
                 text_domain: false,
                 int_array_domain: false,
+                enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
                 array_oid: None,
@@ -636,6 +663,7 @@ mod tests {
             Definition {
                 text_domain: false,
                 int_array_domain: false,
+                enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
                 array_oid: None,

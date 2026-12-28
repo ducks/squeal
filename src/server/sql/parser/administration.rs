@@ -13,7 +13,7 @@ pub enum Administration {
     },
     DropRole(String, bool),
     Owner(RelationName, String),
-    CreateDomain(RelationName, Type),
+    CreateDomain(RelationName, Type, Vec<String>),
     DropDomain(RelationName),
     SecurityLabel(Option<String>),
 }

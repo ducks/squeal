@@ -255,8 +255,17 @@ pub struct MutationScope {
     pub returning: Vec<(Expr, Option<String>)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct Reference {
+    pub name: Option<String>,
+    pub column: String,
+    pub parent: RelationName,
+    pub target: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub references: Vec<Reference>,
     pub autovacuum_disabled: bool,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
@@ -278,6 +287,13 @@ pub struct AddEnumValue {
 }
 
 #[derive(Clone, Debug)]
+pub enum EnumChange {
+    Rename(String),
+    RenameValue(String, String),
+    Drop,
+}
+
+#[derive(Clone, Debug)]
 pub enum CursorCommand {
     Declare(String, Box<Select>),
     Fetch {
@@ -293,6 +309,7 @@ pub enum CursorCommand {
 pub enum Statement {
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
+    ChangeEnum(RelationName, EnumChange),
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
@@ -828,7 +845,9 @@ impl Parser<'_> {
             Type::Base(_)
             | Type::Enum(_)
             | Type::Domain(
-                super::domains::Domain::UserText(_) | super::domains::Domain::UserIntArray(_),
+                super::domains::Domain::UserEnum(..)
+                | super::domains::Domain::UserText(_)
+                | super::domains::Domain::UserIntArray(_),
             )
             | Type::Range(super::ranges::Kind::User(..)) => {
                 match &self.tokens[self.cursor - 1].kind {
@@ -3603,11 +3622,19 @@ impl Parser<'_> {
             }
             if self.eat("type") {
                 let name = self.relation_name()?;
+                if self.eat("rename") {
+                    let change = if self.eat("value") {
+                        let old = self.string_literal()?;
+                        self.expect("to")?;
+                        EnumChange::RenameValue(old, self.string_literal()?)
+                    } else {
+                        self.expect("to")?;
+                        EnumChange::Rename(self.identifier()?)
+                    };
+                    return Ok(Statement::ChangeEnum(name, change));
+                }
                 if !self.eat("add") || !self.eat("value") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only ALTER TYPE ADD VALUE is supported",
-                    ));
+                    return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
                 }
                 let if_not_exists = self.eat("if");
                 if if_not_exists {
@@ -3897,13 +3924,28 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 self.eat("as");
                 let base = self.datatype()?;
-                if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
+                let mut labels = Vec::new();
+                if matches!(base, Type::Enum(_)) {
+                    self.expect("check")?;
+                    self.expect("(")?;
+                    self.expect("value")?;
+                    self.expect("in")?;
+                    self.expect("(")?;
+                    loop {
+                        labels.push(self.string_literal()?);
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                    self.expect(")")?;
+                } else if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
                     return Err(SqlError::new(
                         "0A000",
                         "only unconstrained text and integer array domains are supported",
                     ));
                 }
-                return Ok(Administration::CreateDomain(name, base).statement());
+                return Ok(Administration::CreateDomain(name, base, labels).statement());
             }
             if self.eat("operator") {
                 return if !self.is("class") {
@@ -4573,16 +4615,39 @@ impl Parser<'_> {
                                 "constraint names must contain 1 to 63 bytes and no zero byte",
                             ));
                         }
-                        if !self.is("not") {
+                        if !self.is("not") && !self.is("references") {
                             return Err(SqlError::new(
                                 "0A000",
-                                "only named NOT NULL column constraints are supported",
+                                "only named NOT NULL and REFERENCES column constraints are supported",
                             ));
                         }
                         Some(value)
                     } else {
                         None
                     };
+                    if self.eat("references") {
+                        if temporary || name.schema.as_deref() == Some("pg_temp") {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "temporary foreign keys are not supported",
+                            ));
+                        }
+                        let parent = self.relation_name()?;
+                        let target = if self.eat("(") {
+                            let field = self.identifier()?;
+                            self.expect(")")?;
+                            Some(field)
+                        } else {
+                            None
+                        };
+                        options.references.push(Reference {
+                            name: explicit,
+                            column: column.clone(),
+                            parent,
+                            target,
+                        });
+                        continue;
+                    }
                     if self.eat("generated") {
                         let mode = self.generation()?;
                         if default.is_some()
@@ -4636,6 +4701,7 @@ impl Parser<'_> {
                             && !self.is("null")
                             && !self.is("default")
                             && !self.is("primary")
+                            && !self.is("references")
                             && !self.is("constraint")
                         {
                             return Err(SqlError::new(
@@ -4993,13 +5059,20 @@ impl Parser<'_> {
                 return self.cast_ddl(true);
             }
             if self.eat("type") {
+                if self.is("if") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "DROP TYPE IF EXISTS is not supported",
+                    ));
+                }
                 let name = self.relation_name()?;
                 if !self.enums.is_some_and(|types| {
                     types
                         .resolve(name.schema.as_deref(), &name.name)
                         .is_some_and(|id| types.base.types.contains_key(&id))
                 }) {
-                    return Err(SqlError::new("0A000", "DROP TYPE supports base types only"));
+                    self.eat("restrict");
+                    return Ok(Statement::ChangeEnum(name, EnumChange::Drop));
                 }
                 let cascade = self.eat("cascade");
                 if !cascade {
@@ -5811,6 +5884,7 @@ pub(super) fn validate_enum_references(
         | Statement::CommentRelation(..)
         | Statement::CreateSequence(_, _)
         | Statement::CreateRange(..)
+        | Statement::ChangeEnum(..)
         | Statement::AddEnumValue(_)
         | Statement::CastDdl(_)
         | Statement::CreateEnum(_, _)
@@ -6244,8 +6318,8 @@ mod enum_tests {
             "CREATE TYPE mood AS ENUM ('ok') garbage",
             "ALTER TYPE mood ADD VALUE new",
             "ALTER TYPE mood ADD VALUE 'new' AFTER",
-            "ALTER TYPE mood RENAME VALUE 'old' TO 'new'",
-            "DROP TYPE mood",
+            "ALTER TYPE mood RENAME VALUE 'old' TO new",
+            "DROP TYPE mood CASCADE",
         ] {
             assert!(parse(sql).is_err(), "{sql}");
         }

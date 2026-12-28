@@ -664,7 +664,10 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
     for (&oid, definition) in &registry.definitions {
         if let Some(def) = registry.base.types.get(&oid) {
             add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
-        } else if definition.text_domain || definition.int_array_domain {
+        } else if definition.text_domain
+            || definition.int_array_domain
+            || definition.enum_domain.is_some()
+        {
             add(oid, &definition.name, 2597, b'd');
         } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');

@@ -1,0 +1,15 @@
+what = "Apply a VALUE IN check to domains over enum types."
+why = "An enum label can be valid for its base type and invalid for the domain."
+how = "Resolve allowed labels to immutable enum label OIDs and enforce membership after base conversion."
+backup = "Reject other expressions and prevent a domain from outliving its base enum."
+[context]
+id = "174-enum-domains"
+status = "complete"
+branch = "feature/enum-domains"
+depends_on = ["164-enum-lifecycle"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/test/regress/sql/enum.sql"]
+acceptance = ["Compare valid, invalid, null and renamed values, rollback and drop dependencies."]
+validation = ["make lint test","cargo build && python3 tests/enum_domains.py"]
+evidence = ["docs/ENUM-DOMAINS.md"]

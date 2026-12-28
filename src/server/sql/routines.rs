@@ -171,7 +171,23 @@ impl Registry {
                         "function domain type no longer exists",
                     ));
                 }
-                if sql.plpgsql && (sql.module.is_some() || sql.return_body || sql.polymorphic()) {
+                if sql
+                    .args
+                    .iter()
+                    .map(|(_, ty)| *ty)
+                    .chain([sql.result])
+                    .any(|ty| matches!(ty,Type::Enum(oid) if enums.definition(oid).is_none()))
+                {
+                    return Err(SqlError::new(
+                        "42704",
+                        "function enum type no longer exists",
+                    ));
+                }
+                if sql.plpgsql
+                    && (sql.module.is_some()
+                        || sql.return_body
+                        || sql.args.iter().any(|(_, ty)| *ty == Type::AnyElement))
+                {
                     return Err(SqlError::new(
                         "0A000",
                         "unsupported scalar PL/pgSQL signature",
@@ -184,7 +200,7 @@ impl Registry {
                 } else if sql.polymorphic() {
                     sql.shape(&definition.body, Some(enums))?;
                 } else {
-                    if sql.result == Type::AnyElement {
+                    if matches!(sql.result, Type::AnyElement | Type::AnyEnum) {
                         return Err(SqlError::new("42P13", "cannot determine result data type"));
                     }
                     programs.insert(*oid, sql.compile(&definition.body, self, Some(enums))?);
@@ -297,6 +313,7 @@ fn supported(ty: Type) -> bool {
             | Type::Text
             | Type::Bytea
             | Type::Record
+            | Type::Enum(_)
     )
 }
 
@@ -348,14 +365,16 @@ impl Signature {
     }
 
     fn polymorphic(&self) -> bool {
-        self.args.iter().any(|(_, ty)| *ty == Type::AnyElement)
+        self.args
+            .iter()
+            .any(|(_, ty)| matches!(ty, Type::AnyElement | Type::AnyEnum))
     }
 
     fn specialize(&self, types: &[Type]) -> Result<Self> {
         let mut signature = self.clone();
         let mut concrete = None;
         for ((_, target), ty) in self.args.iter().zip(types) {
-            if *target != Type::AnyElement || *ty == Type::Unknown {
+            if !matches!(target, Type::AnyElement | Type::AnyEnum) || *ty == Type::Unknown {
                 continue;
             }
             if concrete
@@ -374,12 +393,20 @@ impl Signature {
                 "could not determine polymorphic type because input has type unknown",
             )
         })?;
+        if (self.result == Type::AnyEnum || self.args.iter().any(|(_, ty)| *ty == Type::AnyEnum))
+            && !matches!(resolved, Type::Enum(_))
+        {
+            return Err(SqlError::new(
+                "42883",
+                "anyenum arguments require an enum type",
+            ));
+        }
         for (_, target) in &mut signature.args {
-            if *target == Type::AnyElement {
+            if matches!(target, Type::AnyElement | Type::AnyEnum) {
                 *target = resolved;
             }
         }
-        if self.result == Type::AnyElement {
+        if matches!(self.result, Type::AnyElement | Type::AnyEnum) {
             signature.result = resolved;
         }
         Ok(signature)
@@ -393,7 +420,7 @@ impl Signature {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
-            || (!supported(self.result) && self.result != Type::AnyElement)
+            || (!supported(self.result) && !matches!(self.result, Type::AnyElement | Type::AnyEnum))
             || !matches!(self.volatility, b'i' | b's' | b'v')
             || !matches!(self.parallel, b's' | b'r' | b'u')
         {
@@ -402,7 +429,7 @@ impl Signature {
         let mut names = BTreeSet::new();
         let mut columns = Vec::new();
         for (name, ty) in &self.args {
-            if !supported(*ty) && *ty != Type::AnyElement
+            if !supported(*ty) && !matches!(ty, Type::AnyElement | Type::AnyEnum)
                 || name
                     .as_ref()
                     .is_some_and(|n| n.is_empty() || n.len() > 63 || n.contains('\0'))
@@ -522,8 +549,13 @@ pub(super) fn bind_call<'a>(
     for (oid, d) in candidates {
         let types = d.types();
         if args.len() != types.len()
+            || (types.contains(&Type::AnyEnum)
+                && !args.iter().zip(&types).any(|(arg, t)| {
+                    matches!(t, Type::AnyEnum | Type::AnyElement) && matches!(arg.ty, Type::Enum(_))
+                }))
             || !args.iter().zip(&types).all(|(a, t)| {
                 *t == Type::AnyElement
+                    || (*t == Type::AnyEnum && matches!(a.ty, Type::Enum(_)))
                     || implicit(a.ty, *t)
                     || context
                         .enums

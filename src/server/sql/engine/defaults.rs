@@ -771,6 +771,10 @@ impl StoredDefault {
         Ok(bound)
     }
 
+    pub(super) fn rename_enum_value(&mut self, oid: u32, old: &str, new: &str) {
+        super::enum_catalog::rename_label(&mut self.value, oid, old, new);
+    }
+
     pub(super) fn validate_enums(&self, registry: &super::super::enums::Registry) -> Result<()> {
         let valid_type = |ty| match ty {
             Type::Enum(oid) => registry.definition(oid).is_some(),

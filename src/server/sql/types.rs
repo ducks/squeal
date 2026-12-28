@@ -835,6 +835,7 @@ pub fn cast_context(
     if let Type::Domain(domain) = target {
         let value = cast_context(value, source, domain.base(), explicit, context)?;
         domain.check(&value)?;
+        domain.check_enum(&value, context.enums)?;
         return Ok(value);
     }
     let source = if matches!(source, Type::Character(_) | Type::TimeModified(_)) {

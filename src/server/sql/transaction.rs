@@ -196,8 +196,7 @@ impl Database {
             None
         };
         let existing_enum = match &statement {
-            Statement::AddEnumValue(change) => self
-                .catalog
+            Statement::AddEnumValue(change) => working
                 .enum_types()
                 .resolve(Some("public"), &change.name.name),
             _ => None,
@@ -1659,6 +1658,7 @@ impl Session {
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
                 | Statement::CommentRelation(..)
+                | Statement::ChangeEnum(..)
                 | Statement::AddEnumValue(_)
                 | Statement::CastDdl(_)
                 | Statement::CreateEnum(..)

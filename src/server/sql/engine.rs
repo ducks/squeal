@@ -961,6 +961,9 @@ impl Catalog {
                     return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
+                    if let Type::Domain(d) = column.ty {
+                        d.check_enum(value, Some(self.enum_types()))?;
+                    }
                     let valid = stored_value_valid(value, column.ty)
                         && super::enums::valid_members(value, self.enum_types());
                     if !valid {
@@ -1442,6 +1445,17 @@ pub(super) fn execute_with_notices(
             catalog.namespaces = candidate.namespaces;
             catalog.namespace_catalog.take();
             Ok(Output::command("CREATE SCHEMA"))
+        }
+        Statement::ChangeEnum(name, change) => {
+            let tag = if matches!(change, super::parser::EnumChange::Drop) {
+                "DROP TYPE"
+            } else {
+                "ALTER TYPE"
+            };
+            let mut staged = catalog.clone();
+            staged.change_enum(name, change, context.search_path)?;
+            *catalog = staged;
+            Ok(Output::command(tag))
         }
         Statement::AddEnumValue(change) => {
             catalog.add_enum_value(change, context.search_path, notices)?;
