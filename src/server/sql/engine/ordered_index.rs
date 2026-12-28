@@ -1,4 +1,4 @@
-use super::super::parser::IndexOrder;
+use super::super::parser::{IndexOrder, TextOrder};
 use super::*;
 use std::cmp::Ordering;
 
@@ -163,10 +163,9 @@ impl Definition {
         for (position, &column) in self.columns.iter().enumerate() {
             if column >= table.columns.len() {
                 if column != next_slot
-                    || self
-                        .order
-                        .as_ref()
-                        .is_some_and(|order| order[position].lower)
+                    || self.order.as_ref().is_some_and(|order| {
+                        order[position].lower || order[position].class.is_some()
+                    })
                 {
                     return Err(limit("invalid btree expression slot"));
                 }
@@ -188,6 +187,12 @@ impl Definition {
                     "lower index keys require text or varchar",
                 ));
             }
+            if self.order.as_ref().is_some_and(|order| {
+                order[position].class.is_some()
+                    && (order[position].lower || !matches!(key.ty, Type::Text | Type::Varchar(_)))
+            }) {
+                return Err(limit("invalid btree text class"));
+            }
             if !key.ty.is_mac()
                 && key.ty != crate::sql::tid::TYPE
                 && !matches!(
@@ -199,6 +204,7 @@ impl Definition {
                         | Type::Float8
                         | Type::Bool
                         | Type::Text
+                        | Type::Name
                         | Type::Varchar(_)
                         | Type::Date
                         | Type::Timestamp(_)
@@ -474,6 +480,14 @@ fn compare(
             (Value::Null, _) => Ordering::Greater,
             (_, Value::Null) if options.nulls_first => Ordering::Greater,
             (_, Value::Null) => Ordering::Less,
+            (Value::Text(a), Value::Text(b)) if options.class == Some(TextOrder::Bpchar) => {
+                let order = a.trim_end_matches(' ').cmp(b.trim_end_matches(' '));
+                if options.descending {
+                    order.reverse()
+                } else {
+                    order
+                }
+            }
             (Value::Text(a), Value::Text(b)) if options.lower => {
                 // In the C locale lower() folds ASCII only. Compare without allocating folded rows.
                 let fold = |byte: u8| byte.to_ascii_lowercase();

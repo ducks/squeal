@@ -199,7 +199,7 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
         ],
         _ => unreachable!(),
     };
-    let rows = catalog
+    let mut rows = catalog
         .hash_classes
         .iter()
         .filter_map(|class| {
@@ -245,6 +245,7 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
             })
         })
         .collect();
+    btree_class::append(name, &mut rows);
     column_catalogs::relation(name, fields, rows)
 }
 

@@ -29,6 +29,7 @@ mod generated;
 mod gin_array;
 mod grouping;
 use super::parser::Generation;
+mod btree_class;
 mod hash_class;
 #[cfg(test)]
 mod hstore_tests;
