@@ -1,0 +1,16 @@
+what = "Persist independent scalar, IN, UNION and derived subqueries within stored views."
+why = "Views must preserve each subquery's binding scope and include its relations in lock and drop dependencies."
+how = "Freeze subquery projections independently, store nested SELECTs with stable identities, and recursively verify references at resolution."
+backup = "Reject correlated or lateral subqueries and unsupported derived sources."
+
+[context]
+id = "255-view-subqueries"
+status = "complete"
+branch = "feature/view-subqueries"
+depends_on = ["254-relation-locks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/view.c","src/test/regress/sql/lock.sql"]
+acceptance = ["Compare view results, drop dependencies and relation locks with PostgreSQL before and after restart."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/view_subqueries.py","python3 tests/derived_tables.py","python3 tests/in_subqueries.py"]
+evidence = ["docs/VIEW-SUBQUERIES.md"]

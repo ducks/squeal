@@ -60,9 +60,7 @@ pub enum ExprKind {
     In(Box<Expr>, Vec<Expr>, bool),
     #[serde(skip)]
     Exists(usize, Vec<Expr>),
-    #[serde(skip)]
     ScalarSelect(usize),
-    #[serde(skip)]
     InSelect(Box<Expr>, usize, bool),
     #[serde(skip)]
     ArrayProbe(Box<Expr>, usize),
@@ -100,7 +98,6 @@ pub enum JoinType {
 pub enum Source {
     Table(RelationName, Option<String>),
     Only(RelationName, Option<String>),
-    #[serde(skip)]
     Derived(Box<Select>, Option<String>, DerivedMode, Vec<String>),
     #[serde(skip)]
     Recursive(Box<Select>, Vec<String>, String),
@@ -115,7 +112,7 @@ pub enum Source {
     #[serde(skip)]
     Using(Box<Source>, Box<Source>, Vec<String>, JoinType),
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum DerivedMode {
     Table,
     Scalar,
@@ -133,7 +130,7 @@ pub struct Select {
     pub exists_keys: Option<usize>,
     #[serde(skip)]
     pub array_probe: bool,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memberships: Vec<Select>,
     pub items: Vec<Item>,
     pub sources: Vec<Source>,
