@@ -630,7 +630,7 @@ fn type_catalog() -> Table {
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Int4MultiRange => b'm',
-                    Type::AclItem => b'b',
+                    Type::RefCursor | Type::AclItem => b'b',
                     Type::Bool
                     | Type::RegtypeArray
                     | Type::AclArray
@@ -768,7 +768,8 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             add(oid, &definition.name, 2290, b'c');
         } else if let Some(def) = registry.base.types.get(&oid) {
             add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
-        } else if definition.varchar_domain
+        } else if definition.scalar_domain.is_some()
+            || definition.varchar_domain
             || definition.text_domain
             || definition.int_array_domain
             || definition.enum_domain.is_some()

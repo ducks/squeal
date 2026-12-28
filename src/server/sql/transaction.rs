@@ -433,6 +433,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    held_cursors: cursors::Cursors,
     prepared: BTreeMap<String, sql_prepare::Entry>,
     lock_owner: Arc<()>,
     pub(crate) user: String,
@@ -895,6 +896,7 @@ impl Session {
             settings: super::settings_state::SettingsState::new(defaults),
             sequence_currvals: BTreeMap::new(),
             sequence_last: None,
+            held_cursors: Default::default(),
             simple_batch: false,
             notices: Vec::new(),
             endpoint: Default::default(),
@@ -983,7 +985,11 @@ impl Session {
             }
         }
         self.settings.finish(false);
-        let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
+        let mut previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
+        if let Ownership::Explicit(tx) | Ownership::Implicit(tx) = &mut previous {
+            self.held_cursors = std::mem::take(&mut tx.cursors);
+            self.held_cursors.finish(false);
+        }
         self.failed_transaction_time = match &previous {
             Ownership::Explicit(tx) => Some(tx.started_at),
             Ownership::FailedExplicit => self.failed_transaction_time,
@@ -1054,7 +1060,7 @@ impl Session {
                     held: Default::default(),
                     relations: Default::default(),
                     notifications: Vec::new(),
-                    cursors: Default::default(),
+                    cursors: std::mem::take(&mut self.held_cursors),
                     temporary: self.temporary.clone(),
                     started_at,
                     committed,
@@ -1150,13 +1156,16 @@ impl Session {
 
     pub async fn sync(&mut self) -> Result<SyncOutcome, SqlError> {
         if matches!(self.ownership, Ownership::Implicit(_)) {
-            let Ownership::Implicit(tx) = std::mem::replace(&mut self.ownership, Ownership::Idle)
+            let Ownership::Implicit(mut tx) =
+                std::mem::replace(&mut self.ownership, Ownership::Idle)
             else {
                 unreachable!()
             };
             self.transaction_ended = true;
             self.snapshot_leases.clear();
+            self.held_cursors = std::mem::take(&mut tx.cursors);
             let result = tx.commit(&self.endpoint);
+            self.held_cursors.finish(result.is_ok());
             self.settings.finish(result.is_ok());
             self.temporary = result?;
         }
@@ -1444,12 +1453,15 @@ impl Session {
             self.transaction_ended = true;
             self.snapshot_leases.clear();
             return match previous {
-                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                Ownership::Implicit(mut tx) | Ownership::Explicit(mut tx) => {
+                    self.held_cursors = std::mem::take(&mut tx.cursors);
                     if commit {
                         let result = tx.commit(&self.endpoint);
+                        self.held_cursors.finish(result.is_ok());
                         self.settings.finish(result.is_ok());
                         self.temporary = result?;
                     } else {
+                        self.held_cursors.finish(false);
                         if let (Some(base), Some(aborted)) = (&mut self.temporary, &tx.temporary) {
                             base.restore_headers(aborted, true)
                         }
@@ -1606,24 +1618,35 @@ impl Session {
         if let Statement::Cursor(mut command) = statement {
             let context = self.command_context();
             let local = match &mut *command {
-                super::parser::CursorCommand::Declare(_, query) => self.local_cursor(query)?,
+                super::parser::CursorCommand::Declare(_, query, _) => self.local_cursor(query)?,
                 _ => self.has_temporary_tables(),
             };
-            let Ownership::Explicit(tx) = &mut self.ownership else {
-                return match *command {
-                    super::parser::CursorCommand::Declare(..) => Err(SqlError::new(
-                        "25P01",
-                        "DECLARE CURSOR can only be used in transaction blocks",
-                    )),
-                    super::parser::CursorCommand::Close(None) => {
-                        Ok((Output::command("CLOSE CURSOR ALL"), None))
-                    }
-                    super::parser::CursorCommand::Close(Some(name))
-                    | super::parser::CursorCommand::Fetch { name, .. } => Err(SqlError::new(
-                        "34000",
-                        format!("cursor \"{name}\" does not exist"),
-                    )),
+            if !matches!(self.ownership, Ownership::Explicit(_))
+                && matches!(
+                    &*command,
+                    super::parser::CursorCommand::Declare(_, _, false)
+                )
+            {
+                return Err(SqlError::new(
+                    "25P01",
+                    "DECLARE CURSOR can only be used in transaction blocks",
+                ));
+            }
+            if matches!(self.ownership, Ownership::Idle) {
+                let db = self.lock().await?;
+                let catalog = if local {
+                    self.temporary
+                        .as_deref()
+                        .ok_or_else(temporary::unsupported)?
+                } else {
+                    &db.catalog
                 };
+                let output = self.held_cursors.run(*command, catalog, context)?;
+                self.held_cursors.finish(true);
+                return Ok((output, None));
+            }
+            let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
+                return Err(Self::aborted());
             };
             tx.executed = true;
             return tx
@@ -2053,8 +2076,9 @@ impl Session {
                         failure,
                         None,
                         &identity,
-                        &mut Default::default(),
+                        &mut self.held_cursors,
                     )?;
+                    self.held_cursors.finish(failure.is_none());
                     identity.complete(failure.is_none());
                     drop(catalog);
                     if self.settings.allows_notice() {

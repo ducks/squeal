@@ -348,6 +348,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Identifier(_, args, _)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
+        | Kind::XmlMapping(_, args)
         | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)

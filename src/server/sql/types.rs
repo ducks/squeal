@@ -251,6 +251,7 @@ impl SqlError {
 pub enum Type {
     AclArray,
     AclItem,
+    RefCursor,
     Int4MultiRange,
     RegtypeArray,
     Record,
@@ -345,6 +346,7 @@ impl Type {
             "anyrange" => Ok(Self::AnyRange),
             "anyelement" => Ok(Self::AnyElement),
             "anyenum" => Ok(Self::AnyEnum),
+            "refcursor" => Ok(Self::RefCursor),
             "int4multirange" => Ok(Self::Int4MultiRange),
             "int4range" => Ok(Self::Int4Range),
             "json" => Ok(Self::Json),
@@ -403,6 +405,7 @@ impl Type {
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
             Self::AclItem => "aclitem",
+            Self::RefCursor => "refcursor",
             Self::Int4MultiRange => "int4multirange",
             Self::Range(kind) => kind.name(),
             Self::Halfvec(_) => "halfvec",
@@ -466,6 +469,7 @@ impl Type {
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
             Self::AclItem => "aclitem",
+            Self::RefCursor => "refcursor",
             Self::Int4MultiRange => "int4multirange",
             Self::Range(kind) => kind.name(),
             Self::Halfvec(_) => "halfvec",
@@ -529,6 +533,7 @@ impl Type {
             }
             Self::Int4Range => 3904,
             Self::AclItem => 1033,
+            Self::RefCursor => 1790,
             Self::Int4MultiRange => 4451,
             Self::Range(kind) => kind.oid(),
             // Native extension-compatible type, not a PostgreSQL-wide identity.
@@ -878,6 +883,15 @@ pub fn cast_context(
     let (source, target) = (plain(source), plain(target));
     super::column_functions::validate_cast(source, target)?;
     if source == Type::RegtypeArray && matches!(target, Type::Text | Type::RegtypeArray) {
+        return Ok(value);
+    }
+    if target == Type::RefCursor
+        && matches!(
+            source,
+            Type::Unknown | Type::Text | Type::Name | Type::RefCursor
+        )
+        || source == Type::RefCursor && target == Type::Text
+    {
         return Ok(value);
     }
     if target == Type::Int4MultiRange && matches!(source, Type::Text | Type::Unknown | Type::Name) {

@@ -1148,6 +1148,9 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         (Value::Text(text), Type::TxidSnapshot) => {
             super::txid::input(text).is_ok_and(|s| s == *text)
         }
+        (Value::Text(text), Type::RefCursor) => {
+            text.len() <= 1024 * 1024 && !text.contains(char::from(0))
+        }
         (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
         (Value::Text(text), Type::Text | Type::Collated(_)) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {

@@ -310,6 +310,15 @@ pub fn input_with_path(
             return Ok(oid);
         }
     }
+    if let Some(id) = name
+        .schema
+        .as_ref()
+        .and_then(|s| relations.schema_oids.get(s))
+    {
+        if let Some(oid) = relations.names.get(&format!("\u{1f}{id:x}:{}", name.name)) {
+            return Ok(*oid);
+        }
+    }
     if path.public_visible(name.schema.as_deref()) {
         if let Some(oid) = relations.names.get(&name.name) {
             return Ok(*oid);
@@ -391,6 +400,17 @@ pub fn output_with_path(
         .map_or_else(
             || oid.to_string(),
             |(name, _)| {
+                if let Some((oid, relation)) =
+                    name.strip_prefix('\u{1f}').and_then(|s| s.split_once(':'))
+                {
+                    if let Some((schema, _)) = relations.and_then(|r| {
+                        r.schema_oids
+                            .iter()
+                            .find(|(_, id)| u32::from_str_radix(oid, 16).ok() == Some(**id))
+                    }) {
+                        return format!("{}.{}", quote(schema), quote(relation));
+                    }
+                }
                 let name = quote(name);
                 if path == super::SearchPath::Empty {
                     format!("public.{name}")
@@ -530,6 +550,18 @@ fn resolve_expr_collect(
                 arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
             }
             resolve_expr_collect(arg, relations, targets, path)?;
+        }
+        ExprKind::Call(name, args)
+            if super::xml_mapping::resolve(name) == Some(super::xml_mapping::Operation::Table)
+                && args.len() == 4 =>
+        {
+            let arg = &mut args[0];
+            if matches!(arg.kind, ExprKind::Literal(Value::Text(_), Type::Unknown)) {
+                arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
+            }
+            for arg in args {
+                resolve_expr_collect(arg, relations, targets, path)?
+            }
         }
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)

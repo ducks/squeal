@@ -116,6 +116,7 @@ pub(crate) mod uuid;
 mod varchar;
 #[cfg(test)]
 mod write_prepare_tests;
+mod xml_mapping;
 mod zone_call;
 
 pub use bind::Column;

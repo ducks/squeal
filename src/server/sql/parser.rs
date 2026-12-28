@@ -343,7 +343,7 @@ pub enum EnumChange {
 
 #[derive(Clone, Debug)]
 pub enum CursorCommand {
-    Declare(String, Box<Select>),
+    Declare(String, Box<Select>, bool),
     Fetch {
         name: String,
         count: usize,
@@ -3876,11 +3876,21 @@ impl Parser<'_> {
             let name = self.identifier()?;
             self.eat("scroll");
             self.expect("cursor")?;
+            let hold = if self.eat("with") {
+                self.expect("hold")?;
+                true
+            } else {
+                if self.eat("without") {
+                    self.expect("hold")?
+                }
+                false
+            };
             self.expect("for")?;
             self.expect("select")?;
             return Ok(Statement::Cursor(Box::new(CursorCommand::Declare(
                 name,
                 Box::new(self.select()?),
+                hold,
             ))));
         }
         let move_only = self.eat("move");
@@ -4800,11 +4810,15 @@ impl Parser<'_> {
                     self.expect(")")?;
                 } else if !matches!(
                     base,
-                    Type::Varchar(None) | Type::Text | Type::Array(super::array::Element::Int4)
+                    Type::Bool
+                        | Type::Date
+                        | Type::Varchar(None)
+                        | Type::Text
+                        | Type::Array(super::array::Element::Int4)
                 ) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only unconstrained text, varchar and integer array domains are supported",
+                        "only unconstrained boolean, date, text, varchar and integer array domains are supported",
                     ));
                 }
                 return Ok(Administration::CreateDomain(name, base, labels).statement());
