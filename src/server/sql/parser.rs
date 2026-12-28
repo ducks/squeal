@@ -4475,12 +4475,6 @@ impl Parser<'_> {
                 }
             }
             if !aliases.is_empty() || self.is("as") {
-                if name.schema.as_deref() == Some("pg_temp") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "temporary CREATE TABLE AS is not supported",
-                    ));
-                }
                 self.expect("as")?;
                 let wrapped = self.eat("(");
                 let query = if self.eat("values") {
