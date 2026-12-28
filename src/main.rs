@@ -204,6 +204,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         }
         "namespace" => "standalone: creates its own schemas and objects for namespace checks",
         "sysviews" => "standalone: reads built-in views using its own session objects",
+        "partition_info" => {
+            "standalone: creates and attaches the partition hierarchy and its indexes"
+        }
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }

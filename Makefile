@@ -491,6 +491,10 @@ test-upstream-sql:
 	python3 tests/row_trigger_events.py
 	python3 tests/write_rules.py
 	python3 tests/whole_row.py
+	python3 tests/catalog_acl_arrays.py
+	python3 tests/default_privileges.py
+	python3 tests/type_ownership.py
+	python3 tests/partition_tree.py
 	python3 tests/cursor_memory.py
 	python3 tests/double_casts.py
 	python3 tests/float_math.py
