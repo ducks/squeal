@@ -35,7 +35,7 @@ def observe(port, native=False):
             results.append((sql, code, rows(events)))
 
         check("SELECT NULL ~ '(a)?', 'x' !~ NULL, regexp_replace(NULL,'(a)?','x','g')")
-        for pattern in ['(ab', 'abc)', '(ab)?(', '(ab)?[c', '(ab)?*']:
+        for pattern in ['(ab', 'abc)', '(ab)?(', '(ab)?[c', '(ab)?*', '(ab)?+']:
             check(f"SELECT 'abc' ~ '{pattern}'", '2201B')
         check("CREATE TABLE samples (id integer, t text, p text)")
         pairs = [(t, p) for t in TEXTS for p in PATTERNS]

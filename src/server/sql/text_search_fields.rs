@@ -143,7 +143,9 @@ fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Bran
             ')' => {
                 let before = groups.pop().ok_or_else(unbalanced)?;
                 let optional = pattern.next_if_eq(&'?').is_some();
-                if matches!(pattern.peek(), Some('?' | '+' | '*' | '{')) {
+                if pattern.peek() == Some(&'?')
+                    || (!optional && matches!(pattern.peek(), Some('+' | '*' | '{')))
+                {
                     return Err(unsupported());
                 }
                 if optional {
