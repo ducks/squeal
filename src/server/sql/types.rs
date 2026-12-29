@@ -294,6 +294,9 @@ pub enum Type {
     AnyArray,
     AnyRange,
     AnyElement,
+    AnyCompatibleRange,
+    AnyCompatibleArray,
+    AnyCompatible,
     AnyEnum,
     Any,
     Domain(super::domains::Domain),
@@ -386,6 +389,9 @@ impl Type {
             "anyarray" => Ok(Self::AnyArray),
             "anyrange" => Ok(Self::AnyRange),
             "anyelement" => Ok(Self::AnyElement),
+            "anycompatiblerange" => Ok(Self::AnyCompatibleRange),
+            "anycompatiblearray" => Ok(Self::AnyCompatibleArray),
+            "anycompatible" => Ok(Self::AnyCompatible),
             "anyenum" => Ok(Self::AnyEnum),
             "refcursor" => Ok(Self::RefCursor),
             "int4multirange" => Ok(Self::Int4MultiRange),
@@ -439,6 +445,9 @@ impl Type {
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
             Self::AnyElement => "anyelement",
+            Self::AnyCompatibleRange => "anycompatiblerange",
+            Self::AnyCompatibleArray => "anycompatiblearray",
+            Self::AnyCompatible => "anycompatible",
             Self::AnyEnum => "anyenum",
             Self::Base(_) => "base",
             Self::Composite(_) => "record",
@@ -504,6 +513,9 @@ impl Type {
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
             Self::AnyElement => "anyelement",
+            Self::AnyCompatibleRange => "anycompatiblerange",
+            Self::AnyCompatibleArray => "anycompatiblearray",
+            Self::AnyCompatible => "anycompatible",
             Self::AnyEnum => "anyenum",
             Self::Base(_) => "base",
             Self::Composite(_) => "record",
@@ -570,6 +582,9 @@ impl Type {
             Self::AnyArray => 2277,
             Self::AnyRange => 3831,
             Self::AnyElement => 2283,
+            Self::AnyCompatibleRange => 5080,
+            Self::AnyCompatibleArray => 5078,
+            Self::AnyCompatible => 5077,
             Self::AnyEnum => 3500,
             Self::Composite(oid) | Self::Base(oid) | Self::Enum(oid) | Self::Hstore(oid) => {
                 oid as i32
@@ -637,7 +652,7 @@ impl Type {
     }
     pub fn size(self) -> i16 {
         match self {
-            Self::Any | Self::AnyElement | Self::Void => 4,
+            Self::Any | Self::AnyElement | Self::AnyCompatible | Self::Void => 4,
             Self::Internal => 8,
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
@@ -977,7 +992,14 @@ pub fn cast_context(
             "cannot accept a value of type pg_node_tree",
         ));
     }
-    if matches!(target, Type::Any | Type::AnyElement) {
+    if matches!(
+        target,
+        Type::Any
+            | Type::AnyElement
+            | Type::AnyCompatible
+            | Type::AnyCompatibleRange
+            | Type::AnyCompatibleArray
+    ) {
         return if value == Value::Null {
             Ok(value)
         } else {

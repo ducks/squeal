@@ -670,6 +670,9 @@ fn type_catalog() -> Table {
                     | Type::Cstring
                     | Type::AnyArray
                     | Type::AnyRange
+                    | Type::AnyCompatible
+                    | Type::AnyCompatibleArray
+                    | Type::AnyCompatibleRange
                     | Type::AnyElement
                     | Type::AnyEnum => b'p',
                     Type::Base(_) | Type::Collated(_) => b'b',

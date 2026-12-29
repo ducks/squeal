@@ -1,7 +1,9 @@
+mod polymorphic;
 use super::{
     bind::{self, Bound, Column, Kind},
     parser::{self, Item, Statement},
 };
+use polymorphic::polymorphic;
 
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -193,11 +195,51 @@ impl Registry {
                         "function enum type no longer exists",
                     ));
                 }
-                if sql.plpgsql
-                    && (sql.module.is_some()
-                        || sql.return_body
-                        || sql.args.iter().any(|(_, ty)| *ty == Type::AnyElement))
-                {
+                for ty in sql.args.iter().map(|arg| arg.1).chain([sql.result]) {
+                    use super::array::Element;
+                    match ty {
+                        Type::Range(kind) | Type::Array(Element::Range(kind))
+                            if !kind.registered(enums) =>
+                        {
+                            return Err(SqlError::new(
+                                "42704",
+                                "function range type no longer exists",
+                            ));
+                        }
+                        Type::Array(e @ Element::Enum(oid, _))
+                            if enums.array_element(oid) != Some(e) =>
+                        {
+                            return Err(SqlError::new(
+                                "42704",
+                                "function enum array type no longer exists",
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+                sql.validate_result()?;
+                if let Some(name) = &sql.output_name {
+                    if name.is_empty()
+                        || name.len() > 63
+                        || name.contains('\0')
+                        || sql.plpgsql
+                        || sql.internal
+                        || sql.module.is_some()
+                        || sql.setof
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported function output parameter",
+                        ));
+                    }
+                    if sql.args.iter().any(|(n, _)| n.as_ref() == Some(name)) {
+                        return Err(SqlError::new(
+                            "42P13",
+                            format!("parameter name \"{name}\" used more than once"),
+                        ));
+                    }
+                }
+                if sql.plpgsql && (sql.module.is_some() || sql.return_body || sql.polymorphic()) {
                     return Err(SqlError::new(
                         "0A000",
                         "unsupported scalar PL/pgSQL signature",
@@ -219,9 +261,6 @@ impl Registry {
                 } else if sql.polymorphic() {
                     sql.shape(&definition.body, Some(enums))?;
                 } else {
-                    if matches!(sql.result, Type::AnyElement | Type::AnyEnum) {
-                        return Err(SqlError::new("42P13", "cannot determine result data type"));
-                    }
                     if definition
                         .table_command(Some(enums), super::SearchPath::Public)?
                         .is_some()
@@ -326,6 +365,8 @@ pub struct Signature {
     pub args: Vec<(Option<String>, Type)>,
     pub result: Type,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
     pub strict: bool,
     #[serde(default)]
@@ -356,7 +397,13 @@ fn supported(ty: Type) -> bool {
             | super::txid::XID
             | super::txid::XID8
             | super::txid::PG_SNAPSHOT
-            | Type::Array(super::array::Element::Int4)
+            | Type::Array(_)
+            | Type::Numeric
+            | Type::Int4Range
+            | Type::Range(_)
+            | Type::Date
+            | Type::Timestamp(_)
+            | Type::Timestamptz(_)
             | Type::Bool
             | Type::Float4
             | Type::Float8
@@ -393,7 +440,8 @@ fn scalar(expr: &Bound) -> bool {
                     && scalar(fallback)
                     && branches.iter().all(|(a, b)| scalar(a) && scalar(b))
             }
-            Kind::ArrayConstructor(_, args, _)
+            Kind::RangeCall(_, args)
+            | Kind::ArrayConstructor(_, args, _)
             | Kind::SqlCall(_, args)
             | Kind::BitString(_, args)
             | Kind::BinaryString(_, args)
@@ -467,54 +515,6 @@ impl Signature {
         self.args.iter().map(|(_, ty)| *ty).collect()
     }
 
-    fn polymorphic(&self) -> bool {
-        self.args
-            .iter()
-            .any(|(_, ty)| matches!(ty, Type::AnyElement | Type::AnyEnum))
-    }
-
-    fn specialize(&self, types: &[Type]) -> Result<Self> {
-        let mut signature = self.clone();
-        let mut concrete = None;
-        for ((_, target), ty) in self.args.iter().zip(types) {
-            if !matches!(target, Type::AnyElement | Type::AnyEnum) || *ty == Type::Unknown {
-                continue;
-            }
-            if concrete
-                .replace(*ty)
-                .is_some_and(|previous| previous != *ty)
-            {
-                return Err(SqlError::new(
-                    "42883",
-                    "polymorphic argument types do not match",
-                ));
-            }
-        }
-        let resolved = concrete.ok_or_else(|| {
-            SqlError::new(
-                "42804",
-                "could not determine polymorphic type because input has type unknown",
-            )
-        })?;
-        if (self.result == Type::AnyEnum || self.args.iter().any(|(_, ty)| *ty == Type::AnyEnum))
-            && !matches!(resolved, Type::Enum(_))
-        {
-            return Err(SqlError::new(
-                "42883",
-                "anyenum arguments require an enum type",
-            ));
-        }
-        for (_, target) in &mut signature.args {
-            if matches!(target, Type::AnyElement | Type::AnyEnum) {
-                *target = resolved;
-            }
-        }
-        if matches!(self.result, Type::AnyElement | Type::AnyEnum) {
-            signature.result = resolved;
-        }
-        Ok(signature)
-    }
-
     fn shape(
         &self,
         body: &str,
@@ -523,7 +523,7 @@ impl Signature {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
-            || (!supported(self.result) && !matches!(self.result, Type::AnyElement | Type::AnyEnum))
+            || (!supported(self.result) && !polymorphic(self.result))
             || !matches!(self.volatility, b'i' | b's' | b'v')
             || !matches!(self.parallel, b's' | b'r' | b'u')
         {
@@ -532,7 +532,7 @@ impl Signature {
         let mut names = BTreeSet::new();
         let mut columns = Vec::new();
         for (name, ty) in &self.args {
-            if !supported(*ty) && !matches!(ty, Type::AnyElement | Type::AnyEnum)
+            if !supported(*ty) && !polymorphic(*ty)
                 || name
                     .as_ref()
                     .is_some_and(|n| n.is_empty() || n.len() > 63 || n.contains('\0'))
@@ -743,18 +743,20 @@ pub(super) fn bind_call<'a>(
                 })
         })
     };
+    let actual: Vec<_> = args.iter().map(|a| a.ty).collect();
     let mut matches = Vec::new();
     let mut best = 0;
     for (oid, d) in candidates {
         let types = d.types();
         if args.len() != types.len()
-            || (types.contains(&Type::AnyEnum)
-                && !args.iter().zip(&types).any(|(arg, t)| {
-                    matches!(t, Type::AnyEnum | Type::AnyElement) && matches!(arg.ty, Type::Enum(_))
-                }))
+            || d.sql.as_ref().is_some_and(|sig| {
+                sig.polymorphic()
+                    && sig
+                        .specialize(&actual)
+                        .is_err_and(|err| err.code == "42883")
+            })
             || !args.iter().zip(&types).all(|(a, t)| {
-                *t == Type::AnyElement
-                    || (*t == Type::AnyEnum && matches!(a.ty, Type::Enum(_)))
+                polymorphic(*t)
                     || implicit(a.ty, *t)
                     || composite_arg(a, *t)
                     || context
@@ -817,7 +819,7 @@ pub(super) fn bind_call<'a>(
     let mut arg_types = Vec::new();
     let specialized;
     let sql = if sql.polymorphic() {
-        arg_types = args.iter().map(|a| a.ty).collect();
+        arg_types = actual;
         specialized = sql.specialize(&arg_types)?;
         &specialized
     } else {

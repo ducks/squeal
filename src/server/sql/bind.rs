@@ -2185,7 +2185,13 @@ fn bind_scalar(
                     args.iter().map(child).collect::<Result<_>>()?,
                     context,
                 )
-                .map_err(|e| e.at(expr.position));
+                .map_err(|e| {
+                    if e.code == "42804" {
+                        e
+                    } else {
+                        e.at(expr.position)
+                    }
+                });
             }
             return Err(SqlError::new(
                 "42883",
@@ -2338,7 +2344,13 @@ fn bind_scalar(
                         args.iter().map(child).collect::<Result<_>>()?,
                         context,
                     )
-                    .map_err(|e| e.at(expr.position));
+                    .map_err(|e| {
+                        if e.code == "42804" {
+                            e
+                        } else {
+                            e.at(expr.position)
+                        }
+                    });
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);

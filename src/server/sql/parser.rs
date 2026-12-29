@@ -4430,7 +4430,7 @@ impl Parser<'_> {
                 self.expect("function")?;
                 let name = self.relation_name()?;
                 let args = self
-                    .function_arguments(false)?
+                    .function_arguments()?
                     .into_iter()
                     .map(|(_, ty)| ty)
                     .collect();
@@ -6874,7 +6874,7 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 let types = if self.is("(") {
                     Some(
-                        self.function_arguments(false)?
+                        self.function_arguments()?
                             .into_iter()
                             .map(|(_, ty)| ty)
                             .collect(),
