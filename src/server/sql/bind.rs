@@ -1570,16 +1570,16 @@ fn bind_scalar(
                     return super::operator::bind(name, vec![a, child(b)?], context);
                 }
             }
-            if a.ty == Type::Range(super::ranges::Kind::Numeric)
-                || (a.ty.is_numeric() && op == "<@")
+            let numeric_range_op = a.ty == Type::Range(super::ranges::Kind::Numeric)
+                || (a.ty.is_numeric() && op == "<@");
+            if let Some(operation) =
+                super::ranges::calls::Op::operator(op).filter(|_| numeric_range_op)
             {
-                if let Some(operation) = super::ranges::calls::Op::operator(op) {
-                    let right = child(b)?;
-                    let operation = operation.for_types(a.ty, right.ty);
-                    return operation
-                        .bind("?column?", vec![a, right])
-                        .map_err(|e| e.at(expr.position));
-                }
+                let right = child(b)?;
+                let operation = operation.for_types(a.ty, right.ty);
+                return operation
+                    .bind("?column?", vec![a, right])
+                    .map_err(|e| e.at(expr.position));
             }
             if op == "-|-" {
                 return Err(
