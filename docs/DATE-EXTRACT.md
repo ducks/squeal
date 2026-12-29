@@ -30,8 +30,8 @@ observations, 98 timetz comparisons, nine wire conversations and timetz
 restart check also passed. Formatting passed. The broader SQL suite matched
 2,098 statements and passed its protocol checks and scripts.
 
-The two CURRENT_DATE queries require separate current-date support. Date input,
-DateStyle, constructors, arithmetic and truncation are outside this slice.
+[Date input](DATE.md) provides CURRENT_DATE, session ordering and day counts.
+[Calendar functions](DATE-CONSTRUCTORS.md) cover constructors and truncation.
 These differential checks give no whole-file compatibility credit.
 
 Field names are clipped to 63 bytes at a UTF-8 boundary. The compatible
