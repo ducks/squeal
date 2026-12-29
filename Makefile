@@ -534,6 +534,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/hash_opclasses.py
 	python3 tests/user_ranges.py
 	python3 tests/range_subtypes.py
+	python3 tests/composite_ranges.py
 	python3 tests/async_notify.py
 	python3 tests/create_table_as.py
 	python3 tests/copy_directory.py

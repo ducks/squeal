@@ -2730,7 +2730,15 @@ impl Parser<'_> {
                         }
                         ExprKind::Row(_) => break cast.unwrap_or(&Type::Record),
                         _ => {
-                            let bound = super::bind::bind(inner, &[])?;
+                            let bound = super::bind::bind_with_context(
+                                inner,
+                                &[],
+                                BindingContext {
+                                    enums: self.enums,
+                                    search_path: self.search_path,
+                                    ..Default::default()
+                                },
+                            )?;
                             if super::bind::volatile(&bound) {
                                 return Err(SqlError::new(
                                     "0A000",
@@ -4812,7 +4820,34 @@ impl Parser<'_> {
                     };
                     return Ok(Statement::ChangeEnum(name, change));
                 }
-                if !self.eat("add") || !self.eat("value") {
+                if !self.eat("add") {
+                    return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
+                }
+                if self.eat("attribute") {
+                    self.identifier()?;
+                    let ty = self.datatype()?;
+                    if let Type::Range(super::ranges::Kind::User(
+                        _,
+                        super::ranges::Definition::Int4Composite(id, _),
+                    )) = ty
+                    {
+                        if self
+                            .enums
+                            .and_then(|r| r.resolve(name.schema.as_deref(), &name.name))
+                            == Some(id)
+                        {
+                            return Err(SqlError::new(
+                                "42P16",
+                                format!("composite type {name} cannot be made a member of itself"),
+                            ));
+                        }
+                    }
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported ALTER TYPE ADD ATTRIBUTE",
+                    ));
+                }
+                if !self.eat("value") {
                     return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
                 }
                 let if_not_exists = self.eat("if");
@@ -7314,6 +7349,21 @@ impl Parser<'_> {
                 Ok(Definition::Int4Domain(id))
             }
             Some(Type::Int4) if diff.is_none() && collation.is_none() => Ok(Definition::Int4),
+            Some(Type::Composite(id)) if diff.is_none() && collation.is_none() => {
+                let fields = self
+                    .enums
+                    .and_then(|r| r.base.composites.get(&id))
+                    .ok_or_else(|| SqlError::new("42704", "unknown composite subtype"))?;
+                if !(1..=128).contains(&fields.len())
+                    || fields.iter().any(|(_, ty)| *ty != Type::Int4)
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "composite range bounds require integer attributes",
+                    ));
+                }
+                Ok(Definition::Int4Composite(id, fields.len() as u8))
+            }
             Some(Type::Array(super::array::Element::Int4))
                 if diff.is_none() && collation.is_none() =>
             {

@@ -518,7 +518,7 @@ pub(super) fn encode(
             ));
         }
         (Value::Null, _) => None,
-        (Value::Record(record), Type::Record) => {
+        (Value::Record(record), Type::Record | Type::Composite(_)) => {
             Some(record.binary(|ty, value| encode(value, ty, 1, context))?)
         }
         (Value::Bool(value), Type::Bool) => Some(vec![u8::from(*value)]),

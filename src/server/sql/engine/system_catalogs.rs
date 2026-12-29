@@ -782,6 +782,7 @@ pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
                 ),
                 Definition::Int4Array => (Type::Array(crate::sql::array::Element::Int4), 0, 0),
                 Definition::Varbit => (Type::Varbit(None), 0, 0),
+                Definition::Int4Composite(id, _) => (Type::Composite(id), 0, 0),
                 Definition::Float8 => (Type::Float8, 0, 0),
                 Definition::Float8Diff => (Type::Float8, 0, 219),
                 Definition::TextC => (Type::Text, C_COLLATION, 0),

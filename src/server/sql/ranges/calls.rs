@@ -212,6 +212,9 @@ impl Op {
                     .enumerate()
                     .map(|(i, arg)| {
                         let target = if i == 2 { Type::Text } else { element };
+                        if let Type::Composite(id) = target {
+                            return super::composite::endpoint(arg, id, context);
+                        }
                         if !implicit(arg.ty, target) {
                             return Err(invalid());
                         }
