@@ -4,7 +4,7 @@ fn range_error() -> SqlError {
     SqlError::new("22008", "interval out of range")
 }
 
-fn finite(v: Interval) -> Result<Value> {
+fn validate(v: &Interval) -> Result<()> {
     let months = i32::try_from(v.months).map_err(|_| range_error())?;
     let days = i32::try_from(v.days).map_err(|_| range_error())?;
     let micros = i64::try_from(v.micros).map_err(|_| range_error())?;
@@ -14,6 +14,11 @@ fn finite(v: Interval) -> Result<Value> {
     ) {
         return Err(range_error());
     }
+    Ok(())
+}
+
+fn finite(v: Interval) -> Result<Value> {
+    validate(&v)?;
     Ok(Value::Scalar(Kind::Interval, v.postgres()))
 }
 
@@ -124,5 +129,42 @@ pub(in super::super) fn binary(op: &str, left: Value, right: Value) -> Result<Va
             "XX000",
             "invalid interval arithmetic operands",
         )),
+    }
+}
+
+#[derive(Default)]
+pub(in super::super) struct IntervalAggregate {
+    sum: Interval,
+    count: usize,
+    positive: bool,
+    negative: bool,
+}
+
+impl IntervalAggregate {
+    pub(in super::super) fn add(&mut self, text: &str) -> Result<()> {
+        match text {
+            "infinity" => self.positive = true,
+            "-infinity" => self.negative = true,
+            _ => {
+                let input = Interval::read(text)?;
+                self.sum.months += input.months;
+                self.sum.days += input.days;
+                self.sum.micros += input.micros;
+                validate(&self.sum)?;
+                self.count += 1;
+            }
+        }
+        Ok(())
+    }
+
+    pub(in super::super) fn finish(self, average: bool) -> Result<Value> {
+        match (self.positive, self.negative) {
+            (true, true) => Err(range_error()),
+            (true, false) => Ok(infinite(false)),
+            (false, true) => Ok(infinite(true)),
+            _ if self.count == 0 => Ok(Value::Null),
+            _ if average => scale(&self.sum.postgres(), self.count as f64, true),
+            _ => finite(self.sum),
+        }
     }
 }

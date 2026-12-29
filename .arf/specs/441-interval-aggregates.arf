@@ -1,0 +1,15 @@
+what = "Aggregate interval fields and evaluate interval finiteness."
+why = "The interval regression averages a filtered set of finite values in verbose mode."
+how = "Accumulate checked finite fields separately from signed infinities. Divide with existing interval scaling for averages and use wide comparisons for extrema."
+backup = "Leave unsupported window and interval typmod behavior explicit."
+[context]
+id = "441-interval-aggregates"
+status = "complete"
+branch = "feat/interval-aggregates"
+depends_on = ["434-interval-arithmetic"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare sum, average, min, max and isfinite with nulls, overflow, finite values and infinities."]
+validation = ["cargo build --bin squeal && python3 tests/interval_aggregates.py","make lint"]
+evidence = ["docs/INTERVAL-AGGREGATES.md"]

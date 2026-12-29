@@ -2591,7 +2591,10 @@ fn bind_scalar(
                 let input = child(&args[0])?;
                 if matches!(
                     input.ty,
-                    Type::Date | Type::Timestamp(_) | Type::Timestamptz(_)
+                    Type::Date
+                        | Type::Timestamp(_)
+                        | Type::Timestamptz(_)
+                        | super::clock_types::INTERVAL
                 ) {
                     return Ok(Bound {
                         kind: Kind::IsFinite(Box::new(input)),
@@ -3761,6 +3764,9 @@ fn evaluate_scalar(
             Value::Date(day) => Value::Bool(!matches!(day, i32::MIN | i32::MAX)),
             Value::Timestamp(t) | Value::Timestamptz(t) => {
                 Value::Bool(!matches!(t, i64::MIN | i64::MAX))
+            }
+            Value::Scalar(super::discovery::Kind::Interval, text) => {
+                Value::Bool(!text.ends_with("infinity"))
             }
             _ => unreachable!("bound finite input"),
         },
