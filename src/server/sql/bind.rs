@@ -2111,7 +2111,7 @@ fn bind_scalar(
         ExprKind::AtZone(args) => {
             let mut values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
             values.reverse();
-            return super::zone_call::bind("timezone", values, expr.position);
+            return super::zone_call::bind("timezone", values, expr.position, context);
         }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
@@ -2508,6 +2508,7 @@ fn bind_scalar(
                     name,
                     args.iter().map(child).collect::<Result<_>>()?,
                     expr.position,
+                    context,
                 );
             }
             if let Some(

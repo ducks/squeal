@@ -1,4 +1,5 @@
 mod calendar;
+mod timestamp;
 use super::{
     bind::{self, Bound, Kind},
     discovery::Kind as Scalar,
@@ -10,10 +11,16 @@ use super::{
 pub enum Operation {
     Setting,
     Convert,
+    Timestamp,
     Calendar(calendar::Function),
 }
 
-pub(super) fn bind(name: &str, mut args: Vec<Bound>, position: usize) -> Result<Bound> {
+pub(super) fn bind(
+    name: &str,
+    mut args: Vec<Bound>,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
     if matches!(
         name,
         "make_date" | "make_time" | "date_trunc" | "make_timestamp" | "date_bin"
@@ -45,6 +52,24 @@ pub(super) fn bind(name: &str, mut args: Vec<Bound>, position: usize) -> Result<
                 text(zone)?;
             }
             (Operation::Convert, Type::Timetz(None))
+        }
+        ("timezone", [zones @ .., val]) if zones.len() <= 1 => {
+            if let [zone] = zones
+                && zone.ty != Type::Scalar(Scalar::Interval)
+            {
+                text(zone)?;
+            }
+            let ty = match val.ty {
+                Type::Timestamp(_) => Type::Timestamptz(None),
+                Type::Timestamptz(_) => Type::Timestamp(None),
+                Type::Unknown | Type::Date => {
+                    *val =
+                        bind::coerce_with_context(val.clone(), Type::Timestamptz(None), context)?;
+                    Type::Timestamp(None)
+                }
+                _ => return Err(invalid()),
+            };
+            (Operation::Timestamp, ty)
         }
         _ => return Err(invalid()),
     };
@@ -111,6 +136,9 @@ pub(super) fn evaluate(
         .collect::<Result<Vec<_>>>()?;
     if values.contains(&Value::Null) {
         return Ok(Value::Null);
+    }
+    if op == Operation::Timestamp {
+        return timestamp::evaluate(&values, ctx);
     }
     if let Operation::Calendar(function) = op {
         return calendar::evaluate(function, &values, ctx.timezone);

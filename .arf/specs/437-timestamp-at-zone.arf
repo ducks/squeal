@@ -1,0 +1,15 @@
+what = "Convert timestamps in both directions through AT TIME ZONE, AT LOCAL and timezone()."
+why = "The timestamptz script requires historical zone offsets, DST gaps, overlaps and direct function calls."
+how = "Resolve timestamp overloads in the binder and convert wall times or instants using the pinned TZif data and session settings."
+backup = "Preserve finite timestamp bounds and reject unrecognized zones and calendar intervals."
+[context]
+id = "437-timestamp-at-zone"
+status = "complete"
+branch = "feat/timestamp-at-zone"
+depends_on = ["432-relative-dates"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare both conversion directions, prepared parameters, transition boundaries and diagnostics against PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/timestamp_at_zone.py && python3 tests/relative_dates.py && python3 tests/timestamp_input.py && python3 tests/timetz.py"]
+evidence = ["docs/TIMESTAMP-AT-ZONE.md"]
