@@ -37,6 +37,20 @@ def observe(port, native=False):
         check('SELECT * FROM a JOIN b USING (y)', '42703')
         check('SELECT * FROM a JOIN b USING (k,k)', '42701')
         check('SELECT * FROM a JOIN a c ON a.k=c.k JOIN b USING (k)', '42702')
+        check("SELECT * FROM a NATURAL JOIN b ORDER BY x")
+        check("SELECT * FROM a NATURAL LEFT OUTER JOIN b ORDER BY x")
+        check("SELECT k,a.k,b.k FROM a NATURAL LEFT JOIN b ORDER BY x")
+        check("SELECT * FROM a NATURAL INNER JOIN b NATURAL JOIN a c")
+        check("SELECT * FROM a JOIN a c ON a.k=c.k NATURAL JOIN b", '42702')
+        check("CREATE TABLE no_shared (z int)")
+        check("SELECT * FROM a NATURAL LEFT JOIN no_shared ORDER BY x")
+        check("INSERT INTO no_shared VALUES (4),(5)")
+        check("SELECT * FROM a NATURAL JOIN no_shared ORDER BY x,z")
+        check("CREATE TABLE numrange_test(nr numrange)")
+        check("CREATE TABLE numrange_test2(nr numrange)")
+        check("INSERT INTO numrange_test VALUES ('empty'), ('(,5)'), ('[1.1,2.2)'), (NULL)")
+        check("INSERT INTO numrange_test2 VALUES ('empty'), ('(,5)'), ('[1.1,2.2)'), ('[1.1,2.2)'), (NULL)")
+        check("select * from numrange_test natural join numrange_test2 order by nr;")
     return results
 
 

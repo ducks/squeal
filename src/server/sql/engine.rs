@@ -2839,7 +2839,7 @@ fn bind_join_columns<'a>(
     context: BindingContext,
 ) -> Result<(SourcePlan<'a>, Vec<usize>)> {
     let (left, right, mut on, keys, join_type) = match source {
-        Source::Join(a, b, on, kind) => (a, b, Some(on), Vec::new(), kind),
+        Source::Join(a, b, on, kind) => (a, b, Some(on), None, kind),
         Source::Using(a, b, keys, kind) => (a, b, None, keys, kind),
         _ => unreachable!(),
     };
@@ -2903,7 +2903,7 @@ fn bind_join_columns<'a>(
             },
         )?
     } else {
-        join_using::bind(&keys, &columns, &mut visible, split, context)?
+        join_using::bind(keys.as_deref(), &columns, &mut visible, split, context)?
     };
     if matches!(join_type, super::parser::JoinType::Full)
         && (!matches!(left.kind, SourceKind::Table(..))

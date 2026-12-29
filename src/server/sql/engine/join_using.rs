@@ -1,12 +1,32 @@
 use super::*;
 
 pub(super) fn bind(
-    names: &[String],
+    names: Option<&[String]>,
     columns: &[Column],
     visible: &mut Vec<usize>,
     split: usize,
     context: BindingContext,
 ) -> Result<Bound> {
+    let inferred;
+    let names = if let Some(explicit) = names {
+        explicit
+    } else {
+        let right: BTreeSet<_> = visible[split..].iter().map(|&i| &columns[i].name).collect();
+        inferred = visible[..split]
+            .iter()
+            .map(|&i| &columns[i].name)
+            .filter(|name| right.contains(name))
+            .cloned()
+            .collect::<Vec<_>>();
+        if inferred.is_empty() {
+            return Ok(Bound {
+                kind: Kind::Literal(Value::Bool(true)),
+                ty: Type::Bool,
+                label: "?column?".into(),
+            });
+        }
+        &inferred
+    };
     if names.len() > 32 {
         return Err(limit("JOIN USING key limit exceeded"));
     }
