@@ -1413,18 +1413,17 @@ fn bind_scalar(
                 bound = coerce(bound, Type::Float8)?;
             }
             let ty = bound.ty;
-            if !(negative && ty == super::clock_types::INTERVAL)
-                && !matches!(
-                    ty,
-                    Type::Int2
-                        | Type::Int4
-                        | Type::Int8
-                        | Type::Float4
-                        | Type::Float8
-                        | Type::Numeric
-                        | Type::NumericModified { .. }
-                )
-            {
+            let supported = matches!(
+                ty,
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Float4
+                    | Type::Float8
+                    | Type::Numeric
+                    | Type::NumericModified { .. }
+            ) || (negative && ty == super::clock_types::INTERVAL);
+            if !supported {
                 return Err(SqlError::new("42883", format!("operator does not exist: {} {}", if negative { "-" } else { "+" }, ty.display_name()))
                     .at(expr.position).hint("No operator matches the given name and argument type. You might need to add an explicit type cast."));
             }

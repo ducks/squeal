@@ -55,3 +55,15 @@ infinities, zero, NaN, overflow and the upstream multiplication input rows.
 
 The first remaining difference in the unchanged script is the interval
 btree index. Aggregate and restricted field support remain incomplete.
+
+## Unary guard (436)
+
+Rust 1.86 Clippy reported nonminimal_bool on the negative-only interval
+guard. Naming the positive condition keeps the same operator set. Both
+strict lint runs and all 66 operator checks passed, including the new
+unary plus diagnostic. The remaining interval gaps above still apply.
+
+```sh
+TMPDIR=/tmp nix-shell --run 'make lint && cargo build --bin squeal && python3 tests/interval_operators.py'
+TMPDIR=/tmp nix-shell -I nixpkgs=/nix/store/4jnnysmn3mpb7ndi3i71zlc0qj73srkc-nixos-25.05/nixos --run 'CARGO_TARGET_DIR=target/previous make lint'
+```

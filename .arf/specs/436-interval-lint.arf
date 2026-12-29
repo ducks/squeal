@@ -1,0 +1,15 @@
+what = "Simplify the unary operator type guard for the minimum Rust toolchain."
+why = "Rust 1.86 Clippy flags two negated tests as nonminimal_bool."
+how = "Express supported operand types as one positive condition, preserving negative-only interval support."
+backup = "Retain the 42883 error on unary plus for intervals and keep all lint checks enabled."
+[context]
+id = "436-interval-lint"
+status = "complete"
+branch = "feat/interval-lint"
+depends_on = ["433-interval-operators","415-rust-lint"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c"]
+acceptance = ["Pass strict lint on both supported toolchains and compare unary plus and minus with the reference."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/interval_operators.py"]
+evidence = ["docs/INTERVAL-FIELDS.md"]

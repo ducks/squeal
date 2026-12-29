@@ -19,6 +19,7 @@ def queries():
         "SELECT interval 'infinity' > interval '2147483647 days'",
         "SELECT interval '-infinity' < interval '-2147483648 months'",
         "SELECT interval '1 month' > interval '29 days 23:59:59.999999'",
+        "SELECT +interval '1 day'",
         "SELECT -interval '1 year -2 mons -1 day 02:00'",
     ])
     return result
