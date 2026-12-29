@@ -1,0 +1,15 @@
+what = "Parse PostgreSQL signed day and time fields, verbose intervals and fractional calendar units."
+why = "Mixed-sign day and time input and verbose literals prevent the interval test table from loading."
+how = "Keep independent month, day and microsecond components. Validate malformed, duplicate and overflowing fields and resolve interval input diagnostics."
+backup = "Leave unsupported interval syntax explicit. Do not credit a partial script."
+[context]
+id = "429-interval-fields"
+status = "complete"
+branch = "feat/interval-fields"
+depends_on = ["415-rust-lint"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/datetime.c","src/backend/utils/adt/timestamp.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare mixed signs, fractional calendar units, verbose literals and invalid intervals with the reference server."]
+validation = ["cargo build --bin squeal && python3 tests/interval_fields.py","make lint"]
+evidence = ["docs/INTERVAL-FIELDS.md"]

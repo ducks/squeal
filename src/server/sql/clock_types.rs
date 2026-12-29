@@ -59,7 +59,10 @@ fn clock(text: &str, interval: bool) -> Result<i128> {
     let second = decimal(seconds)?;
     let total = hour * HOUR + minute * MINUTE + second;
     if minute >= 60 || second / SECOND > 60 || (!interval && total > DAY) {
-        return Err(SqlError::new("22008", "date/time field value out of range"));
+        return Err(SqlError::new(
+            if interval { "22015" } else { "22008" },
+            "date/time field value out of range",
+        ));
     }
     Ok(if negative { -total } else { total })
 }
@@ -147,21 +150,45 @@ struct Interval {
 impl Interval {
     fn read(text: &str) -> Result<Self> {
         let mut value = Self::default();
+        let mut years = 0_i128;
         let mut seen = std::collections::BTreeSet::new();
-        let mut add = |number: &str, unit: &str| -> Result<()> {
+        let mut add = |n: i128, unit: &str| -> Result<()> {
             if !seen.insert(unit.to_owned()) {
                 return Err(syntax());
             }
-            let n = decimal(number)?;
+            if unit == "sec"
+                && n % SECOND != 0
+                && (!seen.insert("ms".into()) || !seen.insert("us".into()))
+            {
+                return Err(syntax());
+            }
             match unit {
-                "year" | "mon" => {
-                    if n % SECOND != 0 {
-                        return Err(unsupported());
+                "year" | "decade" | "century" | "millennium" => {
+                    // PostgreSQL rounds fractional years to whole months, ties to even.
+                    let scale = match unit {
+                        "decade" => 10,
+                        "century" => 100,
+                        "millennium" => 1000,
+                        _ => 1,
+                    };
+                    years += n / SECOND * scale;
+                    let months = (n % SECOND) * 12 * scale;
+                    let whole = months / SECOND;
+                    let twice = (months % SECOND).abs() * 2;
+                    value.months += whole;
+                    if twice > SECOND || (twice == SECOND && whole % 2 != 0) {
+                        value.months += months.signum();
                     }
-                    value.months += n / SECOND * if unit == "year" { 12 } else { 1 };
                 }
-                "week" | "day" => {
-                    let days = if unit == "week" { n * 7 } else { n };
+                "mon" | "week" | "day" => {
+                    let days = match unit {
+                        "mon" => {
+                            value.months += n / SECOND;
+                            (n % SECOND) * 30
+                        }
+                        "week" => n * 7,
+                        _ => n,
+                    };
                     value.days += days / SECOND;
                     value.micros += (days % SECOND) * (DAY / SECOND);
                 }
@@ -206,44 +233,72 @@ impl Interval {
                     (true, b's') => "sec",
                     _ => return Err(syntax()),
                 };
-                add(&rest[..i], unit)?;
+                add(decimal(&rest[..i])?, unit)?;
                 rest = &rest[i + 1..];
             }
         } else {
             let (text, ago) = text
                 .strip_suffix(" ago")
                 .map_or((text, false), |v| (v, true));
-            let mut words = text.split_ascii_whitespace();
+            let text = text.strip_prefix('@').unwrap_or(text);
+            let mut words = text.split_ascii_whitespace().peekable();
+            if words.peek().is_none() {
+                return Err(syntax());
+            }
             let mut duration = None;
             while let Some(word) = words.next() {
                 if word.contains(':') {
                     if words.next().is_some() {
-                        return Err(unsupported());
+                        return Err(syntax());
                     }
                     duration = Some(clock(word, true)?);
                     break;
                 }
+                let magnitude = word.strip_prefix(['-', '+']).unwrap_or(word);
+                if let Some((years, months)) = magnitude.split_once('-') {
+                    let months = unsigned(months)?;
+                    if months >= 12 {
+                        return Err(overflow());
+                    }
+                    let total = (unsigned(years)? * 12 + months) * SECOND;
+                    add(if word.starts_with('-') { -total } else { total }, "mon")?;
+                    continue;
+                }
                 let (number, suffix) = match word.find(|c: char| c.is_ascii_alphabetic()) {
                     Some(i) => word.split_at(i),
+                    None if words.peek().is_some_and(|next| next.contains(':')) => (word, "day"),
                     None => (word, words.next().unwrap_or("sec")),
                 };
-                add(number, unit(suffix).ok_or_else(syntax)?)?;
+                let field = match suffix {
+                    "decade" | "decades" | "dec" | "decs" => "decade",
+                    "century" | "centuries" | "cent" | "c" => "century",
+                    "millennium" | "millennia" | "mil" | "mils" => "millennium",
+                    _ => unit(suffix).ok_or_else(syntax)?,
+                };
+                add(decimal(number)?, field)?;
             }
             if let Some(duration) = duration {
                 if seen
                     .iter()
                     .any(|unit| matches!(unit.as_str(), "hour" | "min" | "sec" | "ms" | "us"))
                 {
-                    return Err(unsupported());
+                    return Err(syntax());
                 }
                 value.micros += duration;
             }
             if ago {
+                years = -years;
                 value.months = -value.months;
                 value.days = -value.days;
                 value.micros = -value.micros;
             }
         }
+        // The year and month fields have independent input bounds.
+        // Overflow when combining the two is a datetime overflow.
+        i32::try_from(years).map_err(|_| overflow())?;
+        i32::try_from(value.months).map_err(|_| overflow())?;
+        value.months += years * 12;
+        i32::try_from(value.months).map_err(|_| SqlError::new("22008", "interval out of range"))?;
         Ok(value)
     }
 
@@ -316,10 +371,18 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
     if kind == Kind::Time {
         return Ok(format_clock(rounded(time::parse(text)?, typmod)?));
     }
+    let input_error = |err: SqlError| match err.code {
+        "22007" => SqlError::new(
+            "22007",
+            format!("invalid input syntax for type interval: \"{text}\""),
+        ),
+        "22015" => SqlError::new(
+            "22015",
+            format!("interval field value out of range: \"{text}\""),
+        ),
+        _ => err,
+    };
     let text = text.trim_ascii().to_ascii_lowercase();
-    if text.is_empty() {
-        return Err(syntax());
-    }
     match kind {
         Kind::Interval => {
             match text.as_str() {
@@ -327,7 +390,7 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
                 "-infinity" => return Ok(text),
                 _ => {}
             }
-            let mut v = Interval::read(&text)?;
+            let mut v = Interval::read(&text).map_err(input_error)?;
             if typmod >= 0 {
                 if typmod >> 16 != 0x7fff {
                     return Err(unsupported());
@@ -341,7 +404,7 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
                 || i32::try_from(v.days).is_err()
                 || i64::try_from(v.micros).is_err()
             {
-                return Err(overflow());
+                return Err(input_error(overflow()));
             }
             Ok(v.postgres())
         }
