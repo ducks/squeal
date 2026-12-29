@@ -196,7 +196,7 @@ impl Catalog {
         actor: Option<u32>,
         target: &str,
     ) -> Result<u32> {
-        let id = self.resolve_role(user, target)?;
+        let id = self.lookup_role(user, target, "22023")?;
         if let Some(role) = actor {
             if !self.effective_role(actor)?.1 && !self.namespaces.acls.can_set(role, id) {
                 return Err(SqlError::new(
@@ -208,6 +208,9 @@ impl Catalog {
         Ok(id)
     }
     pub(in crate::sql) fn resolve_role(&self, session: &str, name: &str) -> Result<u32> {
+        self.lookup_role(session, name, "42704")
+    }
+    fn lookup_role(&self, session: &str, name: &str, missing: &'static str) -> Result<u32> {
         let acl = &self.namespaces.acls;
         if session != acl.owner() {
             return Err(SqlError::new(
@@ -221,7 +224,7 @@ impl Catalog {
         acl.roles
             .get(name)
             .map(|r| r.oid)
-            .ok_or_else(|| SqlError::new("22023", format!("role \"{name}\" does not exist")))
+            .ok_or_else(|| SqlError::new(missing, format!("role \"{name}\" does not exist")))
     }
     pub(in crate::sql) fn effective_role(&self, role: Option<u32>) -> Result<(&str, bool)> {
         let acl = &self.namespaces.acls;
