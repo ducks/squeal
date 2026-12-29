@@ -2,17 +2,19 @@
 
 ## In-memory SQL compatibility
 
-At 8b3ff790, Squeal passed 107 of 235 unchanged PostgreSQL 18.7
-files. [Timestamp](TIMESTAMP-PROFILE.md) joins all 106 files in the
-[previous result](../evidence/milestones/389-upstream-progress.json).
-Reaching 202 requires 95 additional files. The standalone schedule passed
-85 of 85 on each engine independently. The Squeal setup-only run passed.
+At eb6c80b0, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
+files in memory. The rangetypes script passed with its original test_setup
+dependency. All 107 files from the [previous result](../evidence/milestones/414-upstream-timestamp.json)
+still pass. Reaching 202 requires 94 more files.
 
-The full run completed with pg_regress exit 1 and 126 output differences.
-Of 109 raw matches, collate.icu.utf8 skipped its checks and select_distinct_on
-depends on the failed create_index script. Both remain excluded. After
-prerequisite checks rangetypes failed directly and 127 were blocked.
-The [recorded evidence](../evidence/milestones/414-upstream-timestamp.json) includes the commands, complete pass lists,
+Both engines passed all 85 standalone files independently. Squeal also
+passed setup alone. The full run finished with pg_regress exit 1 and 125
+output differences. Of 110 raw matches, collate.icu.utf8 skipped its checks
+and select_distinct_on depends on a failed create_index. Both remain excluded.
+After prerequisite checks, strings, timestamptz, interval and multirangetypes
+failed directly and 123 files were blocked.
+
+The [recorded evidence](../evidence/milestones/427-upstream-ranges.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -27,11 +29,42 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
 
-## Timestamp verification
+## Range verification
+
+The unchanged rangetypes script ran after test_setup on the same server.
+It exercises [subtypes](RANGE-SUBTYPES.md), [range domains](RANGE-DOMAINS.md),
+[polymorphic routines](RANGE-POLYMORPHISM.md), [named outputs](RANGE-OUTPUTS.md),
+[range plans](RANGE-PLANS.md) and [operator classes](RANGE-OPCLASS.md).
+The first integration run exposed a regression in enum. Restoring PL/pgSQL
+anyenum support and requiring a concrete enum input for overload selection
+kept that file passing on the final run.
+
+Run the additional checks in the Nix shell with the pinned reference build.
+
+```sh
+make lint && RUST_MIN_STACK=8388608 make test && make test-sql
+make test-storage
+cargo build --bin squeal
+for t in fixed_timezone range_domains domain_range_subtype join_using range_plans \
+    range_polymorphism range_outputs range_subtypes composite_ranges \
+    range_expression_index range_opclass user_ranges enum_functions; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+All focused suites passed. Strict lint passed on Rust 1.86 and 1.99.1.
+The integrated build passed 482 Rust tests (six ignored), 26 Python tests,
+2,102 SQL comparisons, the protocol checks and 205 storage tests.
+
+The first differences in the four direct failures involve newline-separated
+string literals, relative dates such as `today` for timestamptz, mixed-sign
+day and time intervals, and the multirange type for a user-defined text range.
+
+## Timestamp verification (milestone 414)
 
 Both 3030f65a and 8b3ff790 produced the same raw matches and qualified
 file lists for each profile. The latter includes the scan dispatch cleanup.
-The milestone JSON records both sets of checksums. The isolated timestamp
+The [timestamp milestone](../evidence/milestones/414-upstream-timestamp.json) records both sets of checksums. The isolated timestamp
 script passed on a fresh Squeal database. Run the focused comparisons from
 the Nix shell with the pinned reference build installed.
 

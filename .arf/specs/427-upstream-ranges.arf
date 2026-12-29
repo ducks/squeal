@@ -1,0 +1,15 @@
+what = "Record the full PostgreSQL regression schedule after range integration."
+why = "The first setup-dependent range file gates the next schedule stage."
+how = "Compare qualified names and raw results against the previous clean release build, retaining the same PostgreSQL 18.7 source pin."
+backup = "Report unmet prerequisites separately from mismatches and keep reference matches out of Squeal totals."
+[context]
+id = "427-upstream-ranges"
+status = "complete"
+branch = "feat/upstream-ranges"
+depends_on = ["416-range-plans","417-range-polymorphism","418-range-subtypes","419-fixed-timezone","420-range-domain-checks","421-range-output-parameters","422-composite-ranges","423-range-expression-index","424-natural-joins","425-domain-range-subtype","426-range-opclass","428-range-call-binding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare all 235 outcomes with milestone 414, including the raw match exclusions."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test && make test-sql","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/427-upstream-ranges.json"]
