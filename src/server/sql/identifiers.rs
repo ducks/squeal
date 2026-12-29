@@ -6,6 +6,7 @@ use super::{
 };
 
 mod formatting;
+mod timestamp_format;
 
 const MAX_BYTES: usize = 1024 * 1024;
 
@@ -118,7 +119,13 @@ pub(super) fn bind(
             (Function::ToChar, 0)
                 if matches!(
                     arg.ty.numeric_base(),
-                    Type::Date | Type::Int8 | Type::Numeric | Type::Float4 | Type::Float8
+                    Type::Date
+                        | Type::Timestamp(_)
+                        | Type::Scalar(super::discovery::Kind::Interval)
+                        | Type::Int8
+                        | Type::Numeric
+                        | Type::Float4
+                        | Type::Float8
                 ) =>
             {
                 arg.ty
@@ -318,6 +325,16 @@ pub(super) fn evaluate(
         ) => super::base::describe(*class, *obj, *sub, context),
         (Function::ParseIdent, [Value::Text(input)]) => parse(input, true),
         (Function::ParseIdent, [Value::Text(input), Value::Bool(strict)]) => parse(input, *strict),
+        (Function::ToChar, [Value::Timestamp(d), Value::Text(mask)]) => {
+            timestamp_format::timestamp(*d, mask)
+        }
+        (
+            Function::ToChar,
+            [
+                Value::Scalar(super::discovery::Kind::Interval, text),
+                Value::Text(mask),
+            ],
+        ) => timestamp_format::interval(text, mask),
         (Function::ToChar, [Value::Date(d), Value::Text(mask)]) => {
             super::date::month_name(*d, mask)
         }

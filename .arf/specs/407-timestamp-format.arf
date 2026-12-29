@@ -1,0 +1,15 @@
+what = "Format timestamp values with PostgreSQL date and time pictures."
+why = "The timestamp regression uses Gregorian and ISO week dates, fractional seconds, text and Roman month labels."
+how = "Resolve typed to_char calls and scan picture tokens, modifiers and escaped literals using existing Julian date conversions."
+backup = "Bound picture and output lengths and reject unsupported interval pictures."
+[context]
+id = "407-timestamp-format"
+status = "complete"
+branch = "feat/timestamp-format"
+depends_on = ["405-timestamp-bins","408-timestamp-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/formatting.c","src/test/regress/sql/timestamp.sql"]
+acceptance = ["Match pinned timestamp pictures, week and era boundaries, fractional precision, infinity and quoted text against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/timestamp_format.py"]
+evidence = ["docs/TIMESTAMP-FORMAT.md"]
