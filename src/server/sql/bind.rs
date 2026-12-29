@@ -2183,6 +2183,8 @@ fn bind_scalar(
                     | "min"
                     | "max"
                     | "bool_or"
+                    | "bool_and"
+                    | "every"
                     | "json_agg"
                     | "avg"
                     | "variance"

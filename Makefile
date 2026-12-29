@@ -533,6 +533,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/runtime_stats.py
 	python3 tests/timezone_views.py
 	python3 tests/aggregate_filter.py
+	python3 tests/boolean_aggregates.py
 	python3 tests/constant_values.py
 	python3 tests/values_joins.py
 	python3 tests/database_acls.py

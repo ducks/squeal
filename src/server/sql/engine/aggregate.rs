@@ -10,6 +10,7 @@ enum Operation {
     DistinctCount,
     Collect(Element, Option<Box<Bound>>, bool, bool),
     BoolOr,
+    BoolAnd,
     RangeUnion(Type),
     RangeIntersection(Type),
     JsonAgg,
@@ -131,6 +132,8 @@ pub(super) fn bind_aggregate(
                     | "stddev_pop"
                     | "count"
                     | "bool_or"
+                    | "bool_and"
+                    | "every"
                     | "range_agg"
                     | "range_intersect_agg"
             ),
@@ -353,14 +356,24 @@ pub(super) fn bind_aggregate(
             super::super::json::check_value(value.ty)?;
             (Operation::JsonAgg, Some(value))
         }
-        ("bool_or", [arg]) => {
+        ("bool_or" | "bool_and" | "every", [arg]) => {
             let value = bind_arg(arg)?;
             if !matches!(value.ty, Type::Bool | Type::Unknown) {
-                return Err(
-                    SqlError::new("42883", "bool_or requires a boolean argument").at(expr.position),
-                );
+                return Err(SqlError::new(
+                    "42883",
+                    format!(
+                        "function {name}({}) does not exist",
+                        value.ty.display_name()
+                    ),
+                )
+                .at(expr.position));
             }
-            (Operation::BoolOr, Some(bind::boolean_expr(value)?))
+            let op = if name == "bool_or" {
+                Operation::BoolOr
+            } else {
+                Operation::BoolAnd
+            };
+            (op, Some(bind::boolean_expr(value)?))
         }
         ("min" | "max", [arg]) => {
             let argument = bind_arg(arg)?;
@@ -439,6 +452,8 @@ pub(super) fn bind_aggregate(
             | "stddev_pop"
             | "count"
             | "bool_or"
+            | "bool_and"
+            | "every"
             | "min"
             | "max"
             | "range_agg"
@@ -454,7 +469,7 @@ pub(super) fn bind_aggregate(
     let output = match operation {
         Operation::Count | Operation::DistinctCount => Type::Int8,
         Operation::Collect(elem, ..) => Type::Array(elem),
-        Operation::BoolOr => Type::Bool,
+        Operation::BoolOr | Operation::BoolAnd => Type::Bool,
         Operation::JsonAgg => Type::Json,
         Operation::StringAgg(_) => Type::Text,
         Operation::Average | Operation::Decimal(_) => Type::Numeric,
@@ -674,6 +689,9 @@ impl State {
                     }
                 }
                 (Operation::Count, _) => *total = Some(total.unwrap_or(0) + 1),
+                (Operation::BoolAnd, Some(Value::Bool(value))) => {
+                    *total = Some(total.unwrap_or(1) & i128::from(value));
+                }
                 (Operation::BoolOr, Some(Value::Bool(value))) => {
                     *total = Some(total.unwrap_or(0) | i128::from(value));
                 }
@@ -774,7 +792,7 @@ impl State {
                     let n = i64::try_from(n)
                         .map_err(|_| SqlError::new("22003", "bigint out of range"))?;
                     match plan.operation {
-                        Operation::BoolOr => Value::Bool(n != 0),
+                        Operation::BoolOr | Operation::BoolAnd => Value::Bool(n != 0),
                         Operation::Min(Type::Timestamp(_)) | Operation::Max(Type::Timestamp(_)) => {
                             Value::Timestamp(n)
                         }
