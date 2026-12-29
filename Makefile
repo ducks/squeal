@@ -329,7 +329,11 @@ test-core:
 	cargo build
 	$(UPSTREAM_RUN) --engine squeal --server target/debug/squeal --profile core-diagnostic
 
-.PHONY: test-setup test-core-release
+.PHONY: test-setup test-core-release test-standalone-release
+test-standalone-release:
+	cargo build --release
+	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600 --engine squeal --server target/release/squeal --profile standalone
+
 test-setup:
 	cargo build --release
 	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600 --engine squeal --server target/release/squeal --profile test_setup
@@ -491,6 +495,9 @@ test-upstream-sql:
 	python3 tests/row_trigger_events.py
 	python3 tests/write_rules.py
 	python3 tests/whole_row.py
+	python3 tests/replica_identity.py
+	python3 tests/replica_constraints.py
+	python3 tests/not_valid_not_null.py
 	python3 tests/catalog_acl_arrays.py
 	python3 tests/default_privileges.py
 	python3 tests/type_ownership.py

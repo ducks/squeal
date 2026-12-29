@@ -207,6 +207,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "partition_info" => {
             "standalone: creates and attaches the partition hierarchy and its indexes"
         }
+        "replica_identity" => {
+            "standalone: creates its own tables, indexes and constraints and reads built-in catalogs"
+        }
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
