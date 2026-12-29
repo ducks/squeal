@@ -78,6 +78,21 @@ pub(super) fn named(name: &str) -> Option<Op> {
 }
 
 pub(super) fn bind_call(name: &str, op: Op, args: Vec<Bound>) -> Result<Bound> {
+    if op == Power
+        && args.len() == 2
+        && super::product::result_type(args[0].ty, args[1].ty) == Some(Type::Numeric)
+    {
+        let mut args = args.into_iter().map(|arg| bind::coerce(arg, Type::Numeric));
+        return Ok(Bound {
+            kind: Kind::Binary(
+                "^".into(),
+                Box::new(args.next().unwrap()?),
+                Box::new(args.next().unwrap()?),
+            ),
+            ty: Type::Numeric,
+            label: name.into(),
+        });
+    }
     let arity = if matches!(op, Power | Atan2D) { 2 } else { 1 };
     if args.len() != arity
         || matches!(op, Power | Round | Ceil | Sign | Sqrt | Exp | Ln)

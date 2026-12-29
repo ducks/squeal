@@ -108,7 +108,7 @@ fn float(x: f64, seed: u64) -> u64 {
 }
 pub(super) fn numeric(n: &super::numeric::Numeric, seed: u64) -> u64 {
     let mut bytes = n.binary();
-    if bytes[4] == 0xc0 {
+    if n.is_nan() || n.is_infinite() {
         return seed;
     }
     if bytes.len() == 8 {

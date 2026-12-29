@@ -6,8 +6,17 @@ const MAX_DECIMAL: usize = 4096;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
-// None is PostgreSQL numeric NaN, which compares above every finite value.
-pub struct Numeric(Option<Number>);
+pub struct Numeric(Repr);
+
+#[derive(Clone, Debug)]
+enum Repr {
+    NegativeInfinity,
+    Finite(Number),
+    Infinity,
+    NaN,
+}
+
+use Repr::{Finite, Infinity, NaN, NegativeInfinity};
 
 impl TryFrom<String> for Numeric {
     type Error = String;
@@ -34,8 +43,12 @@ impl PartialOrd for Numeric {
 impl Ord for Numeric {
     fn cmp(&self, other: &Self) -> Ordering {
         match (&self.0, &other.0) {
-            (Some(a), Some(b)) => a.compare(b),
-            _ => self.0.is_none().cmp(&other.0.is_none()),
+            (Finite(a), Finite(b)) => a.compare(b),
+            (NegativeInfinity, NegativeInfinity) | (Infinity, Infinity) | (NaN, NaN) => {
+                Ordering::Equal
+            }
+            (NegativeInfinity, _) | (_, NaN) | (Finite(_), Infinity) => Ordering::Less,
+            _ => Ordering::Greater,
         }
     }
 }
@@ -82,14 +95,11 @@ pub fn input(original: &str) -> Result<Numeric> {
     }
     let text = original.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'));
     if text.eq_ignore_ascii_case("nan") {
-        return Ok(Numeric(None));
+        return Ok(Numeric(NaN));
     }
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    if matches!(unsigned.to_ascii_lowercase().as_str(), "infinity" | "inf") {
-        return Err(SqlError::new(
-            "0A000",
-            "infinite numeric values are not supported",
-        ));
+    if unsigned.eq_ignore_ascii_case("infinity") || unsigned.eq_ignore_ascii_case("inf") {
+        return Ok(Numeric::infinity(text.starts_with('-')));
     }
     let invalid = || {
         SqlError::new(
@@ -105,7 +115,7 @@ pub fn input(original: &str) -> Result<Numeric> {
     if number.rendered_len() > MAX_DECIMAL {
         return Err(SqlError::new("54000", "expanded numeric limit exceeded"));
     }
-    Ok(Numeric(Some(number)))
+    Ok(Numeric(Finite(number)))
 }
 
 pub fn modifier(precision: i32, scale: i32) -> Result<Type> {
@@ -143,7 +153,7 @@ pub fn packed_modifier(typmod: i32) -> Result<Type> {
 
 impl Numeric {
     fn round_scale(&mut self, scale: i16) {
-        let Some(number) = &mut self.0 else { return };
+        let Finite(number) = &mut self.0 else { return };
         let keep = number.point + i32::from(scale);
         if keep < number.digits.len() as i32 {
             let round = keep >= 0
@@ -185,8 +195,25 @@ impl Numeric {
     }
 
     pub(super) fn combine(self, other: Self, subtract: bool) -> Result<Self> {
-        let (Some(mut a), Some(mut b)) = (self.0, other.0) else {
-            return Ok(Self(None));
+        let (mut a, mut b) = match (self.0, other.0) {
+            (Finite(a), Finite(b)) => (a, b),
+            (NaN, _) | (_, NaN) => return Ok(Self(NaN)),
+            (Finite(_), rhs) => {
+                return Ok(if subtract {
+                    Self(rhs).negate()
+                } else {
+                    Self(rhs)
+                });
+            }
+            (lhs, Finite(_)) => return Ok(Self(lhs)),
+            (lhs, rhs) => {
+                let opposite = matches!(lhs, NegativeInfinity) != matches!(rhs, NegativeInfinity);
+                return Ok(if opposite != subtract {
+                    Self(NaN)
+                } else {
+                    Self(lhs)
+                });
+            }
         };
         let mut sign = a.negative;
         let rhs_sign = b.negative ^ subtract;
@@ -231,7 +258,7 @@ impl Numeric {
                 .map(|&d| char::from(b'0' + d as u8))
                 .collect();
         }
-        let value = Self(Some(result));
+        let value = Self(Finite(result));
         if !value.valid() {
             return Err(SqlError::new("54000", "numeric result limit exceeded"));
         }
@@ -239,12 +266,67 @@ impl Numeric {
     }
 
     pub(super) fn is_nan(&self) -> bool {
-        self.0.is_none()
+        matches!(self.0, NaN)
+    }
+
+    pub(super) fn is_infinite(&self) -> bool {
+        matches!(self.0, Infinity | NegativeInfinity)
+    }
+
+    fn infinity(negative: bool) -> Self {
+        Self(if negative { NegativeInfinity } else { Infinity })
+    }
+
+    fn negative(&self) -> bool {
+        match &self.0 {
+            Finite(n) => n.negative,
+            NegativeInfinity => true,
+            _ => false,
+        }
+    }
+
+    fn zero(&self) -> bool {
+        matches!(&self.0, Finite(n) if n.digits.is_empty())
+    }
+
+    fn special_power(&self, exponent: &Self) -> Result<Self> {
+        let one = input("1")?;
+        if exponent.zero() || self == &one {
+            return Ok(one);
+        }
+        if self.is_nan() || exponent.is_nan() {
+            return Ok(Self(NaN));
+        }
+        if self.zero() && exponent.negative() {
+            return Err(SqlError::new(
+                "2201F",
+                "zero raised to a negative power is undefined",
+            ));
+        }
+        let Finite(y) = &exponent.0 else {
+            return match self.clone().abs().cmp(&one) {
+                Ordering::Equal => Ok(one),
+                order if order.is_gt() != exponent.negative() => Ok(Self(Infinity)),
+                _ => input("0"),
+            };
+        };
+        if self.negative() && y.point < y.digits.len() as i32 {
+            return Err(SqlError::new(
+                "2201F",
+                "a negative number raised to a non-integer power yields a complex result",
+            ));
+        }
+        if y.negative {
+            return input("0");
+        }
+        let odd = y.point == y.digits.len() as i32
+            && y.digits.as_bytes().last().is_some_and(|d| d & 1 != 0);
+        Ok(Self::infinity(self.negative() && odd))
     }
 
     pub(super) fn power(&self, exponent: &Self) -> Result<Self> {
-        let (Some(x), Some(y)) = (&self.0, &exponent.0) else {
-            return Err(SqlError::new("0A000", "numeric NaN powers are unsupported"));
+        let (Finite(x), Finite(y)) = (&self.0, &exponent.0) else {
+            return self.special_power(exponent);
         };
         let mut result = input("1")?;
         if !y.digits.is_empty() {
@@ -273,10 +355,10 @@ impl Numeric {
                 }
             }
         }
-        let digits = result
-            .0
-            .as_ref()
-            .map_or(0, |v| v.point.saturating_sub(1).max(0));
+        let Finite(v) = &result.0 else {
+            return Ok(result);
+        };
+        let digits = v.point.saturating_sub(1).max(0);
         let scale = (16 - digits).max(i32::from(x.scale.max(y.scale)));
         result.round_scale(scale as i16);
         if !result.valid() {
@@ -286,8 +368,11 @@ impl Numeric {
     }
 
     pub(super) fn multiply(&self, other: &Self) -> Result<Self> {
-        let (Some(a), Some(b)) = (&self.0, &other.0) else {
-            return Ok(Numeric(None));
+        let (Finite(a), Finite(b)) = (&self.0, &other.0) else {
+            if self.is_nan() || other.is_nan() || self.zero() || other.zero() {
+                return Ok(Self(NaN));
+            }
+            return Ok(Self::infinity(self.negative() != other.negative()));
         };
         let limit = || SqlError::new("54000", "numeric result limit exceeded");
         let mut result = Number {
@@ -325,7 +410,7 @@ impl Numeric {
                 .map(|&d| char::from(b'0' + d as u8))
                 .collect();
         }
-        let product = Numeric(Some(result));
+        let product = Numeric(Finite(result));
         if !product.valid() {
             return Err(limit());
         }
@@ -333,8 +418,8 @@ impl Numeric {
     }
 
     pub(super) fn divide_integer(&self, divisor: i64) -> Result<Self> {
-        let Some(n) = &self.0 else {
-            return Ok(Numeric(None));
+        let Finite(n) = &self.0 else {
+            return self.divide_at_scale(divisor, 0);
         };
         if divisor == 0 {
             return Err(SqlError::new("22012", "division by zero"));
@@ -366,11 +451,14 @@ impl Numeric {
     }
 
     fn divide_at_scale(&self, divisor: i64, scale: i32) -> Result<Self> {
+        if self.is_nan() {
+            return Ok(Self(NaN));
+        }
         if divisor == 0 {
             return Err(SqlError::new("22012", "division by zero"));
         }
-        let Some(n) = &self.0 else {
-            return Ok(Numeric(None));
+        let Finite(n) = &self.0 else {
+            return Ok(Self::infinity(self.negative() != (divisor < 0)));
         };
         let divisor_abs = u128::from(divisor.unsigned_abs());
         let mut remainder = 0u128;
@@ -388,7 +476,7 @@ impl Numeric {
         }
         let significant = digits.trim_start_matches('0');
         let point = n.point - (digits.len() - significant.len()) as i32;
-        let mut quotient = Numeric(Some(Number {
+        let mut quotient = Numeric(Finite(Number {
             digits: significant.trim_end_matches('0').to_owned(),
             point,
             negative: n.negative != (divisor < 0),
@@ -407,7 +495,10 @@ impl Numeric {
         };
         modifier(i32::from(precision), i32::from(scale))?;
         self.round_scale(scale);
-        let Some(number) = &self.0 else {
+        if self.is_infinite() {
+            return Err(SqlError::new("22003", "numeric field overflow").detail(format!("A field with precision {precision}, scale {scale} cannot hold an infinite value.")));
+        }
+        let Finite(number) = &self.0 else {
             return Ok(self);
         };
         let maxdigits = i32::from(precision) - i32::from(scale);
@@ -434,40 +525,50 @@ impl Numeric {
     }
 
     pub fn output(&self) -> String {
-        let Some(n) = &self.0 else {
-            return "NaN".into();
+        let n = match &self.0 {
+            Finite(n) => n,
+            Infinity => return "Infinity".into(),
+            NegativeInfinity => return "-Infinity".into(),
+            NaN => return "NaN".into(),
         };
         let mut out = String::with_capacity(n.rendered_len());
         n.write(&mut out);
         out
     }
     pub fn valid(&self) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|n| n.valid() && n.rendered_len() <= MAX_DECIMAL)
+        match &self.0 {
+            Finite(n) => n.valid() && n.rendered_len() <= MAX_DECIMAL,
+            _ => true,
+        }
     }
     pub fn bytes(&self) -> usize {
-        self.0
-            .as_ref()
-            .map_or(0, |n| n.digits.len() + n.rendered_len())
-            + 48
+        match &self.0 {
+            Finite(n) => 48 + n.digits.len() + n.rendered_len(),
+            _ => 48,
+        }
     }
     pub fn abs(mut self) -> Self {
-        if let Some(n) = &mut self.0 {
-            n.negative = false;
+        match &mut self.0 {
+            Finite(n) => n.negative = false,
+            NegativeInfinity => self.0 = Infinity,
+            _ => {}
         }
         self
     }
     pub fn negate(mut self) -> Self {
-        if let Some(n) = &mut self.0 {
-            if !n.digits.is_empty() {
-                n.negative = !n.negative;
-            }
+        match &mut self.0 {
+            Finite(n) if !n.digits.is_empty() => n.negative = !n.negative,
+            NegativeInfinity => self.0 = Infinity,
+            Infinity => self.0 = NegativeInfinity,
+            _ => {}
         }
         self
     }
     pub(super) fn adjust_lsn(&self, base: u64, subtract: bool) -> Result<u64> {
-        let Some(n) = &self.0 else {
+        if self.is_infinite() {
+            return Err(SqlError::new("0A000", "cannot convert infinity to pg_lsn"));
+        }
+        let Finite(n) = &self.0 else {
             let message = if subtract {
                 "cannot subtract NaN from pg_lsn"
             } else {
@@ -499,8 +600,12 @@ impl Numeric {
     }
 
     pub(super) fn integer(&self, target: Type) -> Result<i64> {
-        let Some(n) = &self.0 else {
-            return Err(SqlError::new("0A000", "cannot convert NaN to integer"));
+        let Finite(n) = &self.0 else {
+            let value = if self.is_nan() { "NaN" } else { "infinity" };
+            return Err(SqlError::new(
+                "0A000",
+                format!("cannot convert {value} to {}", target.display_name()),
+            ));
         };
         let range = || SqlError::new("22003", format!("{} out of range", target.display_name()));
         if n.point > 19 {
@@ -534,8 +639,16 @@ impl Numeric {
         Ok(value)
     }
     pub fn binary(&self) -> Vec<u8> {
-        let Some(n) = &self.0 else {
-            return vec![0, 0, 0, 0, 0xc0, 0, 0, 0];
+        let Finite(n) = &self.0 else {
+            let sign = match self.0 {
+                Infinity => 0xd0,
+                NegativeInfinity => 0xf0,
+                _ => 0xc0,
+            };
+            // numeric_send reads dscale through the short header mask even
+            // for special values. The infinity discriminator contributes bit 5.
+            let scale = if self.is_infinite() { 32 } else { 0 };
+            return vec![0, 0, 0, 0, sign, 0, 0, scale];
         };
         let weight = if n.digits.is_empty() {
             0
@@ -588,10 +701,7 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
         return Ok(());
     }
     if matches!(source, Type::Float4 | Type::Float8) && target == Type::Numeric {
-        return Err(SqlError::new(
-            "0A000",
-            format!("{} to numeric casts are not supported", source.name()),
-        ));
+        return Ok(());
     }
     if matches!(
         (source, target),
@@ -640,6 +750,17 @@ pub fn cast(
         let value = match value {
             Value::Numeric(v) => v,
             Value::Text(v) => input(&v)?,
+            Value::Float8(v) if !v.get().is_finite() => input(&v.get().to_string())?,
+            Value::Float4(v) if !v.get().is_finite() => input(&v.get().to_string())?,
+            Value::Float4(_) | Value::Float8(_) => {
+                return Err(SqlError::new(
+                    "0A000",
+                    format!(
+                        "finite {} to numeric casts are not supported",
+                        source.name()
+                    ),
+                ));
+            }
             Value::Integer(v) => input(&v.to_string())?,
             _ => return Err(SqlError::new("XX000", "invalid numeric conversion")),
         };
