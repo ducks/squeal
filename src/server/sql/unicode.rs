@@ -58,19 +58,19 @@ pub(super) fn evaluate(function: Function, args: &[Value]) -> Result<Value> {
     }
 }
 
-// Decode default U& string escapes. UTF-16 surrogate pairs may occur as
+// Decode U& strings and identifiers. UTF-16 surrogate pairs may occur as
 // two escapes while a single six-digit escape carries a full code point.
-pub(super) fn unescape(raw: &str, position: usize) -> Result<String> {
+pub(super) fn unescape(raw: &str, position: usize, escape: char) -> Result<String> {
     let mut result = String::with_capacity(raw.len());
     let mut chars = raw.chars().enumerate().peekable();
     let mut high: Option<u32> = None;
     while let Some((offset, c)) = chars.next() {
         let at = position + 3 + offset;
         let invalid_pair = || SqlError::new("42601", "invalid Unicode surrogate pair").at(at);
-        let scalar = if c != '\\' {
+        let scalar = if c != escape {
             c as u32
-        } else if chars.next_if(|(_, c)| *c == '\\').is_some() {
-            '\\' as u32
+        } else if chars.next_if(|(_, c)| *c == escape).is_some() {
+            escape as u32
         } else {
             let width = if chars.next_if(|(_, c)| *c == '+').is_some() {
                 6
@@ -82,7 +82,11 @@ pub(super) fn unescape(raw: &str, position: usize) -> Result<String> {
                 let digit = chars
                     .next()
                     .and_then(|(_, c)| c.to_digit(16))
-                    .ok_or_else(|| SqlError::new("42601", "invalid Unicode escape").at(at))?;
+                    .ok_or_else(|| {
+                        SqlError::new("42601", "invalid Unicode escape")
+                            .hint(r"Unicode escapes must be \XXXX or \+XXXXXX.")
+                            .at(at)
+                    })?;
                 n = n * 16 + digit;
             }
             n

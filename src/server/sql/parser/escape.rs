@@ -1,6 +1,82 @@
-use super::{Result, SqlError};
+use super::{Result, SqlError, Token, TokenKind};
 
-fn syntax(message: &str, token: &[char], index: usize) -> SqlError {
+// Only a bare single quote after a newline resumes the previous scanner
+// mode. Leave trivia untouched when lookahead fails, including block comments.
+pub(super) fn continuation(chars: &[char], i: &mut usize) -> bool {
+    let mut cursor = *i;
+    let mut newline = false;
+    loop {
+        match &chars[cursor..] {
+            ['\n' | '\r', ..] => newline = true,
+            [' ' | '\t' | '\x0b' | '\x0c', ..] => {}
+            ['-', '-', ..] => {
+                while cursor < chars.len() && !matches!(chars[cursor], '\r' | '\n') {
+                    cursor += 1;
+                }
+                continue;
+            }
+            ['\'', ..] if newline => {
+                *i = cursor + 1;
+                return true;
+            }
+            _ => return false,
+        }
+        cursor += 1;
+    }
+}
+
+pub(super) fn unicode_prefix(chars: &[char]) -> bool {
+    matches!(chars, ['u' | 'U', '&', '\'' | '"', ..])
+}
+
+// The optional UESCAPE clause is token lookahead. It can contain comments
+// or an escape string, so let the scanner read it before decoding U& tokens.
+pub(super) fn decode_tokens(chars: &[char], tokens: Vec<Token>) -> Result<Vec<Token>> {
+    let mut decoded = Vec::with_capacity(tokens.len());
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(mut token) = tokens.next() {
+        if unicode_prefix(&chars[token.position - 1..]) {
+            let mut escape = '\\';
+            if matches!(tokens.peek().map(|t| &t.kind), Some(TokenKind::Word(w)) if w == "uescape")
+            {
+                tokens.next();
+                let message = "UESCAPE must be followed by a simple string literal";
+                let Some(arg) = tokens.next() else {
+                    return Err(syntax(message, &[], chars.len()));
+                };
+                let start = arg.position - 1;
+                let fail = |reason| syntax(reason, &chars[start..arg.end], start);
+                let TokenKind::String(value) = arg.kind else {
+                    return Err(fail(message));
+                };
+                if unicode_prefix(&chars[start..]) {
+                    return Err(fail(message));
+                }
+                if value.len() != 1
+                    || value.as_bytes()[0].is_ascii_hexdigit()
+                    || matches!(
+                        value.as_bytes()[0],
+                        b'+' | b'\'' | b'"' | b' ' | b'\t'..=b'\r'
+                    )
+                {
+                    return Err(fail("invalid Unicode escape character"));
+                }
+                escape = value.as_bytes()[0] as char;
+                token.end = arg.end;
+            }
+            match &mut token.kind {
+                TokenKind::String(value) | TokenKind::Quoted(value) => {
+                    *value = super::super::unicode::unescape(value, token.position, escape)?;
+                }
+                _ => unreachable!("U& quote prefix always starts a string or identifier"),
+            }
+        }
+        decoded.push(token);
+    }
+    Ok(decoded)
+}
+
+pub(super) fn syntax(message: &str, token: &[char], index: usize) -> SqlError {
     let context = if token.is_empty() {
         "at end of input".into()
     } else {
@@ -101,6 +177,9 @@ pub(super) fn parse(chars: &[char], i: &mut usize) -> Result<String> {
             }
             ['\'', ..] => {
                 *i += 1;
+                if continuation(chars, i) {
+                    continue;
+                }
                 break;
             }
             ['\\', 'u' | 'U', ..] => unicode(chars, i)?,
@@ -162,4 +241,30 @@ fn invalid_pair_points_to_the_next_escape() {
     let error = parse(&chars, &mut pos).unwrap_err();
     assert_eq!(error.code, "42601");
     assert_eq!(error.position, Some(10));
+}
+
+#[test]
+fn continuation_lookahead_preserves_the_next_token() {
+    for gap in [" ", " -- comment", "\n/*comment*/ ", "\nE", "\nU&", "\n-"] {
+        let mut cursor = 0;
+        let chars: Vec<_> = format!("{gap}'x'").chars().collect();
+        assert!(!continuation(&chars, &mut cursor));
+        assert_eq!(cursor, 0);
+    }
+    for gap in ["\n", "--comment\r", "\t\n --comment\r\n ", "\r\n"] {
+        let mut cursor = 0;
+        let chars: Vec<_> = format!("{gap}'x'").chars().collect();
+        assert!(continuation(&chars, &mut cursor));
+        assert_eq!(&chars[cursor..], &['x', '\'']);
+    }
+}
+
+#[test]
+fn unicode_clause_preserves_original_character_spans() {
+    let literal = "U&'é!00'\n'41!!' UESCAPE '!'";
+    let tokens = super::tokenize(&format!("{literal}::text")).unwrap();
+    assert_eq!(tokens.len(), 3);
+    assert!(matches!(&tokens[0].kind, TokenKind::String(s) if s == "éA!"));
+    assert_eq!(tokens[0].end, literal.chars().count());
+    assert_eq!(tokens[1].position, tokens[0].end + 1);
 }
