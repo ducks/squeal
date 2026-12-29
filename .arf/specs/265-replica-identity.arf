@@ -1,0 +1,16 @@
+what = "Persist replica identity policies and validate eligible unique index keys."
+why = "PostgreSQL clients use pg_class and pg_index to inspect which columns identify rows."
+how = "Bind replica modes on the table, check immediate, plain, non-null unique keys, and protect selected columns through ALTER TABLE."
+backup = "Limit identity selection to existing index forms and reject unsupported rewrites."
+
+[context]
+id = "265-replica-identity"
+status = "complete"
+branch = "feature/replica-identity"
+depends_on = ["237-index-attribute"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/replica_identity.sql"]
+acceptance = ["Compare identity changes, index eligibility, nullability, restart and index replacement."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/replica_identity.py"]
+evidence = ["docs/REPLICA-IDENTITY.md"]

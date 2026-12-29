@@ -96,6 +96,9 @@ pub(super) fn create(
         .iter()
         .enumerate()
         .map(|(position, name)| {
+            if matches!(&kind,IndexKind::Unique{numeric_keys,..} if numeric_keys.iter().any(|(pos,key)|*pos==position && matches!(key,crate::sql::parser::NumericKey::Constant(_)))) {
+                return Ok(target.columns.len());
+            }
             if let IndexKind::Ordinary { expressions, .. } = &kind {
                 if let Some(slot) = expressions.iter().position(|(key, _)| *key == position) {
                     return Ok(target.columns.len() + slot);
@@ -108,12 +111,25 @@ pub(super) fn create(
                 .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
         })
         .collect::<Result<Vec<_>>>()?;
+    if matches!(kind, IndexKind::Gist | IndexKind::InetGist) {
+        let inet = columns
+            .first()
+            .is_some_and(|&i| target.columns[i].ty == Type::Inet);
+        if matches!(kind, IndexKind::InetGist) != inet {
+            return Err(SqlError::new(
+                "42704",
+                "GiST inet keys require the inet_ops operator class",
+            ));
+        }
+    }
     let btree_keys = match &kind {
         IndexKind::Ordinary { order, .. } => order.len(),
-        IndexKind::Unique { .. } => columns.len(),
+        IndexKind::Unique { include, .. } => columns.len() - include,
         IndexKind::Gin
         | IndexKind::Hash { .. }
         | IndexKind::Brin
+        | IndexKind::Rtree
+        | IndexKind::InetGist
         | IndexKind::Gist
         | IndexKind::SpGist(_) => 0,
     };
@@ -137,17 +153,19 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
-        IndexKind::Gist | IndexKind::SpGist(_) => owner.gist_indexes.push(gist::Definition::build(
-            name,
-            &columns,
-            target,
-            matches!(kind, IndexKind::SpGist(_)),
-            if let IndexKind::SpGist(f) = kind {
-                f
-            } else {
-                None
-            },
-        )?),
+        IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist | IndexKind::SpGist(_) => {
+            owner.gist_indexes.push(gist::Definition::build(
+                name,
+                &columns,
+                target,
+                matches!(kind, IndexKind::SpGist(_)),
+                if let IndexKind::SpGist(f) = kind {
+                    f
+                } else {
+                    None
+                },
+            )?)
+        }
         IndexKind::Brin => owner
             .brin_indexes
             .push(brin::Definition::build(name, &columns, target)?),
@@ -167,6 +185,7 @@ pub(super) fn create(
             )?);
         }
         IndexKind::Unique {
+            include,
             classes,
             lower_keys,
             md5_keys,
@@ -178,7 +197,9 @@ pub(super) fn create(
         } => {
             for class in classes {
                 let position = class.position;
-                let ty = if lower_keys.contains(&position) || md5_keys.contains(&position) {
+                let ty = if columns[position] == target.columns.len() {
+                    Type::Int4
+                } else if lower_keys.contains(&position) || md5_keys.contains(&position) {
                     Type::Text
                 } else if date_keys.contains(&position) {
                     Type::Date
@@ -192,9 +213,13 @@ pub(super) fn create(
                     ));
                 }
             }
+            let mut columns = columns;
+            let payload = columns.split_off(columns.len() - include);
             let definition = Definition {
                 name,
                 columns,
+                include: payload,
+                constraint: None,
                 nulls_not_distinct,
                 coalesce_keys: (!coalesce_keys.is_empty())
                     .then(|| coalesce_keys.into_boxed_slice()),
@@ -204,15 +229,26 @@ pub(super) fn create(
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
             };
-            definition.keys(target)?;
+            definition
+                .keys(target)
+                .map_err(|e| build_error(e, &definition.name))?;
             owner.unique_indexes.push(definition);
         }
         IndexKind::Ordinary {
+            fillfactor,
+            only,
             classes,
             predicate,
             mut order,
             expressions,
         } => {
+            if !only && catalog.partitioned(&relation.name) && catalog.has_children(&relation.name)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "recursive partition index creation is not supported",
+                ));
+            }
             for class in classes {
                 let position = class.position;
                 let ty = if order[position].lower {
@@ -234,12 +270,19 @@ pub(super) fn create(
                 }
             }
             owner.ordered_indexes.push(ordered_index::Definition::build(
-                name,
-                columns,
-                order,
-                predicate,
-                expressions.into_iter().map(|(_, sql)| sql).collect(),
+                ordered_index::Build {
+                    name,
+                    columns,
+                    order,
+                    predicate,
+                    expressions: expressions.into_iter().map(|(_, sql)| sql).collect(),
+                    fillfactor,
+                },
                 target,
+                EvaluationContext {
+                    routines: Some(&catalog.routines),
+                    ..context.maintenance()
+                },
             )?);
         }
     }
@@ -254,6 +297,14 @@ pub(super) fn drop(
     context: EvaluationContext,
 ) -> Result<Output> {
     require_writable_with_path(&name, context.search_path, "index")?;
+    if catalog.partitions.indexes.contains_key(&name.name)
+        || catalog.partitions.indexes.values().any(|i| i == &name.name)
+    {
+        return Err(SqlError::new(
+            "2BP01",
+            "index is part of a partition hierarchy",
+        ));
+    }
     let identity = catalog.relation_identity(&name)?;
     if identity.kind != relation_identity::RelationKind::Index {
         return Err(SqlError::new(
@@ -276,10 +327,25 @@ pub(super) fn drop(
                 "cannot drop index because a constraint requires it",
             )
         })?;
+    if catalog.tables[owner]
+        .unique_indexes
+        .iter()
+        .any(|i| i.name == name.name && i.constraint.is_some())
+        || catalog.tables[owner]
+            .gist_indexes
+            .iter()
+            .any(|i| i.exclusion && i.name == name.name)
+    {
+        return Err(SqlError::new(
+            "2BP01",
+            "cannot drop index because a constraint requires it",
+        ));
+    }
     catalog.require_no_view_dependents(&name.name)?;
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
+    table.forget_replica_index(&name.name);
     table.gist_indexes.retain(|index| index.name != name.name);
     table.brin_indexes.retain(|index| index.name != name.name);
     table.gin_indexes.retain(|index| index.name != name.name);
@@ -319,6 +385,10 @@ impl Table {
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) columns: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) include: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) constraint: Option<table_key::Kind>,
     pub(super) nulls_not_distinct: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) predicate: Option<Box<str>>,
@@ -334,7 +404,28 @@ pub(super) struct Definition {
     pub(super) coalesce_keys: Option<Box<[(usize, i32)]>>,
 }
 
+pub(super) fn build_error(mut e: SqlError, name: &str) -> SqlError {
+    if e.code == "23505" {
+        e.message = format!("could not create unique index \"{name}\"");
+        if let Some(detail) = &mut e.detail {
+            if let Some(key) = detail.strip_suffix(" already exists.") {
+                *detail = format!("{key} is duplicated.").into();
+            }
+        }
+    }
+    e
+}
+
 impl Definition {
+    pub(super) fn constant_at(&self, position: usize) -> Option<i32> {
+        self.numeric_keys
+            .as_deref()?
+            .iter()
+            .find_map(|&(pos, key)| match key {
+                crate::sql::parser::NumericKey::Constant(n) if pos == position => Some(n),
+                _ => None,
+            })
+    }
     pub(super) fn attributes(&self) -> Vec<usize> {
         let mut attributes: Vec<_> = self.columns.iter().map(|c| c + 1).collect();
         for keys in [&self.lower_keys, &self.md5_keys, &self.date_keys]
@@ -355,11 +446,12 @@ impl Definition {
                 attributes[position] = 0;
             }
         }
+        attributes.extend(self.include.iter().map(|i| i + 1));
         attributes
     }
 
     pub(super) fn supports_reference(&self, column: usize) -> bool {
-        self.matches_key(&[column])
+        self.constraint != Some(table_key::Kind::Exclusion) && self.matches_key(&[column])
     }
 
     pub(super) fn matches_key(&self, key: &[usize]) -> bool {
@@ -375,7 +467,7 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         self.name.len()
-            + self.columns.len() * std::mem::size_of::<usize>()
+            + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
             + 64
             + [
                 self.lower_keys.as_deref(),
@@ -404,11 +496,20 @@ impl Definition {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid stored unique index name"));
         }
-        let mut keys = primary_key::Keys::unique(
-            self.columns.clone(),
-            table.columns.len(),
-            self.nulls_not_distinct,
-        )?;
+        if self.columns.len() + self.include.len() > 32
+            || self.include.iter().any(|&i| i >= table.columns.len())
+        {
+            return Err(limit("invalid unique INCLUDE columns"));
+        }
+        // Integer literals occupy a virtual slot immediately after the heap columns.
+        let width = table.columns.len();
+        for (i, &column) in self.columns.iter().enumerate() {
+            if (column == width) != self.constant_at(i).is_some() {
+                return Err(limit("invalid constant key slot"));
+            }
+        }
+        let mut keys =
+            primary_key::Keys::unique(self.columns.clone(), width + 1, self.nulls_not_distinct)?;
         if let Some(positions) = &self.lower_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
         }
@@ -443,6 +544,9 @@ impl Definition {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Md5)?;
         }
         for column in &self.columns {
+            if *column == width {
+                continue;
+            }
             super::super::array_cast::require_concrete(table.columns[*column].ty)?;
             if table.columns[*column].ty == Type::Json {
                 return Err(limit("unsupported stored unique index key type"));
@@ -450,6 +554,7 @@ impl Definition {
         }
         if self.matches_key(&self.columns) {
             keys.describe(&self.name, table);
+            keys.exclusion = self.constraint == Some(table_key::Kind::Exclusion);
         }
         let predicate =
             index_predicate::Predicate::compile(self.predicate.as_deref(), &table.columns)?;
@@ -645,6 +750,8 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
         .unwrap()
         .unique_indexes
         .push(Definition {
+            include: vec![],
+            constraint: None,
             name: "indexed_pair".into(),
             columns: vec![0, 1],
             nulls_not_distinct: false,
@@ -728,6 +835,8 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
             .unwrap()
             .unique_indexes
             .push(Definition {
+                include: vec![],
+                constraint: None,
                 name,
                 columns: vec![0],
                 nulls_not_distinct: false,

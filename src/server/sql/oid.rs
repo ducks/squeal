@@ -21,16 +21,26 @@ pub fn parse(input: &str) -> Result<u32> {
 }
 
 pub(super) fn parse_number(input: &str, vector: bool) -> Result<(u32, &str)> {
+    let (value, tail) = parse_unsigned(input, vector, "oid", false)?;
+    Ok((value as u32, tail))
+}
+
+pub(super) fn parse_unsigned<'a>(
+    input: &'a str,
+    vector: bool,
+    name: &str,
+    wide: bool,
+) -> Result<(u64, &'a str)> {
     let invalid = || {
         SqlError::new(
             "22P02",
-            format!("invalid input syntax for type oid: \"{input}\""),
+            format!("invalid input syntax for type {name}: \"{input}\""),
         )
     };
     let range = || {
         SqlError::new(
             "22003",
-            format!("value \"{input}\" is out of range for type oid"),
+            format!("value \"{input}\" is out of range for type {name}"),
         )
     };
     let whitespace = |c: char| matches!(c, ' ' | '\t'..='\r');
@@ -78,10 +88,10 @@ pub(super) fn parse_number(input: &str, vector: bool) -> Result<(u32, &str)> {
         number
     };
     let oid = unsigned as u32;
-    if unsigned != oid as u64 && unsigned != oid as i32 as i64 as u64 {
+    if !wide && unsigned != oid as u64 && unsigned != oid as i32 as i64 as u64 {
         return Err(range());
     }
-    Ok((oid, &text[end..]))
+    Ok((if wide { unsigned } else { u64::from(oid) }, &text[end..]))
 }
 
 #[cfg(test)]

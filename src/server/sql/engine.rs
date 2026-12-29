@@ -5,6 +5,7 @@ mod brin;
 mod capacity_tests;
 #[cfg(test)]
 mod catalog_tests;
+mod change_column;
 mod checks;
 mod column_catalogs;
 mod command_ids;
@@ -14,6 +15,7 @@ mod correlated;
 #[cfg(test)]
 mod current_timestamp_tests;
 pub(super) mod currtid;
+mod databases;
 mod defaults;
 mod delete;
 mod distinct_on;
@@ -22,13 +24,17 @@ mod explain;
 mod folding;
 mod gist;
 mod heap;
+mod index_attribute;
 mod index_definition;
 mod join_using;
 mod mutation;
 mod predicate;
+pub(super) mod replica;
 mod series;
 mod series_plan;
+mod server_views;
 pub(super) mod subscripts;
+mod table_key;
 mod table_plan;
 mod tid_join;
 mod tid_plan;
@@ -62,9 +68,11 @@ mod materialized_select;
 pub(super) mod membership;
 #[cfg(test)]
 mod namespace_tests;
+mod operator;
 mod ordered_index;
 mod partition_lookup;
 mod primary_key;
+mod range_partition;
 mod table_like;
 #[cfg(test)]
 mod trigram_tests;
@@ -90,9 +98,12 @@ mod privileges;
 mod read_perf_tests;
 mod recursive;
 mod relation_identity;
+mod reloptions;
 mod routines;
+mod scoped;
 pub(super) use routines::builtin_signatures;
 mod rows;
+pub(super) mod rules;
 mod sequence_catalog;
 mod sequence_ownership;
 pub(super) mod serial;
@@ -102,6 +113,7 @@ mod temporary;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
+mod typed;
 mod union;
 #[cfg(test)]
 mod validation_perf_tests;
@@ -136,6 +148,8 @@ pub struct Catalog {
     pub(in crate::sql) database_name: String,
     #[serde(skip)]
     pub(in crate::sql) database_oid: u32,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    databases: BTreeMap<String, databases::Entry>,
     #[serde(skip_serializing_if = "login::Events::empty")]
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -197,6 +211,7 @@ impl Default for Catalog {
         Self {
             database_name: "postgres".into(),
             database_oid: 5,
+            databases: Default::default(),
             events: Default::default(),
             partitions: Default::default(),
             range_keys: BTreeMap::new(),
@@ -240,6 +255,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            #[serde(default)]
+            databases: BTreeMap<String, databases::Entry>,
             #[serde(default)]
             partitions: Box<hash_partition::Partitions>,
             #[serde(default)]
@@ -304,6 +321,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         Ok(Self {
             database_name: "postgres".into(),
             database_oid: 5,
+            databases: stored.databases,
             events: stored.events,
             partitions: stored.partitions,
             range_keys: stored.range_keys,
@@ -352,6 +370,8 @@ struct Table {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     autovacuum_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    options: Option<Box<reloptions::Storage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     tablespace: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     estimated_rows: Option<usize>,
@@ -363,6 +383,8 @@ struct Table {
     foreign_keys: Vec<foreign_key::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     triggers: Vec<triggers::Definition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rules: Vec<rules::Rule>,
     #[serde(default)]
     unique_indexes: Vec<index::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -384,6 +406,8 @@ struct Table {
     not_null: BTreeSet<usize>,
     #[serde(default)]
     not_null_format: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replica: Option<Box<replica::Identity>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     constraint_oids: BTreeMap<String, constraint_catalog::Identity>,
     #[serde(default)]
@@ -441,7 +465,12 @@ pub(super) fn collect_query_sources<'a>(
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
             }
-            Source::Function(name, _) if name == "pg_partition_ancestors" => {
+            Source::Function(name, _)
+                if matches!(
+                    name.as_str(),
+                    "pg_partition_ancestors" | "pg_partition_tree"
+                ) =>
+            {
                 names.insert(&partition_lookup::CLASS);
                 names.insert(&partition_lookup::INHERITS);
             }
@@ -486,6 +515,21 @@ impl Catalog {
     pub(super) fn compact_rows(&mut self, target: Option<&RelationName>) {
         for (name, table) in &mut self.tables {
             if target.is_none_or(|t| &t.name == name) {
+                let truncate = table.options.as_ref().is_none_or(|opts| {
+                    !opts
+                        .main
+                        .iter()
+                        .filter_map(|v| v.strip_prefix("vacuum_truncate="))
+                        .any(|v| {
+                            matches!(
+                                v.to_ascii_lowercase().as_str(),
+                                "false" | "0" | "off" | "no"
+                            )
+                        })
+                });
+                if table.rows.is_empty() && truncate && self.temporary.is_some() {
+                    table.heap = None;
+                }
                 table.rows.compact();
             }
         }
@@ -786,6 +830,8 @@ impl Catalog {
 
     pub fn validate(&self) -> Result<()> {
         self.validate_hash_partitions()?;
+        self.validate_index_partitions()?;
+        self.validate_typed_tables()?;
         for (name, keys) in &self.range_keys {
             let table = self
                 .tables
@@ -813,6 +859,7 @@ impl Catalog {
         self.namespaces.validate()?;
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
+        self.validate_databases()?;
         self.validate_casts()?;
         self.validate_routines()?;
         self.validate_events()?;
@@ -877,7 +924,6 @@ impl Catalog {
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
-                || (table.columns.is_empty() && self.temporary.is_none())
                 || table.columns.len() > MAX_COLUMNS
                 || table.rows.len() > MAX_TABLE_ROWS
                 || table
@@ -907,7 +953,9 @@ impl Catalog {
                 return Err(limit("stored catalog exceeds memory budget"));
             }
             table.validate_not_null_names()?;
+
             triggers::validate(self, table)?;
+            rules::validate(table)?;
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
             }
@@ -930,6 +978,7 @@ impl Catalog {
             for index in &table.unique_indexes {
                 index.keys(table)?;
             }
+            table.validate_replica()?;
             let generated = generated::Plan::compile(&table.columns, &table.defaults)?;
             let check_plan = checks::compile(&table.checks, &table.columns)?;
             if table
@@ -1000,6 +1049,7 @@ impl Catalog {
                         Type::Enum(_) | Type::Array(super::array::Element::Enum(..))
                     )
                 })
+                && !table.constraint_oids.values().any(|id| id.unvalidated)
                 && table
                     .rows
                     .validation_matches(&table.columns, &table.not_null, &table.checks)
@@ -1014,11 +1064,9 @@ impl Catalog {
                 if row.len() != table.columns.len() {
                     return Err(limit("invalid stored row width"));
                 }
-                if table
-                    .not_null
-                    .iter()
-                    .any(|index| row[*index] == Value::Null)
-                {
+                if table.not_null.iter().any(|index| {
+                    row[*index] == Value::Null && table.unvalidated_not_null(*index).is_none()
+                }) {
                     return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
@@ -1110,8 +1158,11 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         (Value::Text(text), Type::TxidSnapshot) => {
             super::txid::input(text).is_ok_and(|s| s == *text)
         }
+        (Value::Text(text), Type::RefCursor) => {
+            text.len() <= 1024 * 1024 && !text.contains(char::from(0))
+        }
         (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
-        (Value::Text(text), Type::Text) => !text.contains('\0'),
+        (Value::Text(text), Type::Text | Type::Collated(_)) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
             !s.contains('\0') && s.chars().count() == width as usize
         }
@@ -1172,7 +1223,13 @@ fn lookup_table<'a>(
     if let Some(entry) = name
         .schema
         .as_ref()
-        .and_then(|s| catalog.namespaces.scoped.get(s))
+        .and_then(|s| {
+            catalog
+                .namespaces
+                .scoped
+                .get(&format!("{s}\0{}", name.name))
+                .or_else(|| catalog.namespaces.scoped.get(s))
+        })
         .filter(|entry| entry.name == name.name)
     {
         return Ok(&entry.table);
@@ -1258,7 +1315,7 @@ fn lookup_table<'a>(
     {
         return Ok(catalog
             .enum_type_catalog
-            .get_or_init(|| Box::new(system_catalogs::with_enums(catalog.enum_types()))));
+            .get_or_init(|| Box::new(system_catalogs::with_enums(catalog))));
     }
     if let Some(table) = name
         .catalog_visible()
@@ -1375,6 +1432,25 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
+    if let Some(actor) = context.role_oid.filter(|_| catalog.temporary.is_none()) {
+        catalog.authorize_ddl(&statement, actor)?;
+        let new = match &statement {
+            Statement::Create(name, ..)
+            | Statement::CreateSequence(name, ..)
+            | Statement::CreateView(name, ..)
+                if !catalog.relation_oids.contains_key(&name.name) =>
+            {
+                Some(name.name.clone())
+            }
+            _ => None,
+        };
+        let output = execute_from(statement, catalog, context, notices, None)?;
+        if let Some(name) = new {
+            catalog.own_relation(&name, actor)?;
+            catalog.apply_default_grants(&name, actor);
+        }
+        return Ok(output);
+    }
     execute_from(statement, catalog, context, notices, None)
 }
 
@@ -1385,10 +1461,36 @@ pub(super) fn execute_from(
     notices: &mut Vec<crate::sql::Notice>,
     source_catalog: Option<&Catalog>,
 ) -> Result<Output> {
+    if matches!(&statement,Statement::CreateAs(name,..) if name.schema.as_deref().is_some_and(|s| !matches!(s,"public"|"pg_catalog"|"pg_temp")))
+    {
+        return catalog.create_scoped_as(statement, context, notices);
+    }
     if serial::needs_expansion(&statement) {
         return serial::expand(statement, catalog, context.search_path, |step, staged| {
             execute_with_notices(step, staged, context, notices)
         });
+    }
+    let mut statement = statement;
+    if let Statement::Create(table, _, _, options) = &mut statement {
+        if !options.keys.is_empty() {
+            let specs = std::mem::take(&mut options.keys);
+            let name = table.clone();
+            let mut candidate = catalog.clone();
+            let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
+            for spec in specs {
+                table_key::add(&mut candidate, name.clone(), spec, context)?;
+            }
+            *catalog = candidate;
+            return Ok(output);
+        }
+        if let Some(columns) = options.exclusion.take() {
+            let table = table.clone();
+            let mut candidate = catalog.clone();
+            let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
+            gist::exclude(&mut candidate, table, columns, context)?;
+            *catalog = candidate;
+            return Ok(output);
+        }
     }
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
@@ -1400,8 +1502,12 @@ pub(super) fn execute_from(
             | Statement::DropIndex(..)
             | Statement::CreateView(..)
             | Statement::DropView(..)
+            | Statement::AddKey(..)
             | Statement::AddPrimaryKey(..)
+            | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
+            | Statement::NullConstraint(..)
+            | Statement::ReplicaIdentity(..)
             | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
     ) {
@@ -1416,7 +1522,7 @@ pub(super) fn execute_from(
             "no schema has been selected to create in",
         ));
     }
-    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddCheck(name,..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name))
+    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddCheck(name,..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name) && !(catalog.partitioned(&name.name) && matches!(&statement,Statement::AddPrimaryKey(_,_,_,true))))
     {
         return Err(SqlError::new(
             "0A000",
@@ -1424,13 +1530,13 @@ pub(super) fn execute_from(
         ));
     }
     match statement {
-        Statement::CreateView(name, query, columns, replace) => {
-            catalog.create_view(name, query, columns, replace, context.into())?;
+        Statement::CreateView(name, query, columns, replace, invoker) => {
+            catalog.create_view(name, query, columns, replace, invoker, context.into())?;
             Ok(Output::command("CREATE VIEW"))
         }
         Statement::Materialized(name, cmd) => catalog.materialize(name, cmd, context),
-        Statement::DropView(name) => {
-            catalog.drop_view(name, context.search_path)?;
+        Statement::DropView(name, cascade) => {
+            catalog.drop_view(name, context.search_path, cascade, notices)?;
             Ok(Output::command("DROP VIEW"))
         }
         Statement::CommentRelation(name, column, comment) => {
@@ -1453,6 +1559,40 @@ pub(super) fn execute_from(
             )?;
             Ok(Output::command("CREATE TRIGGER"))
         }
+        Statement::Collation(name, locale) => {
+            let mut candidate = catalog.clone();
+            let aliases = &mut candidate
+                .enums
+                .get_or_insert_with(Default::default)
+                .collations;
+            let tag = if let Some(locale) = locale {
+                if aliases.insert(name.clone(), locale).is_some() {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("collation \"{name}\" already exists"),
+                    ));
+                }
+                "CREATE COLLATION"
+            } else {
+                if aliases.remove(&name).is_none() {
+                    return Err(SqlError::new(
+                        "42704",
+                        format!("collation \"{name}\" does not exist"),
+                    ));
+                }
+                "DROP COLLATION"
+            };
+            candidate.validate()?;
+            *catalog = candidate;
+            Ok(Output::command(tag))
+        }
+        Statement::WriteRule(name, relation, rule) => rules::change(
+            catalog,
+            relation,
+            name,
+            rule.map(|r| *r),
+            context.search_path,
+        ),
         Statement::DropTrigger(name, relation) => {
             triggers::drop_trigger(catalog, name, relation, context.search_path)?;
             Ok(Output::command("DROP TRIGGER"))
@@ -1493,6 +1633,14 @@ pub(super) fn execute_from(
             Ok(Output::command("CREATE TABLESPACE"))
         }
         Statement::DropTablespace(name) => {
+            if let Ok(Some(id)) = catalog.spaces.resolve(Some(&name)) {
+                if catalog.databases.values().any(|db| db.space == Some(id)) {
+                    return Err(SqlError::new(
+                        "55000",
+                        format!("tablespace \"{name}\" is not empty"),
+                    ));
+                }
+            }
             catalog.spaces.drop_space(&name, &catalog.tables)?;
             catalog.column_catalogs = Default::default();
             Ok(Output::command("DROP TABLESPACE"))
@@ -1516,7 +1664,16 @@ pub(super) fn execute_from(
         }
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
-            candidate.namespaces.create(name)?;
+            if let Some(actor) = context.role_oid.filter(|id| *id != 10) {
+                candidate.schema_owner(
+                    &name,
+                    catalog.effective_role(Some(actor))?.0,
+                    actor,
+                    true,
+                )?;
+            } else {
+                candidate.namespaces.create(name)?;
+            }
             candidate.validate()?;
             catalog.namespaces = candidate.namespaces;
             catalog.namespace_catalog.take();
@@ -1539,11 +1696,11 @@ pub(super) fn execute_from(
         }
         Statement::CastDdl(ddl) => catalog.cast_ddl(*ddl, context, notices),
         Statement::CreateEnum(name, labels) => {
-            catalog.create_user_type(name, labels, None)?;
+            catalog.create_owned_type(name, labels, None, context.role_oid)?;
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::CreateRange(name, definition) => {
-            catalog.create_user_type(name, vec![], Some(definition))?;
+            catalog.create_owned_type(name, vec![], Some(definition), context.role_oid)?;
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::Savepoint(_)
@@ -1561,18 +1718,60 @@ pub(super) fn execute_from(
             "0A000",
             "transaction control requires a session",
         )),
-        Statement::LockTable(name) => {
-            require_writable_with_path(&name, context.search_path, "relation")?;
-            table_with_path(catalog, &name, context.search_path)?;
-            Ok(Output::command("LOCK TABLE"))
+        Statement::LockTable(..) => Err(SqlError::new(
+            "25P01",
+            "LOCK TABLE can only be used in transaction blocks",
+        )),
+        Statement::AttachList(parent, child, value) => {
+            catalog.attach_list(parent, child, value, context)
+        }
+        Statement::AttachIndex(parent, child) => catalog.attach_index(parent, child, context),
+        Statement::IndexStatistics(name, pos, target) => {
+            index_attribute::statistics(catalog, name, pos, target, context)
         }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
+        Statement::Rewrite(name, index) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            catalog.require_ordinary(&name.name)?;
+            let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
+            let context = context.maintenance();
+            let tag = if let Some(index) = index {
+                let mut order = table
+                    .ordered_indexes
+                    .iter()
+                    .find(|i| i.name.as_ref() == index)
+                    .ok_or_else(|| SqlError::new("42704", "missing ordinary clustering index"))?
+                    .clone();
+                if order.predicate.is_some() {
+                    return Err(SqlError::new("0A000", "cannot cluster on partial index"));
+                }
+                order.rebuild_with_context(&table, context)?;
+                table.rows = rows::Rows::from(
+                    order
+                        .positions
+                        .iter()
+                        .map(|i| table.rows[*i].clone())
+                        .collect::<Vec<_>>(),
+                );
+                "CLUSTER"
+            } else {
+                table.rows = rows::Rows::from(table.rows.to_vec());
+                "VACUUM"
+            };
+            table.heap = None;
+            table.rebuild_with_context(context)?;
+            table.estimated_rows = Some(table.rows.len());
+            catalog.tables.insert(name.name, table);
+            catalog.class_catalog.take();
+            catalog.validate()?;
+            Ok(Output::command(tag))
+        }
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
             let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
-            table.rebuild_indexes()?;
+            table.rebuild_with_context(context.maintenance())?;
             if concurrent {
                 // The replacement indexes have new identities but retain their comments.
                 for index in table.index_names() {
@@ -1628,6 +1827,10 @@ pub(super) fn execute_from(
                         }
                     }
                     table.null_counts = Some((table.rows.len(), counts));
+                    for mut index in std::mem::take(&mut table.ordered_indexes) {
+                        index.analyze(table, context.maintenance())?;
+                        table.ordered_indexes.push(index);
+                    }
                 }
             }
             catalog.class_catalog.take();
@@ -1649,19 +1852,41 @@ pub(super) fn execute_from(
             action,
             context.search_path,
         ),
+        Statement::ChangeColumn(name, column, ty) => {
+            change_column::execute(catalog, name, column, ty, context.search_path)
+        }
         Statement::DropConstraint(name, constraint) => {
             primary_key::drop(catalog, name, constraint, context)
         }
         Statement::AddCheck(name, constraint, sql) => {
             checks::add(catalog, name, constraint, sql, context.search_path)
         }
-        Statement::AddPrimaryKey(name, constraint, columns) => {
+        Statement::DatabaseAcl(exprs) => databases::replace_acl(catalog, *exprs, context),
+        Statement::CatalogOptions(exprs) => reloptions::replace(catalog, *exprs, context),
+        Statement::StorageOptions(name, settings, reset) => {
+            require_writable_with_path(&name, context.search_path, "table")?;
+            table_with_path(catalog, &name, context.search_path)?;
+            reloptions::apply(catalog, &name.name, settings, reset)?;
+            Ok(Output::command("ALTER TABLE"))
+        }
+        Statement::AddKey(name, spec) => table_key::add(catalog, name, *spec, context),
+        Statement::AddPrimaryKey(name, constraint, columns, _) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
-        Statement::CreateIndex(name, table, columns, kind) => {
+        Statement::CreateIndex(name, table, columns, kind, _) => {
+            if matches!(kind, crate::sql::parser::IndexKind::Rtree) {
+                notices.push(SqlError::new(
+                    "00000",
+                    "substituting access method \"gist\" for obsolete method \"rtree\"",
+                ));
+            }
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
+        Statement::NullConstraint(name, label, column) => {
+            alter_not_null::validate(catalog, name, label, column, context.search_path)
+        }
+        Statement::ReplicaIdentity(name, identity) => replica::alter(catalog, name, identity),
         Statement::AlterNotNull(name, column, set, only) => {
             alter_not_null::execute(catalog, name, column, set, only, context.search_path)
         }
@@ -1672,11 +1897,15 @@ pub(super) fn execute_from(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut explain_data = None;
             let mut hash_ops = Vec::new();
+            let mut list_key = false;
+            let mut list_bound = false;
+            let mut range_bound = None;
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut unlogged = false;
-            let mut autovacuum_disabled = false;
+            let mut storage = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut generation = BTreeMap::new();
@@ -1684,7 +1913,18 @@ pub(super) fn execute_from(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        if definitions.iter().any(|d| {
+                            matches!(
+                                d.1,
+                                Type::Composite(_) | Type::Int4MultiRange | Type::AclItem
+                            )
+                        }) {
+                            return Err(SqlError::new("0A000", "unsupported complex table column"));
+                        }
                         hash_ops = options.hash_ops;
+                        range_bound = options.range_bound;
+                        list_key = options.list_key;
+                        list_bound = options.list_bound;
                         hash_bound = options.hash_bound;
                         if options.if_not_exists && catalog.relation_oids.contains_key(&name.name) {
                             name.require_public_write()?;
@@ -1696,7 +1936,7 @@ pub(super) fn execute_from(
                         }
                         range_keys = options.range_keys;
                         unlogged = options.unlogged;
-                        autovacuum_disabled = options.autovacuum_disabled;
+                        storage = options.reloptions;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -1725,7 +1965,40 @@ pub(super) fn execute_from(
                         )?;
                         (name, definitions, checks, None, parents, tablespace)
                     }
-                    Statement::CreateAs(name, aliases, select, data, parameters) => {
+                    Statement::CreateAs(name, aliases, select, options, parameters) => {
+                        let data = options.data;
+                        if name.schema.is_none() && catalog.relation_oids.contains_key(&name.name) {
+                            if options.if_not_exists {
+                                notices.push(SqlError::new(
+                                    "42P07",
+                                    format!("relation \"{}\" already exists, skipping", name.name),
+                                ));
+                                return Ok(if options.explain {
+                                    explain::output(vec![])
+                                } else {
+                                    Output::command("CREATE TABLE AS")
+                                });
+                            }
+                            return Err(SqlError::new(
+                                "42P07",
+                                format!("relation \"{}\" already exists", name.name),
+                            ));
+                        }
+                        if options.explain {
+                            if !matches!(select.sources.as_slice(), [Source::Series(..)])
+                                || select.filter.is_some()
+                                || !select.order.is_empty()
+                                || select.limit.is_some()
+                                || select.distinct
+                                || !select.unions.is_empty()
+                            {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "analyzed CTAS requires a simple series projection",
+                                ));
+                            }
+                            explain_data = Some(data);
+                        }
                         let (types, args): (Vec<_>, Vec<_>) = parameters.into_iter().unzip();
                         let plan = prepare_select_with_parameters_with_context(
                             *select,
@@ -1792,12 +2065,6 @@ pub(super) fn execute_from(
                 return Err(SqlError::new(
                     "42P07",
                     format!("relation \"{name}\" already exists"),
-                ));
-            }
-            if definitions.is_empty() && catalog.temporary.is_none() {
-                return Err(SqlError::new(
-                    "0A000",
-                    "zero-column tables are not supported",
                 ));
             }
             if definitions.len() > MAX_COLUMNS
@@ -2037,7 +2304,23 @@ pub(super) fn execute_from(
                 if !hash_ops.is_empty() {
                     catalog.add_hash_keys(&name, &columns, &range_keys, hash_ops)?;
                 }
+                if list_key {
+                    if range_keys.len() != 1
+                        || !columns.iter().any(|c| {
+                            c.name == range_keys[0] && matches!(c.ty, Type::Int2 | Type::Int4)
+                        })
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "list partitions require one smallint or integer key",
+                        ));
+                    }
+                    catalog.partitions.lists.insert(name.clone());
+                }
                 catalog.range_keys.insert(name.clone(), range_keys);
+            }
+            if let Some(bound) = range_bound {
+                catalog.add_range_child(&name, &parents, bound, list_bound)?;
             }
             if let Some(bound) = hash_bound {
                 catalog.add_hash_child(&name, &parents, bound)?;
@@ -2053,13 +2336,15 @@ pub(super) fn execute_from(
                     tablespace,
                     heap: None,
                     unlogged,
-                    autovacuum_disabled,
+                    autovacuum_disabled: false,
+                    options: None,
                     estimated_rows: None,
                     null_counts: None,
                     primary_key: None,
                     parents,
                     foreign_keys: Vec::new(),
                     triggers: Vec::new(),
+                    rules: Vec::new(),
                     unique_indexes: Vec::new(),
                     ordered_indexes: Vec::new(),
                     gist_indexes: Vec::new(),
@@ -2070,11 +2355,15 @@ pub(super) fn execute_from(
                     rows,
                     not_null,
                     constraint_oids: Default::default(),
+                    replica: None,
                     not_null_format: Some(1),
                     not_null_names: Some(not_null_names),
                     defaults,
                 },
             );
+            if !storage.is_empty() {
+                reloptions::apply(catalog, &name, storage, false)?;
+            }
             catalog.refresh_constraints(&name)?;
             let created = catalog.tables.get_mut(&name).expect("created table");
             if !created.parents.is_empty() {
@@ -2085,6 +2374,23 @@ pub(super) fn execute_from(
                         .expect("assigned constraint")
                         .local = local_required.contains(&created.columns[i].name);
                 }
+            }
+            if let Some(executed) = explain_data {
+                let mut lines = Vec::new();
+                let stats = |rows: usize| {
+                    if executed {
+                        format!("(actual rows={rows}.00 loops=1)")
+                    } else {
+                        "(never executed)".to_owned()
+                    }
+                };
+                explain::node(
+                    &mut lines,
+                    0,
+                    &format!("ProjectSet {}", stats(created.rows.len())),
+                );
+                explain::node(&mut lines, 1, &format!("Result {}", stats(1)));
+                return Ok(explain::output(lines));
             }
             Ok(Output::command(tag))
         }
@@ -2284,7 +2590,7 @@ enum SourceKind<'a> {
     Recursive(Box<recursive::Plan<'a>>),
     Working,
     NumaAllocations,
-    PartitionAncestors(Box<Bound>, &'a Table, &'a Table),
+    PartitionLookup(Box<Bound>, &'a Table, &'a Table, bool),
     InputErrorInfo(Box<[Bound; 2]>),
     Series(Vec<Bound>),
     Join(
@@ -2326,6 +2632,63 @@ fn bind_source<'a>(
     Ok(plan)
 }
 
+fn bind_derived<'a>(
+    query: Select,
+    alias: Option<String>,
+    mode: super::parser::DerivedMode,
+    labels: Vec<String>,
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    context: BindingContext,
+) -> Result<SourcePlan<'a>> {
+    if mode == super::parser::DerivedMode::Lateral {
+        return Err(SqlError::new("0A000", "unsupported LATERAL source"));
+    }
+    let scalar = mode == super::parser::DerivedMode::Scalar;
+    if let Some(name) = &alias {
+        add_qualifier(qualifiers, name)?;
+    }
+    // Bind against the catalog alone, without any columns from siblings.
+    let mut plan = prepare_select_bound(query, catalog, &[], None, context)?;
+    let mut columns = plan.describe();
+    if labels.len() > columns.len() {
+        return Err(SqlError::new(
+            "42P10",
+            format!(
+                "table \"{}\" has {} columns available but {} columns specified",
+                alias.as_deref().unwrap_or_default(),
+                columns.len(),
+                labels.len()
+            ),
+        ));
+    }
+    for (column, label) in columns.iter_mut().zip(labels) {
+        column.name = label;
+    }
+    for column in &mut columns {
+        column.qualifier.clone_from(&alias);
+    }
+    plan.relations = Default::default();
+    Ok(SourcePlan {
+        columns,
+        kind: SourceKind::Derived(Box::new(plan), scalar),
+    })
+}
+
+fn expand_set_source(source: Source, catalog: &Catalog, context: BindingContext) -> Result<Source> {
+    if let Source::Function(name, args) = &source {
+        if args.is_empty() && context.search_path.public_visible(None) {
+            for (_, d) in catalog.routines.named("public", name) {
+                if let Some(sql) = d.sql.as_ref().filter(|s| s.setof) {
+                    let table = sql.set_source(&d.body, catalog.enum_types())?;
+                    return Ok(Source::Table(table, Some(name.clone())));
+                }
+            }
+        }
+    }
+    Ok(source)
+}
+
 fn bind_source_columns<'a>(
     source: Source,
     catalog: &'a Catalog,
@@ -2338,6 +2701,7 @@ fn bind_source_columns<'a>(
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
     }
+    let source = expand_set_source(source, catalog, context)?;
     let only = matches!(&source, Source::Only(..));
     let plan = match source {
         Source::Recursive(query, labels, qualifier) => {
@@ -2356,38 +2720,7 @@ fn bind_source_columns<'a>(
             })
         }
         Source::Derived(query, alias, mode, labels) => {
-            if mode == super::parser::DerivedMode::Lateral {
-                return Err(SqlError::new("0A000", "unsupported LATERAL source"));
-            }
-            let scalar = mode == super::parser::DerivedMode::Scalar;
-            if let Some(name) = &alias {
-                add_qualifier(qualifiers, name)?;
-            }
-            // Bind against the catalog alone, without any columns from siblings.
-            let mut plan = prepare_select_bound(*query, catalog, &[], None, context)?;
-            let mut columns = plan.describe();
-            if labels.len() > columns.len() {
-                return Err(SqlError::new(
-                    "42P10",
-                    format!(
-                        "table \"{}\" has {} columns available but {} columns specified",
-                        alias.as_deref().unwrap_or_default(),
-                        columns.len(),
-                        labels.len()
-                    ),
-                ));
-            }
-            for (column, label) in columns.iter_mut().zip(labels) {
-                column.name = label;
-            }
-            for column in &mut columns {
-                column.qualifier.clone_from(&alias);
-            }
-            plan.relations = Default::default();
-            Ok(SourcePlan {
-                columns,
-                kind: SourceKind::Derived(Box::new(plan), scalar),
-            })
+            bind_derived(*query, alias, mode, labels, catalog, qualifiers, context)
         }
         Source::Table(name, alias) | Source::Only(name, alias) => {
             let (columns, kind) =
@@ -2402,8 +2735,13 @@ fn bind_source_columns<'a>(
                     .filter(|_| context.search_path.public_visible(name.schema.as_deref()))
                 {
                     let query = view_query::StoredQuery::decode(definition.as_bytes())?;
-                    let plan = query.prepare(catalog, context)?;
-                    (plan.describe(), SourceKind::View(Box::new(plan)))
+                    if context.view_descriptors {
+                        // Definition binding needs the exposed columns, never rows.
+                        (query.columns().to_vec(), SourceKind::Working)
+                    } else {
+                        let plan = query.prepare(catalog, context)?;
+                        (plan.describe(), SourceKind::View(Box::new(plan)))
+                    }
                 } else {
                     let table = table_with_path(catalog, &name, context.search_path)?;
                     (
@@ -2438,7 +2776,12 @@ fn bind_source_columns<'a>(
             "0A000",
             "generate_subscripts requires an ARRAY projection",
         )),
-        Source::Function(name, args) if name == "pg_partition_ancestors" => {
+        Source::Function(name, args)
+            if matches!(
+                name.as_str(),
+                "pg_partition_ancestors" | "pg_partition_tree"
+            ) =>
+        {
             add_qualifier(qualifiers, &name)?;
             partition_lookup::plan(name, args, catalog, context)
         }
@@ -2677,6 +3020,18 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     if op != "and" {
         return None;
     }
+    if let Kind::In(plan) = &b.kind {
+        if matches!(plan.left.kind, Kind::Column(_))
+            && plan.left.ty == Type::Char
+            && plan
+                .groups
+                .iter()
+                .flat_map(|g| &g.values)
+                .all(|v| matches!(v.kind, Kind::Literal(_)))
+        {
+            return equality_keys(a, width);
+        }
+    }
     // Skipping candidates must never suppress an error or change volatile evaluation.
     let safe_operand = |expr: &Bound| {
         integer_column(expr).is_some()
@@ -2715,6 +3070,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
 
 // Probe the first WHERE condition without moving any fallible or volatile expressions.
 fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
+    if plan.plans.len() >= 3 {
+        predicate::plan_chain(plan);
+        return;
+    }
     let [left, right] = plan.plans.as_slice() else {
         return;
     };
@@ -2767,6 +3126,14 @@ fn join_rows(
     null_columns: Option<usize>,
     context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
+    let mut left = left;
+    if null_columns.is_none() {
+        if let Some((i, n)) = on.and_then(predicate::integer_literal) {
+            if left.first().is_some_and(|row| i < row.len()) {
+                left.retain(|row| row[i] == Value::Integer(n));
+            }
+        }
+    }
     let right_count = if null_columns.is_some() {
         right.len().max(1)
     } else {
@@ -2916,10 +3283,11 @@ fn source_rows(
             "XX000",
             "libnuma initialization failed or NUMA is not supported on this platform",
         )),
-        SourceKind::PartitionAncestors(arg, classes, parents) => partition_lookup::rows(
+        SourceKind::PartitionLookup(arg, classes, parents, tree) => partition_lookup::rows(
             bind::evaluate(arg, &[], parameters, context)?,
             classes,
             parents,
+            *tree,
         ),
         SourceKind::Series(args) => series::rows(args, parameters, context),
         SourceKind::InputErrorInfo(args) => {
@@ -3825,7 +4193,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         }
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
-        SourceKind::PartitionAncestors(arg, ..) => super::inference::finish(arg)?,
+        SourceKind::PartitionLookup(arg, ..) => super::inference::finish(arg)?,
         SourceKind::Series(args) => {
             for arg in args {
                 super::inference::finish(arg)?;
@@ -3857,7 +4225,11 @@ impl PreparedSelect<'_> {
                 qualifier: None,
                 name: p.label.clone(),
                 ty: if self.xip.map(usize::from) == Some(i) {
-                    Type::Int8
+                    if p.ty == super::txid::PG_SNAPSHOT {
+                        super::txid::XID8
+                    } else {
+                        Type::Int8
+                    }
                 } else {
                     p.ty
                 },
@@ -4125,7 +4497,8 @@ impl PreparedSelect<'_> {
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
         if unique.is_none() && !table.as_ref().is_some_and(|plan| plan.ordered()) {
-            results.sort_by(|(_, a, _), (_, b, _)| {
+            let compare = |(_, a, _): &materialized_select::Row,
+                           (_, b, _): &materialized_select::Row| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
                     let ordering = super::order::compare(a, b);
                     let ordering = if *descending {
@@ -4138,7 +4511,15 @@ impl PreparedSelect<'_> {
                     }
                 }
                 std::cmp::Ordering::Equal
-            });
+            };
+            if results
+                .first()
+                .is_some_and(|(_, keys, _)| matches!(keys.as_slice(), [Value::Inet(_)]))
+            {
+                super::network::short_sort(&mut results, compare)
+            } else {
+                results.sort_by(compare)
+            }
         }
         if *distinct && physical.is_some() && groups.is_none() {
             // The plan requires the sort keys to cover all distinct columns.

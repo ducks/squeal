@@ -34,7 +34,10 @@ pub(super) fn bind(
         (Type::PgNodeTree, Type::Oid)
     } else if function == Function::PgGetConstraintdef {
         (Type::Oid, Type::Bool)
-    } else if function == Function::ObjDescription {
+    } else if matches!(
+        function,
+        Function::ShobjDescription | Function::ObjDescription
+    ) {
         (Type::Oid, Type::Name)
     } else {
         (Type::Oid, Type::Int4)
@@ -50,6 +53,7 @@ pub(super) fn bind(
                         | Type::Int4
                         | Type::Int8
                         | Type::Regclass
+                        | Type::Registered(super::reg_alias::Alias::Role)
                         | Type::Regproc
                         | Type::Regtype,
                     Type::Oid
@@ -136,6 +140,17 @@ pub(super) fn evaluate(
                 }
                 .clone(),
             )
+        }
+        (Function::ShobjDescription, Value::Integer(oid), Value::Text(class)) => {
+            if class == "pg_authid" {
+                context
+                    .relations
+                    .and_then(|r| r.role_comments.get(&(oid as u32)))
+                    .cloned()
+                    .map_or(Value::Null, Value::Text)
+            } else {
+                Value::Null
+            }
         }
         (Function::ObjDescription, Value::Integer(oid), Value::Text(class)) => {
             if class == "pg_class" {
@@ -248,13 +263,22 @@ pub(super) fn definition(args: &[Value], context: EvaluationContext) -> Result<V
         return Ok(Value::Null);
     };
     if column == 0 {
+        let mut sql = definition.sql.clone();
         if pretty {
-            return Err(SqlError::new(
-                "0A000",
-                "pretty printing complete index definitions is unsupported",
-            ));
+            let offset = definition.public_offset.ok_or_else(|| {
+                SqlError::new(
+                    "0A000",
+                    "pretty printing this index definition is unsupported",
+                )
+            })?;
+            if let Some((len, suffix)) = &definition.pretty_suffix {
+                sql.replace_range(sql.len() - len.., suffix);
+            }
+            if context.search_path.public_visible(None) {
+                sql.replace_range(offset..offset + "public.".len(), "");
+            }
         }
-        return Ok(Value::Text(definition.sql.clone()));
+        return Ok(Value::Text(sql));
     }
     Ok(Value::Text(
         definition

@@ -1,0 +1,15 @@
+what = "Preserve series CTAS ownership during named schema resolution."
+why = "Rewriting every target to an internal key hides the named default privileges used by CTAS."
+how = "Keep qualified series targets and existing scoped names intact and check collisions in both representations."
+backup = "Keep unsupported role operations rejected."
+[context]
+id = "319-scoped-series"
+status = "complete"
+branch = "feature/scoped-series"
+depends_on = ["287-named-relations","248-scoped-ctas"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_into.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/scoped_ctas.py"]
+evidence = ["docs/SCOPED-SERIES.md"]

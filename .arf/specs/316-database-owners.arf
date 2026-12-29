@@ -1,0 +1,15 @@
+what = "Persist administrative records for empty databases and enforce ownership."
+why = "Database ownership changes require CREATEDB as well as membership."
+how = "Allocate durable identities and resolve database owners and tablespaces from catalog state."
+backup = "Limit connections to startup-provisioned stores. Reject unsupported encodings and arbitrary templates."
+[context]
+id = "316-database-owners"
+status = "complete"
+branch = "feature/database-owners"
+depends_on = ["253-owned-relations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/database.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/database_owners.py"]
+evidence = ["docs/DATABASE-OWNERS.md"]

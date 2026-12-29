@@ -1,0 +1,187 @@
+use super::*;
+use crate::sql::parser::{IndexKind, TableKey};
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Kind {
+    Unique,
+    Exclusion,
+}
+
+pub(super) fn add(
+    catalog: &mut Catalog,
+    name: RelationName,
+    mut spec: TableKey,
+    context: EvaluationContext,
+) -> Result<Output> {
+    require_writable_with_path(&name, context.search_path, "table")?;
+    let t = table(catalog, &name)?;
+    let owner = &name.name;
+    if !t.parents.is_empty() || catalog.has_children(owner) || catalog.partitioned(owner) {
+        return Err(SqlError::new(
+            "0A000",
+            "inherited table keys are unsupported",
+        ));
+    }
+    let mut staged = catalog.clone();
+    let mut adopted = None;
+    if let Some(existing) = &spec.using_index {
+        if spec.name.as_ref().is_some_and(|n| n != existing) {
+            return Err(SqlError::new(
+                "0A000",
+                "renaming an adopted index is unsupported",
+            ));
+        }
+        let index = t
+            .unique_indexes
+            .iter()
+            .find(|i| &i.name == existing)
+            .ok_or_else(|| SqlError::new("42809", "expected a unique index on this table"))?;
+        if index.constraint.is_some()
+            || !index.matches_key(&index.columns)
+            || index.nulls_not_distinct
+        {
+            return Err(SqlError::new("0A000", "cannot adopt this index"));
+        }
+        let names = |cols: &[usize]| cols.iter().map(|&i| t.columns[i].name.clone()).collect();
+        spec.name = Some(existing.clone());
+        spec.columns = names(&index.columns);
+        spec.include = names(&index.include);
+        if spec.primary {
+            adopted = staged.relation_oids.remove(existing);
+            staged
+                .tables
+                .get_mut(owner)
+                .unwrap()
+                .unique_indexes
+                .retain(|i| &i.name != existing);
+        }
+    }
+    let label = if spec.primary {
+        staged.primary_key_name(&name, spec.name.as_deref())?
+    } else if let Some(label) = spec.name {
+        label
+    } else {
+        let addition = spec
+            .columns
+            .iter()
+            .chain(&spec.include)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("_");
+        let suffix = if spec.exclusion { "excl" } else { "key" };
+        (0..=staged.relation_oids.len())
+            .map(|i| {
+                let s = if i == 0 {
+                    suffix.to_owned()
+                } else {
+                    format!("{suffix}{i}")
+                };
+                generated_object_name(owner, &addition, &s)
+            })
+            .find(|n| !staged.relation_oids.contains_key(n))
+            .ok_or_else(|| limit("constraint name search exhausted"))?
+    };
+    if t.constraint_oids.contains_key(&label) {
+        return Err(SqlError::new("42710", "duplicate constraint name"));
+    }
+    let mut seen = BTreeSet::new();
+    for col in spec.columns.iter().chain(&spec.include) {
+        if !seen.insert(col) {
+            return Err(SqlError::new("42701", "column appears twice in constraint"));
+        }
+    }
+    if spec.primary {
+        let include = spec
+            .include
+            .iter()
+            .map(|col| {
+                t.columns
+                    .iter()
+                    .position(|c| &c.name == col)
+                    .ok_or_else(|| {
+                        SqlError::new("42703", format!("column \"{col}\" does not exist"))
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        primary_key::add(
+            &mut staged,
+            name.clone(),
+            Some(label.clone()),
+            spec.columns,
+            context,
+        )?;
+        if let Some(oid) = adopted {
+            staged.relation_oids.insert(label.clone(), oid);
+        }
+        staged
+            .tables
+            .get_mut(owner)
+            .unwrap()
+            .primary_key
+            .as_mut()
+            .unwrap()
+            .include = include;
+    } else {
+        if spec.using_index.is_none() {
+            let kind = IndexKind::Unique {
+                classes: vec![],
+                include: spec.include.len(),
+                lower_keys: vec![],
+                md5_keys: vec![],
+                numeric_keys: vec![],
+                date_keys: vec![],
+                coalesce_keys: vec![],
+                predicate: None,
+                nulls_not_distinct: false,
+            };
+            spec.columns.extend(spec.include);
+            index::create(
+                &mut staged,
+                Some(label.clone()),
+                name.clone(),
+                spec.columns,
+                kind,
+                context,
+            )?;
+        }
+        let index = staged
+            .tables
+            .get_mut(owner)
+            .unwrap()
+            .unique_indexes
+            .iter_mut()
+            .find(|i| i.name == label)
+            .unwrap();
+        index.constraint = Some(if spec.exclusion {
+            Kind::Exclusion
+        } else {
+            Kind::Unique
+        });
+    }
+    staged.refresh_constraints(owner)?;
+    if spec.deferrable {
+        staged
+            .tables
+            .get_mut(owner)
+            .unwrap()
+            .constraint_oids
+            .get_mut(&label)
+            .ok_or_else(|| limit("missing constraint identity"))?
+            .deferrable = true;
+    }
+    staged.validate()?;
+    *catalog = staged;
+    Ok(Output::command("ALTER TABLE"))
+}
+
+pub(super) fn include(table: &Table, columns: &[usize]) -> String {
+    if columns.is_empty() {
+        return String::new();
+    }
+    let cols = columns
+        .iter()
+        .map(|&i| crate::sql::regclass::quote(&table.columns[i].name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(" INCLUDE ({cols})")
+}

@@ -125,6 +125,14 @@ pub(super) fn execute(
                     format!("column \"{column}\" is in a primary key"),
                 ));
             }
+            if let Some(index) = original.replica_index() {
+                if original.replica_columns(index)?.contains(&i) {
+                    return Err(SqlError::new(
+                        "42P16",
+                        format!("column \"{column}\" is in index used as replica identity"),
+                    ));
+                }
+            }
             table.not_null.remove(&i);
             names.remove(&i);
             candidate.refresh_constraints(target)?;
@@ -132,5 +140,101 @@ pub(super) fn execute(
     }
     candidate.validate()?;
     *catalog = candidate;
+    Ok(Output::command("ALTER TABLE"))
+}
+
+impl Table {
+    pub(super) fn unvalidated_not_null(&self, index: usize) -> Option<&str> {
+        let label = self.not_null_names.as_ref()?.get(&index)?;
+        self.constraint_oids
+            .get(label)?
+            .unvalidated
+            .then_some(label.as_str())
+    }
+}
+pub(super) fn validate(
+    catalog: &mut Catalog,
+    name: RelationName,
+    label: String,
+    column: Option<String>,
+    path: crate::sql::SearchPath,
+) -> Result<Output> {
+    require_writable_with_path(&name, path, "table")?;
+    let original = table_with_path(catalog, &name, path)?;
+    let key = &name.name;
+    if !original.parents.is_empty()
+        || catalog.has_children(key)
+        || catalog.partitioned(key)
+        || catalog.materialized(key)
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "constraint validation requires an ordinary table",
+        ));
+    }
+    let mut staged = catalog.clone();
+    let t = staged.tables.get_mut(key).unwrap();
+    let names = t
+        .not_null_names
+        .as_mut()
+        .ok_or_else(|| limit("missing constraint names"))?;
+    if let Some(col) = column {
+        let i = t
+            .columns
+            .iter()
+            .position(|c| c.name == col)
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42703",
+                    format!("column \"{col}\" of relation \"{name}\" does not exist"),
+                )
+            })?;
+        if t.constraint_oids.contains_key(&label) {
+            return Err(SqlError::new(
+                "42710",
+                format!("constraint \"{label}\" for relation \"{name}\" already exists"),
+            ));
+        }
+        if !t.not_null.insert(i) {
+            return Err(SqlError::new(
+                "0A000",
+                "column already has a NOT NULL constraint",
+            ));
+        }
+        names.insert(i, label.clone());
+        staged.refresh_constraints(key)?;
+        staged
+            .tables
+            .get_mut(key)
+            .unwrap()
+            .constraint_oids
+            .get_mut(&label)
+            .unwrap()
+            .unvalidated = true;
+    } else {
+        let id = t.constraint_oids.get_mut(&label).ok_or_else(|| {
+            SqlError::new(
+                "42704",
+                format!("constraint \"{label}\" of relation \"{name}\" does not exist"),
+            )
+        })?;
+        let (&i, _) = names
+            .iter()
+            .find(|(_, n)| **n == label)
+            .ok_or_else(|| SqlError::new("0A000", "only NOT NULL validation is supported"))?;
+        if t.rows.iter().any(|r| r[i] == Value::Null) {
+            return Err(SqlError::new(
+                "23502",
+                format!(
+                    "column \"{}\" of relation \"{name}\" contains null values",
+                    t.columns[i].name
+                ),
+            ));
+        }
+        id.unvalidated = false;
+    }
+    staged.column_catalogs = Default::default();
+    staged.validate()?;
+    *catalog = staged;
     Ok(Output::command("ALTER TABLE"))
 }

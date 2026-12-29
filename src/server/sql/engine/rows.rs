@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone, Default)]
 pub(super) struct Rows(Arc<Data>);
 
+type Composite = Vec<(usize, Vec<Value>)>;
 type IntegerKeys = (Vec<usize>, Vec<Option<i64>>);
 
 #[derive(Clone, Default)]
@@ -20,6 +21,7 @@ struct Data {
     validated: OnceLock<RowSchema>,
     snapshot: OnceLock<Arc<()>>,
     integer_keys: OnceLock<IntegerKeys>,
+    composite: OnceLock<(Vec<usize>, Arc<Composite>)>,
     primary: OnceLock<(usize, Vec<(i64, usize)>)>,
     enum_positions: OnceLock<(usize, Vec<usize>)>,
 }
@@ -128,6 +130,33 @@ impl Rows {
 
     // Cache a single sorted integer key per immutable row snapshot. Changing
     // a key definition does not rewrite rows, so verify the column on reuse.
+    // A covering primary key stores every datum. Preserve heap attribute order
+    // inside each tuple so the executor can recheck the entire row comparison.
+    pub(super) fn composite(&self, columns: &[usize]) -> Arc<Composite> {
+        let build = || {
+            let mut entries = self.iter().cloned().enumerate().collect::<Vec<_>>();
+            entries.sort_unstable_by(|(_, a), (_, b)| {
+                columns
+                    .iter()
+                    .map(|&i| {
+                        let (Value::Integer(x), Value::Integer(y)) = (&a[i], &b[i]) else {
+                            unreachable!("integer primary key")
+                        };
+                        x.cmp(y)
+                    })
+                    .find(|v| !v.is_eq())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            Arc::new(entries)
+        };
+        let (cached, entries) = self.0.composite.get_or_init(|| (columns.to_vec(), build()));
+        if cached == columns {
+            entries.clone()
+        } else {
+            build()
+        }
+    }
+
     pub(super) fn primary(&self, column: usize) -> std::borrow::Cow<'_, [(i64, usize)]> {
         let build = || {
             let mut entries: Vec<_> = self
@@ -216,6 +245,7 @@ impl Rows {
         data.validated.take();
         data.snapshot.take();
         data.primary.take();
+        data.composite.take();
         data.integer_keys.take();
         data.enum_positions.take();
         data.bytes = data.bytes.saturating_add(additional);
@@ -262,6 +292,7 @@ impl From<Vec<Vec<Value>>> for Rows {
             snapshot: OnceLock::new(),
             integer_keys: OnceLock::new(),
             primary: OnceLock::new(),
+            composite: OnceLock::new(),
             enum_positions: OnceLock::new(),
         }))
     }

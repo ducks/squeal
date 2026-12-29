@@ -7,7 +7,7 @@ use crate::sql::{
 
 enum Action {
     Assign(usize, Bound),
-    Notice(String, Vec<Bound>),
+    Notice(bool, String, Vec<Bound>),
 }
 
 fn string(parser: &mut Parser<'_>) -> Result<String> {
@@ -54,7 +54,10 @@ pub(in crate::sql) fn execute(
             let ty = parser.datatype()?;
             if !matches!(
                 ty,
-                Type::Int4 | Type::Text | Type::Array(super::super::array::Element::Text)
+                Type::Bool
+                    | Type::Int4
+                    | Type::Text
+                    | Type::Array(super::super::array::Element::Text)
             ) {
                 return Err(SqlError::new(
                     "0A000",
@@ -84,7 +87,10 @@ pub(in crate::sql) fn execute(
             return Err(SqlError::new("54000", "too many block statements"));
         }
         if parser.eat("raise") {
-            parser.expect("notice")?;
+            let info = parser.eat("info");
+            if !info {
+                parser.expect("notice")?;
+            }
             let format = string(&mut parser)?;
             let mut args = Vec::new();
             while parser.eat(",") {
@@ -93,7 +99,33 @@ pub(in crate::sql) fn execute(
                 }
                 args.push(bind(&mut parser)?);
             }
-            actions.push(Action::Notice(format, args));
+            actions.push(Action::Notice(info, format, args));
+        } else if parser.eat("execute") {
+            let sql = string(&mut parser)?;
+            parser.expect("into")?;
+            let name = parser.identifier()?;
+            let i = locals
+                .iter()
+                .position(|c| c.name == name)
+                .ok_or_else(|| parser.fail("unknown target"))?;
+            let mut inner = Parser {
+                search_path: context.search_path,
+                enums: context.enums,
+                source: sql.chars().collect(),
+                tokens: tokenize(&sql)?,
+                cursor: 0,
+                depth: 0,
+                subquery_count: 0,
+                subquery_depth: 0,
+                memberships: None,
+            };
+            inner.expect("select")?;
+            let expr = bind::bind_with_context(&inner.expr(0)?, &[], context.into())?;
+            inner.eat(";");
+            if inner.cursor != inner.tokens.len() {
+                return Err(inner.fail("EXECUTE requires one scalar SELECT"));
+            }
+            actions.push(Action::Assign(i, bind::coerce(expr, locals[i].ty)?));
         } else {
             let name = parser.identifier()?;
             let i = locals
@@ -127,7 +159,7 @@ pub(in crate::sql) fn execute(
                 bytes += value.bytes();
                 values[i] = value;
             }
-            Action::Notice(format, args) => {
+            Action::Notice(info, format, args) => {
                 let mut message = String::new();
                 let mut args = args.iter();
                 let mut chars = format.chars().peekable();
@@ -149,7 +181,9 @@ pub(in crate::sql) fn execute(
                     return Err(parser.fail("too many parameters specified for RAISE"));
                 }
                 bytes += message.len();
-                notices.push(crate::sql::SqlError::new("00000", message));
+                let mut notice = crate::sql::SqlError::new("00000", message);
+                notice.info = info;
+                notices.push(notice);
             }
         }
         if bytes > 8 * 1024 * 1024 {
@@ -160,4 +194,49 @@ pub(in crate::sql) fn execute(
         }
     }
     Ok(None)
+}
+
+// Dynamic statements without an INTO target discard their plan result. Keep
+// this path limited to literal CTAS commands and analyzed CTAS commands.
+pub(in crate::sql) fn table_commands(
+    body: &str,
+    ctx: EvaluationContext,
+) -> Result<Option<Vec<Statement>>> {
+    if body.len() > MAX_BODY_BYTES {
+        return Ok(None);
+    }
+    let mut p = statement_parser(body, ctx.enums, ctx.search_path)?;
+    if !p.eat("begin") || !p.is("execute") {
+        return Ok(None);
+    }
+    let mut commands = vec![];
+    while p.eat("execute") {
+        let sql = string(&mut p)?;
+        if p.is("into") {
+            return Ok(None);
+        }
+        p.expect(";")?;
+        if commands.len() >= MAX_STATEMENTS {
+            return Err(SqlError::new("54000", "too many block statements"));
+        }
+        let mut inner = statement_parser(&sql, ctx.enums, ctx.search_path)?;
+        if inner.eat("explain") {
+            inner.expect("analyze")?;
+        }
+        let command = inner.statement()?;
+        inner.eat(";");
+        if !matches!(command, Statement::CreateAs(..)) || inner.cursor != inner.tokens.len() {
+            return Err(SqlError::new(
+                "0A000",
+                "expected a single dynamic table command",
+            ));
+        }
+        commands.push(command);
+    }
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.fail("trailing anonymous block clauses"));
+    }
+    Ok(Some(commands))
 }

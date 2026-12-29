@@ -1,0 +1,15 @@
+what = "Compute bounded exact decimal powers and their result scale."
+why = "A mixed floating and numeric sum needs numeric exponentiation before addition."
+how = "Use repeated squaring and round once to the projected display scale."
+backup = "Reject unsupported fractional, negative and excessive exponents."
+[context]
+id = "343-numeric-powers"
+status = "complete"
+branch = "feature/numeric-powers"
+depends_on = ["342-float-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/float8.sql","src/backend/utils/adt/numeric.c"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/numeric_powers.py"]
+evidence = ["docs/NUMERIC-POWERS.md"]

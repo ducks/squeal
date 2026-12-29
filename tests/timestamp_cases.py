@@ -148,6 +148,7 @@ def protocol_cases():
         cases.append((sql, [], [b'2000-01-01 00:00:00.125'] * 2, [], []))
     for sql in [
         "SELECT timestamp(2) '2000-01-01 00:00:00.125'::text",
+        "SELECT '2000-01-01 12:34:56+02'::timestamp",
         'SELECT NULL::timestamp::int', 'SELECT NULL::int::timestamp',
         'SELECT NULL::timestamp::bool', 'SELECT NULL::bool::timestamp',
     ]:
@@ -217,7 +218,7 @@ def check_explicit_scope_gaps(reference_port, squeal_port):
     # PostgreSQL accepts these forms; Squeal deliberately rejects them rather
     # than claim its bounded ISO codec implements the complete date parser.
     spellings = ['January 1, 2000', '20000101', '2000/01/01',
-                 '2000-01-01 12:34:56+02', '2000-01-01 00:00:00.0000005',
+                 '2000-01-01 00:00:00.0000005',
                  '2000-01-01 00:00:00.0000015', '2000-01-01 23:59:59.9999995']
     queries = [f"SELECT '{value}'::timestamp" for value in spellings]
     queries.append("SELECT '2000-01-01'::timestamp(7)")

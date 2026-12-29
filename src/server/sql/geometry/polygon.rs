@@ -35,10 +35,30 @@ pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, pos: usize) -> Resul
             .at(pos));
         }
     };
+    fn constant(e: &Bound) -> bool {
+        match &e.kind {
+            bind::Kind::Literal(_) => true,
+            bind::Kind::Cast(x, _) => constant(x),
+            bind::Kind::Geometry(Function::Point, x, y) => constant(x) && constant(y),
+            bind::Kind::Binary(op, x, y) if op == "box" || op == "single_box" => {
+                constant(x) && constant(y)
+            }
+            _ => false,
+        }
+    }
+    let mut b = bind::coerce(b, rhs)?;
+    if rhs == BOX && constant(&b) {
+        b.kind = bind::Kind::Literal(bind::evaluate(
+            &b,
+            &[],
+            &[],
+            crate::sql::EvaluationContext::default(),
+        )?);
+    }
     Ok(binary(
         op,
         a,
-        bind::coerce(b, rhs)?,
+        b,
         if op == "<->" {
             Type::Float8
         } else {
@@ -61,6 +81,11 @@ pub(in crate::sql) fn constructor(name: &str, mut args: Vec<Bound>, pos: usize) 
                     label: "?column?".into(),
                 },
             ),
+            "box" if args[0].ty == Type::Unknown => {
+                let mut arg = bind::coerce(args.pop().unwrap(), BOX)?;
+                arg.label = name.into();
+                return Ok(arg);
+            }
             "box" => args.push(Bound {
                 kind: bind::Kind::Literal(Value::Null),
                 ty: Type::Void,
@@ -210,7 +235,7 @@ fn inside(p: XY, pts: &[XY]) -> bool {
     }
     winding != 0
 }
-fn intersection(a: XY, b: XY, c: XY, d: XY) -> Option<f64> {
+pub(super) fn intersection(a: XY, b: XY, c: XY, d: XY) -> Option<f64> {
     let r = sub(b, a);
     let s = sub(d, c);
     let z = cross(r, s);

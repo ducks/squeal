@@ -1,3 +1,4 @@
+pub(super) mod views;
 use std::sync::OnceLock;
 
 use jiff::{Timestamp, civil::DateTime};
@@ -84,5 +85,38 @@ impl TimeZone {
         }
         let info = los_angeles().to_offset_info(instant(value - cycle(value))?);
         Ok((info.offset().seconds(), info.abbreviation().into()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Abbreviations {
+    #[default]
+    Default,
+    Australia,
+    India,
+}
+impl Abbreviations {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Australia => "Australia",
+            Self::India => "India",
+        }
+    }
+    pub fn override_offset(self, name: &str) -> Option<i32> {
+        if self == Self::Default {
+            return None;
+        }
+        include_str!("../../../data/timezone/abbreviations.txt")
+            .lines()
+            .rev()
+            .find_map(|line| {
+                let mut fields = line.split_whitespace();
+                if fields.next()? == self.name() && fields.next()?.eq_ignore_ascii_case(name) {
+                    fields.next()?.parse().ok()
+                } else {
+                    None
+                }
+            })
     }
 }

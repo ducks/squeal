@@ -1,0 +1,15 @@
+what = "Enforce immediate overlap exclusion on box GiST indexes"
+why = "An included payload cannot affect overlap checks and index ownership must follow the constraint."
+how = "Create the heap, backing index and constraint metadata on a staged catalog. Use the packed tree to reject overlapping non-null rectangles."
+backup = "Reject unsupported operators, access methods, payloads and NaN keys. Protect the backing index from direct DROP."
+[context]
+id = "234-gist-exclusion"
+status = "complete"
+branch = "feature/gist-exclusion"
+depends_on = ["233-comma-join-probes","232-column-rewrite"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including_gist.sql"]
+acceptance = ["Verify constraint and index definitions, atomic insert and update failures, restart and unchanged index_including_gist."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/gist_exclusion.py"]
+evidence = ["docs/GIST-EXCLUSION.md"]

@@ -1,0 +1,15 @@
+what = "Report a missing role according to the operation that referenced it."
+why = "ALTER TABLE OWNER used the SET ROLE error code for absent roles."
+how = "Keep the settings error for SET ROLE and use undefined object for DDL."
+backup = "Retain the session permission check before role lookup."
+[context]
+id = "346-missing-role"
+status = "complete"
+branch = "feature/missing-role"
+depends_on = ["345-schema-superuser"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/variable.c","src/backend/utils/adt/acl.c"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/security_labels.py"]
+evidence = ["docs/MISSING-ROLE.md"]

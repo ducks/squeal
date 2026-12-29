@@ -1,0 +1,16 @@
+what = "Record named table privileges and grant options by grantor and grantee."
+why = "Delegated table grants create role dependencies, authorize locks and must appear in pg_class.relacl."
+how = "Parse table privilege lists and GROUP spelling, apply grant option checks, and retain privilege bits and identities in the catalog."
+backup = "Reject invalid target kinds and unsupported privilege changes explicitly."
+
+[context]
+id = "260-table-grants"
+status = "complete"
+branch = "feature/table-grants"
+depends_on = ["259-named-lock-diagnostics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/aclchk.c","src/backend/commands/lockcmds.c","src/test/regress/sql/dependency.sql"]
+acceptance = ["Compare named table grants, lock permissions, grant chains and role dependencies across restart with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/table_grants.py"]
+evidence = ["docs/TABLE-GRANTS.md"]

@@ -28,6 +28,7 @@ Slice 146 raises the verified total to 46/235.
 Slice 152 raises the verified total to 56/235.
 Slice 175 raises the verified total to 60/235.
 Slice 216 raises the verified total to 76/235.
+Slice 310 raises the verified total to 101/235.
 See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work

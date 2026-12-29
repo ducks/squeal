@@ -53,7 +53,24 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         }
         return Ok(plan);
     }
-    if !plan.memberships.is_empty()
+    // These operations depend on their original input scope. Flattening the
+    // view would lose its subquery slots or move filters past a set operation.
+    fn boundary(input: &SourcePlan<'_>) -> bool {
+        match &input.kind {
+            SourceKind::View(view) => {
+                !view.memberships.is_empty()
+                    || view.union.is_some()
+                    || !view.group_by.is_empty()
+                    || !view.aggregates.is_empty()
+                    || view.having.is_some()
+                    || view.plans.iter().any(boundary)
+            }
+            SourceKind::Join(left, right, ..) => boundary(left) || boundary(right),
+            _ => false,
+        }
+    }
+    if plan.plans.iter().any(boundary)
+        || !plan.memberships.is_empty()
         || plan.having.is_some()
         || !plan.group_by.is_empty()
         || !plan.aggregates.is_empty()
@@ -141,7 +158,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
-            SourceKind::PartitionAncestors(..) => true,
+            SourceKind::PartitionLookup(..) => true,
             SourceKind::Series(args) => args.iter().any(bind::volatile),
             SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
             SourceKind::Inherited(..) | SourceKind::Heap(..) | SourceKind::Table(..) => false,
@@ -642,6 +659,8 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Registered(e, ..)
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
+        | Kind::PartitionRoot(e)
+        | Kind::PartitionKeyDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -655,8 +674,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
-        | Kind::Upper(e)
-        | Kind::Lower(e)
+        | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
@@ -694,6 +712,11 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::FloatMath(_, args)
+        | Kind::AclCall(_, args)
+        | Kind::HashValue(_, args)
+        | Kind::XmlMapping(_, args)
+        | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
@@ -788,6 +811,8 @@ fn rewrite(
         | Kind::Registered(e, ..)
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
+        | Kind::PartitionRoot(e)
+        | Kind::PartitionKeyDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -801,8 +826,7 @@ fn rewrite(
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
-        | Kind::Upper(e)
-        | Kind::Lower(e)
+        | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
@@ -840,6 +864,11 @@ fn rewrite(
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::FloatMath(_, args)
+        | Kind::AclCall(_, args)
+        | Kind::HashValue(_, args)
+        | Kind::XmlMapping(_, args)
+        | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)

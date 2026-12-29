@@ -1,0 +1,15 @@
+what = "Support bounded catalog ACL arrays and rollback."
+why = "Catalog updates need real values that survive validation and can be reverted."
+how = "Bind ACL constructors and one-dimensional fills and publish validated superuser updates atomically."
+backup = "Keep startup databases read-only and cap aggregate ACL storage."
+[context]
+id = "317-database-acls"
+status = "complete"
+branch = "feature/database-acls"
+depends_on = ["316-database-owners","286-hash-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/database.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/database_acls.py"]
+evidence = ["docs/DATABASE-ACLS.md"]

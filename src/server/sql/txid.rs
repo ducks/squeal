@@ -7,27 +7,98 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+use super::discovery::Kind as Scalar;
+pub(crate) const XID: Type = Type::Scalar(Scalar::Xid);
+pub(crate) const XID8: Type = Type::Scalar(Scalar::Xid8);
+pub(crate) const PG_SNAPSHOT: Type = Type::Scalar(Scalar::PgSnapshot);
+pub(super) fn xid8(id: i64) -> Value {
+    Value::Scalar(Scalar::Xid8, id.to_string())
+}
+pub(crate) fn number(text: &str) -> Result<u64> {
+    text.parse()
+        .map_err(|_| SqlError::new("XX000", "invalid internal xid8"))
+}
+
 const MAX_XIP: usize = 8192;
 const HISTORY: usize = 65536;
 const FIRST: i64 = 16384;
 
+// Cache status pages for repeated pg_xact_status probes. The ordered map
+// remains authoritative for history retention and snapshot upper bounds.
+const PAGE: i64 = 256;
+struct Recent {
+    pages: std::collections::VecDeque<(i64, Box<[Option<bool>; PAGE as usize]>)>,
+    hits: i64,
+    reads: i64,
+}
+impl Recent {
+    const fn new() -> Self {
+        Self {
+            pages: std::collections::VecDeque::new(),
+            hits: 0,
+            reads: 0,
+        }
+    }
+    fn update(&mut self, id: i64, value: Option<bool>) {
+        let base = id - id % PAGE;
+        if let Some((_, values)) = self.pages.iter_mut().find(|p| p.0 == base) {
+            values[(id - base) as usize] = value;
+        }
+    }
+    fn lookup(&mut self, done: &BTreeMap<i64, bool>, id: i64) -> Option<bool> {
+        let base = id - id % PAGE;
+        let values = if let Some(index) = self.pages.iter().position(|p| p.0 == base) {
+            self.hits += 1;
+            self.pages.remove(index).unwrap().1
+        } else {
+            self.reads += 1;
+            let mut page = Box::new([None; PAGE as usize]);
+            for (&key, &value) in done.range(base..=base.saturating_add(PAGE - 1)) {
+                page[(key - base) as usize] = Some(value);
+            }
+            if self.pages.len() == 8 {
+                self.pages.pop_back();
+            }
+            page
+        };
+        let result = values[(id - base) as usize];
+        self.pages.push_front((base, values));
+        result
+    }
+}
+pub(super) fn status_counts() -> (i64, i64) {
+    let h = IDS.lock().unwrap();
+    (h.recent.hits, h.recent.reads)
+}
 struct History {
     next: i64,
     active: std::collections::BTreeSet<i64>,
     done: BTreeMap<i64, bool>,
+    recent: Recent,
 }
 static IDS: Mutex<History> = Mutex::new(History {
     next: FIRST,
     active: std::collections::BTreeSet::new(),
     done: BTreeMap::new(),
+    recent: Recent::new(),
 });
 
 #[derive(Default, Debug)]
 pub struct Transaction {
     id: OnceLock<i64>,
+    local_id: OnceLock<u64>,
     notices: Mutex<Vec<SqlError>>,
+    copy_boundaries: Mutex<Option<Vec<usize>>>,
 }
 impl Transaction {
+    pub fn virtual_id(&self, session: i32) -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let local = self
+            .local_id
+            .get_or_init(|| NEXT.fetch_add(1, Ordering::Relaxed));
+        format!("{session}/{local}")
+    }
     pub fn assign(&self) -> i64 {
         *self.id.get_or_init(|| {
             let mut history = IDS.lock().unwrap();
@@ -38,15 +109,36 @@ impl Transaction {
         })
     }
     pub fn complete(&mut self, committed: bool) {
+        self.local_id.take();
         if let Some(id) = self.id.take() {
             let mut h = IDS.lock().unwrap();
             h.active.remove(&id);
             h.done.insert(id, committed);
+            h.recent.update(id, Some(committed));
             if h.done.len() > HISTORY {
-                h.done.pop_first();
+                if let Some((old, _)) = h.done.pop_first() {
+                    h.recent.update(old, None);
+                }
             }
         }
     }
+    pub fn start_copy_rows(&self) {
+        *self.copy_boundaries.lock().unwrap() = Some(Vec::new());
+    }
+    pub fn finish_copy_rows(&self) -> Vec<usize> {
+        self.copy_boundaries
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_default()
+    }
+    // A materialized write can emit notices before each CopyData frame.
+    pub fn returning_row(&self) {
+        if let Some(counts) = self.copy_boundaries.lock().unwrap().as_mut() {
+            counts.push(self.notices.lock().unwrap().len());
+        }
+    }
+
     pub fn notice(&self, message: &str) -> Result<()> {
         let mut notices = self.notices.lock().unwrap();
         if notices.len() >= 128 {
@@ -128,13 +220,14 @@ pub fn input(s: &str) -> Result<String> {
 pub fn expand(v: &Value) -> Result<Vec<i64>> {
     match v {
         Value::Null => Ok(vec![]),
-        Value::Text(s) => Ok(Snapshot::parse(s)?.xip),
+        Value::Text(s) | Value::Scalar(Scalar::PgSnapshot, s) => Ok(Snapshot::parse(s)?.xip),
         _ => Err(SqlError::new("XX000", "invalid transaction snapshot")),
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Function {
+    Compare,
     Current,
     Assigned,
     Snapshot,
@@ -147,25 +240,31 @@ pub enum Function {
 impl Function {
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
-            "txid_current" => Self::Current,
-            "txid_current_if_assigned" => Self::Assigned,
-            "txid_current_snapshot" => Self::Snapshot,
-            "txid_status" => Self::Status,
-            "txid_snapshot_xmin" => Self::Min,
-            "txid_snapshot_xmax" => Self::Max,
-            "txid_snapshot_xip" => Self::Xip,
-            "txid_visible_in_snapshot" => Self::Visible,
+            "xid8cmp" => Self::Compare,
+            "txid_current" | "pg_current_xact_id" => Self::Current,
+            "txid_current_if_assigned" | "pg_current_xact_id_if_assigned" => Self::Assigned,
+            "txid_current_snapshot" | "pg_current_snapshot" => Self::Snapshot,
+            "txid_status" | "pg_xact_status" => Self::Status,
+            "txid_snapshot_xmin" | "pg_snapshot_xmin" => Self::Min,
+            "txid_snapshot_xmax" | "pg_snapshot_xmax" => Self::Max,
+            "txid_snapshot_xip" | "pg_snapshot_xip" => Self::Xip,
+            "txid_visible_in_snapshot" | "pg_visible_in_snapshot" => Self::Visible,
             _ => return None,
         })
     }
     pub fn bind(self, name: &str, args: Vec<Bound>, context: BindingContext) -> Result<Bound> {
-        use Type::{Int8 as I, TxidSnapshot as S};
+        let (id, snapshot) = if name.starts_with("txid_") {
+            (Type::Int8, Type::TxidSnapshot)
+        } else {
+            (XID8, PG_SNAPSHOT)
+        };
         let (params, ty): (&[Type], Type) = match self {
-            Self::Current | Self::Assigned => (&[], I),
-            Self::Snapshot => (&[], S),
-            Self::Status => (&[I], Type::Text),
-            Self::Min | Self::Max | Self::Xip => (&[S], I),
-            Self::Visible => (&[I, S], Type::Bool),
+            Self::Compare => (&[id, id], Type::Int4),
+            Self::Current | Self::Assigned => (&[], id),
+            Self::Snapshot => (&[], snapshot),
+            Self::Status => (&[id], Type::Text),
+            Self::Min | Self::Max | Self::Xip => (&[snapshot], id),
+            Self::Visible => (&[id, snapshot], Type::Bool),
         };
         let invalid = || {
             SqlError::new(
@@ -182,7 +281,7 @@ impl Function {
             .map(|(arg, &target)| {
                 if arg.ty != target
                     && arg.ty != Type::Unknown
-                    && !(target == I && matches!(arg.ty, Type::Int2 | Type::Int4))
+                    && !(target == Type::Int8 && matches!(arg.ty, Type::Int2 | Type::Int4))
                 {
                     return Err(invalid());
                 }
@@ -195,7 +294,42 @@ impl Function {
             label: name.into(),
         })
     }
-    pub fn evaluate(self, args: &[Value], context: EvaluationContext) -> Result<Value> {
+    pub fn evaluate(self, ty: Type, args: &[Value], context: EvaluationContext) -> Result<Value> {
+        if args.contains(&Value::Null) {
+            return Ok(Value::Null);
+        }
+        if let (Self::Compare, [a, b]) = (self, args) {
+            return Ok(Value::Integer(super::order::compare(a, b) as i64));
+        }
+        if let [Value::Scalar(Scalar::Xid8, id), ..] = args {
+            let n = number(id)?;
+            if n > i64::MAX as u64 {
+                if self == Self::Visible {
+                    return Ok(Value::Bool(false));
+                }
+                return Err(SqlError::new(
+                    "22023",
+                    format!("transaction ID {id} is in the future"),
+                ));
+            }
+        }
+        let args = args
+            .iter()
+            .map(|v| {
+                Ok(match v {
+                    Value::Scalar(Scalar::Xid8, n) => Value::Integer(number(n)? as i64),
+                    Value::Scalar(Scalar::PgSnapshot, s) => Value::Text(s.clone()),
+                    v => v.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(match (ty, self.execute(&args, context)?) {
+            (XID8, Value::Integer(id)) => xid8(id),
+            (PG_SNAPSHOT, Value::Text(s)) => Value::Scalar(Scalar::PgSnapshot, s),
+            (_, value) => value,
+        })
+    }
+    fn execute(self, args: &[Value], context: EvaluationContext) -> Result<Value> {
         if args.contains(&Value::Null) {
             return Ok(Value::Null);
         }
@@ -220,7 +354,7 @@ impl Function {
                 Ok(Value::Text(Snapshot { xmin, xmax, xip }.render()))
             }
             (Self::Status, [Value::Integer(id)]) => {
-                let h = IDS.lock().unwrap();
+                let mut h = IDS.lock().unwrap();
                 if *id < 0 || *id >= h.next {
                     return Err(SqlError::new(
                         "22023",
@@ -232,7 +366,8 @@ impl Function {
                 } else if h.active.contains(id) {
                     "in progress"
                 } else {
-                    match h.done.get(id) {
+                    let History { done, recent, .. } = &mut *h;
+                    match recent.lookup(done, *id) {
                         Some(true) => "committed",
                         Some(false) => "aborted",
                         None => return Ok(Value::Null),
@@ -291,4 +426,22 @@ pub(crate) fn encode(text: &str) -> Result<Vec<u8>> {
         bytes.extend_from_slice(&n.to_be_bytes());
     }
     Ok(bytes)
+}
+
+#[test]
+fn recent_status_cache_refreshes_and_evicts() {
+    let mut done = BTreeMap::from([(1, true), (2, false)]);
+    let mut cache = Recent::new();
+    assert_eq!(cache.lookup(&done, 1), Some(true));
+    assert_eq!(cache.lookup(&done, 2), Some(false));
+    assert_eq!((cache.reads, cache.hits), (1, 1));
+    done.remove(&1);
+    cache.update(1, None);
+    assert_eq!(cache.lookup(&done, 1), None);
+    for id in 1..=8 {
+        assert_eq!(cache.lookup(&done, id * PAGE), None);
+    }
+    assert_eq!(cache.pages.len(), 8);
+    assert_eq!(cache.lookup(&done, 2), Some(false));
+    assert_eq!(cache.reads, 10);
 }

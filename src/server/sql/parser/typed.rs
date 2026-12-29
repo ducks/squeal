@@ -1,0 +1,157 @@
+use super::*;
+use crate::sql::base::Ddl;
+
+#[derive(Clone, Debug)]
+pub(in crate::sql) struct Typed {
+    pub name: RelationName,
+    pub ty: RelationName,
+    pub position: usize,
+    pub if_not_exists: bool,
+    pub fields: Vec<(String, bool, Option<Expr>)>,
+    pub primary: Option<String>,
+    pub unique: Vec<String>,
+}
+impl Parser<'_> {
+    pub(super) fn composite(&mut self, name: RelationName) -> Result<Statement> {
+        self.expect("(")?;
+        let mut fields = Vec::new();
+        loop {
+            if fields.len() >= 128 {
+                return Err(SqlError::new("54000", "composite field limit exceeded"));
+            }
+            let col = self.identifier()?;
+            if fields.iter().any(|(n, _)| n == &col) {
+                return Err(SqlError::new(
+                    "42701",
+                    format!("column \"{col}\" specified more than once"),
+                ));
+            }
+            let ty = self.datatype()?;
+            if !matches!(
+                ty,
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Text
+                    | Type::Varchar(_)
+                    | Type::Bool
+                    | Type::Date
+                    | Type::Float4
+                    | Type::Float8
+                    | Type::Varbit(_)
+            ) {
+                return Err(SqlError::new("0A000", "unsupported composite field type"));
+            }
+            fields.push((col, ty));
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        Ok(Statement::CastDdl(Box::new(Ddl::Composite(name, fields))))
+    }
+    pub(super) fn typed_table(
+        &mut self,
+        name: RelationName,
+        if_not_exists: bool,
+    ) -> Result<Statement> {
+        let position = self.tokens.get(self.cursor).map_or(1, |t| t.position);
+        let ty = self.relation_name()?;
+        let mut options = Typed {
+            name,
+            ty,
+            position,
+            if_not_exists,
+            fields: Vec::new(),
+            primary: None,
+            unique: Vec::new(),
+        };
+        if self.eat("(") {
+            loop {
+                if options.fields.len() + options.unique.len() >= 128 {
+                    return Err(SqlError::new("54000", "typed table option limit exceeded"));
+                }
+                let primary = self.eat("primary");
+                if primary || self.eat("unique") {
+                    if primary {
+                        self.expect("key")?;
+                    }
+                    self.expect("(")?;
+                    let key = self.identifier()?;
+                    self.expect(")")?;
+                    if primary {
+                        if options.primary.replace(key).is_some() {
+                            return Err(self.fail("multiple primary keys"));
+                        }
+                    } else {
+                        options.unique.push(key)
+                    }
+                } else {
+                    let field = self.identifier()?;
+                    if self.eat("with") {
+                        self.expect("options")?;
+                    }
+                    let mut required = false;
+                    let mut default = None;
+                    while !self.is(",") && !self.is(")") {
+                        if self.eat("not") {
+                            self.expect("null")?;
+                            required = true;
+                        } else if self.eat("primary") {
+                            self.expect("key")?;
+                            if options.primary.replace(field.clone()).is_some() {
+                                return Err(self.fail("multiple primary keys"));
+                            }
+                        } else if self.eat("unique") {
+                            options.unique.push(field.clone());
+                        } else if self.eat("default") && default.is_none() {
+                            default = Some(self.expr(0)?)
+                        } else {
+                            return Err(self.fail("unsupported typed table option"));
+                        }
+                    }
+                    options.fields.push((field, required, default));
+                }
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        Ok(Statement::CastDdl(Box::new(Ddl::Typed(Box::new(options)))))
+    }
+
+    pub(super) fn typed_alter(&mut self, name: &RelationName) -> Result<()> {
+        if !self
+            .enums
+            .is_some_and(|e| e.base.tables.contains_key(&name.name))
+        {
+            return Ok(());
+        }
+        let start = self.cursor;
+        let msg = if self.eat("add") && self.eat("column") {
+            "cannot add column to typed table"
+        } else if self.eat("drop") && self.eat("column") {
+            "cannot drop column from typed table"
+        } else if self.eat("rename") && self.eat("column") {
+            "cannot rename column of typed table"
+        } else if self.eat("inherit") {
+            "cannot change inheritance of typed table"
+        } else if self.eat("alter") {
+            self.eat("column");
+            self.identifier()?;
+            if self.is("type") {
+                return Err(
+                    SqlError::new("42809", "cannot alter column type of typed table")
+                        .at(self.tokens[self.cursor - 1].position),
+                );
+            }
+            self.cursor = start;
+            return Ok(());
+        } else {
+            self.cursor = start;
+            return Ok(());
+        };
+        Err(SqlError::new("42809", msg))
+    }
+}

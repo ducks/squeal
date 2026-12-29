@@ -2,6 +2,7 @@
 #[repr(u32)]
 pub enum Function {
     FormatType = 1081,
+    ShobjDescription = 1993,
     ObjDescription = 1215,
     PgGetIndexdef = 1643,
     PgGetConstraintdef = 1387,
@@ -25,12 +26,17 @@ pub enum Function {
     QueueUsage = 3296,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
+    ConvertTo = 1717,
+    Initcap = 872,
+    Casefold = 6412,
     Position = 849,
     OctetLength = 1374,
     CharLength = 1381,
     Length = 1317,
     ParseIdent = 1268,
     ArrayToString = 395,
+    ArrayLength = 2176,
+    UserById = 1642,
     Repeat = 1622,
     Format = 3539,
     ToChar = 1773,
@@ -146,6 +152,9 @@ pub enum Function {
     MoneyIn = 886,
     TidIn = 48,
     CidIn = 52,
+    XidIn = 50,
+    Xid8In = 5070,
+    PgSnapshotIn = 5055,
     TidOut = 49,
     Float4Send = 2425,
     TidSend = 2439,
@@ -184,6 +193,9 @@ pub enum Function {
     BoolNe = 84,
     InputIsValid = 6210,
     InputErrorInfo = 6211,
+    PartitionTree = 3423,
+    PartitionRoot = 3424,
+    PartitionKeyDef = 3352,
     PartitionAncestors = 3425,
 }
 
@@ -191,6 +203,7 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("format_type", Function::FormatType),
+    ("shobj_description", Function::ShobjDescription),
     ("obj_description", Function::ObjDescription),
     ("pg_get_indexdef", Function::PgGetIndexdef),
     ("pg_get_constraintdef", Function::PgGetConstraintdef),
@@ -217,12 +230,17 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_notification_queue_usage", Function::QueueUsage),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
+    ("convert_to", Function::ConvertTo),
+    ("initcap", Function::Initcap),
+    ("casefold", Function::Casefold),
     ("position", Function::Position),
     ("char_length", Function::CharLength),
     ("octet_length", Function::OctetLength),
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
     ("array_to_string", Function::ArrayToString),
+    ("array_length", Function::ArrayLength),
+    ("pg_get_userbyid", Function::UserById),
     ("pg_describe_object", Function::DescribeObject),
     ("repeat", Function::Repeat),
     ("format", Function::Format),
@@ -342,6 +360,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("cash_in", Function::MoneyIn),
     ("tidin", Function::TidIn),
     ("cidin", Function::CidIn),
+    ("xidin", Function::XidIn),
+    ("xid8in", Function::Xid8In),
+    ("pg_snapshot_in", Function::PgSnapshotIn),
     ("tidout", Function::TidOut),
     ("float4send", Function::Float4Send),
     ("tidsend", Function::TidSend),
@@ -379,6 +400,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
     ("pg_input_error_info", Function::InputErrorInfo),
+    ("pg_partition_tree", Function::PartitionTree),
+    ("pg_partition_root", Function::PartitionRoot),
+    ("pg_get_partkeydef", Function::PartitionKeyDef),
     ("pg_partition_ancestors", Function::PartitionAncestors),
 ];
 
@@ -435,6 +459,9 @@ impl Function {
             Self::MoneyIn => Type::Scalar(super::discovery::Kind::Money),
             Self::Macaddr8In => Type::Scalar(super::discovery::Kind::Macaddr8),
             Self::TidIn => super::tid::TYPE,
+            Self::XidIn => super::txid::XID,
+            Self::Xid8In => super::txid::XID8,
+            Self::PgSnapshotIn => super::txid::PG_SNAPSHOT,
             Self::CidIn => Type::Scalar(super::discovery::Kind::Cid),
             Self::MacaddrIn => Type::Scalar(super::discovery::Kind::Macaddr),
             Self::BpcharIn => Type::Scalar(super::discovery::Kind::Bpchar),
@@ -623,9 +650,12 @@ mod tests {
                 );
                 continue;
             }
-            if *function == Function::PartitionAncestors {
+            if matches!(
+                function,
+                Function::PartitionAncestors | Function::PartitionTree
+            ) {
                 assert!(
-                    run(&format!("SELECT {name}(NULL)"), &mut catalog)
+                    run(&format!("SELECT * FROM {name}(NULL)"), &mut catalog)
                         .unwrap()
                         .rows
                         .is_empty()
@@ -681,6 +711,8 @@ mod tests {
             }
             let sql = match function {
                 Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::UserById => format!("SELECT {name}(NULL::oid)"),
+                Function::ArrayLength => format!("SELECT {name}(NULL::int[],1)"),
                 Function::ArrayToString => format!("SELECT {name}(NULL::int[],NULL)"),
                 Function::DescribeObject => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
@@ -704,6 +736,7 @@ mod tests {
                 | Function::TidLarger
                 | Function::TidSmaller
                 | Function::ConvertFrom
+                | Function::ConvertTo
                 | Function::Point
                 | Function::CircleDistance
                 | Function::CircleEq
@@ -720,6 +753,7 @@ mod tests {
                 | Function::SetWeight
                 | Function::ArrayPosition
                 | Function::FormatType
+                | Function::ShobjDescription
                 | Function::ObjDescription
                 | Function::ColDescription
                 | Function::PgGetExpr => {

@@ -33,7 +33,16 @@ impl Parser<'_> {
                 } else {
                     None
                 };
-                args.push((name, self.datatype()?));
+                args.push((
+                    name,
+                    if self.eat("record") {
+                        Type::Record
+                    } else if self.eat("internal") {
+                        Type::Internal
+                    } else {
+                        self.datatype()?
+                    },
+                ));
                 if self.eat(")") {
                     break;
                 }
@@ -48,8 +57,11 @@ impl Parser<'_> {
         let argpos = self.tokens.get(self.cursor + 1).map_or(1, |t| t.position);
         let args = self.function_arguments(true)?;
         self.expect("returns")?;
+        let setof = self.eat("setof");
         let event = self.eat("event_trigger");
-        let result = if self.eat("void") {
+        let result = if self.eat("record") {
+            Some(Type::Record)
+        } else if self.eat("void") {
             Some(Type::Void)
         } else if event || self.eat("trigger") {
             None
@@ -125,7 +137,10 @@ impl Parser<'_> {
         if let Some(language) = language.as_deref() {
             if let Some(builtin) = body.as_ref().filter(|b| {
                 language == "internal"
-                    && !matches!(b.as_str(), "textout" | "int4out")
+                    && !matches!(
+                        b.as_str(),
+                        "textout" | "int4out" | "int8out" | "contsel" | "contjoinsel"
+                    )
                     && crate::sql::functions::named(b).is_none()
             }) {
                 return Err(SqlError::new(
@@ -150,8 +165,19 @@ impl Parser<'_> {
         } else {
             None
         };
+        if setof
+            && (!matches!(result, Some(Type::Composite(_)))
+                || language.as_deref() != Some("sql")
+                || !args.is_empty())
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported set-returning function signature",
+            ));
+        }
         let sql = match (language.as_deref(), result) {
             (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
+                setof,
                 internal: language.as_deref() == Some("internal"),
                 plpgsql: language.as_deref() == Some("plpgsql"),
                 module,
@@ -186,7 +212,9 @@ impl Parser<'_> {
             source: body.ok_or_else(|| self.fail("no function body specified"))?,
             sql,
         };
-        if language.as_deref() == Some("internal") {
+        if language.as_deref() == Some("internal")
+            && !matches!(body.source.as_str(), "contsel" | "contjoinsel")
+        {
             if replace {
                 return Err(SqlError::new(
                     "0A000",
@@ -203,11 +231,16 @@ impl Parser<'_> {
 
 // The single-assignment form has no observable intermediate state. Compile
 // the local assignment to its declared cast and return that value once.
+pub(in crate::sql) struct ScalarBody {
+    pub value: Expr,
+    pub notice: Option<(String, Expr)>,
+}
+
 pub(in crate::sql) fn scalar_body(
     source: &str,
     enums: Option<&crate::sql::enums::Registry>,
     args: &[(Option<String>, Type)],
-) -> Result<Expr> {
+) -> Result<ScalarBody> {
     let mut parser = statement_parser(source, enums, crate::sql::SearchPath::Public)?;
     let unsupported = || SqlError::new("0A000", "unsupported scalar PL/pgSQL body");
     let local = if parser.eat("declare") {
@@ -222,6 +255,19 @@ pub(in crate::sql) fn scalar_body(
         None
     };
     parser.expect("begin")?;
+    let notice = if parser.eat("raise") {
+        parser.expect("notice")?;
+        let message = parser.string_literal()?;
+        if message.matches('%').count() != 1 {
+            return Err(unsupported());
+        }
+        parser.expect(",")?;
+        let arg = parser.expr(0)?;
+        parser.expect(";")?;
+        Some((message, arg))
+    } else {
+        None
+    };
     let result = if let Some((name, ty)) = local {
         if parser.identifier()? != name {
             return Err(unsupported());
@@ -248,7 +294,19 @@ pub(in crate::sql) fn scalar_body(
     if parser.cursor != parser.tokens.len() {
         return Err(unsupported());
     }
-    Ok(result)
+    Ok(ScalarBody {
+        value: result,
+        notice,
+    })
+}
+
+pub(in crate::sql) fn empty_block(source: &str) -> Result<bool> {
+    let mut p = statement_parser(source, None, crate::sql::SearchPath::Public)?;
+    if !p.eat("begin") || !p.eat("end") {
+        return Ok(false);
+    }
+    p.eat(";");
+    Ok(p.cursor == p.tokens.len())
 }
 
 pub(in crate::sql) fn perform_handler(

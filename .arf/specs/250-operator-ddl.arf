@@ -1,0 +1,16 @@
+what = "Store and alter binary SQL operators with function and peer dependencies."
+why = "Operator DDL must preserve reciprocal links, function references, ownership and planner flags."
+how = "Validate signatures and options against stored SQL functions, keep reciprocal shell links and project live operator metadata."
+backup = "Restrict to bounded public binary operators and supported selectivity functions. Reject unimplemented forms."
+
+[context]
+id = "250-operator-ddl"
+status = "complete"
+branch = "feature/operator-ddl"
+depends_on = ["043-sql-functions","109-qualified-operators","165-operator-links","219-operator-dispatch"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/operatorcmds.c","src/backend/catalog/pg_operator.c","src/test/regress/sql/alter_operator.sql"]
+acceptance = ["Compare links, dependencies, validation, rollback and recovery with PostgreSQL. Probe unchanged alter_operator.sql."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/operator_ddl.py"]
+evidence = ["docs/OPERATOR-DDL.md"]

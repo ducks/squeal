@@ -314,6 +314,7 @@ bench-compare:
 	python3 scripts/bench-compare.py
 
 CORE_REFERENCE ?= .cache/reference
+CORE_TIMEOUT ?= 1500
 UPSTREAM_RUN = cargo run -- run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600
 
 .PHONY: test-standalone test-standalone-reference test-core test-upstream-sql
@@ -328,14 +329,18 @@ test-core:
 	cargo build
 	$(UPSTREAM_RUN) --engine squeal --server target/debug/squeal --profile core-diagnostic
 
-.PHONY: test-setup test-core-release
+.PHONY: test-setup test-core-release test-standalone-release
+test-standalone-release:
+	cargo build --release
+	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600 --engine squeal --server target/release/squeal --profile standalone
+
 test-setup:
 	cargo build --release
 	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600 --engine squeal --server target/release/squeal --profile test_setup
 
 test-core-release:
 	cargo build --release
-	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 1500 --engine squeal --server target/release/squeal --profile core-diagnostic
+	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs $(CORE_TIMEOUT) --engine squeal --server target/release/squeal --profile core-diagnostic
 
 test-upstream-sql:
 	cargo build --bin squeal
@@ -486,6 +491,75 @@ test-upstream-sql:
 	python3 tests/copy_directory.py
 	python3 tests/copy_csv.py
 	python3 tests/copy_export.py
+	python3 tests/copy_returning.py
+	python3 tests/row_trigger_events.py
+	python3 tests/write_rules.py
+	python3 tests/whole_row.py
+	python3 tests/replica_identity.py
+	python3 tests/replica_constraints.py
+	python3 tests/not_valid_not_null.py
+	python3 tests/catalog_acl_arrays.py
+	python3 tests/default_privileges.py
+	python3 tests/type_ownership.py
+	python3 tests/partition_tree.py
+	python3 tests/cursor_memory.py
+	python3 tests/double_casts.py
+	python3 tests/float_math.py
+	python3 tests/float_values.py
+	python3 tests/numeric_powers.py
+	python3 tests/planner_catalog.py
+	python3 tests/routine_indexes.py
+	python3 tests/routine_maintenance.py
+	python3 tests/runtime_stats.py
+	python3 tests/timezone_views.py
+	python3 tests/aggregate_filter.py
+	python3 tests/constant_values.py
+	python3 tests/database_acls.py
+	python3 tests/database_owners.py
+	python3 tests/drop_owned.py
+	python3 tests/held_cursors.py
+	python3 tests/role_search_path.py
+	python3 tests/server_views.py
+	python3 tests/table_grants.py
+	python3 tests/xml_mapping.py
+	python3 tests/group_plans.py
+	python3 tests/group_views.py
+	python3 tests/recursive_view_locks.py
+	python3 tests/named_relations.py
+	python3 tests/ctas_diagnostics.py
+	python3 tests/scoped_ctas.py
+	python3 tests/ctas_functions.py
+	python3 tests/hash_functions.py
+	python3 tests/relation_locks.py
+	python3 tests/view_subqueries.py
+	python3 tests/temp_keys.py
+	python3 tests/heap_options.py
+	python3 tests/btree_options.py
+	python3 tests/catalog_options.py
+	python3 tests/vacuum_truncate.py
+	python3 tests/inet_operators.py
+	python3 tests/inet_indexes.py
+	python3 tests/role_membership.py
+	python3 tests/owned_relations.py
+	python3 tests/typed_tables.py
+	python3 tests/covering_scan.py
+	python3 tests/index_attribute.py
+	python3 tests/index_statistics.py
+	python3 tests/rewrite_unique.py
+	python3 tests/spatial_payloads.py
+	python3 tests/builtin_collations.py
+	python3 tests/xid.py
+	python3 tests/range_routing.py
+	python3 tests/portal_startup.py
+	python3 tests/gist_include.py
+	python3 tests/index_maintenance.py
+	python3 tests/column_rewrite.py
+	python3 tests/comma_joins.py
+	python3 tests/gist_exclusion.py
+	python3 tests/operator_ddl.py
+	python3 tests/create_operator.py
+	python3 tests/unique_include.py
+	python3 tests/covering_constraints.py
 	python3 tests/copy_encoding.py
 	python3 tests/copy_roundtrip.py
 	python3 tests/client_legacy_encoding.py

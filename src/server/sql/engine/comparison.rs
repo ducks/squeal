@@ -80,38 +80,83 @@ pub(super) fn table(catalog: &Catalog) -> Table {
         ("oprright", Type::Oid),
         ("oprcom", Type::Oid),
         ("oprnegate", Type::Oid),
+        ("oprcode", Type::Regproc),
+        ("oprrest", Type::Regproc),
+        ("oprjoin", Type::Regproc),
+        ("oprcanmerge", Type::Bool),
+        ("oprcanhash", Type::Bool),
+        ("oprresult", Type::Oid),
+        ("oprowner", Type::Oid),
         ("ctid", crate::sql::tid::TYPE),
     ];
     // Built-in bigint comparisons from pg_operator.dat share the catalog
     // with comparisons added through CREATE OPERATOR.
     let builtin = [
-        (410, "=", 410, 411),
-        (411, "<>", 411, 410),
-        (412, "<", 413, 415),
-        (413, ">", 412, 414),
-        (414, "<=", 415, 413),
-        (415, ">=", 414, 412),
+        (410, "=", 410, 411, 467, 101, 105),
+        (411, "<>", 411, 410, 468, 102, 106),
+        (412, "<", 413, 415, 469, 103, 107),
+        (413, ">", 412, 414, 470, 104, 108),
+        (414, "<=", 415, 413, 471, 336, 386),
+        (415, ">=", 414, 412, 472, 337, 398),
     ];
-    let custom = catalog
-        .routines
-        .comparisons
-        .iter()
-        .map(|(&id, op)| (id, op.name.as_str(), op.commutator, op.negator));
-    let rows = builtin
+    let custom = catalog.routines.comparisons.iter().map(|(&id, op)| {
+        (
+            id,
+            op.name.as_str(),
+            op.commutator,
+            op.negator,
+            crate::sql::operator::comparison(&op.function),
+            0,
+            0,
+        )
+    });
+    let mut rows: Vec<_> = builtin
         .into_iter()
         .chain(custom)
         .enumerate()
-        .map(|(i, (id, name, commutator, negator))| {
-            vec![
-                Value::Integer(id.into()),
-                Value::Text(name.into()),
-                Value::Integer(20),
-                Value::Integer(20),
-                Value::Integer(commutator.into()),
-                Value::Integer(negator.into()),
-                Value::Tid(0, (i + 1) as u16),
-            ]
-        })
+        .map(
+            |(i, (id, name, commutator, negator, code, restrict, join))| {
+                vec![
+                    Value::Integer(id.into()),
+                    Value::Text(name.into()),
+                    Value::Integer(20),
+                    Value::Integer(20),
+                    Value::Integer(commutator.into()),
+                    Value::Integer(negator.into()),
+                    Value::Procedure(code),
+                    Value::Procedure(restrict),
+                    Value::Procedure(join),
+                    Value::Bool(id == 410),
+                    Value::Bool(id == 410),
+                    Value::Integer(16),
+                    Value::Integer(10),
+                    Value::Tid(0, (i + 1) as u16),
+                ]
+            },
+        )
         .collect();
+    for (&id, o) in &catalog.routines.operators {
+        let oid = |v: u32| Value::Integer(v.into());
+        rows.push(vec![
+            oid(id),
+            Value::Text(o.name.clone()),
+            oid(if o.args[0] == Type::Unknown {
+                0
+            } else {
+                o.args[0].oid() as u32
+            }),
+            oid(o.args[1].oid() as u32),
+            oid(o.links[0]),
+            oid(o.links[1]),
+            Value::Procedure(o.code),
+            Value::Procedure(o.planner[0]),
+            Value::Procedure(o.planner[1]),
+            Value::Bool(o.merges),
+            Value::Bool(o.hashes),
+            oid(o.result(&catalog.routines).map_or(0, |t| t.oid() as u32)),
+            oid(o.owner),
+            Value::Tid(0, (rows.len() + 1) as u16),
+        ]);
+    }
     column_catalogs::relation("pg_operator", &fields, rows)
 }

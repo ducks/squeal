@@ -178,6 +178,41 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 
 fn standalone_audit(name: &str) -> Option<&'static str> {
     Some(match name {
+        "indirect_toast" => {
+            "standalone: registers a pinned regression export and creates its own heap and trigger"
+        }
+        "xid" => "standalone: builds its own xid8 and snapshot tables",
+        "portals_inflight" => "standalone: creates its range partitions and opens its own cursors",
+        "index_including_gist" => "standalone: builds and probes GiST indexes on its own box table",
+        "alter_operator" => {
+            "standalone: creates its own operator and support functions and checks their dependencies"
+        }
+        "collate.utf8" => {
+            "standalone: uses builtin collations, local aliases and local text tables in UTF8"
+        }
+        "typed_table" => "standalone: creates its own type, typed tables and functions",
+        "index_including" => "standalone: creates its own covering index tables and constraints",
+        "inet" => "standalone: defines its own network address and index fixtures",
+        "reloptions" => {
+            "standalone: creates storage option fixtures and repairs its own catalog entries"
+        }
+        "hash_func" => "standalone: uses built-in hashes on literals and catalog values",
+        "lock" => "standalone: creates its own schema, roles and locking fixtures",
+        "functional_deps" => "standalone: uses local tables, views and a prepared statement",
+        "xmlmap" => {
+            "standalone: declares its own objects and tests mapping errors on the pinned no-libxml build"
+        }
+        "namespace" => "standalone: creates its own schemas and objects for namespace checks",
+        "sysviews" => "standalone: reads built-in views using its own session objects",
+        "partition_info" => {
+            "standalone: creates and attaches the partition hierarchy and its indexes"
+        }
+        "replica_identity" => {
+            "standalone: creates its own tables, indexes and constraints and reads built-in catalogs"
+        }
+        "copydml" => {
+            "standalone: creates its own serial table, rules, trigger function and row triggers"
+        }
         "case" => {
             "standalone: creates all tables, functions, operators and types used in conditional expressions"
         }
@@ -281,6 +316,36 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
 fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
+    }
+    if matches!(name, "create_operator" | "create_role") {
+        return (
+            "requires test_setup: public schema CREATE privilege for delegated roles",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "float8" {
+        return (
+            "requires test_setup: original float8_tbl after temporary table drop",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "dependency" {
+        return (
+            "requires test_setup: public schema CREATE for delegated table owners",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "database" {
+        return (
+            "requires test_setup: in-place tablespace",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "select_into" {
+        return (
+            "requires test_setup: onek, onek2 and int8_tbl",
+            vec!["test_setup".into()],
+        );
     }
     if name == "hash_part" {
         return (
@@ -640,6 +705,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
                 | "standalone"
                 | "create_function_c"
                 | "compression_pglz"
+                | "indirect_toast"
         ) {
             args.push("--regress-module".into());
             args.push(

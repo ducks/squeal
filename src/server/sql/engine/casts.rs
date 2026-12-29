@@ -64,6 +64,7 @@ impl Catalog {
         for (&id, def) in &reg.types {
             let ty = types.definitions.get(&id).ok_or_else(invalid)?;
             if !ty.labels.is_empty()
+                || ty.scalar_domain.is_some()
                 || ty.varchar_domain
                 || ty.text_domain
                 || ty.int_array_domain
@@ -106,6 +107,29 @@ impl Catalog {
         let mut staged = self.clone();
         let mut dropped = Vec::new();
         let tag = match ddl {
+            Ddl::Composite(name, fields) => {
+                let key = name.name.clone();
+                staged.create_owned_type(name, vec![], None, context.role_oid)?;
+                let relation = staged.reserve_relation_oid()?;
+                let e = staged.enums.as_mut().ok_or_else(invalid)?;
+                let oid = e.resolve(None, &key).ok_or_else(invalid)?;
+                e.definitions.get_mut(&oid).ok_or_else(invalid)?.relation = Some(relation);
+                e.base.composites.insert(oid, fields);
+                "CREATE TYPE"
+            }
+            Ddl::Typed(options) => {
+                staged.create_typed_table(*options, context, notices)?;
+                "CREATE TABLE"
+            }
+            Ddl::DropType(name, cascade)
+                if self
+                    .enum_types()
+                    .resolve(None, &name.name)
+                    .is_some_and(|id| self.enum_types().base.composites.contains_key(&id)) =>
+            {
+                staged.drop_composite(name, cascade, &mut dropped, context)?;
+                "DROP TYPE"
+            }
             Ddl::Shell(name) => {
                 let key = name.name.clone();
                 staged.create_user_type(name, vec![], None)?;
@@ -136,9 +160,9 @@ impl Catalog {
                     .is_none()
                 {
                     notices.push(if input {
-                        SqlError::new("42704", format!("return type {ty} is only a shell"))
+                        SqlError::new("42809", format!("return type {ty} is only a shell"))
                     } else {
-                        SqlError::new("42704", format!("argument type {ty} is only a shell"))
+                        SqlError::new("42809", format!("argument type {ty} is only a shell"))
                             .at(pos)
                     });
                 }
@@ -336,6 +360,26 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
                     oid(0),
                     Value::Byte(b'n'),
                 ]);
+            }
+        }
+    }
+    if name == "pg_depend" {
+        for (&id, o) in &catalog.routines.operators {
+            for (class, obj) in std::iter::once((2615, 2200)).chain(
+                [o.code, o.planner[0], o.planner[1]]
+                    .into_iter()
+                    .filter(|id| *id >= 16384)
+                    .map(|id| (1255, id)),
+            ) {
+                rows.push(vec![
+                    oid(2617),
+                    oid(id),
+                    oid(0),
+                    oid(class),
+                    oid(obj),
+                    oid(0),
+                    Value::Byte(b'n'),
+                ])
             }
         }
     }

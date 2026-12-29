@@ -8,7 +8,7 @@ pub(crate) struct Mutation {
     schema: Vec<Column>,
     assignments: Option<Vec<(usize, Bound)>>,
     filter: Option<Bound>,
-    returning: Vec<(usize, Option<String>)>,
+    returning: Vec<Bound>,
     target_len: usize,
     tid: bool,
     current: Option<super::super::parser::CurrentOf>,
@@ -74,7 +74,7 @@ impl Mutation {
         let mut binding = binding.with_enums(catalog.enum_types());
         binding.routines = Some(catalog.routine_registry());
 
-        // SET and WHERE must share a single parameter inference context.
+        // SET, WHERE and RETURNING share a single parameter inference context.
         let deleting = assignments.is_none();
         let (names, expressions): (Vec<_>, Vec<_>) =
             assignments.unwrap_or_default().into_iter().unzip();
@@ -85,7 +85,8 @@ impl Mutation {
                 }
             }
         }
-        let mut inputs = [expressions, filter.into_iter().collect()];
+        let (returning_exprs, labels): (Vec<_>, Vec<_>) = scope.returning.into_iter().unzip();
+        let mut inputs = [expressions, filter.into_iter().collect(), returning_exprs];
         let mut regclass_targets =
             regclass::resolve_rows(&mut inputs, &catalog.relation_names(), binding.search_path)?;
         let target_len = table.columns.len();
@@ -155,7 +156,7 @@ impl Mutation {
             membership_types: &types,
             ..binding
         };
-        let [values, predicates] = inputs;
+        let [values, predicates, returning_exprs] = inputs;
         let mut assignments = if deleting {
             None
         } else {
@@ -187,17 +188,6 @@ impl Mutation {
         if tid {
             schema.pop();
         }
-        let parameter_types = if let Some(context) = inference {
-            for (_, bound) in assignments.iter_mut().flatten() {
-                inference::finish(bound)?;
-            }
-            if let Some(expr) = &mut filter {
-                inference::finish(expr)?;
-            }
-            context.resolved_types()?
-        } else {
-            Vec::new()
-        };
         // EXCLUDED is visible only while computing SET and WHERE.
         if conflict {
             schema.truncate(target_len);
@@ -217,23 +207,40 @@ impl Mutation {
                 ));
             }
         }
-        let mut returning = scope
-            .returning
+        let mut returning = returning_exprs
             .into_iter()
+            .zip(labels)
             .map(|(expr, alias)| {
-                let bound = bind::bind_with_aliases(&expr, &schema, &aliases, binding)?;
-                let Kind::Column(i) = bound.kind else {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "RETURNING requires column references",
-                    ));
-                };
-                Ok((i, alias))
+                let mut bound = bind::bind_with_aliases(&expr, &schema, &aliases, binding)?;
+                if let Some(name) = alias {
+                    bound.label = name;
+                }
+                Ok(bound)
             })
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?;
         if scope.current.as_ref().is_some_and(|c| c.returning_all) {
-            returning = (0..target_len).map(|i| (i, None)).collect();
+            returning = (0..target_len)
+                .map(|i| Bound {
+                    kind: Kind::Column(i),
+                    ty: schema[i].ty,
+                    label: schema[i].name.clone(),
+                })
+                .collect();
         }
+        let parameter_types = if let Some(context) = inference {
+            for (_, bound) in assignments.iter_mut().flatten() {
+                inference::finish(bound)?;
+            }
+            if let Some(expr) = &mut filter {
+                inference::finish(expr)?;
+            }
+            for expr in &mut returning {
+                inference::finish(expr)?;
+            }
+            context.resolved_types()?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             current: scope.current,
             oid: catalog.relation_oids.get(&target.name).copied(),
@@ -255,10 +262,10 @@ impl Mutation {
     pub(in super::super) fn describe(&self) -> Vec<Column> {
         self.returning
             .iter()
-            .map(|(i, alias)| Column {
+            .map(|expr| Column {
                 qualifier: None,
-                name: alias.as_ref().unwrap_or(&self.schema[*i].name).clone(),
-                ty: self.schema[*i].ty,
+                name: expr.label.clone(),
+                ty: expr.ty,
             })
             .collect()
     }
@@ -364,6 +371,23 @@ impl Mutation {
         conflict: Option<(usize, Vec<Value>)>,
     ) -> Result<Output> {
         self.validate_schema(catalog)?;
+        let updating = self.assignments.is_some();
+        if rules::suppress(
+            table(catalog, &self.target)?,
+            &self.target.name,
+            if updating {
+                rules::Event::Update
+            } else {
+                rules::Event::Delete
+            },
+            !self.returning.is_empty(),
+        )? {
+            return Ok(Output::command(if updating {
+                "UPDATE 0"
+            } else {
+                "DELETE 0"
+            }));
+        }
         if conflict.is_none() && catalog.has_children(&self.target.name) {
             return Err(SqlError::new(
                 "0A000",
@@ -422,12 +446,14 @@ impl Mutation {
         let mut output = Output::command("");
         output.columns = self.describe();
         let mut count = 0;
+        let mut after_rows = Vec::new();
+        let after = triggers::has_after(target);
         let mut retained = 0;
         let mut projected = 0;
         let mut keys = self
             .assignments
             .as_ref()
-            .map(|_| write::UniqueKeys::new(target))
+            .map(|_| write::UniqueKeys::new(target, true))
             .transpose()?;
         for (position, old) in target.rows.iter().enumerate() {
             let mut projected_old = Cow::Borrowed(old.as_slice());
@@ -454,7 +480,15 @@ impl Mutation {
                 let mut new = update::apply(assignments, input, self.target_len, values, context)?;
                 generation.project(&mut new, false)?;
                 generation.project(&mut new, true)?;
-                changed = triggers::retain(catalog, target, &new, context, Some(assignments))?;
+                changed = triggers::retain(
+                    catalog,
+                    target,
+                    &new,
+                    context,
+                    Some(assignments),
+                    "UPDATE",
+                    false,
+                )?;
                 if changed {
                     for &i in &target.not_null {
                         if new[i] == Value::Null {
@@ -474,20 +508,33 @@ impl Mutation {
                     replacement = Some(new);
                 }
             }
+            if input.is_some() && self.assignments.is_none() {
+                changed = triggers::retain(catalog, target, old, context, None, "DELETE", false)?;
+            }
             let row = replacement.as_deref().unwrap_or(old);
             if let Some(input) = input.filter(|_| changed) {
+                if !self.returning.is_empty() {
+                    if let Some(tx) = context.txid {
+                        tx.returning_row();
+                    }
+                }
                 count += 1;
+                if after {
+                    after_rows.push(row.to_vec());
+                }
                 if !self.returning.is_empty() {
                     let mut result = Vec::with_capacity(self.returning.len());
-                    for &(i, _) in &self.returning {
-                        let value = if i < self.target_len {
-                            &row[i]
-                        } else {
-                            &input[i]
-                        };
+                    let mut projection = Cow::Borrowed(row);
+                    if input.len() > self.target_len {
+                        projection
+                            .to_mut()
+                            .extend_from_slice(&input[self.target_len..]);
+                    }
+                    for expr in &self.returning {
+                        let value = bind::evaluate(expr, &projection, values, context)?;
                         projected =
                             write::budget(projected, value.bytes() + std::mem::size_of::<Value>())?;
-                        result.push(value.clone());
+                        result.push(value);
                     }
                     output.rows.push(result);
                 }
@@ -522,8 +569,6 @@ impl Mutation {
         // Unchanged heap tuples precede replacement tuples in UPDATE FROM scans.
         rows.append(&mut updated);
         drop(keys);
-        drop(plans);
-        output.relations = relations;
         let deleting = self.assignments.is_none();
         let command = if deleting { "DELETE" } else { "UPDATE" };
         output.tag = if only.is_some() {
@@ -533,6 +578,10 @@ impl Mutation {
         };
         if count > 0 {
             delete::check_references(catalog, name, &rows, deleting)?;
+            for row in &after_rows {
+                triggers::retain(catalog, target, row, context, None, command, true)?;
+            }
+            drop(plans);
             let mut candidate = catalog.clone();
             let table = candidate
                 .tables
@@ -545,6 +594,7 @@ impl Mutation {
             candidate.validate()?;
             *catalog = candidate;
         }
+        output.relations = relations;
         if let Some(c) = self.current.as_ref().filter(|c| c.analyze) {
             let mut lines = Vec::new();
             let relation = regclass::quote(name);
@@ -573,9 +623,12 @@ impl Mutation {
 
 impl Table {
     pub(super) fn rebuild_indexes(&mut self) -> Result<()> {
+        self.rebuild_with_context(EvaluationContext::default())
+    }
+    pub(super) fn rebuild_with_context(&mut self, context: EvaluationContext) -> Result<()> {
         let mut retained = self.rows.bytes();
         for mut index in std::mem::take(&mut self.ordered_indexes) {
-            index.rebuild(self)?;
+            index.rebuild_with_context(self, context)?;
             retained = write::budget(retained, index.bytes())?;
             self.ordered_indexes.push(index);
         }

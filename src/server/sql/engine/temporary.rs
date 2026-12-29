@@ -123,6 +123,9 @@ impl Catalog {
         class.rows = rows.into();
         view.class_catalog = std::sync::OnceLock::from(Box::new(class));
         view.temporary = local.temporary.clone();
+        let mut sizes = self.sizes();
+        std::sync::Arc::make_mut(&mut sizes).extend(local.sizes().iter().map(|(&id, &n)| (id, n)));
+        view.column_catalogs.snapshot_sizes = Some(sizes);
         view
     }
 }

@@ -302,7 +302,14 @@ fn prepare_bound(
     if catalog.partitions.children.contains_key(&name.name) {
         return Err(SqlError::new("0A000", "partition writes are not supported"));
     }
-    if catalog.partitioned(&name.name) {
+    if catalog.partitioned(&name.name)
+        && (!catalog
+            .partitions
+            .children
+            .values()
+            .any(|(p, _, _)| p == &name.name)
+            || catalog.partitions.roots.contains_key(&name.name))
+    {
         return Err(SqlError::new(
             "23514",
             format!("no partition of relation \"{}\" found for row", name.name),
@@ -402,6 +409,7 @@ fn prepare_bound(
                                 | Type::Int8
                                 | Type::Scalar(
                                     Scalar::Time
+                                        | Scalar::Cidr
                                         | Scalar::Int2Vector
                                         | Scalar::JsonPath
                                         | Scalar::Tid
@@ -737,7 +745,15 @@ impl PreparedInsert {
         values: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
-        self.execute_with_sequence_access(catalog, values, context, &mut |_, _| {
+        self.execute_with_sequence_access(catalog, values, context, &mut |local, id| {
+            if local.temporary.is_some() {
+                let (name, definition, current) = local
+                    .sequence(id)
+                    .ok_or_else(|| SqlError::new("42P01", "temporary sequence no longer exists"))?;
+                let next = definition.next(name, current)?;
+                local.set_sequence_state(id, next)?;
+                return Ok(Value::Integer(next.last_value));
+            }
             Err(SqlError::new(
                 "0A000",
                 "sequence defaults require session execution",
@@ -755,6 +771,16 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
+        if !self.copy_from
+            && rules::suppress(
+                target,
+                &self.target.name,
+                rules::Event::Insert,
+                !self.returning.is_empty(),
+            )?
+        {
+            return Ok(Output::command("INSERT 0 0"));
+        }
         if self.conflict.is_none()
             && target.triggers.is_empty()
             && self.rows.len() + self.projected.len()
@@ -853,7 +879,10 @@ impl PreparedInsert {
         let has_triggers = !target.triggers.is_empty();
         let remaining = MAX_TABLE_ROWS.saturating_sub(target.rows.len());
         let not_null = target.not_null.clone();
-        if self.conflict.is_some() && target.primary_key.as_ref().is_some_and(|key| key.deferred) {
+        if self.conflict.is_some()
+            && (target.primary_key.as_ref().is_some_and(|key| key.deferred)
+                || target.constraint_oids.values().any(|id| id.deferrable))
+        {
             return Err(SqlError::new(
                 "55000",
                 "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
@@ -880,7 +909,9 @@ impl PreparedInsert {
                 let mut matched = primary;
                 let mut nulls_equal = false;
                 for index in &target.unique_indexes {
-                    if index.matches_key(&key) {
+                    if index.constraint != Some(table_key::Kind::Exclusion)
+                        && index.matches_key(&key)
+                    {
                         matched = true;
                         nulls_equal |= index.nulls_not_distinct;
                     }
@@ -921,73 +952,108 @@ impl PreparedInsert {
             _ => None,
         };
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
-        let mut keys = UniqueKeys::new(target)?;
+        let mut keys = UniqueKeys::new(target, false)?;
         let columns = self.describe();
         let prepared = self.rows.into_iter().map(|input| (input, Vec::new()));
         let projected = self.projected.into_iter().map(|row| (Vec::new(), row));
-        for (input, mut row) in prepared.chain(projected) {
-            let before_row = bytes;
-            if input.is_empty() {
-                for value in &row {
-                    bytes = catalog_budget(bytes, value.bytes())?;
+        let staged_result = (|| -> Result<Option<Output>> {
+            for (input, mut row) in prepared.chain(projected) {
+                let before_row = bytes;
+                if input.is_empty() {
+                    for value in &row {
+                        bytes = catalog_budget(bytes, value.bytes())?;
+                    }
+                } else {
+                    // Count NULL placeholders before allocating, then replace their charge per field.
+                    bytes = catalog_budget(bytes, self.schema.len() * Value::Null.bytes())?;
+                    row = vec![Value::Null; self.schema.len()];
+                    for index in &self.evaluation_order {
+                        let expr = &input[*index];
+                        let value = effects::evaluate(expr, catalog, values, context, allocate)?;
+                        bytes = catalog_budget(bytes - Value::Null.bytes(), value.bytes())?;
+                        row[*index] = value;
+                    }
                 }
-            } else {
-                // Count NULL placeholders before allocating, then replace their charge per field.
-                bytes = catalog_budget(bytes, self.schema.len() * Value::Null.bytes())?;
-                row = vec![Value::Null; self.schema.len()];
-                for index in &self.evaluation_order {
-                    let expr = &input[*index];
-                    let value = effects::evaluate(expr, catalog, values, context, allocate)?;
-                    bytes = catalog_budget(bytes - Value::Null.bytes(), value.bytes())?;
-                    row[*index] = value;
+                if has_triggers {
+                    let target = table(catalog, &self.target)?;
+                    if !triggers::retain(catalog, target, &row, context, None, "INSERT", false)? {
+                        bytes = before_row;
+                        continue;
+                    }
+                    if self.conflict.is_none() && staged.len() >= remaining {
+                        return Err(limit("table row limit exceeded"));
+                    }
                 }
-            }
-            if has_triggers {
-                let target = table(catalog, &self.target)?;
-                if !triggers::retain(catalog, target, &row, context, None)? {
-                    bytes = before_row;
-                    continue;
-                }
-                if self.conflict.is_none() && staged.len() >= remaining {
-                    return Err(limit("table row limit exceeded"));
-                }
-            }
-            generation.project(&mut row, false)?;
-            for index in &not_null {
-                if row[*index] == Value::Null {
-                    return Err(SqlError::new(
+                generation.project(&mut row, false)?;
+                for index in &not_null {
+                    if row[*index] == Value::Null {
+                        return Err(SqlError::new(
                         "23502",
                         format!(
                             "null value in column \"{}\" of relation \"{}\" violates not-null constraint",
                             self.schema[*index].0, self.target.name
                         ),
                     ).detail(checks::failing_row(&row)));
+                    }
                 }
+                checks::enforce(&self.check_plan, &row, &self.target.name)?;
+                if let Some((key, nulls_equal, update)) = &conflict_update {
+                    let target = table(catalog, &self.target)?;
+                    if let Some(i) = target.rows.iter().position(|old| {
+                        key.iter()
+                            .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
+                    }) {
+                        return update
+                            .execute_matching(catalog, values, context, Some((i, row)))
+                            .map(Some);
+                    }
+                }
+                if let Err(error) = keys.insert(&row) {
+                    if matches!(self.conflict.as_deref(), Some(Conflict::Nothing))
+                        && error.code == "23505"
+                    {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                if staged.len() >= remaining {
+                    return Err(limit("table row limit exceeded"));
+                }
+                if !self.returning.is_empty() {
+                    if let Some(tx) = context.txid {
+                        tx.returning_row();
+                    }
+                }
+                staged.push(row);
             }
-            checks::enforce(&self.check_plan, &row, &self.target.name)?;
-            if let Some((key, nulls_equal, update)) = &conflict_update {
+            foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
+            if has_triggers {
                 let target = table(catalog, &self.target)?;
-                if let Some(i) = target.rows.iter().position(|old| {
-                    key.iter()
-                        .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
-                }) {
-                    return update.execute_matching(catalog, values, context, Some((i, row)));
+                if triggers::has_after(target) {
+                    for row in &staged {
+                        triggers::retain(catalog, target, row, context, None, "INSERT", true)?;
+                    }
                 }
             }
-            if let Err(error) = keys.insert(&row) {
-                if matches!(self.conflict.as_deref(), Some(Conflict::Nothing))
-                    && error.code == "23505"
-                {
-                    continue;
+            Ok(None)
+        })();
+        match staged_result {
+            Ok(Some(output)) => return Ok(output),
+            Ok(None) => (),
+            Err(error) => {
+                // A failed temporary write leaves line pointers for preceding
+                // tuples, though none of those tuples become visible.
+                if !staged.is_empty() && catalog.temporary.is_some() {
+                    let t = catalog.tables.get_mut(&self.target.name).unwrap();
+                    let mut layout = t.layout().into_owned();
+                    for row in &staged {
+                        layout.allocate(&t.columns, row);
+                    }
+                    t.heap = Some(Box::new(layout));
                 }
                 return Err(error);
             }
-            if staged.len() >= remaining {
-                return Err(limit("table row limit exceeded"));
-            }
-            staged.push(row);
         }
-        foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
         let count = staged.len();
         let mut output = Output::command(if self.copy_from {
             format!("COPY {count}")
@@ -1012,6 +1078,10 @@ impl PreparedInsert {
         if staged.is_empty() {
             return Ok(output);
         }
+        if catalog.partitioned(&self.target.name) {
+            catalog.route_rows(&self.target.name, staged)?;
+            return Ok(output);
+        }
         let table = catalog
             .tables
             .get_mut(&self.target.name)
@@ -1025,6 +1095,11 @@ impl PreparedInsert {
             available = available
                 .checked_sub(extra)
                 .ok_or_else(|| limit("GiST tree budget exceeded"))?;
+            if idx.exclusion {
+                let mut candidate = table.clone();
+                candidate.rows.extend(staged.clone());
+                idx.check_append(&candidate)?;
+            }
         }
         if table.heap.is_some() {
             available = available
@@ -1052,11 +1127,11 @@ pub(super) struct UniqueKeys {
 }
 
 impl UniqueKeys {
-    pub(super) fn new(target: &Table) -> Result<Self> {
+    pub(super) fn new(target: &Table, replacing: bool) -> Result<Self> {
         let keys = target
             .primary_key
             .as_ref()
-            .filter(|key| !key.deferred)
+            .filter(|key| !(key.deferred || replacing && target.deferrable(&key.name)))
             .map(|definition| {
                 let mut keys = primary_key::Keys::primary(definition, target)?;
                 for row in &target.rows {
@@ -1068,6 +1143,9 @@ impl UniqueKeys {
         let mut retained_keys = keys.as_ref().map_or(0, primary_key::Keys::bytes);
         let mut indexes = Vec::with_capacity(target.unique_indexes.len());
         for index in &target.unique_indexes {
+            if replacing && target.deferrable(&index.name) {
+                continue;
+            }
             let (predicate, keys) = index.keys(target)?;
             retained_keys = budget(retained_keys, keys.bytes())?;
             indexes.push((predicate, keys));
@@ -1136,14 +1214,19 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
     | Statement::Materialized(name, ..)
-    | Statement::DropView(name)
+    | Statement::DropView(name, _)
+    | Statement::NullConstraint(name, ..)
+    | Statement::ReplicaIdentity(name, ..)
     | Statement::AlterNotNull(name, ..)
     | Statement::AlterDefault(name, _, _)
     | Statement::AddForeignKey(name, ..)
     | Statement::AddCheck(name, ..)
+    | Statement::AddKey(name, ..)
     | Statement::AddPrimaryKey(name, ..)
     | Statement::CreateIndex(_, name, ..)
     | Statement::DropIndex(name)
+    | Statement::StorageOptions(name, ..)
+    | Statement::ChangeColumn(name, ..)
     | Statement::DropConstraint(name, _)
     | Statement::AlterSequenceOwner(name, _)
     | Statement::CreateSequence(name, _)
@@ -1177,6 +1260,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::Collation(..)
+        | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
@@ -1186,13 +1271,20 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CastDdl(_)
         | Statement::CreateEnum(..)
         | Statement::CreateRange(..)
+        | Statement::NullConstraint(..)
+        | Statement::ReplicaIdentity(..)
         | Statement::AlterNotNull(..)
         | Statement::AlterDefault(..)
         | Statement::AddForeignKey(..)
         | Statement::AddCheck(..)
+        | Statement::AddKey(..)
         | Statement::AddPrimaryKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::DatabaseAcl(..)
+        | Statement::CatalogOptions(..)
+        | Statement::StorageOptions(..)
+        | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)
         | Statement::Truncate(..)
@@ -1200,8 +1292,12 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Drop(..)
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
-        | Statement::LockTable(_)
+        | Statement::LockTable(..)
+        | Statement::AttachList(..)
+        | Statement::AttachIndex(..)
+        | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
+        | Statement::Rewrite(..)
         | Statement::ReindexTable(..)
         | Statement::Vacuum(..)
         | Statement::Savepoint(_)

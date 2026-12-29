@@ -128,7 +128,7 @@ impl Definition {
             if !keys.contains(&value) {
                 let mut error = SqlError::new("23503", format!("insert or update on table \"{child}\" violates foreign key constraint \"{}\"", self.name))
                     .detail(format!("Key ({field})=({value}) is not present in table \"{parent}\"."));
-                error.constraint = Some(self.name.clone().into_boxed_str());
+                error.constraint = Some(self.name.clone().into());
                 return Err(error);
             }
         }
@@ -152,13 +152,13 @@ fn supporting_keys<'a>(
     table
         .primary_key
         .iter()
-        .filter(move |pk| !pk.deferred && pk.columns == [column])
+        .filter(move |pk| !pk.deferred && !table.deferrable(&pk.name) && pk.columns == [column])
         .map(|pk| &pk.name)
         .chain(
             table
                 .unique_indexes
                 .iter()
-                .filter(move |idx| idx.supports_reference(column))
+                .filter(move |idx| !table.deferrable(&idx.name) && idx.supports_reference(column))
                 .map(|idx| &idx.name),
         )
         .filter_map(|name| catalog.relation_oids.get(name).copied())

@@ -1,0 +1,16 @@
+what = "Route inserts into non-overlapping single-key integer range partitions."
+why = "Partitioned cursors must see rows from each matching child. A failed multi-row insert must leave all children unchanged."
+how = "Check the half-open bounds, batch staged input by child, rebuild affected indexes and publish after validating the candidate catalog. Use inherited scans for parent reads."
+backup = "Require one integer partition key and reject unsupported child writes, constraints and overlapping partitions."
+
+[context]
+id = "281-range-routing"
+status = "complete"
+branch = "feature/range-routing"
+depends_on = ["210-partition-keys","212-hash-partitions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/execPartition.c","src/test/regress/sql/portals_inflight.sql"]
+acceptance = ["Compare INSERT SELECT, errors and rollback on two adjacent child tables with PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/range_routing.py","python3 tests/hash_partitions.py"]
+evidence = ["docs/RANGE-ROUTING.md"]

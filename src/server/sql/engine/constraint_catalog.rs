@@ -11,11 +11,17 @@ pub(super) struct Identity {
     oid: u32,
     pub(super) local: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) deferrable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) unvalidated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) no_inherit: bool,
 }
 
 enum Constraint<'a> {
     Required(usize),
+    Exclusion(&'a gist::Definition),
+    Unique(&'a index::Definition, table_key::Kind),
     Check(&'a str),
     Primary(&'a primary_key::Definition),
     Foreign(&'a foreign_key::Definition),
@@ -37,6 +43,16 @@ impl Table {
                     .iter()
                     .map(|pk| (pk.name.as_str(), Constraint::Primary(pk))),
             )
+            .chain(self.unique_indexes.iter().filter_map(|i| {
+                i.constraint
+                    .map(|k| (i.name.as_str(), Constraint::Unique(i, k)))
+            }))
+            .chain(
+                self.gist_indexes
+                    .iter()
+                    .filter(|i| i.exclusion)
+                    .map(|i| (i.name.as_str(), Constraint::Exclusion(i))),
+            )
             .chain(
                 self.foreign_keys
                     .iter()
@@ -45,6 +61,13 @@ impl Table {
     }
 }
 
+impl Table {
+    pub(super) fn deferrable(&self, name: &str) -> bool {
+        self.constraint_oids
+            .get(name)
+            .is_some_and(|id| id.deferrable)
+    }
+}
 impl Catalog {
     pub(super) fn refresh_constraints(&mut self, name: &str) -> Result<()> {
         let t = &self.tables[name];
@@ -59,6 +82,8 @@ impl Catalog {
                 entry.insert(Identity {
                     oid: self.reserve_relation_oid()?,
                     local: true,
+                    deferrable: false,
+                    unvalidated: false,
                     no_inherit: false,
                 });
             }
@@ -99,8 +124,17 @@ impl Catalog {
                 continue;
             }
             if t.constraint_oids.len() != t.constraints().count()
-                || t.constraints()
-                    .any(|(name, _)| !t.constraint_oids.contains_key(name))
+                || t.constraints().any(|(name, k)| {
+                    t.constraint_oids.get(name).is_none_or(|id| {
+                        id.unvalidated && !matches!(k, Constraint::Required(_))
+                            || id.deferrable
+                                && !matches!(
+                                    k,
+                                    Constraint::Unique(_, table_key::Kind::Unique)
+                                        | Constraint::Primary(_)
+                                )
+                    })
+                })
                 || t.constraint_oids.values().any(|id| {
                     let oid = id.oid;
                     !(relation_identity::FIRST_USER_OID..next).contains(&u64::from(oid))
@@ -212,6 +246,8 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 oid,
                 local,
                 no_inherit,
+                unvalidated,
+                deferrable,
             } = t
                 .constraint_oids
                 .get(label)
@@ -240,6 +276,21 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     check_columns(&stored_expression(sql)?, t, &mut columns)?;
                     (b'c', keys(&columns))
                 }
+                Constraint::Unique(idx, k) => {
+                    index = catalog.relation_oids[label];
+                    (
+                        if k == table_key::Kind::Exclusion {
+                            b'x'
+                        } else {
+                            b'u'
+                        },
+                        keys(&idx.columns),
+                    )
+                }
+                Constraint::Exclusion(idx) => {
+                    index = catalog.relation_oids[label];
+                    (b'x', keys(&[idx.column]))
+                }
                 Constraint::Primary(pk) => {
                     index = catalog.relation_oids[label];
                     deferred = pk.deferred;
@@ -263,10 +314,10 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     Value::Text(label.into()),
                     I(2200),
                     C(code),
-                    B(deferred),
+                    B(deferred || deferrable),
                     B(deferred),
                     B(true),
-                    B(true),
+                    B(!unvalidated),
                     I(relid.into()),
                     I(0),
                     I(index.into()),
@@ -277,7 +328,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     C(if foreign { b's' } else { b' ' }),
                     B(local),
                     I(inherited),
-                    B(no_inherit || matches!(code, b'p' | b'f')),
+                    B(no_inherit || matches!(code, b'p' | b'f' | b'x')),
                     B(false),
                     key,
                     target,
@@ -319,7 +370,42 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
 fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey> {
     let column = |i: usize| quote(&t.columns[i].name);
     Ok(match kind {
+        Constraint::Unique(idx, k) => {
+            let excl = k == table_key::Kind::Exclusion;
+            let prefix = if excl {
+                "EXCLUDE USING btree"
+            } else {
+                "UNIQUE"
+            };
+            let keys = idx
+                .columns
+                .iter()
+                .map(|&i| {
+                    if excl {
+                        format!("{} WITH =", column(i))
+                    } else {
+                        column(i)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{prefix} ({keys}){}", table_key::include(t, &idx.include)).into()
+        }
         Constraint::Required(i) => format!("NOT NULL {}", column(i)).into(),
+        Constraint::Exclusion(idx) => {
+            let mut sql = format!("EXCLUDE USING gist ({} WITH &&)", column(idx.column));
+            if !idx.include.is_empty() {
+                let names = idx
+                    .include
+                    .iter()
+                    .copied()
+                    .map(column)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                sql.push_str(&format!(" INCLUDE ({names})"));
+            }
+            sql.into()
+        }
         Constraint::Primary(pk) => {
             let names = pk
                 .columns
@@ -332,7 +418,11 @@ fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey
             } else {
                 ""
             };
-            format!("PRIMARY KEY ({names}){suffix}").into()
+            format!(
+                "PRIMARY KEY ({names}){}{suffix}",
+                table_key::include(t, &pk.include)
+            )
+            .into()
         }
         Constraint::Foreign(fk) => {
             let (name, p) = catalog
@@ -368,7 +458,12 @@ pub(super) fn definitions(catalog: &Catalog, out: &mut IndexDefinitions) {
     for t in catalog.tables.values() {
         for (label, kind) in t.constraints() {
             if let Some(&Identity { oid, .. }) = t.constraint_oids.get(label) {
-                let key = definition(catalog, t, kind);
+                let mut key = definition(catalog, t, kind);
+                if t.deferrable(label) {
+                    if let Ok(key) = &mut key {
+                        key.sql.push_str(" DEFERRABLE");
+                    }
+                }
                 out.bytes += 192
                     + key.as_ref().map_or(0, |k| {
                         k.sql.len() + k.pretty.as_ref().map_or(0, String::len)

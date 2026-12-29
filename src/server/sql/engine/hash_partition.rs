@@ -4,13 +4,20 @@ type Key = (Type, Option<u32>);
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Partitions {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) indexes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) lists: BTreeSet<String>,
     pub(super) roots: BTreeMap<String, Vec<Key>>,
     pub(super) children: BTreeMap<String, (String, i64, i64)>,
 }
 
 impl Partitions {
     pub(super) fn empty(&self) -> bool {
-        self.roots.is_empty() && self.children.is_empty()
+        self.indexes.is_empty()
+            && self.lists.is_empty()
+            && self.roots.is_empty()
+            && self.children.is_empty()
     }
 }
 fn invalid(message: impl Into<String>) -> SqlError {
@@ -102,6 +109,13 @@ impl Catalog {
         Ok(())
     }
     pub(super) fn validate_hash_partitions(&self) -> Result<()> {
+        for n in &self.partitions.lists {
+            if self.partitions.roots.contains_key(n)
+                || self.range_keys.get(n).is_none_or(|k| k.len() != 1)
+            {
+                return Err(limit("invalid list partition key"));
+            }
+        }
         for (n, keys) in &self.partitions.roots {
             let names = self
                 .range_keys
@@ -125,6 +139,10 @@ impl Catalog {
         }
         let mut distinct = BTreeSet::new();
         for (n, (parent, m, r)) in &self.partitions.children {
+            if !self.partitions.roots.contains_key(parent) {
+                self.validate_range_child(n, parent, *m, *r)?;
+                continue;
+            }
             bounds(*m, *r)?;
             if !self.partitions.roots.contains_key(parent)
                 || !distinct.insert((parent, m, r))
@@ -143,6 +161,9 @@ const SEED: u64 = 0x7a5b22367996dcfd;
 
 // PostgreSQL common/hashfn.c, seeded lookup3 on little-endian machines.
 fn extended(bytes: &[u8]) -> u64 {
+    lookup(bytes, SEED)
+}
+pub(in crate::sql) fn lookup(bytes: &[u8], seed: u64) -> u64 {
     fn mix(v: &mut [u32; 3]) {
         for (i, shift) in [4, 6, 8, 16, 19, 4].into_iter().enumerate() {
             let (a, b, c) = (i % 3, (i + 1) % 3, (i + 2) % 3);
@@ -153,9 +174,11 @@ fn extended(bytes: &[u8]) -> u64 {
     let mut v = [0x9e3779b9u32
         .wrapping_add(bytes.len() as u32)
         .wrapping_add(3923095); 3];
-    v[0] = v[0].wrapping_add((SEED >> 32) as u32);
-    v[1] = v[1].wrapping_add(SEED as u32);
-    mix(&mut v);
+    if seed != 0 {
+        v[0] = v[0].wrapping_add((seed >> 32) as u32);
+        v[1] = v[1].wrapping_add(seed as u32);
+        mix(&mut v);
+    }
     let mut chunks = bytes.chunks_exact(12);
     for chunk in &mut chunks {
         for (slot, word) in v.iter_mut().zip(chunk.chunks_exact(4)) {

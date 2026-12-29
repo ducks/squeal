@@ -1,0 +1,16 @@
+what = "Route one-level list subpartitions and expose real table and index partition trees."
+why = "Ancestors, roots and descendants must agree on catalog identities and distinguish a leaf from a partitioned relation without children. Attached indexes must match their parent table hierarchy."
+how = "Represent single-value integer list partitions with discrete bounds, validate both levels on recovery and route staged inserts to leaf indexes. Link compatible B-tree or primary indexes, record validity across immediate children and walk pg_class and pg_inherits breadth first."
+backup = "Bound list keys to a single smallint or integer and subpartitions to one list tier. Reject incompatible, partial and expression indexes on attachment. Keep ordinary inheritance outside partition metadata."
+
+[context]
+id = "293-partition-tree"
+status = "complete"
+branch = "feature/partition-tree"
+depends_on = ["281-range-routing"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/partitionfuncs.c","src/backend/commands/tablecmds.c","src/backend/commands/indexcmds.c","src/test/regress/sql/partition_info.sql"]
+acceptance = ["Match table and attached index subtrees, root and ancestor discovery, row routing, validity and restart with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/partition_tree.py","python3 tests/partition_lookup.py","python3 tests/range_routing.py","python3 tests/hash_partitions.py"]
+evidence = ["docs/PARTITION-TREE.md"]

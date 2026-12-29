@@ -1,0 +1,15 @@
+what = "Persist bounded write rule definitions and check rewrite eligibility before COPY."
+why = "A rule can suppress a write or make it impossible to produce a single COPY result."
+how = "Track rules per event, enforce DO INSTEAD NOTHING and reject incompatible COPY sources."
+backup = "Reject unsupported rewrite execution explicitly."
+[context]
+id = "227-write-rules"
+status = "complete"
+branch = "feature/write-rules"
+depends_on = ["226-row-trigger-events"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/copyto.c","src/test/regress/sql/copydml.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/write_rules.py"]
+evidence = ["docs/WRITE-RULES.md"]

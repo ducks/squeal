@@ -47,6 +47,7 @@ impl Catalog {
         context: EvaluationContext,
     ) -> Result<Output> {
         require_writable_with_path(&name, context.search_path, "relation")?;
+        let context = context.maintenance();
         let mut candidate = self.clone();
         let key = name.name.clone();
         if !matches!(cmd, Materialize::Create(_)) && !self.materialized(&key) {
@@ -66,7 +67,13 @@ impl Catalog {
                 let definition =
                     StoredQuery::capture_materialized((*query).clone(), self, context.into())?;
                 let out = execute_with_context(
-                    Statement::CreateAs(name, vec![], query, true, Vec::new()),
+                    Statement::CreateAs(
+                        name,
+                        vec![],
+                        query,
+                        crate::sql::parser::Ctas::new(true, false),
+                        Vec::new(),
+                    ),
                     &mut candidate,
                     context,
                 )?;

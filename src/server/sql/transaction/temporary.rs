@@ -84,27 +84,85 @@ impl Session {
                     .is_some_and(|c| c.owns_temporary(role, &n.name))
         };
         let allowed = match statement {
+            Administration(
+                crate::sql::parser::Administration::Owner(..)
+                | crate::sql::parser::Administration::Operator(_)
+                | crate::sql::parser::Administration::CreateRole { .. }
+                | crate::sql::parser::Administration::RoleCommand(_)
+                | crate::sql::parser::Administration::DropRole(..)
+                | crate::sql::parser::Administration::AlterRole(..)
+                | crate::sql::parser::Administration::RenameRole(..),
+                _,
+            ) => true,
             Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
             | Analyze(_) => true,
-            CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
-                superuser
+            CreateFunction(name, body, false) => {
+                name.schema.as_deref().is_none_or(|s| s == "public")
+                    && body.sql.as_ref().is_some_and(|s| {
+                        s.plpgsql && s.result == crate::sql::types::Type::Void && s.args.is_empty()
+                    })
+                    && crate::sql::parser::function::empty_block(&body.source)?
             }
+            CastDdl(ddl) => matches!(ddl.as_ref(), crate::sql::base::Ddl::Composite(..)),
+            CreateEnum(..) | CreateRange(..) => true,
+            CreateSchema(_) | CreateSequence(..) | AlterDefault(..) | AlterSequenceOwner(..) => {
+                true
+            }
+            Administration(crate::sql::parser::Administration::Schema(_), _) => superuser,
             Create(name, _, _, opts) => {
-                name.schema.as_deref() == Some("pg_temp")
+                (name.schema.as_deref() == Some("pg_temp")
+                    || opts.parents.is_empty() && opts.like.is_empty())
                     && opts.parents.iter().all(owned)
                     && opts.like.iter().all(|item| owned(&item.source))
             }
-            Drop(names) => names.iter().all(owned),
-            Insert(name, ..) | CreateIndex(_, name, ..) => owned(name),
+            Drop(names) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
+            CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
+            DropIndex(_) | DropView(..) | LockTable(..) => true,
+            CreateView(_, q, _, false, _) => {
+                let mut names = std::collections::BTreeSet::new();
+                engine::collect_query_sources(q, &mut names)?;
+                names
+                    .into_iter()
+                    .all(|n| n.catalog_visible() && n.name == "pg_class")
+            }
+
+            CreateAs(name, _, q, ..) => {
+                name.schema
+                    .as_deref()
+                    .is_some_and(|s| !matches!(s, "public" | "pg_temp" | "pg_catalog"))
+                    && q.simple_series()
+            }
+            Insert(name, ..) => {
+                if name.schema.is_some() && !self.is_temporary(name) {
+                    let denied = match &self.ownership {
+                        Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                            tx.working.scoped_insert_denied(name, role)
+                        }
+                        Ownership::Idle => {
+                            self.lock().await?.catalog.scoped_insert_denied(name, role)
+                        }
+                        Ownership::FailedExplicit => return Err(Self::aborted()),
+                    };
+                    if denied {
+                        return Err(SqlError::new(
+                            "42501",
+                            format!("permission denied for table {}", name.name),
+                        ));
+                    }
+                }
+                owned(name)
+            }
             Select(query) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(query, &mut names)?;
                 names.into_iter().all(|n| {
                     owned(n)
                         || (n.catalog_visible()
-                            && (n.name == "pg_class"
-                                || superuser
-                                    && crate::sql::regclass::catalog_oid(&n.name).is_some()))
+                            && (matches!(
+                                n.name.as_str(),
+                                "pg_class" | "pg_type" | "pg_namespace" | "pg_locks"
+                            ) || superuser
+                                && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })
             }
             _ => false,
@@ -131,7 +189,7 @@ impl Session {
             Some("pg_temp") => true,
             None => catalog
                 .as_ref()
-                .is_some_and(|c| c.contains_table(&name.name)),
+                .is_some_and(|c| c.contains_table(&name.name) || c.has_view(&name.name)),
             _ => false,
         }
     }
@@ -171,7 +229,7 @@ impl Session {
                 if name.schema.as_deref() != Some("pg_temp") {
                     return Ok(false);
                 }
-                if options.space.is_some() || !options.serial.is_empty() {
+                if options.space.is_some() {
                     return Err(unsupported());
                 }
                 name.schema = None;
@@ -216,8 +274,16 @@ impl Session {
                     return Err(unsupported());
                 }
             }
-            CreateView(_, query, ..) => {
+            DropView(name, ..) => sources.table(self, name),
+            CreateView(name, query, ..) => {
                 sources.select(self, query);
+                if name.schema.as_deref() == Some("pg_temp") {
+                    if sources.persistent {
+                        return Err(unsupported());
+                    }
+                    name.schema = None;
+                    return Ok(true);
+                }
                 if sources.local {
                     return Err(unsupported());
                 }
@@ -233,17 +299,27 @@ impl Session {
                 return Ok(true);
             }
             CreateIndex(_, name, ..) => sources.table(self, name),
+            AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
+                sources.table(self, name)
+            }
+            StorageOptions(name, ..) if self.is_temporary(name) => {
+                name.schema = None;
+                return Ok(true);
+            }
             AddCheck(name, ..)
-            | AddPrimaryKey(name, ..)
-            | DropConstraint(name, ..)
+            | ChangeColumn(name, ..)
             | CommentRelation(name, ..)
+            | NullConstraint(name, ..)
+            | ReplicaIdentity(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
             | CreateTrigger(_, name, ..)
+            | WriteRule(_, name, _)
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
+            | Rewrite(name, _)
             | ReindexTable(name, _)
-            | LockTable(name)
+            | LockTable(name, ..)
             | CopyFrom(name, ..)
                 if self.is_temporary(name) =>
             {
@@ -331,7 +407,13 @@ impl Session {
         let mut working = slot.clone().unwrap_or_default();
         let allocating = matches!(
             statement,
-            Statement::Create(..) | Statement::CreateIndex(..) | Statement::CreateAs(..)
+            Statement::Create(..)
+                | Statement::CreateView(..)
+                | Statement::AddKey(..)
+                | Statement::AddPrimaryKey(..)
+                | Statement::CreateIndex(..)
+                | Statement::CreateAs(..)
+                | Statement::StorageOptions(..)
         );
         let delete = match &statement {
             Statement::Create(name, _, _, options) if options.delete_on_commit => {
@@ -364,7 +446,18 @@ impl Session {
             _ => None,
         };
         let output =
-            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)?;
+            match engine::execute_from(statement, &mut working, context, &mut Vec::new(), source) {
+                Ok(output) => output,
+                Err(error) => {
+                    if command.is_some() {
+                        if let Some(base) = slot.as_mut() {
+                            base.merge_sequence_state(&working);
+                            base.restore_headers(&working, idle);
+                        }
+                    }
+                    return Err(error);
+                }
+            };
         if let Some(target) = command {
             working.temp_command(slot.as_deref(), target.as_deref())?
         }
@@ -390,24 +483,45 @@ impl Session {
         command: &crate::sql::settings::SettingsCommand,
     ) -> Result<bool, SqlError> {
         use crate::sql::settings::SettingsCommand::*;
-        let value = match command {
-            Set { name, value, .. } if name == "role" => value.as_deref(),
-            Reset { name: Some(name) } if name == "role" => None,
+        let (key, value) = match command {
+            Set { name, value, .. }
+                if matches!(name.as_str(), "role" | "session_authorization") =>
+            {
+                (name, value.as_deref())
+            }
+            Reset { name: Some(name) }
+                if matches!(name.as_str(), "role" | "session_authorization") =>
+            {
+                (name, None)
+            }
             _ => return Ok(false),
         };
         let role = if let Some(name) = value {
+            let actor = if key == "role" {
+                self.settings.authorized()
+            } else {
+                None
+            };
             let id = match &self.ownership {
                 Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
-                    tx.working.resolve_role(&self.user, name)?
+                    tx.working.switch_role(&self.user, actor, name)?
                 }
-                Ownership::Idle => self.lock().await?.catalog.resolve_role(&self.user, name)?,
+                Ownership::Idle => self
+                    .lock()
+                    .await?
+                    .catalog
+                    .switch_role(&self.user, actor, name)?,
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             };
             Some((name.to_owned(), id))
         } else {
             None
         };
-        self.settings.set_role(role);
+        if key == "role" {
+            self.settings.set_role(role)
+        } else {
+            self.settings.authorize(role)
+        }
         Ok(true)
     }
 }

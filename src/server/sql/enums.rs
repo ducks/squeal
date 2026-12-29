@@ -11,6 +11,8 @@ const MAX_NAME: usize = 63;
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) collations: BTreeMap<String, super::collation::Locale>,
     #[serde(default, skip_serializing_if = "super::base::Registry::empty")]
     pub(super) base: super::base::Registry,
     pub definitions: BTreeMap<u32, Definition>,
@@ -33,6 +35,8 @@ pub struct Definition {
     pub text_domain: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub varchar_domain: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scalar_domain: Option<Type>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub int_array_domain: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,6 +46,8 @@ pub struct Definition {
     order: Vec<Order>,
     #[serde(skip)]
     pub(super) pending: BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_oid: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -130,9 +136,11 @@ impl Registry {
     pub fn definition(&self, oid: u32) -> Option<&Definition> {
         self.definitions.get(&oid).filter(|d| {
             !self.base.types.contains_key(&oid)
+                && !self.base.composites.contains_key(&oid)
                 && d.range.is_none()
                 && !d.text_domain
                 && !d.varchar_domain
+                && d.scalar_domain.is_none()
                 && !d.int_array_domain
                 && d.enum_domain.is_none()
         })
@@ -141,6 +149,12 @@ impl Registry {
         let d = self.definitions.get(&oid)?;
         if let Some((base, _)) = &d.enum_domain {
             return Some(super::domains::Domain::UserEnum(oid, *base));
+        }
+        if d.scalar_domain == Some(Type::Bool) {
+            return Some(super::domains::Domain::UserBool(oid));
+        }
+        if d.scalar_domain == Some(Type::Date) {
+            return Some(super::domains::Domain::UserDate(oid));
         }
         if d.varchar_domain {
             return Some(super::domains::Domain::UserVarchar(oid));
@@ -155,8 +169,11 @@ impl Registry {
     pub fn valid_domain(&self, ty: Type) -> bool {
         match ty {
             Type::Base(id) => self.base.types.contains_key(&id),
+            Type::Composite(id) => self.base.composites.contains_key(&id),
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserEnum(oid, _)
+                | super::domains::Domain::UserBool(oid)
+                | super::domains::Domain::UserDate(oid)
                 | super::domains::Domain::UserVarchar(oid)
                 | super::domains::Domain::UserText(oid)
                 | super::domains::Domain::UserIntArray(oid) => self.domain(oid) == Some(d),
@@ -173,7 +190,8 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        self.base.bytes()
+        self.collations.keys().map(|k| k.len() + 64).sum::<usize>()
+            + self.base.bytes()
             + self.hstore.as_ref().map_or(0, |h| h.bytes())
             + self.pg_trgm.as_ref().map_or(0, |t| t.bytes())
             + self.unaccent.as_ref().map_or(0, |u| u.bytes())
@@ -200,6 +218,14 @@ impl Registry {
 
     pub fn validate(&self) -> Result<()> {
         let invalid = || SqlError::new("54000", "invalid stored enum registry");
+        if self.collations.len() > 128
+            || self
+                .collations
+                .keys()
+                .any(|n| n.is_empty() || n.len() > 63 || n.contains('\0'))
+        {
+            return Err(invalid());
+        }
         self.vector.validate()?;
         if let Some(vector) = self.vector.installation() {
             if vector.ids().into_iter().any(|oid| {
@@ -290,10 +316,18 @@ impl Registry {
                                 .definition(*base)
                                 .is_some_and(|d| allowed.iter().all(|id| d.label_oids.contains(id)))
                     })
+                || definition.scalar_domain.is_some_and(|ty| {
+                    !matches!(ty, Type::Date | Type::Bool)
+                        || definition.enum_domain.is_some()
+                        || definition.varchar_domain
+                        || definition.text_domain
+                        || definition.int_array_domain
+                })
                 || (definition.varchar_domain
                     && (definition.text_domain || definition.int_array_domain))
                 || (definition.text_domain && definition.int_array_domain)
-                || ((definition.varchar_domain
+                || ((definition.scalar_domain.is_some()
+                    || definition.varchar_domain
                     || definition.text_domain
                     || definition.int_array_domain
                     || definition.enum_domain.is_some())
@@ -304,7 +338,10 @@ impl Registry {
             {
                 return Err(invalid());
             }
-            if !definition.order_valid() {
+            if !definition.order_valid()
+                || (definition.relation.is_some()
+                    && (!self.base.composites.contains_key(oid) || definition.array_oid.is_none()))
+            {
                 return Err(invalid());
             }
             if let Some(array_oid) = definition.array_oid {
@@ -314,7 +351,10 @@ impl Registry {
                 {
                     return Err(invalid());
                 }
-                for id in std::iter::once(array_oid).chain(definition.label_oids.iter().copied()) {
+                for id in std::iter::once(array_oid)
+                    .chain(definition.label_oids.iter().copied())
+                    .chain(definition.relation)
+                {
                     if id < 16384
                         || !identities.insert(id)
                         || self
@@ -438,10 +478,12 @@ impl Registry {
             Definition {
                 text_domain: false,
                 varchar_domain: false,
+                scalar_domain: None,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
+                relation: None,
                 array_oid: None,
                 label_oids: Vec::new(),
                 name,
@@ -658,10 +700,12 @@ mod tests {
             Definition {
                 text_domain: false,
                 varchar_domain: false,
+                scalar_domain: None,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
+                relation: None,
                 array_oid: None,
                 label_oids: Vec::new(),
                 name: "mood".into(),
@@ -676,10 +720,12 @@ mod tests {
             Definition {
                 text_domain: false,
                 varchar_domain: false,
+                scalar_domain: None,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
+                relation: None,
                 array_oid: None,
                 label_oids: Vec::new(),
                 name: "vector".into(),

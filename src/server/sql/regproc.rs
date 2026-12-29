@@ -70,6 +70,9 @@ pub fn input(value: &str) -> Result<u32> {
 }
 
 pub fn output(value: u32) -> String {
+    if let Some(name) = super::operator::builtin(value) {
+        return name.into();
+    }
     if value == 0 {
         "-".into()
     } else if let Some(

@@ -238,6 +238,49 @@ impl Numeric {
         Ok(value)
     }
 
+    pub(super) fn power(&self, exponent: &Self) -> Result<Self> {
+        let (Some(x), Some(y)) = (&self.0, &exponent.0) else {
+            return Err(SqlError::new("0A000", "numeric NaN powers are unsupported"));
+        };
+        let mut result = input("1")?;
+        if !y.digits.is_empty() {
+            if x.digits.is_empty() {
+                if y.negative {
+                    return Err(SqlError::new(
+                        "2201F",
+                        "zero raised to a negative power is undefined",
+                    ));
+                }
+                result = input("0")?;
+            } else if *self != result {
+                let mut n = exponent.integer(Type::Int4)?;
+                if !(0..=4096).contains(&n) || input(&n.to_string())? != *exponent {
+                    return Err(SqlError::new("0A000", "unsupported numeric exponent"));
+                }
+                let mut factor = self.clone();
+                while n > 0 {
+                    if n & 1 != 0 {
+                        result = result.multiply(&factor)?;
+                    }
+                    n >>= 1;
+                    if n > 0 {
+                        factor = factor.multiply(&factor)?;
+                    }
+                }
+            }
+        }
+        let digits = result
+            .0
+            .as_ref()
+            .map_or(0, |v| v.point.saturating_sub(1).max(0));
+        let scale = (16 - digits).max(i32::from(x.scale.max(y.scale)));
+        result.round_scale(scale as i16);
+        if !result.valid() {
+            return Err(SqlError::new("54000", "expanded numeric limit exceeded"));
+        }
+        Ok(result)
+    }
+
     pub(super) fn multiply(&self, other: &Self) -> Result<Self> {
         let (Some(a), Some(b)) = (&self.0, &other.0) else {
             return Ok(Numeric(None));

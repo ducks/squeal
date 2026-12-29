@@ -1,5 +1,8 @@
 use super::*;
+mod objects;
+mod owned;
 mod roles;
+mod tables;
 use crate::sql::{
     array::{Array, Dimension, Element},
     regclass,
@@ -18,6 +21,18 @@ struct Grants {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Privileges {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    defaults: BTreeSet<(u32, u32, u32)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    table_rights: BTreeMap<u32, Vec<tables::Entry>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    updates: BTreeMap<u32, BTreeSet<u32>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    rights: BTreeMap<u32, BTreeSet<u32>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    schema_rights: BTreeMap<u32, BTreeMap<u32, u8>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    schema_owners: BTreeMap<u32, u32>,
     owner: String,
     objects: BTreeMap<u32, Grants>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -78,7 +93,15 @@ fn relation_acl(owner: &str, name: Option<&str>, select: bool) -> Value {
 
 impl Privileges {
     pub(super) fn empty(&self) -> bool {
-        self.objects.is_empty() && self.roles.is_empty() && self.owners.is_empty()
+        self.defaults.is_empty()
+            && self.table_rights.is_empty()
+            && self.updates.is_empty()
+            && self.rights.is_empty()
+            && self.schema_rights.is_empty()
+            && self.objects.is_empty()
+            && self.roles.is_empty()
+            && self.schema_owners.is_empty()
+            && self.owners.is_empty()
     }
     pub(super) fn bytes(&self) -> usize {
         self.objects
@@ -86,14 +109,38 @@ impl Privileges {
             .map(|entry| 256 + entry.columns.len() * 64)
             .sum::<usize>()
             + self.owner.len()
+            + self.defaults.len() * 64
+            + self
+                .table_rights
+                .values()
+                .map(|e| 128 + e.len() * 64)
+                .sum::<usize>()
             + self
                 .roles
                 .values()
-                .map(|r| 224 + r.verifier.as_ref().map_or(0, String::len))
+                .map(|r| {
+                    256 + r.search_path.as_ref().map_or(0, String::len)
+                        + r.comment.as_ref().map_or(0, String::len)
+                        + r.memberships.len() * 96
+                        + r.verifier.as_ref().map_or(0, String::len)
+                })
                 .sum::<usize>()
-            + self.owners.len() * 96
+            + self
+                .rights
+                .values()
+                .chain(self.updates.values())
+                .map(|r| 128 + r.len() * 64)
+                .sum::<usize>()
+            + self
+                .schema_rights
+                .values()
+                .map(|r| 128 + r.len() * 96)
+                .sum::<usize>()
+            + (self.schema_owners.len() + self.owners.len()) * 96
     }
     pub(super) fn remove(&mut self, oid: u32) {
+        self.table_rights.remove(&oid);
+        self.updates.remove(&oid);
         self.objects.remove(&oid);
         self.owners.remove(&oid);
     }
@@ -124,6 +171,23 @@ impl Privileges {
                     _,
                     until,
                 ]: [Value; 12] = row.try_into().expect("auth row");
+                let config = match &name {
+                    Value::Text(n) => self
+                        .roles
+                        .get(n)
+                        .and_then(|r| r.search_path.as_ref())
+                        .map_or(Value::Null, |schema| {
+                            Value::Array(Box::new(Array {
+                                element: Element::Text,
+                                dimensions: vec![Dimension {
+                                    lower: 1,
+                                    length: 1,
+                                }],
+                                values: vec![Value::Text(format!("search_path={schema}"))],
+                            }))
+                        }),
+                    _ => Value::Null,
+                };
                 vec![
                     name,
                     admin,
@@ -136,7 +200,7 @@ impl Privileges {
                     Value::Text("********".into()),
                     until,
                     bypass,
-                    Value::Null,
+                    config,
                     oid,
                 ]
             })
@@ -219,6 +283,27 @@ impl Privileges {
     pub(super) fn relation(&self, oid: u32) -> Value {
         let name = regclass::catalog_name(oid);
         let select = self.objects.get(&oid).and_then(|g| g.select);
+        if let Some(entries) = self.table_rights.get(&oid) {
+            return self.table_acl(oid, entries);
+        }
+        if let Some(entries) = self.updates.get(&oid) {
+            let owner = role(self.owner());
+            let rights = if select == Some(false) {
+                "awdDxtm"
+            } else {
+                "arwdDxtm"
+            };
+            let mut items = vec![format!("{owner}={rights}/{owner}")];
+            if self.objects.get(&oid).is_some_and(|g| g.public_select) {
+                items.push(format!("=r/{owner}"));
+            }
+            for id in entries {
+                if let Some((name, _)) = self.roles.iter().find(|(_, r)| r.oid == *id) {
+                    items.push(format!("{}=w/{owner}", role(name)));
+                }
+            }
+            return acl(items);
+        }
         if self.objects.get(&oid).is_some_and(|g| g.public_select) {
             return relation_acl(self.owner(), Some(""), select.unwrap_or(true));
         }
@@ -248,6 +333,8 @@ impl Privileges {
             return Err(limit("invalid privilege owner"));
         }
         self.validate_roles(catalog)?;
+        self.validate_rights(catalog)?;
+        self.validate_table_rights(catalog)?;
         for (&oid, grants) in &self.objects {
             let name = regclass::catalog_name(oid)
                 .or_else(|| {

@@ -1,6 +1,6 @@
 mod advisory;
 mod copy_export;
-mod cursors;
+pub(super) mod cursors;
 #[cfg(test)]
 mod lock_timeout_tests;
 mod login;
@@ -168,7 +168,7 @@ impl Database {
                 Some((name.name.clone(), false))
             }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
-            Statement::CreateIndex(name, table, columns, kind) => Some((
+            Statement::CreateIndex(name, table, columns, kind, _) => Some((
                 working.index_name(table, name.as_deref(), columns, kind)?,
                 false,
             )),
@@ -211,6 +211,7 @@ impl Database {
                 | Statement::Administration(
                     super::parser::Administration::CreateDomain(..)
                         | super::parser::Administration::Schema(_)
+                        | super::parser::Administration::Operator(_)
                         | super::parser::Administration::Comparison(_, Some(_))
                         | super::parser::Administration::CreateRole { .. },
                     _
@@ -219,7 +220,10 @@ impl Database {
                 | Statement::Create(..)
                 | Statement::Materialized(..)
                 | Statement::CreateAs(..)
+                | Statement::NullConstraint(..)
+                | Statement::ReplicaIdentity(..)
                 | Statement::AlterNotNull(..)
+                | Statement::AddKey(..)
                 | Statement::AddPrimaryKey(..)
                 | Statement::AddCheck(..)
                 | Statement::AddForeignKey(..)
@@ -301,6 +305,7 @@ impl Database {
 
 struct Savepoint {
     held: advisory::Held,
+    relations: std::collections::BTreeSet<(u32, &'static str)>,
     cursor_mark: u64,
     notification_count: usize,
     temporary: Option<Box<Catalog>>,
@@ -315,6 +320,7 @@ struct Transaction {
     reads: Option<ReadLocks>,
     identity: super::txid::Transaction,
     held: advisory::Held,
+    relations: std::collections::BTreeSet<(u32, &'static str)>,
     cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
     temporary: Option<Box<Catalog>>,
@@ -429,6 +435,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    held_cursors: cursors::Cursors,
     prepared: BTreeMap<String, sql_prepare::Entry>,
     lock_owner: Arc<()>,
     pub(crate) user: String,
@@ -525,9 +532,49 @@ impl Session {
     }
 
     async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
+        let mut statement = self.parse_unscoped(sql).await?;
+        let path = self.settings.search_path();
+        if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
+            if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
+                *outer = path.to_owned();
+            }
+        }
+        let named = !matches!(path, "" | "\"\"" | "public" | "\"$user\", public");
+        if (named || sql.contains('.'))
+            && !matches!(
+                statement,
+                Statement::Begin
+                    | Statement::Commit
+                    | Statement::Rollback
+                    | Statement::RollbackTo(_)
+                    | Statement::Setting(_)
+                    | Statement::Empty
+            )
+        {
+            match &self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    tx.working.scope_statement(&mut statement, path)?
+                }
+                Ownership::Idle => self
+                    .lock()
+                    .await?
+                    .catalog
+                    .scope_statement(&mut statement, path)?,
+                Ownership::FailedExplicit => {}
+            }
+        }
+        Ok(statement)
+    }
+    async fn parse_unscoped(&mut self, sql: &str) -> Result<Statement, SqlError> {
         let path = self.evaluation_context().search_path;
         if let Ok(statement) = parser::parse_with_path(sql, None, path) {
-            return Ok(statement);
+            // Resolve typed table dependencies before accepting type or column changes.
+            if !matches!(
+                statement,
+                Statement::ChangeEnum(_, parser::EnumChange::Drop) | Statement::ChangeColumn(..)
+            ) {
+                return Ok(statement);
+            }
         }
         let registry = self.enum_registry().await?;
         parser::parse_with_path(sql, Some(&registry), path)
@@ -712,7 +759,7 @@ impl Session {
         snapshot: Option<&super::SelectSnapshot>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         let (output, notice, failure) = self
-            .execute_bound_partial(statement, values, snapshot)
+            .execute_bound_partial(statement, values, snapshot, None)
             .await?;
         match failure {
             Some(error) => Err(error),
@@ -725,6 +772,7 @@ impl Session {
         statement: &super::PreparedStatement,
         values: &[super::Value],
         snapshot: Option<&super::SelectSnapshot>,
+        active_portal: Option<&str>,
     ) -> Result<(Output, Option<SqlError>, Option<SqlError>), SqlError> {
         let mut failure = None;
         let result = async {
@@ -751,7 +799,19 @@ impl Session {
                     else {
                         unreachable!("successful extended start owns a catalog")
                     };
-                    let output = plan.execute(&mut tx.working, values, context)?;
+                    let result = plan.execute(
+                        &mut tx.working,
+                        values,
+                        super::EvaluationContext {
+                            txid: Some(&tx.identity),
+                            ..context
+                        },
+                    );
+                    let messages = tx.identity.take_notices();
+                    if self.settings.allows_notice() {
+                        self.notices.extend(messages);
+                    }
+                    let output = result?;
                     context.check_timeout()?;
                     tx.dirty = true;
                     tx.executed = true;
@@ -780,8 +840,11 @@ impl Session {
                             if tx.dirty {
                                 tx.identity.assign();
                             }
+                            let frame =
+                                cursors::Frame::new(&tx.working, &tx.cursors, active_portal);
                             let context = super::EvaluationContext {
                                 txid: Some(&tx.identity),
+                                portals: Some(&frame),
                                 ..context
                             };
                             let result = statement
@@ -795,6 +858,9 @@ impl Session {
                                     failure = error;
                                     (output, None)
                                 });
+                            if result.is_ok() && failure.is_none() {
+                                frame.finish(&mut tx.cursors)?;
+                            }
                             let messages = tx.identity.take_notices();
                             if self.settings.allows_notice() {
                                 self.notices.extend(messages);
@@ -837,6 +903,7 @@ impl Session {
             settings: super::settings_state::SettingsState::new(defaults),
             sequence_currvals: BTreeMap::new(),
             sequence_last: None,
+            held_cursors: Default::default(),
             simple_batch: false,
             notices: Vec::new(),
             endpoint: Default::default(),
@@ -925,7 +992,11 @@ impl Session {
             }
         }
         self.settings.finish(false);
-        let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
+        let mut previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
+        if let Ownership::Explicit(tx) | Ownership::Implicit(tx) = &mut previous {
+            self.held_cursors = std::mem::take(&mut tx.cursors);
+            self.held_cursors.finish(false);
+        }
         self.failed_transaction_time = match &previous {
             Ownership::Explicit(tx) => Some(tx.started_at),
             Ownership::FailedExplicit => self.failed_transaction_time,
@@ -994,8 +1065,9 @@ impl Session {
                     reads: None,
                     identity: Default::default(),
                     held: Default::default(),
+                    relations: Default::default(),
                     notifications: Vec::new(),
-                    cursors: Default::default(),
+                    cursors: std::mem::take(&mut self.held_cursors),
                     temporary: self.temporary.clone(),
                     started_at,
                     committed,
@@ -1056,13 +1128,20 @@ impl Session {
                         .execute_with_sequence_access(
                             &mut tx.working,
                             values,
-                            context,
+                            super::EvaluationContext {
+                                txid: Some(&tx.identity),
+                                ..context
+                            },
                             &mut allocate,
                         )
                         .and_then(|output| {
                             context.check_timeout()?;
                             Ok(output)
                         });
+                    let messages = tx.identity.take_notices();
+                    if self.settings.allows_notice() {
+                        self.notices.extend(messages);
+                    }
                     // The transaction owns the database lock through publication.
                     // An INSERT error rolls back rows but still consumes its defaults.
                     let result = publish_sequences(&mut tx.committed, changes).and(result);
@@ -1084,13 +1163,16 @@ impl Session {
 
     pub async fn sync(&mut self) -> Result<SyncOutcome, SqlError> {
         if matches!(self.ownership, Ownership::Implicit(_)) {
-            let Ownership::Implicit(tx) = std::mem::replace(&mut self.ownership, Ownership::Idle)
+            let Ownership::Implicit(mut tx) =
+                std::mem::replace(&mut self.ownership, Ownership::Idle)
             else {
                 unreachable!()
             };
             self.transaction_ended = true;
             self.snapshot_leases.clear();
+            self.held_cursors = std::mem::take(&mut tx.cursors);
             let result = tx.commit(&self.endpoint);
+            self.held_cursors.finish(result.is_ok());
             self.settings.finish(result.is_ok());
             self.temporary = result?;
         }
@@ -1152,6 +1234,18 @@ impl Session {
                     self.execute_block(&body).await.map(|output| (output, None))
                 }
                 Ok(statement) => {
+                    if let Statement::Administration(
+                        super::parser::Administration::Operator(op),
+                        _,
+                    ) = &statement
+                    {
+                        for key in &op.warnings {
+                            self.notices.extend(self.settings.warning(SqlError::new(
+                                "01000",
+                                format!("operator attribute \"{key}\" not recognized"),
+                            )))
+                        }
+                    }
                     self.execute_statement_partial(statement, &mut failure)
                         .await
                 }
@@ -1184,9 +1278,47 @@ impl Session {
                 let _guard = self.lock().await?;
             }
         }
+        let context = self.command_context();
+        if let Some(commands) = parser::table_commands(body, context)? {
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            for stmt in commands {
+                self.execute_statement(stmt).await?;
+            }
+            if idle {
+                self.sync().await?;
+            }
+            return Ok(Output::command("DO"));
+        }
+        if let Some(block) = parser::portal::anonymous(body, context)? {
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
+                unreachable!()
+            };
+            let frame = cursors::Frame::new(&tx.working, &tx.cursors, None);
+            frame.open(
+                &block,
+                super::EvaluationContext {
+                    txid: Some(&tx.identity),
+                    portals: Some(&frame),
+                    ..context
+                },
+            )?;
+            frame.finish(&mut tx.cursors)?;
+            tx.executed = true;
+            let notices = tx.identity.take_notices();
+            if self.settings.allows_notice() {
+                self.notices.extend(notices)
+            }
+            if idle {
+                self.sync().await?;
+            }
+            return Ok(Output::command("DO"));
+        }
         let result = parser::execute_anonymous(body, self.command_context(), &mut self.notices);
         if !self.settings.allows_notice() {
-            self.notices.clear();
+            self.notices.retain(|n| n.info);
         }
         let Some(program) = result? else {
             return Ok(Output::command("DO"));
@@ -1328,12 +1460,15 @@ impl Session {
             self.transaction_ended = true;
             self.snapshot_leases.clear();
             return match previous {
-                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                Ownership::Implicit(mut tx) | Ownership::Explicit(mut tx) => {
+                    self.held_cursors = std::mem::take(&mut tx.cursors);
                     if commit {
                         let result = tx.commit(&self.endpoint);
+                        self.held_cursors.finish(result.is_ok());
                         self.settings.finish(result.is_ok());
                         self.temporary = result?;
                     } else {
+                        self.held_cursors.finish(false);
                         if let (Some(base), Some(aborted)) = (&mut self.temporary, &tx.temporary) {
                             base.restore_headers(aborted, true)
                         }
@@ -1367,6 +1502,14 @@ impl Session {
         self.validate_role_scope(&statement).await?;
         if !matches!(self.ownership, Ownership::Idle) {
             let tag = match &statement {
+                Statement::Administration(
+                    super::parser::Administration::RoleCommand(command),
+                    _,
+                ) => match command.as_ref() {
+                    super::parser::RoleCommand::CreateDatabase(_) => Some("CREATE DATABASE"),
+                    super::parser::RoleCommand::DropDatabase(_) => Some("DROP DATABASE"),
+                    _ => None,
+                },
                 Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),
                 Statement::DropTablespace(_) => Some("DROP TABLESPACE"),
                 _ => None,
@@ -1381,15 +1524,35 @@ impl Session {
         let in_block = self.simple_batch
             || matches!(self.ownership, Ownership::Explicit(_))
             || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
-        if matches!(statement, Statement::LockTable(_)) && !in_block {
-            return Err(SqlError::new(
-                "25P01",
-                "LOCK TABLE can only be used in transaction blocks",
-            ));
+        if let Statement::LockTable(name, mode, only) = &statement {
+            if !in_block {
+                return Err(SqlError::new(
+                    "25P01",
+                    "LOCK TABLE can only be used in transaction blocks",
+                ));
+            }
+            if self.is_temporary(name) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "locking temporary tables is not supported",
+                ));
+            }
+            self.start_extended_command().await?;
+            let context = self.command_context();
+            let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership else {
+                unreachable!()
+            };
+            let ids = tx.working.lock_targets(name, *only, mode, context)?;
+            tx.relations.extend(ids.into_iter().map(|id| (id, *mode)));
+            tx.executed = true;
+            return Ok((Output::command("LOCK TABLE"), None));
         }
         if matches!(
             statement,
-            Statement::Vacuum(..) | Statement::ReindexTable(_, true)
+            Statement::Vacuum(..)
+                | Statement::Rewrite(_, None)
+                | Statement::ReindexTable(_, true)
+                | Statement::CreateIndex(_, _, _, _, true)
         ) {
             return self
                 .maintenance(statement, in_block)
@@ -1420,6 +1583,7 @@ impl Session {
                 }
                 tx.points.push(Savepoint {
                     held: tx.held.clone(),
+                    relations: tx.relations.clone(),
                     cursor_mark: tx.cursors.mark(),
                     notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
@@ -1445,6 +1609,7 @@ impl Session {
             let point = &tx.points[index];
             tx.notifications.truncate(point.notification_count);
             tx.held.clone_from(&point.held);
+            tx.relations.clone_from(&point.relations);
             tx.cursors.rollback(point.cursor_mark);
             let aborted = std::mem::replace(&mut tx.temporary, point.temporary.clone());
             if let (Some(base), Some(aborted)) = (&mut tx.temporary, aborted) {
@@ -1461,24 +1626,35 @@ impl Session {
         if let Statement::Cursor(mut command) = statement {
             let context = self.command_context();
             let local = match &mut *command {
-                super::parser::CursorCommand::Declare(_, query) => self.local_cursor(query)?,
+                super::parser::CursorCommand::Declare(_, query, _) => self.local_cursor(query)?,
                 _ => self.has_temporary_tables(),
             };
-            let Ownership::Explicit(tx) = &mut self.ownership else {
-                return match *command {
-                    super::parser::CursorCommand::Declare(..) => Err(SqlError::new(
-                        "25P01",
-                        "DECLARE CURSOR can only be used in transaction blocks",
-                    )),
-                    super::parser::CursorCommand::Close(None) => {
-                        Ok((Output::command("CLOSE CURSOR ALL"), None))
-                    }
-                    super::parser::CursorCommand::Close(Some(name))
-                    | super::parser::CursorCommand::Fetch { name, .. } => Err(SqlError::new(
-                        "34000",
-                        format!("cursor \"{name}\" does not exist"),
-                    )),
+            if !matches!(self.ownership, Ownership::Explicit(_))
+                && matches!(
+                    &*command,
+                    super::parser::CursorCommand::Declare(_, _, false)
+                )
+            {
+                return Err(SqlError::new(
+                    "25P01",
+                    "DECLARE CURSOR can only be used in transaction blocks",
+                ));
+            }
+            if matches!(self.ownership, Ownership::Idle) {
+                let db = self.lock().await?;
+                let catalog = if local {
+                    self.temporary
+                        .as_deref()
+                        .ok_or_else(temporary::unsupported)?
+                } else {
+                    &db.catalog
                 };
+                let output = self.held_cursors.run(*command, catalog, context)?;
+                self.held_cursors.finish(true);
+                return Ok((output, None));
+            }
+            let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
+                return Err(Self::aborted());
             };
             tx.executed = true;
             return tx
@@ -1721,14 +1897,18 @@ impl Session {
         {
             user.clone_from(&self.user);
         }
-        let write = matches!(
+        let mut write = matches!(
             statement,
             Statement::CreateTablespace(..)
                 | Statement::DropTablespace(_)
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
+                | Statement::AttachList(..)
+                | Statement::AttachIndex(..)
+                | Statement::IndexStatistics(..)
                 | Statement::HashMaintenance(..)
+                | Statement::Rewrite(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
@@ -1743,6 +1923,8 @@ impl Session {
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)
                 | Statement::CreateTrigger(..)
+                | Statement::Collation(..)
+                | Statement::WriteRule(..)
                 | Statement::DropTrigger(..)
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
@@ -1752,13 +1934,20 @@ impl Session {
                 | Statement::CastDdl(_)
                 | Statement::CreateEnum(..)
                 | Statement::CreateRange(..)
+                | Statement::NullConstraint(..)
+                | Statement::ReplicaIdentity(..)
                 | Statement::AlterNotNull(..)
                 | Statement::AlterDefault(..)
                 | Statement::AddForeignKey(..)
                 | Statement::AddCheck(..)
+                | Statement::AddKey(..)
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)
+                | Statement::DatabaseAcl(..)
+                | Statement::CatalogOptions(..)
+                | Statement::StorageOptions(..)
+                | Statement::ChangeColumn(..)
                 | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Mutation(..)
@@ -1768,9 +1957,13 @@ impl Session {
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)
         );
-        let context = self.command_context();
-        let notice_for = |catalog: &Catalog| {
-            if let Statement::CreateExtension(name, _, true) = &statement {
+        let path = self.settings.search_path().to_owned();
+        let context = super::EvaluationContext {
+            path_text: Some(&path),
+            ..self.command_context()
+        };
+        let notice_for = |catalog: &Catalog, statement: &Statement| {
+            if let Statement::CreateExtension(name, _, true) = statement {
                 if catalog.enum_types().extension_installed(name) {
                     return Some(SqlError::new(
                         "42710",
@@ -1782,18 +1975,37 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
-        let select_rows = |select,
+        let select_rows = |select: parser::Select,
                            catalog: &Catalog,
                            local: Option<&Catalog>,
                            failure: &mut Option<SqlError>,
                            reads: Option<&mut ReadLocks>,
-                           identity: &super::txid::Transaction| {
+                           identity: &super::txid::Transaction,
+                           cursors: &mut cursors::Cursors| {
+            let frame = cursors::Frame::new(catalog, cursors, None);
             let context = super::EvaluationContext {
                 txid: Some(identity),
+                portals: Some(&frame),
                 ..context
             };
             let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
             let catalog = combined.as_ref().unwrap_or(catalog);
+            let zones=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_timezone_names"|"pg_timezone_abbrevs") && n.catalog_visible())){
+                Some(catalog.with_zone_views(context,context.abbreviation_set.name())?)
+            }else{None};
+            let catalog = zones.as_ref().unwrap_or(catalog);
+            let runtime=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_stat_slru"|"pg_stat_wal") && n.catalog_visible())){
+                Some(catalog.with_runtime_stats()?)
+            }else{None};
+            let catalog = runtime.as_ref().unwrap_or(catalog);
+            let planner_catalog=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_settings" && n.catalog_visible())){
+                Some(catalog.with_planner_settings(self.settings.planner_rows()?))
+            }else{None};
+            let catalog = planner_catalog.as_ref().unwrap_or(catalog);
+            let memory_catalog=select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_backend_memory_contexts" && n.catalog_visible())).then(|| catalog.with_memory_contexts(cursors.memory_rows(&self.prepared,&self.sequence_currvals)));
+            let catalog = memory_catalog.as_ref().unwrap_or(catalog);
+            let cursor_catalog = matches!(select.sources.as_slice(),[parser::Source::Table(n,_)] if n.name=="pg_cursors" && n.catalog_visible()).then(||catalog.with_cursors(frame.rows()));
+            let catalog = cursor_catalog.as_ref().unwrap_or(catalog);
             let session_catalog = sql_prepare::view(&select, catalog, &self.prepared, context)?;
             let catalog = session_catalog.as_ref().unwrap_or(catalog);
             let mut plan = engine::prepare_select_with_parameters_with_context(
@@ -1808,12 +2020,21 @@ impl Session {
             }
             let (output, error) = plan.execute_partial(&[], context);
             *failure = error;
+            if failure.is_none() {
+                frame.finish(cursors)?;
+            }
             Ok::<_, SqlError>(output)
         };
+        let mut void_label = None;
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                notice = notice_for(&tx.working);
+                if let Some((command, label)) = table_call(&statement, &tx.working, context)? {
+                    statement = command;
+                    write = true;
+                    void_label = Some(label);
+                }
+                notice = notice_for(&tx.working, &statement);
                 if let Statement::Select(select) = statement {
                     if tx.dirty {
                         tx.identity.assign();
@@ -1825,6 +2046,7 @@ impl Session {
                         failure,
                         tx.reads.as_mut(),
                         &tx.identity,
+                        &mut tx.cursors,
                     )?;
                     let messages = tx.identity.take_notices();
                     if self.settings.allows_notice() {
@@ -1837,12 +2059,23 @@ impl Session {
                     Statement::Analyze(target) => Some(target.clone()),
                     _ => None,
                 };
-                let output = tx.committed.execute_working(
+                let result = tx.committed.execute_working(
                     &mut tx.working,
                     statement,
                     &mut notices,
-                    context,
-                )?;
+                    super::EvaluationContext {
+                        txid: Some(&tx.identity),
+                        ..context
+                    },
+                );
+                notices.extend(tx.identity.take_notices());
+                let output = match result {
+                    Err(e) if void_label.is_some() => {
+                        *failure = Some(e);
+                        return Ok((void_result(void_label.unwrap(), false), notice));
+                    }
+                    result => result?,
+                };
                 context.check_timeout()?;
                 if let Some(target) = analyzed {
                     // pg_class estimates survive rollback. Column samples do not.
@@ -1859,7 +2092,12 @@ impl Session {
             }
             Ownership::Idle => {
                 let mut catalog = self.lock().await?;
-                notice = notice_for(&catalog.catalog);
+                if let Some((command, label)) = table_call(&statement, &catalog.catalog, context)? {
+                    statement = command;
+                    write = true;
+                    void_label = Some(label);
+                }
+                notice = notice_for(&catalog.catalog, &statement);
                 if let Statement::Select(select) = statement {
                     let mut identity = super::txid::Transaction::default();
                     let output = select_rows(
@@ -1869,7 +2107,9 @@ impl Session {
                         failure,
                         None,
                         &identity,
+                        &mut self.held_cursors,
                     )?;
+                    self.held_cursors.finish(failure.is_none());
                     identity.complete(failure.is_none());
                     drop(catalog);
                     if self.settings.allows_notice() {
@@ -1879,11 +2119,29 @@ impl Session {
                 }
                 if write {
                     let mut working = catalog.catalog.clone();
-                    let output =
-                        catalog.execute_working(&mut working, statement, &mut notices, context)?;
+                    let mut identity = super::txid::Transaction::default();
+                    let output = catalog.execute_working(
+                        &mut working,
+                        statement,
+                        &mut notices,
+                        super::EvaluationContext {
+                            txid: Some(&identity),
+                            ..context
+                        },
+                    );
+                    let output = match output {
+                        Err(e) if void_label.is_some() => {
+                            identity.complete(false);
+                            *failure = Some(e);
+                            return Ok((void_result(void_label.unwrap(), false), notice));
+                        }
+                        result => result?,
+                    };
+                    notices.extend(identity.take_notices());
                     super::encoding::check_output(&output, self.client_encoding(), context)?;
                     context.check_timeout()?;
                     catalog.publish_transaction(working)?;
+                    identity.complete(true);
                     output
                 } else {
                     engine::execute_with_context(statement, &mut catalog.catalog, context)?
@@ -1901,6 +2159,63 @@ impl Session {
                     .filter_map(|n| self.settings.warning(n)),
             );
         }
+        if let Some(name) = void_label {
+            let result = void_result(name, true);
+            return Ok((result, notice));
+        }
         Ok((output, notice))
     }
+}
+
+fn table_call(
+    stmt: &Statement,
+    catalog: &Catalog,
+    context: super::EvaluationContext,
+) -> Result<Option<(Statement, String)>, SqlError> {
+    let Statement::Select(query) = stmt else {
+        return Ok(None);
+    };
+    let [parser::Item::Expr(expr, alias)] = query.items.as_slice() else {
+        return Ok(None);
+    };
+    let parser::ExprKind::Call(name, args) = &expr.kind else {
+        return Ok(None);
+    };
+    if !args.is_empty()
+        || !query.sources.is_empty()
+        || !query.memberships.is_empty()
+        || !query.unions.is_empty()
+        || query.distinct
+        || query.filter.is_some()
+        || !query.order.is_empty()
+        || query.limit.is_some()
+        || query.offset.is_some()
+        || query.having.is_some()
+        || !query.group_by.is_empty()
+        || context.search_path != super::SearchPath::Public
+        || context.role_oid.is_some_and(|id| id != 10)
+    {
+        return Ok(None);
+    }
+    let registry = catalog.routine_registry();
+    let Some(oid) = registry.resolve_signature("public", name, &[]) else {
+        return Ok(None);
+    };
+    let command = registry.definitions[&oid]
+        .table_command(Some(catalog.enum_types()), context.search_path)?;
+    Ok(command.map(|stmt| (stmt, alias.clone().unwrap_or_else(|| name.clone()))))
+}
+
+fn void_result(name: String, success: bool) -> Output {
+    let mut result = Output::command("SELECT 1");
+    result.is_query = true;
+    result.columns.push(super::bind::Column {
+        qualifier: None,
+        name,
+        ty: super::Type::Void,
+    });
+    if success {
+        result.rows.push(vec![super::Value::Null]);
+    }
+    result
 }

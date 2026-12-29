@@ -1,0 +1,218 @@
+use super::*;
+use crate::sql::parser::typed::Typed;
+use crate::sql::regclass::quote;
+
+impl Catalog {
+    pub(super) fn validate_typed_tables(&self) -> Result<()> {
+        let registry = self.enum_types();
+        for (oid, fields) in &registry.base.composites {
+            if !registry.definitions.contains_key(oid)
+                || !(1..=128).contains(&fields.len())
+                || fields
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != fields.len()
+                || fields.iter().any(|(name, ty)| {
+                    name.is_empty()
+                        || name.len() > 63
+                        || !matches!(
+                            ty,
+                            Type::Int2
+                                | Type::Int4
+                                | Type::Int8
+                                | Type::Text
+                                | Type::Varchar(_)
+                                | Type::Bool
+                                | Type::Date
+                                | Type::Float4
+                                | Type::Float8
+                                | Type::Varbit(_)
+                        )
+                })
+            {
+                return Err(limit("invalid composite definition"));
+            }
+        }
+        for (name, id) in &registry.base.tables {
+            let table = self
+                .tables
+                .get(name)
+                .ok_or_else(|| limit("missing typed table"))?;
+            let fields = registry
+                .base
+                .composites
+                .get(id)
+                .ok_or_else(|| limit("missing composite type"))?;
+            if !table.parents.is_empty()
+                || table
+                    .columns
+                    .iter()
+                    .map(|c| (&c.name, c.ty))
+                    .ne(fields.iter().map(|(n, t)| (n, *t)))
+            {
+                return Err(limit("typed table descriptor mismatch"));
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn create_typed_table(
+        &mut self,
+        options: Typed,
+        context: EvaluationContext,
+        notices: &mut Vec<crate::sql::Notice>,
+    ) -> Result<()> {
+        let Typed {
+            name,
+            ty,
+            position,
+            fields,
+            if_not_exists,
+            primary,
+            unique,
+        } = options;
+        name.require_public_write()?;
+        ty.require_public_write()?;
+        let reg = self.enum_types();
+        if self.tables.contains_key(&ty.name) {
+            return Err(SqlError::new(
+                "42809",
+                format!("type {ty} is the row type of another table"),
+            )
+            .detail(
+                "A typed table must use a stand-alone composite type created with CREATE TYPE.",
+            ));
+        }
+        let wrong = || SqlError::new("42809", format!("type {ty} is not a composite type"));
+        let oid = reg.resolve(None, &ty.name).ok_or_else(|| {
+            if Type::named(&ty.name).is_ok() {
+                return wrong();
+            }
+            SqlError::new("42704", format!("type \"{ty}\" does not exist")).at(position)
+        })?;
+        let descriptor = reg.base.composites.get(&oid).ok_or_else(wrong)?;
+        if if_not_exists && self.relation_oids.contains_key(&name.name) {
+            notices.push(SqlError::new(
+                "42P07",
+                format!("relation \"{}\" already exists, skipping", name.name),
+            ));
+            return Ok(());
+        }
+        let mut columns = descriptor
+            .iter()
+            .map(|(field, ty)| (field.clone(), *ty, None, None))
+            .collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        for (key, required, default) in fields {
+            let column = columns.iter_mut().find(|c| c.0 == key).ok_or_else(|| {
+                SqlError::new("42703", format!("column \"{key}\" does not exist"))
+            })?;
+            if !seen.insert(key.clone()) {
+                return Err(SqlError::new(
+                    "42701",
+                    format!("column \"{key}\" specified more than once"),
+                ));
+            }
+            column.2 = required.then_some(None);
+            column.3 = default;
+        }
+        let mut options = crate::sql::parser::CreateOptions::default();
+        for (key, primary) in primary
+            .into_iter()
+            .map(|k| (k, true))
+            .chain(unique.into_iter().map(|k| (k, false)))
+        {
+            options.keys.push(crate::sql::parser::TableKey {
+                deferrable: false,
+                name: None,
+                primary,
+                exclusion: false,
+                columns: vec![key],
+                include: vec![],
+                using_index: None,
+            });
+        }
+        execute_with_notices(
+            Statement::Create(name.clone(), columns, vec![], Box::new(options)),
+            self,
+            context,
+            notices,
+        )?;
+        self.enums
+            .as_mut()
+            .unwrap()
+            .base
+            .tables
+            .insert(name.name, oid);
+        self.class_catalog.take();
+        Ok(())
+    }
+    pub(super) fn drop_composite(
+        &mut self,
+        name: RelationName,
+        cascade: bool,
+        dropped: &mut Vec<String>,
+        context: EvaluationContext,
+    ) -> Result<()> {
+        name.require_public_write()?;
+        let id = self
+            .enum_types()
+            .resolve(None, &name.name)
+            .ok_or_else(|| limit("missing type"))?;
+        let mut dependencies = BTreeMap::new();
+        let mut tables = Vec::new();
+        for (table, &ty) in &self.enum_types().base.tables {
+            if ty == id {
+                dependencies.insert(self.relation_oids[table], format!("table {}", quote(table)));
+                tables.push(RelationName::new(None, table.clone()));
+            }
+        }
+        let mut functions = Vec::new();
+        for (&oid, f) in &self.routines.definitions {
+            if let Some(sig) = &f.sql {
+                if sig.result == Type::Composite(id) || sig.types().contains(&Type::Composite(id)) {
+                    let args = sig
+                        .types()
+                        .iter()
+                        .map(|t| {
+                            if *t == Type::Composite(id) {
+                                quote(&name.name)
+                            } else {
+                                t.display_name().to_owned()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    dependencies.insert(oid, format!("function {}({args})", quote(&f.name)));
+                    functions.push(oid);
+                }
+            }
+        }
+        if !cascade && !dependencies.is_empty() {
+            let detail = dependencies
+                .values()
+                .map(|d| format!("{d} depends on type {name}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop type {name} because other objects depend on it"),
+            )
+            .detail(detail)
+            .hint("Use DROP ... CASCADE to drop the dependent objects too."));
+        }
+        dropped.extend(dependencies.into_values());
+        for id in functions {
+            self.routines.definitions.remove(&id);
+        }
+        if !tables.is_empty() {
+            drop_tables::execute(self, &tables, context.search_path)?;
+        }
+        let e = self.enums.as_mut().unwrap();
+        self.namespaces.acls.remove_rights(id);
+        e.base.composites.remove(&id);
+        e.definitions.remove(&id);
+        Ok(())
+    }
+}

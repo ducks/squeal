@@ -1,0 +1,15 @@
+what = "Preserve 64-bit payloads in binary-compatible base types."
+why = "Float round trips must retain signed zero and subnormals."
+how = "Extend the layout registry and immutable internal input and output to bigint."
+backup = "Keep cross-width casts rejected."
+[context]
+id = "341-double-casts"
+status = "complete"
+branch = "feature/double-casts"
+depends_on = ["340-float-math","162-create-cast"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/float8.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/double_casts.py"]
+evidence = ["docs/DOUBLE-CASTS.md"]

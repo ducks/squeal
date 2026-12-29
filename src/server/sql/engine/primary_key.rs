@@ -107,11 +107,35 @@ pub(super) fn drop(
         .get_mut(&name.name)
         .expect("resolved table")
         .primary_key = None;
+    proposed
+        .tables
+        .get_mut(&name.name)
+        .expect("resolved table")
+        .forget_replica_index(&constraint);
     if let Some(oid) = proposed.relation_oids.remove(&constraint) {
         proposed.relation_comments.remove(&oid);
     }
     proposed.description_catalog.take();
     proposed.refresh_constraints(&name.name)?;
+    // Rebind against the proposed catalog so only actual grouping dependencies block DROP.
+    let oid = catalog.relation_identity(&name)?.oid;
+    for (view, bytes) in catalog.views.iter().chain(&catalog.materializations) {
+        let stored = view_query::StoredQuery::decode(bytes.as_bytes())?;
+        if stored.depends_on(oid) {
+            if let Err(error) = stored.prepare(&proposed, BindingContext::default()) {
+                if error.code != "42803" {
+                    return Err(error);
+                }
+                let object = format!("constraint {constraint} on table {}", name.name);
+                return Err(SqlError::new(
+                    "2BP01",
+                    format!("cannot drop {object} because other objects depend on it"),
+                )
+                .detail(format!("view {view} depends on {object}"))
+                .hint("Use DROP ... CASCADE to drop the dependent objects too."));
+            }
+        }
+    }
     proposed.validate()?;
     *catalog = proposed;
     Ok(Output::command("ALTER TABLE"))
@@ -178,6 +202,7 @@ pub(super) fn add(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut keys = Keys::new(indexes.clone(), target.columns.len())?;
+    keys.describe(&constraint, &target);
     for index in &indexes {
         super::super::array_cast::require_concrete(target.columns[*index].ty)?;
         if target.columns[*index].ty == Type::Json {
@@ -188,7 +213,8 @@ pub(super) fn add(
         }
     }
     for row in &target.rows {
-        keys.insert(row)?;
+        keys.insert(row)
+            .map_err(|e| index::build_error(e, &constraint))?;
     }
     let mut names = target.not_null_names.clone().unwrap_or_default();
     let mut used = target
@@ -216,6 +242,7 @@ pub(super) fn add(
     target.not_null_names = Some(names);
     let key = Definition {
         deferred: false,
+        include: vec![],
         name: constraint.clone(),
         columns: indexes,
     };
@@ -238,15 +265,21 @@ pub(super) struct Definition {
     pub(super) columns: Vec<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) deferred: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) include: Vec<usize>,
 }
 
 impl Definition {
     pub(super) fn bytes(&self) -> usize {
-        self.name.len() + self.columns.len() * std::mem::size_of::<usize>() + 64
+        self.name.len()
+            + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
+            + 64
     }
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
-        if self.name.is_empty()
+        if self.columns.len() + self.include.len() > 32
+            || self.include.iter().any(|&i| i >= table.columns.len())
+            || self.name.is_empty()
             || self.name.len() > 63
             || self.name.contains('\0')
             || table.checks.contains_key(&self.name)
@@ -288,6 +321,7 @@ pub(super) enum Expression {
 
 pub(super) struct Keys {
     constraint: Option<(String, String)>,
+    pub(super) exclusion: bool,
     columns: Vec<(usize, Expression)>,
     values: BTreeSet<Vec<Value>>,
     bytes: usize,
@@ -352,6 +386,7 @@ impl Keys {
         }
         Ok(Self {
             constraint: None,
+            exclusion: false,
             columns: columns
                 .into_iter()
                 .map(|i| (i, Expression::Column))
@@ -379,7 +414,17 @@ impl Keys {
             if !matches!(current, Expression::Column) {
                 return Err(limit("overlapping index expressions"));
             }
-            match (expression, schema[*index].ty) {
+            if matches!(expression, Expression::Numeric(NumericKey::Constant(_)))
+                && *index == schema.len()
+            {
+                *current = expression;
+                continue;
+            }
+            let ty = schema
+                .get(*index)
+                .ok_or_else(|| limit("invalid expression slot"))?
+                .ty;
+            match (expression, ty) {
                 (Expression::Numeric(NumericKey::Abs), Type::Float8)
                 | (Expression::Numeric(NumericKey::Add(_)), Type::Int4) => (),
                 (Expression::Numeric(_), _) => {
@@ -442,6 +487,10 @@ impl Keys {
         let mut bytes = 64usize;
         let mut has_null = false;
         for (index, expression) in &self.columns {
+            if matches!(expression, Expression::Numeric(NumericKey::Constant(_))) {
+                bytes += Value::Integer(0).bytes();
+                continue;
+            }
             let value = row
                 .get(*index)
                 .ok_or_else(|| limit("invalid primary key row width"))?;
@@ -482,24 +531,31 @@ impl Keys {
         let key = self
             .columns
             .iter()
-            .map(|(index, expression)| match (expression, &row[*index]) {
-                (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
-                    Value::Integer(n + i64::from(*delta))
+            .map(|(index, expression)| {
+                if let Expression::Numeric(NumericKey::Constant(n)) = expression {
+                    return Value::Integer(i64::from(*n));
                 }
-                (Expression::Numeric(NumericKey::Abs), Value::Float8(n)) => {
-                    Value::Float8(crate::sql::float8::Float8::new(n.get().abs()))
+                match (expression, &row[*index]) {
+                    (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
+                        Value::Integer(n + i64::from(*delta))
+                    }
+                    (Expression::Numeric(NumericKey::Abs), Value::Float8(n)) => {
+                        Value::Float8(crate::sql::float8::Float8::new(n.get().abs()))
+                    }
+                    (Expression::Coalesce(fallback), Value::Null) => {
+                        Value::Integer(i64::from(*fallback))
+                    }
+                    (Expression::Date, Value::Timestamp(t)) => {
+                        Value::Date(crate::sql::date::from_timestamp(*t))
+                    }
+                    (Expression::Lower, Value::Text(text)) => {
+                        Value::Text(text.to_ascii_lowercase())
+                    }
+                    (Expression::Md5, Value::Text(text)) => {
+                        Value::Text(super::super::functions::md5_hex(text.as_bytes()))
+                    }
+                    (_, value) => value.clone(),
                 }
-                (Expression::Coalesce(fallback), Value::Null) => {
-                    Value::Integer(i64::from(*fallback))
-                }
-                (Expression::Date, Value::Timestamp(t)) => {
-                    Value::Date(crate::sql::date::from_timestamp(*t))
-                }
-                (Expression::Lower, Value::Text(text)) => Value::Text(text.to_ascii_lowercase()),
-                (Expression::Md5, Value::Text(text)) => {
-                    Value::Text(super::super::functions::md5_hex(text.as_bytes()))
-                }
-                (_, value) => value.clone(),
             })
             .collect::<Vec<_>>();
         if !inserting {
@@ -529,6 +585,9 @@ impl Keys {
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
+                if self.exclusion {
+                    return Err(SqlError::new("23P01",format!("conflicting key value violates exclusion constraint \"{name}\"")).detail(format!("Key ({columns})=({values}) conflicts with existing key ({columns})=({values}).")));
+                }
                 return Err(SqlError::new(
                     "23505",
                     format!("duplicate key value violates unique constraint \"{name}\""),
@@ -669,6 +728,7 @@ fn stored_keys_enforce_prepared_writes_and_reject_invalid_recovery() {
     run("INSERT INTO keyed VALUES (1)", &mut catalog).unwrap();
     let definition = Definition {
         deferred: false,
+        include: vec![],
         name: "keyed_pkey".into(),
         columns: vec![0],
     };
@@ -766,6 +826,7 @@ fn recovery_rejects_json_key_even_without_rows() {
     .unwrap();
     catalog.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
         deferred: false,
+        include: vec![],
         name: "keyed_pkey".into(),
         columns: vec![0],
     });
@@ -793,6 +854,7 @@ fn delta_retains_keys_when_rows_are_shared() {
     let mut after = before.clone();
     after.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
         deferred: false,
+        include: vec![],
         name: "keyed_pkey".into(),
         columns: vec![0],
     });

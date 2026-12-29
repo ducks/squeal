@@ -1,5 +1,6 @@
 // Rust implementations of selected PostgreSQL regression extension exports.
 // Only the operator-supplied file is inspected. Never dlopen it.
+mod atomic;
 use super::{routines::Signature, types::*};
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
@@ -64,13 +65,15 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
         ));
     }
     use Type::*;
-    if !sig.strict
+    if !sig.strict && !sig.args.is_empty()
         || sig.return_body
         || !matches!(sig.volatility, b'i' | b's' | b'v')
         || !matches!(sig.parallel, b'r' | b's' | b'u')
         || !matches!(
             (symbol, sig.types().as_slice(), sig.result),
-            ("binary_coercible", [Oid, Oid], Bool)
+            ("test_atomic_ops", [], Bool)
+                | ("binary_coercible", [Oid, Oid], Bool)
+                | ("make_tuple_indirect", [Record], Record)
                 | ("test_pglz_compress", [Bytea], Bytea)
                 | ("test_pglz_decompress", [Bytea, Int4, Bool], Bytea)
                 | ("expanded_record_identity", [AnyElement], AnyElement)
@@ -124,6 +127,7 @@ fn binary_coercible(source: i64, target: i64) -> Result<bool> {
 
 pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext) -> Result<Value> {
     match (symbol, values) {
+        ("test_atomic_ops", []) => atomic::run(),
         ("test_pglz_compress", [Value::Bytes(b)]) => super::pglz::compress(b),
         (
             "test_pglz_decompress",
@@ -132,6 +136,7 @@ pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext)
         ("binary_coercible", [Value::Integer(a), Value::Integer(b)]) => {
             Ok(Value::Bool(binary_coercible(*a, *b)?))
         }
+        ("make_tuple_indirect", [Value::Record(record)]) => record.indirect(context),
         ("expanded_record_identity", [value @ Value::Record(_)]) => Ok(value.clone()),
         ("expanded_record_info", [Value::Record(record)]) => Ok(Value::Text(format!(
             "type record, typmod is default: no, natts {}",

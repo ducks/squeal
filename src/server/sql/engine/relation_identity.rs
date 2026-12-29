@@ -29,7 +29,12 @@ impl Catalog {
         let mut sizes = BTreeMap::new();
         for (name, table) in &self.tables {
             if let Some(&oid) = self.relation_oids.get(name) {
-                sizes.insert(oid, table.rows.bytes());
+                let size = if self.temporary.is_some() {
+                    table.layout().allocated()
+                } else {
+                    table.rows.bytes()
+                };
+                sizes.insert(oid, size);
             }
             for index in &table.ordered_indexes {
                 if let Some(&oid) = self.relation_oids.get(index.name.as_ref()) {
@@ -67,6 +72,8 @@ impl Catalog {
                 .map(|state| state.names.clone())
                 .unwrap_or_default(),
             names: self.relation_oids.clone(),
+            restricted: self.namespaces.acls.restricted(),
+            role_comments: self.namespaces.acls.comments(),
             role_oids: self.namespaces.acls.role_oids(),
             schema_oids: schema_grants
                 .keys()
@@ -75,6 +82,26 @@ impl Catalog {
             schema_grants,
             comments: self.relation_comments.clone(),
             enums: self.enum_types().clone(),
+            partition_keys: self
+                .range_keys
+                .iter()
+                .filter_map(|(name, keys)| {
+                    let method = if self.partitions.roots.contains_key(name) {
+                        "HASH"
+                    } else if self.partitions.lists.contains(name) {
+                        "LIST"
+                    } else {
+                        "RANGE"
+                    };
+                    let keys = keys
+                        .iter()
+                        .map(|key| crate::sql::regclass::quote(key))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    Some((*self.relation_oids.get(name)?, format!("{method} ({keys})")))
+                })
+                .collect(),
+            partition_roots: self.partition_roots(),
             hash_keys: self.hash_keys(),
             routines: self.routines.clone(),
         }
@@ -120,6 +147,7 @@ impl Catalog {
                 return Ok(RelationIdentity {
                     oid,
                     kind: if name.name == super::super::regclass::NUMA_VIEW
+                        || super::server_views::NAMES.contains(&name.name.as_str())
                         || matches!(name.name.as_str(), "pg_stats" | "pg_roles")
                     {
                         RelationKind::View
@@ -224,6 +252,20 @@ impl Catalog {
                 || !seen.insert(identity.oid)
             {
                 return Err(invalid());
+            }
+        }
+        for opts in self.tables.values().filter_map(|t| t.options.as_ref()) {
+            if opts.toast_oid.is_some_and(|id| {
+                !(FIRST_USER_OID..next).contains(&u64::from(id)) || !seen.insert(id)
+            }) || opts.toast_oid.is_none() && !opts.toast.is_empty()
+                || opts.main.len() + opts.toast.len() > 64
+                || opts
+                    .main
+                    .iter()
+                    .chain(&opts.toast)
+                    .any(|s| s.len() > 1100 || s.contains('\0'))
+            {
+                return Err(limit("invalid stored relation options"));
             }
         }
         self.validate_constraint_oids(&mut seen, next)?;

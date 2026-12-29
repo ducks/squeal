@@ -16,8 +16,28 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub(super) fn search_path(&self) -> &str {
+        &self.current.search_path
+    }
+    pub fn planner_rows(&self) -> Result<Vec<Vec<Value>>, SqlError> {
+        self.current.planner_rows(&self.defaults)
+    }
     pub fn active_role(&self) -> Option<u32> {
-        self.current.role.as_ref().map(|(_, oid)| *oid)
+        self.current
+            .role
+            .as_ref()
+            .or(self.current.authorization.as_ref())
+            .map(|(_, oid)| *oid)
+    }
+    pub fn authorized(&self) -> Option<u32> {
+        self.current.authorization.as_ref().map(|x| x.1)
+    }
+    pub fn authorize(&mut self, role: Option<(String, u32)>) {
+        self.set_role(None);
+        if let Some(frame) = &mut self.frame {
+            frame.commit.authorization = role.clone()
+        }
+        self.current.authorization = role
     }
     pub fn set_role(&mut self, role: Option<(String, u32)>) {
         if let Some(frame) = &mut self.frame {

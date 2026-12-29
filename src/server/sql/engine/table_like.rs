@@ -133,7 +133,12 @@ pub(super) fn extras(
                     .iter()
                     .map(|&i| table.columns[i].name.clone())
                     .collect();
-                steps.push(Statement::AddPrimaryKey(target.clone(), None, columns));
+                steps.push(Statement::AddPrimaryKey(
+                    target.clone(),
+                    None,
+                    columns,
+                    false,
+                ));
             }
         }
         if std::mem::take(&mut clause.comments) {

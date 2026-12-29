@@ -7,8 +7,9 @@ impl Session {
         in_block: bool,
     ) -> Result<Output, SqlError> {
         let command = match statement {
-            Statement::Vacuum(..) => "VACUUM",
+            Statement::Vacuum(..) | Statement::Rewrite(_, None) => "VACUUM",
             Statement::ReindexTable(_, true) => "REINDEX CONCURRENTLY",
+            Statement::CreateIndex(_, _, _, _, true) => "CREATE INDEX CONCURRENTLY",
             _ => unreachable!(),
         };
         if in_block {
@@ -28,7 +29,22 @@ impl Session {
         let context = self.command_context();
         let mut db = self.lock().await?;
         let mut working = db.catalog.clone();
-        let output = if let Statement::Vacuum(target, ..) = &statement {
+        let mut notices = Vec::new();
+        let output = if matches!(statement, Statement::Rewrite(_, None)) {
+            let identity = super::super::txid::Transaction::default();
+            let output = engine::execute_with_context(
+                statement,
+                &mut working,
+                super::super::EvaluationContext {
+                    txid: Some(&identity),
+                    ..context
+                },
+            )?;
+            context.check_timeout()?;
+            db.publish_transaction(working)?;
+            notices = identity.take_notices();
+            output
+        } else if let Statement::Vacuum(target, ..) = &statement {
             let target = target.clone();
             let output = engine::execute_with_context(statement, &mut working, context)?;
             context.check_timeout()?;
@@ -38,10 +54,13 @@ impl Session {
             output
         } else {
             // Rebuild off-lock. Never replace a newer catalog with our snapshot.
-            let Statement::ReindexTable(name, _) = &statement else {
-                unreachable!()
+            let name = match &statement {
+                Statement::ReindexTable(name, _) | Statement::CreateIndex(_, name, ..) => {
+                    name.clone()
+                }
+                _ => unreachable!(),
             };
-            let name = name.clone();
+            let retry = statement.clone();
             let identity = working.relation_identity(&name)?;
             let generation = db.generation;
             drop(db);
@@ -66,17 +85,14 @@ impl Session {
                 }
                 drop(rebuilt);
                 let mut latest = db.catalog.clone();
-                let output = engine::execute_with_context(
-                    Statement::ReindexTable(name, true),
-                    &mut latest,
-                    context,
-                )?;
+                let output = engine::execute_with_context(retry, &mut latest, context)?;
                 context.check_timeout()?;
                 db.publish_transaction(latest)?;
                 output
             }
         };
         drop(db);
+        self.notices.extend(notices);
         if extended {
             // Later commands before Sync are inside a pipeline transaction.
             self.start_extended_command().await?;

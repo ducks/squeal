@@ -1,0 +1,16 @@
+what = "Carry SQL cursor snapshots across successful transaction boundaries."
+why = "PostgreSQL lets clients declare a WITH HOLD cursor in one command and move or fetch it in later commands, even after the table has changed."
+how = "Keep bounded eager cursor output in the session. Transfer entries on transaction start and retain held snapshots on commit. Rollback discards new entries but keeps movements on preexisting held cursors."
+backup = "Preserve the existing cursor count and retained-byte limits. Remove row-update metadata from committed cursor snapshots."
+
+[context]
+id = "288-held-cursors"
+status = "complete"
+branch = "feature/held-cursors"
+depends_on = ["287-named-relations","282-portal-startup"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/portalcmds.c","src/backend/utils/mmgr/portalmem.c","src/test/regress/sql/xmlmap.sql"]
+acceptance = ["Compare autocommit DECLARE, FETCH and MOVE, rollback, duplicate cursor failures, table removal and pg_cursors visibility with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/held_cursors.py","python3 tests/sql_cursors.py","python3 tests/portal_startup.py"]
+evidence = ["docs/HELD-CURSORS.md"]

@@ -1,0 +1,16 @@
+what = "Exercise native atomic and lock operations through the regression extension."
+why = "The PostgreSQL lock script invokes an exported self-test for flags, unsigned atomic words and locking."
+how = "Validate the configured module export and signature, then run independent Rust atomic checks with guarded storage and checked outcomes."
+backup = "Use the existing restricted export interface and reject other signatures or unknown symbols."
+
+[context]
+id = "258-atomic-export"
+status = "complete"
+branch = "feature/atomic-export"
+depends_on = ["256-recursive-view-locks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/regress.c","src/test/regress/sql/lock.sql"]
+acceptance = ["Compare the zero-argument export under a different SQL name with native PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/regress_module.py"]
+evidence = ["docs/ATOMIC-EXPORT.md"]

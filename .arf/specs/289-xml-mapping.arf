@@ -1,0 +1,16 @@
+what = "Resolve XML mapping calls against the pinned PostgreSQL build without libxml."
+why = "Even when optional mapping facilities are unavailable, PostgreSQL resolves argument types, validates referenced tables and respects strict NULL inputs. Schema-qualified table setup and typed domains remain usable."
+how = "Add refcursor casts, unconstrained boolean and date domains, schema-aware regclass lookup, and typed mapping calls. Require supported arity and argument types before evaluating the server capability."
+backup = "Return the PostgreSQL feature-not-supported diagnostic when a mapping operation would require libxml. Keep XML datum handling separate from mapping."
+
+[context]
+id = "289-xml-mapping"
+status = "complete"
+branch = "feature/xml-mapping"
+depends_on = ["287-named-relations","288-held-cursors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/xml.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/xmlmap.sql","src/test/regress/expected/xmlmap_1.out"]
+acceptance = ["Resolve named tables, typed domain values, held cursors and strict XML calls as on PostgreSQL without libxml."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/xml_mapping.py"]
+evidence = ["docs/XML-MAPPING.md"]

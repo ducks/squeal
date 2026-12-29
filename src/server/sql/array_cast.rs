@@ -12,7 +12,11 @@ pub fn require_concrete(ty: Type) -> Result<()> {
         return Ok(());
     }
     // Canonical fixed-width hexadecimal MAC text has unsigned byte order.
-    if ty.is_mac() || ty == super::tid::TYPE || ty == Type::Scalar(super::discovery::Kind::Time) {
+    if ty.is_mac()
+        || ty == super::txid::XID8
+        || ty == super::tid::TYPE
+        || ty == Type::Scalar(super::discovery::Kind::Time)
+    {
         return Ok(());
     }
     if matches!(

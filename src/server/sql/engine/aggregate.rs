@@ -19,6 +19,7 @@ enum Operation {
 pub(super) struct Plan {
     pub(super) argument: Option<Bound>,
     operation: Operation,
+    filter: Option<Bound>,
 }
 
 impl Plan {
@@ -28,11 +29,14 @@ impl Plan {
         } else {
             None
         };
-        self.argument.iter_mut().chain(key)
+        self.argument
+            .iter_mut()
+            .chain(key)
+            .chain(self.filter.iter_mut())
     }
 
     pub(super) fn counts_rows(&self) -> bool {
-        self.operation == Operation::Count && self.argument.is_none()
+        self.operation == Operation::Count && self.argument.is_none() && self.filter.is_none()
     }
 }
 
@@ -72,7 +76,7 @@ pub(super) fn bind_aggregate(
     if let ExprKind::Binary(op, left, right) = &expr.kind {
         if !matches!(
             op.as_str(),
-            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or" | "+" | "-"
+            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or" | "+" | "-" | "*"
         ) {
             return Ok(None);
         }
@@ -94,7 +98,7 @@ pub(super) fn bind_aggregate(
                 Box::new(bind::boolean_expr(b)?),
             )));
         }
-        if matches!(op.as_str(), "+" | "-") {
+        if matches!(op.as_str(), "+" | "-" | "*") {
             return bind::arithmetic(op, a, b, expr.position, context).map(Some);
         }
         return bind::comparison(op, a, b, expr.position, context).map(Some);
@@ -133,7 +137,26 @@ pub(super) fn bind_aggregate(
         return Ok(None);
     };
     let bind_arg = |arg| bind::bind_with_aliases(arg, columns, aliases, context);
-    let (operation, argument) = match (name.as_str(), args.as_slice()) {
+    let (name, args, filter) = if let Some(aggregate) = name.strip_prefix("\0filtered.") {
+        let Some((predicate, args)) = args.split_last() else {
+            return Err(SqlError::new("42601", "missing FILTER predicate"));
+        };
+        let bound = bind_arg(predicate)?;
+        if !matches!(bound.ty, Type::Bool | Type::Unknown) {
+            return Err(SqlError::new(
+                "42804",
+                format!(
+                    "argument of FILTER must be type boolean, not type {}",
+                    bound.ty.display_name()
+                ),
+            )
+            .at(predicate.position));
+        }
+        (aggregate, args, Some(bind::boolean_expr(bound)?))
+    } else {
+        (name.as_str(), args.as_slice(), None)
+    };
+    let (operation, argument) = match (name, args) {
         ("format" | "\0variadic.format", args) => {
             let mut totals = Vec::new();
             for arg in args {
@@ -192,7 +215,9 @@ pub(super) fn bind_aggregate(
         }
         ("\0distinct_count", [arg]) => {
             let input = bind_arg(arg)?;
-            ordered_scalar(input.ty)?;
+            if input.ty != Type::Scalar(crate::sql::discovery::Kind::Interval) {
+                ordered_scalar(input.ty)?;
+            }
             (Operation::DistinctCount, Some(input))
         }
         ("array_agg", [arg])
@@ -236,6 +261,11 @@ pub(super) fn bind_aggregate(
         }
         ("min" | "max", [arg]) => {
             let argument = bind_arg(arg)?;
+            let argument = if argument.ty == crate::sql::network::CIDR {
+                crate::sql::network::as_inet(argument)?
+            } else {
+                argument
+            };
             let ty = argument.ty.domain_base().base_type();
             if !matches!(
                 ty,
@@ -245,6 +275,8 @@ pub(super) fn bind_aggregate(
                     | Type::Float4
                     | Type::Float8
                     | Type::Timestamp(_)
+                    | Type::Inet
+                    | crate::sql::txid::XID8
                     | crate::sql::tid::TYPE
                     | Type::Enum(_)
                     | Type::PgLsn
@@ -309,11 +341,13 @@ pub(super) fn bind_aggregate(
     let label = match operation {
         Operation::Collect(..) => "array_agg".into(),
         Operation::DistinctCount => "count".into(),
-        _ => name.clone(),
+        _ => name.to_owned(),
     };
     let index = if let Some(index) = plans.iter().position(|p| {
         p.operation == operation
             && !matches!(&operation,Operation::Collect(_,Some(k),..) if bind::volatile(k))
+            && p.filter == filter
+            && !filter.as_ref().is_some_and(bind::volatile)
             && p.argument == argument
             && !argument.as_ref().is_some_and(bind::volatile)
     }) {
@@ -323,6 +357,7 @@ pub(super) fn bind_aggregate(
             return Err(limit("aggregate column limit exceeded"));
         }
         plans.push(Plan {
+            filter,
             argument,
             operation,
         });
@@ -387,6 +422,11 @@ impl State {
     ) -> Result<()> {
         self.totals.resize(plans.len(), None);
         for (index, (total, plan)) in self.totals.iter_mut().zip(plans).enumerate() {
+            if let Some(filter) = &plan.filter {
+                if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
+                    continue;
+                }
+            }
             let value = plan
                 .argument
                 .as_ref()
@@ -416,6 +456,12 @@ impl State {
                 }
                 (_, Some(Value::Null)) => {}
                 (Operation::DistinctCount, Some(value)) => {
+                    let value = match value {
+                        Value::Scalar(crate::sql::discovery::Kind::Interval, text) => {
+                            Value::Text(crate::sql::clock_types::interval_key(&text)?)
+                        }
+                        other => other,
+                    };
                     let charge = value.bytes() + std::mem::size_of::<Value>() + 64;
                     if self.distinct.entry(index).or_default().insert(value) {
                         self.retained = write::budget(self.retained, charge)?;
@@ -440,7 +486,9 @@ impl State {
                     op @ (Operation::Min(_) | Operation::Max(_)),
                     Some(
                         n @ (Value::Enum(_)
+                        | Value::Inet(_)
                         | Value::PgLsn(_)
+                        | Value::Scalar(crate::sql::discovery::Kind::Xid8, _)
                         | Value::Tid(..)
                         | Value::Float4(_)
                         | Value::Float8(_)),
@@ -449,8 +497,8 @@ impl State {
                     let best = self.extrema.entry(index).or_insert_with(|| n.clone());
                     // The PostgreSQL transition functions keep the newer value on ties.
                     let replace = match op {
-                        Operation::Min(_) => n <= *best,
-                        _ => n >= *best,
+                        Operation::Min(_) => crate::sql::order::compare(&n, best).is_le(),
+                        _ => crate::sql::order::compare(&n, best).is_ge(),
                     };
                     if replace {
                         *best = n;

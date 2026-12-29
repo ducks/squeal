@@ -1,5 +1,6 @@
 use super::*;
 mod bitmap;
+mod covering;
 use crate::sql::{order::Key, regclass::quote};
 
 struct Index<'a> {
@@ -21,6 +22,7 @@ enum Scalar<'a> {
     Integer(i64),
     Enum(&'a crate::sql::enums::EnumValue),
     Uuid(&'a crate::sql::uuid::Uuid),
+    Inet(crate::sql::inet::Inet),
     Hash(&'a Value),
     Null,
 }
@@ -33,6 +35,7 @@ pub(super) struct Plan<'a> {
     table: &'a Table,
     name: &'a str,
     index: Option<Index<'a>>,
+    network: Option<(usize, bool, crate::sql::inet::Inet)>,
     direction: Option<bool>,
     covering: bool,
     bitmap: bool,
@@ -42,6 +45,7 @@ pub(super) struct Plan<'a> {
     window: bool,
     spatial_order: Option<&'a Bound>,
     pair: Option<bitmap::Pair<'a>>,
+    composite: Option<covering::Scan<'a>>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
     conditions: Vec<&'a Bound>,
@@ -64,6 +68,7 @@ fn scalar(value: &Value) -> Scalar<'_> {
         Value::Integer(n) => Scalar::Integer(*n),
         Value::Enum(e) => Scalar::Enum(e),
         Value::Uuid(v) => Scalar::Uuid(v),
+        Value::Inet(ip) => Scalar::Inet(*ip),
         Value::Null => Scalar::Null,
         _ => unreachable!("validated index key"),
     }
@@ -149,7 +154,7 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
                 table.columns[index.column].ty,
                 Type::Int2 | Type::Int4 | Type::Int8
             ) || (matches!(index.access, Access::Ordinary(_))
-                && table.columns[index.column].ty == Type::Uuid)
+                && matches!(table.columns[index.column].ty, Type::Uuid | Type::Inet))
         })
         .chain(enums)
         .chain(hashes)
@@ -173,6 +178,7 @@ fn simple(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
         Kind::Is(arg, None, _) => simple(arg),
+        Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
         Kind::Cast(arg, _)
             if expr.ty == Type::Text && arg.ty.domain_base().string_cast_type() == Type::Text =>
         {
@@ -186,6 +192,8 @@ fn simple(expr: &Bound) -> bool {
                     | "<@"
                     | "@>"
                     | "&&"
+                    | "<<="
+                    | ">>="
                     | "<<"
                     | ">>"
                     | "<<|"
@@ -267,6 +275,7 @@ impl<'a> Plan<'a> {
             table,
             name,
             index: None,
+            network: None,
             direction: None,
             covering: false,
             bitmap: false,
@@ -276,11 +285,19 @@ impl<'a> Plan<'a> {
             window: query.window.is_some(),
             spatial_order: None,
             pair: None,
+            composite: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
             conditions: Vec::new(),
             filters: terms,
         };
+        if query.order.is_empty() && query.window.is_none() && !count_rows {
+            plan.composite =
+                covering::Scan::resolve(table, &plan.filters, scans, query.count.is_some());
+            if plan.composite.is_some() {
+                return Some(plan);
+            }
+        }
         // Avoid index setup on small analyzed relations. With no statistics,
         // prefer equality probes, then bounded ranges or ordered access.
         if (scans.seqscan && table.estimated_rows.is_some_and(|rows| rows < 128))
@@ -310,6 +327,18 @@ impl<'a> Plan<'a> {
                     if !scans.indexscan && !probe.partitioned() {
                         return Some(plan);
                     }
+                    if let Some(column) = probe.network_column() {
+                        if !scans.indexscan {
+                            return Some(plan);
+                        }
+                        plan.covering = scans.indexonlyscan
+                            && !plan.count_rows
+                            && (query.order.is_empty() || order.is_some_and(|(i, _)| i == column))
+                            && query
+                                .projections
+                                .iter()
+                                .all(|expr| matches!(expr.kind,Kind::Column(n) if n==column));
+                    }
                     plan.bitmap = !scans.indexscan || scans.bitmapscan && probe.is_text();
                     plan.spatial = Some(probe);
                     plan.disabled = false;
@@ -327,6 +356,37 @@ impl<'a> Plan<'a> {
                 plan.pair = Some(pair);
                 plan.disabled = false;
                 return Some(plan);
+            }
+        }
+        if scans.indexscan {
+            if let [term] = plan.filters.as_slice() {
+                if let Kind::Binary(op, a, b) = &term.kind {
+                    let (key, value) = if matches!(op.as_str(), ">>" | ">>=") {
+                        (b, a)
+                    } else {
+                        (a, b)
+                    };
+                    if let (Kind::Column(slot), Kind::Literal(Value::Inet(ip))) =
+                        (&key.kind, &value.kind)
+                    {
+                        if matches!(op.as_str(), "<<" | "<<=" | ">>" | ">>=") {
+                            if let Some(idx) = indexes(table).find(|idx| {
+                                idx.column == *slot && matches!(idx.access, Access::Ordinary(_))
+                            }) {
+                                let strict = op.len() == 2;
+                                plan.network = Some((*slot, strict, *ip));
+                                plan.bounds = (
+                                    (Scalar::Inet(ip.network()), strict),
+                                    (Scalar::Inet(ip.broadcast().host()), true),
+                                );
+                                plan.index = Some(idx);
+                                plan.disabled = false;
+                                plan.direction = order.filter(|(i, _)| i == slot).map(|(_, d)| d);
+                                return Some(plan);
+                            }
+                        }
+                    }
+                }
             }
         }
         let mut best = 0;
@@ -485,7 +545,13 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(scan) = &self.composite {
+            return scan.run(self.table, context, &mut emit);
+        }
         if let Some(probe) = &self.spatial {
+            if probe.network_column().is_some() {
+                return probe.network_scan(self.table, self.covering, &mut emit);
+            }
             return probe.scan(self.table, self.bitmap, &mut emit);
         }
         if let Some(condition) = self.rescan_key(parameters, context)? {
@@ -670,6 +736,10 @@ impl<'a> Plan<'a> {
             target.push(' ');
             target.push_str(&quote(alias));
         }
+        if let Some(scan) = &self.composite {
+            scan.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
         if let Some(pair) = &self.pair {
             pair.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
@@ -714,7 +784,7 @@ impl<'a> Plan<'a> {
             return Ok(explain::output(lines));
         }
         let scan = if let Some(probe) = &self.spatial {
-            let kind = if probe.covers(self.table) {
+            let kind = if self.covering || probe.covers(self.table) {
                 "Index Only Scan"
             } else {
                 "Index Scan"
@@ -747,6 +817,18 @@ impl<'a> Plan<'a> {
             &query.plans,
             Some(&query.relations.enums),
         )?;
+        if let Some((slot, strict, ip)) = self.network {
+            let key = quote(&self.table.columns[slot].name);
+            let op = if strict { ">" } else { ">=" };
+            let lo = ip.network().output(false);
+            let hi = ip.broadcast().host().output(false);
+            explain::detail(
+                &mut lines,
+                depth,
+                "Index Cond",
+                &format!("(({key} {op} '{lo}'::inet) AND ({key} <= '{hi}'::inet))"),
+            );
+        }
         if let Some(key) = self.spatial_order {
             explain::detail(
                 &mut lines,

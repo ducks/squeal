@@ -70,6 +70,20 @@ fn statements(
             let nested = statements(parser, depth + 1, count)?;
             parser.expect("end")?;
             Instruction::Block(nested)
+        } else if parser.eat("new") {
+            if !parser.eat(":") {
+                return Err(unsupported());
+            }
+            parser.expect("=")?;
+            let expr = parser.expr(0)?;
+            let (ExprKind::Call(_, args) | ExprKind::RoutineCall(_, args)) = &expr.kind else {
+                return Err(unsupported());
+            };
+            if !matches!(args.as_slice(),[Expr{kind:ExprKind::Column(None,name),..}] if name=="new")
+            {
+                return Err(unsupported());
+            }
+            Instruction::Repack(expr)
         } else if parser.eat("if") {
             let mut branches = Vec::new();
             loop {
@@ -102,6 +116,11 @@ fn statements(
         } else if parser.eat("return") {
             let action = if parser.eat("new") {
                 Action::Keep
+            } else if parser.eat("old") {
+                if !parser.is(";") {
+                    return Err(unsupported());
+                }
+                Action::Old
             } else if parser.eat("null") {
                 Action::Skip
             } else {
@@ -109,33 +128,54 @@ fn statements(
             };
             Instruction::Return(action)
         } else if parser.eat("raise") {
-            parser.eat("exception");
-            let Some(Token {
-                kind: TokenKind::String(format),
-                ..
-            }) = parser.tokens.get(parser.cursor)
-            else {
-                return Err(unsupported());
-            };
-            if parser.tokens.get(parser.cursor + 1).is_some_and(|token| {
-                matches!(&token.kind, TokenKind::Symbol(s) if s == ",")
-                    || matches!(&token.kind, TokenKind::Word(s) if s == "using")
-            }) {
-                return Err(unsupported());
-            }
-            let mut message = String::new();
-            let mut chars = format.chars();
-            while let Some(c) = chars.next() {
-                if c == '%' && chars.next() != Some('%') {
-                    return Err(SqlError::new(
-                        "42601",
-                        "too few parameters specified for RAISE",
-                    ));
+            if parser.eat("notice") {
+                let fmt = parser.string_literal()?;
+                let mut args = Vec::new();
+                while parser.eat(",") {
+                    let arg = parser.expr(0)?;
+                    super::super::plpgsql::validate_condition(&arg, 0)?;
+                    args.push(arg);
                 }
-                message.push(c);
+                let mut chars = fmt.chars().peekable();
+                let mut count = 0;
+                while let Some(c) = chars.next() {
+                    if c == '%' && chars.next_if_eq(&'%').is_none() {
+                        count += 1;
+                    }
+                }
+                if count != args.len() {
+                    return Err(parser.fail("wrong number of parameters for RAISE"));
+                }
+                Instruction::Notice(fmt, args)
+            } else {
+                parser.eat("exception");
+                let Some(Token {
+                    kind: TokenKind::String(format),
+                    ..
+                }) = parser.tokens.get(parser.cursor)
+                else {
+                    return Err(unsupported());
+                };
+                if parser.tokens.get(parser.cursor + 1).is_some_and(|token| {
+                    matches!(&token.kind, TokenKind::Symbol(s) if s == ",")
+                        || matches!(&token.kind, TokenKind::Word(s) if s == "using")
+                }) {
+                    return Err(unsupported());
+                }
+                let mut message = String::new();
+                let mut chars = format.chars();
+                while let Some(c) = chars.next() {
+                    if c == '%' && chars.next() != Some('%') {
+                        return Err(SqlError::new(
+                            "42601",
+                            "too few parameters specified for RAISE",
+                        ));
+                    }
+                    message.push(c);
+                }
+                parser.cursor += 1;
+                Instruction::Raise(message)
             }
-            parser.cursor += 1;
-            Instruction::Raise(message)
         } else if parser.eat("null") {
             Instruction::Null
         } else {

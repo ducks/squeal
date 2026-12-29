@@ -1,0 +1,15 @@
+what = "Expose native extension availability and system configuration views"
+why = "Clients need typed catalog rows to inspect available extensions and server configuration."
+how = "Publish the loopback trust policy, native build settings and installation state for supported extension versions. Invalidate availability on installation."
+backup = "Native build keys and extension inventory differ from PostgreSQL. File configuration, user maps, prepared transactions and replication receivers have no producers and expose typed empty views."
+[context]
+id = "321-server-views"
+status = "complete"
+branch = "feature/server-views"
+depends_on = ["320-membership-stack"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/sysviews.sql"]
+acceptance = ["Compare 44 descriptor, identity and row observations with PostgreSQL across restart and verify extension installation in the native catalog."]
+validation = ["cargo build --bin squeal && python3 tests/server_views.py"]
+evidence = ["docs/SERVER-VIEWS.md"]

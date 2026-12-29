@@ -9,19 +9,22 @@ manifest and the files it lists, preserving their contents and permissions.
 
 ```sh
 nix-shell --run 'make lint test test-upstream-sql test-sql test-column-catalogs'
-nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-standalone-reference test-standalone'
+nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-standalone-reference test-standalone-release'
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-setup'
-nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core-release'
+nix-shell --run 'make CORE_REFERENCE=.cache/core-reference CORE_TIMEOUT=5400 test-core-release'
 ```
 
-Omit the override when .cache/reference is clean. At 2c17bb6 both standalone
-batches passed all 62. The schedule completed with pg_regress exit 1,
-157 mismatches and 78 raw matches. The ICU collation test
+Omit CORE_REFERENCE when .cache/reference is clean. The full run allows
+5400 seconds under load. At 47b4733 both standalone
+batches passed all 81. The schedule completed with pg_regress exit 1,
+132 mismatches and 103 raw matches. The ICU collation test
 exited early because ICU collations were absent. Its raw match remains blocked.
 The select_distinct_on output matched but create_index failed, so it remains blocked.
-The 76 qualified passes include 62 standalone scripts, test_setup and 13 scripts
-that require its fixtures.
-The [milestone](../evidence/milestones/216-upstream-relations.json) records the
+The 101 qualified passes include 81 standalone scripts, test_setup and 19 scripts
+that rely on its fixtures or earlier schedule stages.
+After prerequisite checks, numeric and rangetypes failed directly and 132
+scripts were blocked. These status counts include both blocked raw matches.
+The [milestone](../evidence/milestones/310-upstream-century.json) records the
 revision, selections, checksums and status counts.
 
 ## Report fields
@@ -44,7 +47,7 @@ Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
 The standalone audit in `src/main.rs` covers
-`boolean`, `name`, `oid`, `float4`, `bit`, `txid`, `uuid`, `enum`, `money`, `pg_lsn`, `regproc`, `md5`, `lseg`, `line`, `box`, `path`, `polygon`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `misc_sanity`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `create_schema`, `create_cast`, `roleattributes`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `spgist`, `init_privs`, `security_label`, `drop_operator`, `password`, `async`, `dbsize`, `tid`, `tidrangescan`, `psql_crosstab`, `psql_pipeline`, `vacuum_parallel`, `maintain_every`, `bitmapops`, `combocid`, `advisory_lock`, `json_encoding`, `jsonpath_encoding`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`. These files use built-ins, their own objects or the pinned
+`boolean`, `name`, `oid`, `float4`, `bit`, `txid`, `uuid`, `enum`, `money`, `pg_lsn`, `regproc`, `md5`, `lseg`, `line`, `box`, `path`, `polygon`, `circle`, `time`, `timetz`, `inet`, `macaddr`, `macaddr8`, `misc_sanity`, `comments`, `unicode`, `xid`, `mvcc`, `euc_kr`, `copyselect`, `copydml`, `copyencoding`, `create_function_c`, `create_schema`, `index_including`, `index_including_gist`, `create_cast`, `typed_table`, `roleattributes`, `hash_func`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `namespace`, `spgist`, `init_privs`, `security_label`, `lock`, `replica_identity`, `drop_operator`, `password`, `alter_operator`, `async`, `dbsize`, `sysviews`, `tid`, `tidrangescan`, `collate.utf8`, `psql_crosstab`, `psql_pipeline`, `vacuum_parallel`, `maintain_every`, `portals_inflight`, `bitmapops`, `combocid`, `xmlmap`, `functional_deps`, `advisory_lock`, `indirect_toast`, `json_encoding`, `jsonpath_encoding`, `reloptions`, `partition_info`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`. These files use built-ins, their own objects or the pinned
 [regression module](REGRESS-MODULE.md). The encoding test requires the runner's UTF8
 database. The standalone batch passes the selected names to pg_regress in
 schedule order in one fresh database. Use an individual name as the profile
@@ -52,7 +55,9 @@ for a fresh database per file or a negative control.
 The portals_p2 script reads onek and onek2. The point script reads POINT_TBL.
 Both require test_setup. Hash partitioning uses its operator classes, prepare uses
 tenk1 and road, numerology reads its numeric tables, and tidscan and write_parallel
-use tenk1. These scripts also require test_setup. Other unaudited scripts retain
+use tenk1. The create_operator, create_role and dependency scripts need setup
+grants. The database script needs the setup tablespace, float8 reads float8_tbl,
+and select_into reads onek, onek2 and int8_tbl. Other unaudited scripts retain
 the conservative closure of all earlier schedule stages. An output match alone does not
 establish a smaller set of prerequisites.
 
@@ -157,7 +162,7 @@ target executes just the unchanged initial test_setup stage.
 
 ```sh
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-setup'
-nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core-release'
+nix-shell --run 'make CORE_REFERENCE=.cache/core-reference CORE_TIMEOUT=5400 test-core-release'
 ```
 
 At 5d85240 both commands completed with pg_regress exit 1. All setup table

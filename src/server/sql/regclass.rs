@@ -30,7 +30,23 @@ pub(super) const NUMA_VIEW: &str = "pg_shmem_allocations_numa";
 pub(super) const CATALOGS: &[(&str, u32)] = &[
     (NUMA_VIEW, 12138),
     ("pg_stats", 12053),
+    ("pg_indexes", 12043),
     ("pg_roles", 12000),
+    ("pg_available_extensions", 12081),
+    ("pg_available_extension_versions", 12085),
+    ("pg_config", 12130),
+    ("pg_timezone_names", 12126),
+    ("pg_timezone_abbrevs", 12122),
+    ("pg_stat_slru", 12236),
+    ("pg_stat_wal", 12305),
+    ("pg_settings", 12104),
+    ("pg_wait_events", 12351),
+    ("pg_backend_memory_contexts", 12142),
+    ("pg_file_settings", 12110),
+    ("pg_hba_file_rules", 12114),
+    ("pg_ident_file_mappings", 12118),
+    ("pg_prepared_xacts", 12090),
+    ("pg_stat_wal_receiver", 12240),
     ("pg_policy", 3256),
     ("pg_statistic_ext", 3381),
     ("pg_tablespace", 1213),
@@ -137,10 +153,14 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) partition_keys: BTreeMap<u32, String>,
+    pub(crate) partition_roots: BTreeMap<u32, u32>,
     pub(crate) hash_keys: BTreeMap<u32, Vec<(super::Type, Option<u32>)>>,
     pub(crate) publishable: std::sync::Arc<std::collections::BTreeSet<u32>>,
     pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
     pub(crate) temporary: BTreeMap<String, u32>,
+    pub(crate) restricted: BTreeMap<u32, std::collections::BTreeSet<u32>>,
+    pub(crate) role_comments: BTreeMap<u32, String>,
     pub(crate) role_oids: BTreeMap<String, u32>,
     pub(crate) schema_oids: BTreeMap<String, u32>,
     pub(crate) schema_grants: BTreeMap<String, u8>,
@@ -159,6 +179,8 @@ pub(crate) struct IndexDefinitions {
 }
 #[derive(Debug)]
 pub(crate) struct IndexDefinition {
+    pub public_offset: Option<usize>,
+    pub pretty_suffix: Option<(usize, String)>,
     pub sql: String,
     pub columns: Vec<IndexKey>,
 }
@@ -200,6 +222,8 @@ impl IndexDefinitions {
                             (
                                 p.index,
                                 IndexDefinition {
+                                    pretty_suffix: None,
+                                    public_offset: None,
                                     sql,
                                     columns: cols
                                         .into_iter()
@@ -237,6 +261,22 @@ impl RelationNames {
                 .keys()
                 .chain(self.role_oids.keys())
                 .map(|n| n.len() + 128)
+                .sum::<usize>()
+            + self
+                .restricted
+                .values()
+                .map(|roles| 128 + 64 * roles.len())
+                .sum::<usize>()
+            + self
+                .role_comments
+                .values()
+                .map(|s| s.len() + 80)
+                .sum::<usize>()
+            + self.partition_roots.len() * 32
+            + self
+                .partition_keys
+                .values()
+                .map(|v| v.len() + 64)
                 .sum::<usize>()
             + self.publishable.len() * 32
             + self.sizes.len() * 64
@@ -293,6 +333,15 @@ pub fn input_with_path(
     if matches!(name.schema.as_deref(), None | Some("pg_temp")) {
         if let Some(&oid) = relations.temporary.get(&name.name) {
             return Ok(oid);
+        }
+    }
+    if let Some(id) = name
+        .schema
+        .as_ref()
+        .and_then(|s| relations.schema_oids.get(s))
+    {
+        if let Some(oid) = relations.names.get(&format!("\u{1f}{id:x}:{}", name.name)) {
+            return Ok(*oid);
         }
     }
     if path.public_visible(name.schema.as_deref()) {
@@ -376,6 +425,17 @@ pub fn output_with_path(
         .map_or_else(
             || oid.to_string(),
             |(name, _)| {
+                if let Some((oid, relation)) =
+                    name.strip_prefix('\u{1f}').and_then(|s| s.split_once(':'))
+                {
+                    if let Some((schema, _)) = relations.and_then(|r| {
+                        r.schema_oids
+                            .iter()
+                            .find(|(_, id)| u32::from_str_radix(oid, 16).ok() == Some(**id))
+                    }) {
+                        return format!("{}.{}", quote(schema), quote(relation));
+                    }
+                }
                 let name = quote(name);
                 if path == super::SearchPath::Empty {
                     format!("public.{name}")
@@ -507,7 +567,10 @@ fn resolve_expr_collect(
         ExprKind::Call(name, args)
             if matches!(
                 name.as_str(),
-                "pg_relation_size" | "pg_relation_is_publishable"
+                "pg_relation_size"
+                    | "pg_relation_is_publishable"
+                    | "pg_partition_root"
+                    | "pg_get_partkeydef"
             ) && args.len() == 1 =>
         {
             let arg = &mut args[0];
@@ -515,6 +578,18 @@ fn resolve_expr_collect(
                 arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
             }
             resolve_expr_collect(arg, relations, targets, path)?;
+        }
+        ExprKind::Call(name, args)
+            if super::xml_mapping::resolve(name) == Some(super::xml_mapping::Operation::Table)
+                && args.len() == 4 =>
+        {
+            let arg = &mut args[0];
+            if matches!(arg.kind, ExprKind::Literal(Value::Text(_), Type::Unknown)) {
+                arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
+            }
+            for arg in args {
+                resolve_expr_collect(arg, relations, targets, path)?
+            }
         }
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
@@ -564,7 +639,12 @@ pub(super) fn source(
         Source::Derived(query, ..) | Source::Recursive(query, ..) => {
             targets.extend(resolve_select(query, relations, path)?)
         }
-        Source::Function(name, args) if name == "pg_partition_ancestors" => {
+        Source::Function(name, args)
+            if matches!(
+                name.as_str(),
+                "pg_partition_ancestors" | "pg_partition_tree"
+            ) =>
+        {
             for arg in args {
                 if matches!(arg.kind, ExprKind::Literal(_, Type::Unknown)) {
                     arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);

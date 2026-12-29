@@ -7,10 +7,27 @@ pub(super) fn is_reserved(name: &str) -> bool {
 
 pub(super) fn classes(catalog: &super::Catalog) -> Table {
     let unlogged = catalog.unlogged_names();
+    let mut factors = std::collections::BTreeMap::new();
     let mut methods = std::collections::BTreeMap::new();
     let mut referenced = std::collections::BTreeSet::new();
-    for table in catalog.tables.values() {
+    let mut partitioned_indexes = std::collections::BTreeSet::new();
+    let mut index_owners = std::collections::BTreeMap::new();
+    for (name, table) in &catalog.tables {
+        if let Some(id) = catalog.relation_oids.get(name) {
+            let owner = catalog.relation_owner(*id);
+            for index in table.index_names() {
+                if catalog.partitioned(name) {
+                    partitioned_indexes.insert(index);
+                }
+                index_owners.insert(index, owner);
+            }
+        }
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
+        for index in &table.ordered_indexes {
+            if let Some(f) = index.fillfactor {
+                factors.insert(index.name.as_ref(), f);
+            }
+        }
         for index in &table.gist_indexes {
             methods.insert(
                 index.name.as_str(),
@@ -24,7 +41,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             methods.insert(index.name.as_str(), if index.hash { 405 } else { 2742 });
         }
     }
-    let row = |name: &str, oid: u32, namespace, kind| {
+    let row = |name: &str, oid: u32, namespace, kind, options: Option<&[String]>| {
         let table = catalog
             .tables
             .get(name)
@@ -39,13 +56,17 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         });
         let method = match kind {
             b'r' => 2,
-            b'i' => methods.get(name).copied().unwrap_or(403),
+            b'i' | b'I' => methods.get(name).copied().unwrap_or(403),
             _ => 0,
         };
         vec![
             Value::Integer(oid.into()),
-            Value::Text(name.into()),
-            Value::Integer(namespace),
+            Value::Text(
+                super::scoped::unpack(name)
+                    .map_or(name, |(_, name)| name)
+                    .into(),
+            ),
+            Value::Integer(super::scoped::unpack(name).map_or(namespace, |(oid, _)| oid.into())),
             Value::Byte(kind),
             Value::Integer(
                 catalog
@@ -79,12 +100,26 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
-            Value::Integer(0), // No typed tables.
+            Value::Integer(
+                catalog
+                    .enum_types()
+                    .base
+                    .tables
+                    .get(name)
+                    .copied()
+                    .unwrap_or_default()
+                    .into(),
+            ),
             Value::Integer(method),
             Value::Integer(
-                crate::sql::regclass::bootstrap::TOAST
-                    .iter()
-                    .find_map(|&(id, toast)| (id == oid).then_some(i64::from(toast)))
+                table
+                    .and_then(|t| t.options.as_ref()?.toast_oid)
+                    .map(i64::from)
+                    .or_else(|| {
+                        crate::sql::regclass::bootstrap::TOAST
+                            .iter()
+                            .find_map(|&(id, toast)| (id == oid).then_some(i64::from(toast)))
+                    })
                     .unwrap_or(0),
             ),
             Value::Bool(indexed || (namespace == 11 && kind == b'r')),
@@ -103,26 +138,33 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             ),
             Value::Bool(false), // Row security is unavailable.
             Value::Bool(false),
-            Value::Byte(if kind == b'r' && namespace != 11 {
-                b'd'
+            Value::Byte(if matches!(kind, b'r' | b'p') && namespace != 11 {
+                table.map_or(b'd', Table::replica_mode)
             } else {
                 b'n'
             }),
-            Value::Bool(catalog.partitions.children.contains_key(name)),
-            if table.is_some_and(|t| t.autovacuum_disabled) {
-                use crate::sql::array::{Array, Dimension, Element};
-                Value::Array(Box::new(Array {
-                    element: Element::Text,
-                    dimensions: vec![Dimension {
-                        length: 1,
-                        lower: 1,
-                    }],
-                    values: vec![Value::Text("autovacuum_enabled=false".into())],
-                }))
+            Value::Bool(
+                catalog.partitions.children.contains_key(name)
+                    || catalog.partitions.indexes.contains_key(name),
+            ),
+            if let Some(factor) = factors.get(name) {
+                super::reloptions::array(&[format!("fillfactor={factor}")])
+            } else if let Some(values) = options {
+                super::reloptions::array(values)
+            } else if let Some(opts) = table.and_then(|t| t.options.as_deref()) {
+                super::reloptions::array(&opts.main)
+            } else if table.is_some_and(|t| t.autovacuum_disabled) {
+                super::reloptions::array(&["autovacuum_enabled=false".into()])
             } else {
                 Value::Null
             },
-            Value::Integer(catalog.relation_owner(oid).into()),
+            Value::Integer(
+                index_owners
+                    .get(name)
+                    .copied()
+                    .unwrap_or_else(|| catalog.relation_owner(oid))
+                    .into(),
+            ),
             Value::Bool(
                 catalog.has_children(name)
                     || catalog
@@ -130,7 +172,19 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                         .as_ref()
                         .is_some_and(|t| t.had_children.contains(&oid)),
             ),
-            Value::Null, // No declarative partition bounds.
+            catalog
+                .partitions
+                .children
+                .get(name)
+                .map_or(Value::Null, |(parent, lo, hi)| {
+                    Value::Text(if catalog.partitions.roots.contains_key(parent) {
+                        format!("FOR VALUES WITH (modulus {lo}, remainder {hi})")
+                    } else if catalog.partitions.lists.contains(parent) {
+                        format!("FOR VALUES IN ({lo})")
+                    } else {
+                        format!("FOR VALUES FROM ({lo}) TO ({hi})")
+                    })
+                }),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -138,17 +192,20 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             name,
             oid,
             11,
-            if name == super::super::regclass::NUMA_VIEW || matches!(name, "pg_stats" | "pg_roles")
+            if name == super::super::regclass::NUMA_VIEW
+                || super::server_views::NAMES.contains(&name)
+                || matches!(name, "pg_stats" | "pg_roles" | "pg_indexes")
             {
                 b'v'
             } else {
                 b'r'
             },
+            None,
         )
     });
     let indexes = crate::sql::regclass::bootstrap::PRIMARY
         .iter()
-        .map(|p| row(p.name, p.index, 11, b'i'));
+        .map(|p| row(p.name, p.index, 11, b'i', None));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.materialized(name) {
             b'm'
@@ -160,6 +217,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             b'S'
         } else if catalog.views.contains_key(name) {
             b'v'
+        } else if partitioned_indexes.contains(name.as_str()) {
+            b'I'
         } else {
             b'i'
         };
@@ -171,6 +230,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 .as_ref()
                 .map_or(2200, |t| i64::from(t.namespace)),
             kind,
+            None,
         )
     });
     Table {
@@ -178,12 +238,14 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -192,6 +254,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -229,17 +292,45 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             .chain(public)
             .chain(
                 catalog
-                    .namespaces
-                    .scoped
-                    .values()
-                    .map(|entry| row(&entry.name, entry.oid, i64::from(entry.namespace), b'r')),
+                    .enum_types()
+                    .definitions
+                    .iter()
+                    .filter_map(|(&oid, d)| {
+                        let mut values = row(&d.name, d.relation?, 2200, b'c', None);
+                        values[21] = Value::Integer(catalog.relation_owner(oid).into());
+                        Some(values)
+                    }),
             )
+            .chain(catalog.tables.iter().filter_map(|(name, t)| {
+                let opts = t.options.as_ref()?;
+                let oid = opts.toast_oid?;
+                let parent = catalog.relation_oids.get(name)?;
+                Some(row(
+                    &format!("pg_toast_{parent}"),
+                    oid,
+                    99,
+                    b't',
+                    Some(&opts.toast),
+                ))
+            }))
+            .chain(catalog.namespaces.scoped.values().map(|entry| {
+                row(
+                    &entry.name,
+                    entry.oid,
+                    i64::from(entry.namespace),
+                    b'r',
+                    None,
+                )
+            }))
             .collect::<Vec<_>>()
             .into(),
     }
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
+    if let Some(view) = super::server_views::fixed(name) {
+        return Some(view);
+    }
     static PUBLICATIONS: OnceLock<Table> = OnceLock::new();
     static PUBLICATION_NAMESPACES: OnceLock<Table> = OnceLock::new();
     static PUBLICATION_RELATIONS: OnceLock<Table> = OnceLock::new();
@@ -337,12 +428,14 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 heap: None,
                 unlogged: false,
                 autovacuum_disabled: false,
+                options: None,
                 estimated_rows: None,
                 null_counts: None,
                 primary_key: None,
                 parents: Vec::new(),
                 foreign_keys: Vec::new(),
                 triggers: Vec::new(),
+                rules: Vec::new(),
                 unique_indexes: Vec::new(),
                 ordered_indexes: Vec::new(),
                 gist_indexes: Vec::new(),
@@ -351,6 +444,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 checks: Default::default(),
                 not_null: Default::default(),
                 constraint_oids: Default::default(),
+                replica: None,
                 not_null_format: Some(1),
                 not_null_names: Some(Default::default()),
                 defaults: Default::default(),
@@ -422,6 +516,9 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
+        Type::Collated(crate::sql::collation::Locale::C) => C_COLLATION,
+        Type::Collated(crate::sql::collation::Locale::Utf8) => 811,
+        Type::Collated(crate::sql::collation::Locale::Unicode) => 6411,
         Type::Domain(Domain::UserVarchar(_) | Domain::UserText(_))
         | Type::Text
         | Type::Character(_)
@@ -453,17 +550,26 @@ fn collations() -> Table {
             Value::Null,
         ]
     };
+    let builtin = |oid, name, locale: &str| {
+        let mut fields = row(oid, name, b'b', Value::Null);
+        fields[6] = Value::Integer(6);
+        fields[9] = Value::Text(locale.into());
+        fields[11] = Value::Text("1".into());
+        fields
+    };
     Table {
         tablespace: None,
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -472,6 +578,7 @@ fn collations() -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -496,6 +603,8 @@ fn collations() -> Table {
             row(DEFAULT_COLLATION, "default", b'd', Value::Null),
             row(C_COLLATION, "C", b'c', Value::Text("C".into())),
             row(951, "POSIX", b'c', Value::Text("POSIX".into())),
+            builtin(811, "pg_c_utf8", "C.UTF-8"),
+            builtin(6411, "pg_unicode_fast", "PG_UNICODE_FAST"),
         ]
         .into(),
     }
@@ -509,12 +618,14 @@ fn type_catalog() -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -523,6 +634,7 @@ fn type_catalog() -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -537,24 +649,30 @@ fn type_catalog() -> Table {
                 ("typtype", Type::Char),
                 ("typbasetype", Type::Oid),
                 ("typcollation", Type::Oid),
+                ("typowner", Type::Oid),
+                ("typrelid", Type::Oid),
             ],
         ),
         rows: inputs
             .into_iter()
             .map(|(ty, input)| {
                 let kind = match ty {
+                    Type::Composite(_) => b'c',
                     Type::Domain(_) => b'd',
                     Type::Any
                     | Type::Record
+                    | Type::Internal
                     | Type::Void
                     | Type::Cstring
                     | Type::AnyArray
                     | Type::AnyRange
                     | Type::AnyElement
                     | Type::AnyEnum => b'p',
-                    Type::Base(_) => b'b',
+                    Type::Base(_) | Type::Collated(_) => b'b',
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
+                    Type::Int4MultiRange => b'm',
+                    Type::RefCursor | Type::AclItem => b'b',
                     Type::Bool
                     | Type::RegtypeArray
                     | Type::AclArray
@@ -624,6 +742,8 @@ fn type_catalog() -> Table {
                         0
                     }),
                     Value::Integer(collation(ty).into()),
+                    Value::Integer(10),
+                    Value::Integer(0),
                 ]
             })
             .collect::<Vec<_>>()
@@ -647,6 +767,7 @@ pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
     for (&oid, definition) in &registry.definitions {
         if let Some(range) = definition.range {
             let (subtype, collation, diff) = match range {
+                Definition::Int4 => (Type::Int4, 0, 0),
                 Definition::Float8 => (Type::Float8, 0, 0),
                 Definition::Float8Diff => (Type::Float8, 0, 219),
                 Definition::TextC => (Type::Text, C_COLLATION, 0),
@@ -657,7 +778,8 @@ pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
     ranges.rows = rows.into();
     ranges
 }
-pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
+pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
+    let registry = catalog.enum_types();
     let mut table = type_catalog();
     let mut rows = table.rows.to_vec();
     let mut add = |oid: u32, name: &str, input, kind| {
@@ -674,6 +796,15 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
                     .domain(oid)
                     .map_or(0, |d| collation(d.base()).into()),
             ),
+            Value::Integer(catalog.relation_owner(oid).into()),
+            Value::Integer(
+                registry
+                    .definitions
+                    .get(&oid)
+                    .and_then(|d| d.relation)
+                    .unwrap_or(0)
+                    .into(),
+            ),
         ]);
     };
     for (kind, name) in [
@@ -688,9 +819,12 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if let Some(def) = registry.base.types.get(&oid) {
+        if registry.base.composites.contains_key(&oid) {
+            add(oid, &definition.name, 2290, b'c');
+        } else if let Some(def) = registry.base.types.get(&oid) {
             add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
-        } else if definition.varchar_domain
+        } else if definition.scalar_domain.is_some()
+            || definition.varchar_domain
             || definition.text_domain
             || definition.int_array_domain
             || definition.enum_domain.is_some()
@@ -725,6 +859,8 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
                 } else {
                     0
                 }),
+                Value::Integer(catalog.relation_owner(oid).into()),
+                Value::Integer(0),
             ]);
         }
     }
@@ -763,12 +899,14 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -777,6 +915,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -835,12 +974,14 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -849,6 +990,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -916,7 +1058,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 131);
+        assert_eq!(types.rows.len(), 137);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -966,15 +1108,16 @@ mod tests {
         assert_eq!(
             seen,
             [
-                16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 114, 142, 143, 199, 600,
-                601, 602, 603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 774, 775, 790, 791,
-                829, 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1012, 1013, 1014,
-                1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043,
-                1082, 1083, 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1266, 1560, 1561,
-                1562, 1563, 1700, 2202, 2203, 2204, 2205, 2206, 2275, 2276, 2277, 2283, 2950, 2951,
-                2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769, 3802, 3807, 3831, 3904,
-                3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927, 4072, 4073, 4089,
-                4096, 4191, 12436, 12437, 12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
+                16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 114, 142, 143, 199,
+                271, 600, 601, 602, 603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 774, 775,
+                790, 791, 829, 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1011,
+                1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040,
+                1041, 1042, 1043, 1082, 1083, 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231,
+                1266, 1560, 1561, 1562, 1563, 1700, 2202, 2203, 2204, 2205, 2206, 2275, 2276, 2277,
+                2283, 2950, 2951, 2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769, 3802,
+                3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927,
+                4072, 4073, 4089, 4096, 4191, 5038, 5039, 5069, 12436, 12437, 12439, 12440, 12441,
+                12442, 12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -997,7 +1140,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            114
+            120
         );
         assert_eq!(
             types

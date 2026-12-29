@@ -19,6 +19,7 @@ impl From<Table> for CachedTable {
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
+    available: OnceLock<Box<[Table; 2]>>,
     spaces: CachedTable,
     initial: CachedTable,
     roles: CachedTable,
@@ -40,17 +41,30 @@ pub(super) struct ColumnCatalogs {
     attributes: CachedTable,
     inherits: CachedTable,
     indexes: CachedTable,
+    index_view: CachedTable,
     constraints: CachedTable,
     locks: CachedTable,
     database: CachedTable,
     events: CachedTable,
     prepared: Option<Box<Table>>,
+    cursors: Option<Box<Table>>,
+    memory: Option<Box<Table>>,
+    settings: Option<Box<Table>>,
+    zones: Option<Box<Table>>,
+    abbrevs: Option<Box<Table>>,
+    wal: Option<Box<Table>>,
+    slru: Option<Box<Table>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: CachedTable,
 }
 
 impl ColumnCatalogs {
     pub(super) fn get<'a>(&'a self, name: &str, catalog: &Catalog) -> Option<Result<&'a Table>> {
+        if let Some(i) = server_views::NAMES[..2].iter().position(|v| *v == name) {
+            return Some(Ok(&self
+                .available
+                .get_or_init(|| Box::new(server_views::extensions(catalog)))[i]));
+        }
         let entry = match name {
             "pg_init_privs" => self
                 .initial
@@ -153,6 +167,13 @@ impl ColumnCatalogs {
                     .get()
                     .map(|entry| entry.as_deref().map_err(|e| (**e).clone()));
             }
+            "pg_timezone_names" => return self.zones.as_deref().map(Ok),
+            "pg_timezone_abbrevs" => return self.abbrevs.as_deref().map(Ok),
+            "pg_stat_wal" => return self.wal.as_deref().map(Ok),
+            "pg_stat_slru" => return self.slru.as_deref().map(Ok),
+            "pg_settings" => return self.settings.as_deref().map(Ok),
+            "pg_backend_memory_contexts" => return self.memory.as_deref().map(Ok),
+            "pg_cursors" => return self.cursors.as_deref().map(Ok),
             "pg_prepared_statements" => return self.prepared.as_deref().map(Ok),
             "pg_database" => self.database.get_or_init(|| {
                 let mut rows = vec![vec![
@@ -171,6 +192,27 @@ impl ColumnCatalogs {
                         Value::Bool(false),
                     ]);
                 }
+                for row in &mut rows {
+                    row.extend([
+                        Value::Integer(10),
+                        Value::Integer(-1),
+                        Value::Integer(1663),
+                        Value::Null,
+                    ]);
+                }
+                for (name, db) in &catalog.databases {
+                    rows.push(vec![
+                        Value::Integer(db.oid.into()),
+                        Value::Text(name.clone()),
+                        Value::Bool(false),
+                        Value::Bool(false),
+                        Value::Bool(false),
+                        Value::Integer(db.owner.into()),
+                        Value::Integer(db.connections.into()),
+                        Value::Integer(db.space.unwrap_or(1663).into()),
+                        db.acl.clone().map(Value::Text).unwrap_or(Value::Null),
+                    ]);
+                }
                 Ok(Box::new(relation(
                     "pg_database",
                     &[
@@ -179,6 +221,10 @@ impl ColumnCatalogs {
                         ("datistemplate", Type::Bool),
                         ("datallowconn", Type::Bool),
                         ("dathasloginevt", Type::Bool),
+                        ("datdba", Type::Oid),
+                        ("datconnlimit", Type::Int4),
+                        ("dattablespace", Type::Oid),
+                        ("datacl", Type::AclArray),
                     ],
                     rows,
                 )))
@@ -189,6 +235,9 @@ impl ColumnCatalogs {
             "pg_constraint" => self
                 .constraints
                 .get_or_init(|| constraint_catalog::table(catalog).map(Box::new)),
+            "pg_indexes" => self
+                .index_view
+                .get_or_init(|| index_view(catalog).map(Box::new)),
             "pg_index" => self.indexes.get_or_init(|| indexes(catalog).map(Box::new)),
             "pg_attrdef" => self
                 .defaults
@@ -221,6 +270,7 @@ impl ColumnCatalogs {
             "pg_attribute" => &mut self.attributes,
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
+            "pg_indexes" => &mut self.index_view,
             "pg_constraint" => &mut self.constraints,
             "pg_locks" => &mut self.locks,
             "pg_database" => &mut self.database,
@@ -238,12 +288,14 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -252,6 +304,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -324,6 +377,7 @@ pub(super) fn oid_key(table: &Table, index: &str) -> Result<primary_key::Definit
         name: index.to_owned(),
         columns: vec![column],
         deferred: false,
+        include: vec![],
     };
     let mut keys = primary_key::Keys::primary(&key, table)?;
     for row in &table.rows {
@@ -361,6 +415,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 I(coll),
                 catalog.namespaces.acls.column(rel as u32, num as i16),
                 C(storage),
+                Value::Null,
             ],
         )?;
     }
@@ -387,13 +442,27 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             catalog.tables.get(name)
         };
         let view;
+        let index;
         let columns = if let Some(t) = table {
             t.columns.as_slice()
         } else if let Some(definition) = catalog.views.get(name) {
             view = view_query::StoredQuery::decode(definition.as_bytes())?;
             view.columns()
+        } else if let Some(attrs) = index_attribute::columns(catalog, name) {
+            index = attrs;
+            &index
         } else {
             continue;
+        };
+        let stats = if table.is_none() {
+            catalog
+                .tables
+                .values()
+                .flat_map(|t| &t.ordered_indexes)
+                .find(|i| i.name.as_ref() == name)
+                .and_then(|idx| idx.statistics.as_ref())
+        } else {
+            None
         };
         for (i, column) in columns.iter().enumerate() {
             let ty = column.ty;
@@ -438,9 +507,15 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     } else {
                         b'x'
                     }),
+                    stats
+                        .and_then(|s| s.get(&i))
+                        .map_or(Value::Null, |v| Value::Integer((*v).into())),
                 ],
             )?;
         }
+    }
+    for row in &mut rows {
+        row.push(Value::Byte(0));
     }
     Ok(relation(
         "pg_attribute",
@@ -460,6 +535,8 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attcollation", Type::Oid),
             ("attacl", Type::AclArray),
             ("attstorage", Type::Char),
+            ("attstattarget", Type::Int2),
+            ("attcompression", Type::Char),
         ],
         rows,
     ))
@@ -507,6 +584,51 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
     ))
 }
 
+fn index_view(catalog: &Catalog) -> Result<Table> {
+    let definitions = catalog.index_definitions();
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    let mut add = |schema: &str, table: &str, name: &str, oid: u32| {
+        let def = definitions
+            .get(oid)
+            .ok_or_else(|| limit("missing index definition"))?;
+        append(
+            &mut rows,
+            &mut bytes,
+            vec![
+                Value::Text(schema.into()),
+                Value::Text(table.into()),
+                Value::Text(name.into()),
+                Value::Null,
+                Value::Text(def.sql.clone()),
+            ],
+        )
+    };
+    for p in crate::sql::regclass::bootstrap::PRIMARY {
+        add("pg_catalog", p.table, p.name, p.index)?;
+    }
+    for (name, table) in &catalog.tables {
+        for index in table.index_names() {
+            let oid = catalog
+                .relation_oids
+                .get(index)
+                .ok_or_else(|| limit("missing index identity"))?;
+            add("public", name, index, *oid)?;
+        }
+    }
+    Ok(relation(
+        "pg_indexes",
+        &[
+            ("schemaname", Type::Name),
+            ("tablename", Type::Name),
+            ("indexname", Type::Name),
+            ("tablespace", Type::Name),
+            ("indexdef", Type::Text),
+        ],
+        rows,
+    ))
+}
+
 fn indexes(catalog: &Catalog) -> Result<Table> {
     use super::super::discovery::Kind::Int2Vector;
     let mut rows = Vec::new();
@@ -536,7 +658,12 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 B(true),
                 B(true),
                 B(true),
+                B(false),
                 Value::Scalar(Int2Vector, cols),
+                B(false),
+                B(false),
+                Value::Null,
+                index_attribute::bootstrap(p.rel, p.key),
             ],
         )?;
     }
@@ -571,24 +698,45 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(unique),
                     Value::Bool(nulls_not_distinct),
                     Value::Bool(primary),
-                    Value::Bool(!primary || !primary_key.is_some_and(|key| key.deferred)),
+                    Value::Bool(
+                        !table.deferrable(index)
+                            && (!primary || !primary_key.is_some_and(|key| key.deferred)),
+                    ),
+                    Value::Bool(catalog.partition_index_valid(name, index)),
                     Value::Bool(true),
                     Value::Bool(true),
-                    Value::Bool(true),
+                    Value::Bool(
+                        table
+                            .gist_indexes
+                            .iter()
+                            .any(|i| i.name == index && i.exclusion)
+                            || table.unique_indexes.iter().any(|i| {
+                                i.name == index && i.constraint == Some(table_key::Kind::Exclusion)
+                            }),
+                    ),
                     Value::Scalar(Int2Vector, vector),
+                    B(false),
+                    B(table.replica_index() == Some(index)),
+                    index_attribute::predicate(table, index),
+                    index_attribute::classes(table, index, &attributes[..keys]),
                 ],
             )
         };
         if let Some(key) = primary_key {
-            let columns: Vec<_> = key.columns.iter().map(|column| column + 1).collect();
-            add(&key.name, &columns, columns.len(), true, true, false)?;
+            let columns: Vec<_> = key
+                .columns
+                .iter()
+                .chain(&key.include)
+                .map(|column| column + 1)
+                .collect();
+            add(&key.name, &columns, key.columns.len(), true, true, false)?;
         }
         for index in &table.unique_indexes {
             add(
                 &index.name,
                 &index.attributes(),
                 index.columns.len(),
-                true,
+                index.constraint != Some(table_key::Kind::Exclusion),
                 false,
                 index.nulls_not_distinct,
             )?;
@@ -598,7 +746,9 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             add(&index.name, &columns, keys, false, false, false)?;
         }
         for index in &table.gist_indexes {
-            add(&index.name, &[index.column + 1], 1, false, false, false)?;
+            let mut attrs = vec![index.column + 1];
+            attrs.extend(index.include.iter().map(|i| i + 1));
+            add(&index.name, &attrs, 1, false, false, false)?;
         }
         for index in &table.brin_indexes {
             add(&index.name, &[index.column + 1], 1, false, false, false)?;
@@ -621,7 +771,15 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             ("indisvalid", Type::Bool),
             ("indisready", Type::Bool),
             ("indislive", Type::Bool),
+            ("indisexclusion", Type::Bool),
             ("indkey", Type::Scalar(Int2Vector)),
+            ("indisclustered", Type::Bool),
+            ("indisreplident", Type::Bool),
+            ("indpred", Type::PgNodeTree),
+            (
+                "indclass",
+                Type::Scalar(crate::sql::discovery::Kind::OidVector),
+            ),
         ],
         rows,
     ))
@@ -651,6 +809,25 @@ fn inherits(catalog: &Catalog) -> Result<Table> {
             )?;
         }
     }
+    for (index, parent) in &catalog.partitions.indexes {
+        let id = |n: &String| {
+            catalog
+                .relation_oids
+                .get(n)
+                .map(|id| Value::Integer((*id).into()))
+                .ok_or_else(|| limit("missing partition index"))
+        };
+        append(
+            &mut rows,
+            &mut bytes,
+            vec![
+                id(index)?,
+                id(parent)?,
+                Value::Integer(1),
+                Value::Bool(false),
+            ],
+        )?;
+    }
     Ok(relation(
         "pg_inherits",
         &[
@@ -679,6 +856,8 @@ impl Catalog {
                 ("relation", Type::Oid),
                 ("page", Type::Int4),
                 ("tuple", Type::Int2),
+                ("virtualxid", Type::Text),
+                ("virtualtransaction", Type::Text),
             ],
             rows,
         ));
@@ -739,6 +918,136 @@ fn extra_catalog(catalog: &Catalog, name: &str) -> Table {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn with_zone_views(
+        &self,
+        context: EvaluationContext,
+        group: &str,
+    ) -> Result<Self> {
+        let mut catalog = self.clone();
+        let (zones, abbrevs) = crate::sql::timezone::views::rows(context, group)?;
+        let fields = [
+            ("name", Type::Text),
+            ("abbrev", Type::Text),
+            (
+                "utc_offset",
+                Type::Scalar(crate::sql::discovery::Kind::Interval),
+            ),
+            ("is_dst", Type::Bool),
+        ];
+        catalog.column_catalogs.zones =
+            Some(Box::new(relation("pg_timezone_names", &fields, zones)));
+        catalog.column_catalogs.abbrevs = Some(Box::new(relation(
+            "pg_timezone_abbrevs",
+            &fields[1..],
+            abbrevs,
+        )));
+        Ok(catalog)
+    }
+    pub(in crate::sql) fn with_runtime_stats(&self) -> Result<Self> {
+        use Value::Integer as I;
+        let mut catalog = self.clone();
+        let (records, bytes) = *crate::storage::WAL_TOTALS.lock().unwrap();
+        let bytes = Value::Numeric(crate::sql::numeric::input(&bytes.to_string())?);
+        catalog.column_catalogs.wal = Some(Box::new(relation(
+            "pg_stat_wal",
+            &[
+                ("wal_records", Type::Int8),
+                ("wal_fpi", Type::Int8),
+                ("wal_bytes", Type::Numeric),
+                ("wal_buffers_full", Type::Int8),
+                ("stats_reset", Type::Timestamptz(None)),
+            ],
+            vec![vec![I(records), I(0), bytes, I(0), Value::Null]],
+        )));
+        let (hits, reads) = crate::sql::txid::status_counts();
+        catalog.column_catalogs.slru = Some(Box::new(relation(
+            "pg_stat_slru",
+            &[
+                ("name", Type::Text),
+                ("blks_zeroed", Type::Int8),
+                ("blks_hit", Type::Int8),
+                ("blks_read", Type::Int8),
+                ("blks_written", Type::Int8),
+                ("blks_exists", Type::Int8),
+                ("flushes", Type::Int8),
+                ("truncates", Type::Int8),
+                ("stats_reset", Type::Timestamptz(None)),
+            ],
+            vec![vec![
+                Value::Text("transaction".into()),
+                I(0),
+                I(hits),
+                I(reads),
+                I(0),
+                I(0),
+                I(0),
+                I(0),
+                Value::Null,
+            ]],
+        )));
+        Ok(catalog)
+    }
+    pub(in crate::sql) fn with_planner_settings(&self, rows: Vec<Vec<Value>>) -> Self {
+        let mut catalog = self.clone();
+        catalog.column_catalogs.settings = Some(Box::new(relation(
+            "pg_settings",
+            &[
+                ("name", Type::Text),
+                ("setting", Type::Text),
+                ("unit", Type::Text),
+                ("category", Type::Text),
+                ("short_desc", Type::Text),
+                ("extra_desc", Type::Text),
+                ("context", Type::Text),
+                ("vartype", Type::Text),
+                ("source", Type::Text),
+                ("min_val", Type::Text),
+                ("max_val", Type::Text),
+                ("enumvals", Type::Array(crate::sql::array::Element::Text)),
+                ("boot_val", Type::Text),
+                ("reset_val", Type::Text),
+                ("sourcefile", Type::Text),
+                ("sourceline", Type::Int4),
+                ("pending_restart", Type::Bool),
+            ],
+            rows,
+        )));
+        catalog
+    }
+    pub(in crate::sql) fn with_memory_contexts(&self, rows: Vec<Vec<Value>>) -> Self {
+        let mut catalog = self.clone();
+        catalog.column_catalogs.memory = Some(Box::new(relation(
+            "pg_backend_memory_contexts",
+            &[
+                ("name", Type::Text),
+                ("ident", Type::Text),
+                ("type", Type::Text),
+                ("level", Type::Int4),
+                ("path", Type::Array(crate::sql::array::Element::Int4)),
+                ("total_bytes", Type::Int8),
+                ("total_nblocks", Type::Int8),
+                ("free_bytes", Type::Int8),
+                ("free_chunks", Type::Int8),
+                ("used_bytes", Type::Int8),
+            ],
+            rows,
+        )));
+        catalog
+    }
+    pub(in crate::sql) fn with_cursors(&self, rows: Vec<Vec<Value>>) -> Self {
+        let mut catalog = self.clone();
+        catalog.column_catalogs.cursors = Some(Box::new(relation(
+            "pg_cursors",
+            &[
+                ("name", Type::Text),
+                ("is_holdable", Type::Bool),
+                ("is_binary", Type::Bool),
+                ("is_scrollable", Type::Bool),
+            ],
+            rows,
+        )));
+        catalog
+    }
     pub(in crate::sql) fn with_sql_prepared(&self, rows: Vec<Vec<Value>>) -> Self {
         let mut catalog = self.clone();
         catalog.column_catalogs.prepared = Some(Box::new(relation(
