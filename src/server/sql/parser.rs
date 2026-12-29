@@ -1059,7 +1059,8 @@ impl Parser<'_> {
                 | super::domains::Domain::UserInt4Range(_)
                 | super::domains::Domain::UserIntArray(_),
             )
-            | Type::Range(super::ranges::Kind::User(..)) => {
+            | Type::Range(super::ranges::Kind::User(..))
+            | Type::MultiRange(super::ranges::multirange::MultiKind::Text(_)) => {
                 match &self.tokens[self.cursor - 1].kind {
                     TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
                     _ => unreachable!("user datatype ends with its identifier"),
@@ -1153,6 +1154,13 @@ impl Parser<'_> {
                     return Ok(ty);
                 }
             }
+        }
+        if let Some(kind) = self
+            .enums
+            .filter(|_| self.search_path.public_visible(schema))
+            .and_then(|r| r.multirange_named(name))
+        {
+            return Ok(Type::MultiRange(kind));
         }
         if let Some(oid) = self
             .enums
@@ -1277,7 +1285,9 @@ impl Parser<'_> {
         }
         if matches!(
             ty,
-            Type::Enum(_) | Type::Range(super::ranges::Kind::User(..))
+            Type::Enum(_)
+                | Type::Range(super::ranges::Kind::User(..))
+                | Type::MultiRange(super::ranges::multirange::MultiKind::Text(_))
         ) && self.is("(")
         {
             return Err(SqlError::new(
@@ -1871,6 +1881,7 @@ impl Parser<'_> {
                         || s == "vector"
                         || (s == "hstore" && self.enums.is_some_and(|r| r.hstore_oid().is_some()))
                         || Type::named(&s).is_ok()
+                        || self.enums.is_some_and(|r| r.multirange_named(&s).is_some())
                         || self
                             .enums
                             .and_then(|enums| enums.resolve(None, &s))
@@ -1880,7 +1891,9 @@ impl Parser<'_> {
                     let value = self.expr(11)?;
                     let label = matches!(
                         ty,
-                        Type::Enum(_) | Type::Range(super::ranges::Kind::User(..))
+                        Type::Enum(_)
+                            | Type::Range(super::ranges::Kind::User(..))
+                            | Type::MultiRange(super::ranges::multirange::MultiKind::Text(_))
                     )
                     .then_some(s);
                     ExprKind::Cast(Box::new(value), ty, None, label)

@@ -866,6 +866,14 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             add(oid, &definition.name, 2597, b'd');
         } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');
+            if let Some(mid) = definition.multirange_oid {
+                add(
+                    mid,
+                    &super::super::enums::multirange_name(&definition.name),
+                    4231,
+                    b'm',
+                );
+            }
         } else {
             add(oid, &definition.name, 3506, b'e');
         }

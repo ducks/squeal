@@ -173,6 +173,7 @@ pub(super) fn validate_enum_references(
         || matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
         || matches!(&expr.kind, Kind::Literal(Value::Hstore(oid,_)) if registry.hstore_oid()!=Some(*oid))
         || matches!(expr.ty,Type::Range(k) if !k.registered(registry))
+        || matches!(expr.ty,Type::MultiRange(k) if !k.registered(registry))
         || matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
         || matches!(expr.ty,Type::Array(element @ super::array::Element::Enum(oid,_)) if registry.array_element(oid)!=Some(element))
         || matches!(&expr.kind,Kind::Literal(value) if !super::enums::valid_members(value,registry))

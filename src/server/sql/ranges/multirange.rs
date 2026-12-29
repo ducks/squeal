@@ -10,9 +10,14 @@ pub enum MultiKind {
     Timestamptz,
     Date,
     Int8,
+    Text(u32),
 }
 
 impl MultiKind {
+    pub fn registered(self, registry: &crate::sql::enums::Registry) -> bool {
+        !matches!(self, Self::Text(_)) || registry.multirange(self.oid() as u32) == Some(self)
+    }
+
     pub fn range(self) -> Kind {
         match self {
             Self::Numeric => Kind::Numeric,
@@ -20,6 +25,7 @@ impl MultiKind {
             Self::Timestamptz => Kind::Timestamptz,
             Self::Date => Kind::Date,
             Self::Int8 => Kind::Int8,
+            Self::Text(id) => Kind::User(id, Definition::TextC),
         }
     }
 
@@ -30,6 +36,7 @@ impl MultiKind {
             Self::Timestamptz => "tstzmultirange",
             Self::Date => "datemultirange",
             Self::Int8 => "int8multirange",
+            Self::Text(_) => "multirange",
         }
     }
 
@@ -40,6 +47,7 @@ impl MultiKind {
             Self::Timestamptz => 4534,
             Self::Date => 4535,
             Self::Int8 => 4536,
+            Self::Text(id) => id.saturating_add(1) as i32,
         }
     }
 

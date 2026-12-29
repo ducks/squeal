@@ -276,7 +276,10 @@ impl Int4Range {
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     let source = source.string_cast_type();
     let target = target.string_cast_type();
-    if source == target {
+    if source == target
+        || (source == Type::Int4Range && target == Type::Int4MultiRange)
+        || matches!(target,Type::MultiRange(kind) if source==Type::Range(kind.range()))
+    {
         return Ok(());
     }
     if !matches!(
@@ -331,6 +334,9 @@ pub fn cast(
             "0A000",
             "cannot accept a value of type anyrange",
         )),
+        (value @ Value::Range(_), Type::MultiRange(_)) => {
+            super::ranges::multirange::union(vec![value], target)
+        }
         (value @ Value::MultiRange(_), Type::MultiRange(_)) => Ok(value),
         (Value::Text(text), Type::MultiRange(kind)) => kind.input(&text, context),
         (Value::MultiRange(parts), _) => cast_context(
@@ -395,28 +401,54 @@ pub(super) fn parse_parts<T>(
     if input_text.len() > MAX_INPUT {
         return Err(SqlError::new("54000", "multirange input too long"));
     }
+    let eof = || invalid().detail("Unexpected end of input.");
     let mut rest = input_text
-        .trim()
+        .trim_ascii()
         .strip_prefix('{')
-        .and_then(|s| s.strip_suffix('}'))
-        .ok_or_else(invalid)?
-        .trim();
+        .ok_or_else(|| invalid().detail("Missing left brace."))?
+        .trim_ascii_start();
     let mut parts = Vec::new();
-    while !rest.is_empty() {
-        let len = if rest.starts_with(['[', '(']) {
-            rest.find([']', ')']).ok_or_else(invalid)? + 1
-        } else {
-            rest.find(',').unwrap_or(rest.len())
-        };
-        let range = parse(&rest[..len])?;
-        parts.push(range);
-        rest = rest[len..].trim_start();
-        if !rest.is_empty() {
-            rest = rest.strip_prefix(',').ok_or_else(invalid)?.trim_start();
-            if rest.is_empty() {
-                return Err(invalid());
+    if !rest.starts_with('}') {
+        loop {
+            let end = if rest.starts_with(['[', '(']) {
+                let mut quoted = false;
+                let mut chars = rest.char_indices();
+                loop {
+                    match chars.next().ok_or_else(eof)? {
+                        (_, '\\') => {
+                            chars.next().ok_or_else(eof)?;
+                        }
+                        (_, '"') => quoted = !quoted,
+                        (i, ']' | ')') if !quoted => break i + 1,
+                        _ => {}
+                    }
+                }
+            } else if rest
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("empty"))
+            {
+                5
+            } else if rest.is_empty() {
+                return Err(eof());
+            } else {
+                return Err(invalid().detail("Expected range start."));
+            };
+            parts.push(parse(&rest[..end])?);
+            rest = rest[end..].trim_ascii_start();
+            if rest.starts_with('}') {
+                break;
             }
+            if rest.is_empty() {
+                return Err(eof());
+            }
+            rest = rest
+                .strip_prefix(',')
+                .ok_or_else(|| invalid().detail("Expected comma or end of multirange."))?
+                .trim_ascii_start();
         }
+    }
+    if rest.len() != 1 {
+        return Err(invalid().detail("Junk after closing right brace."));
     }
     Ok(parts)
 }

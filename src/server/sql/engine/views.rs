@@ -203,6 +203,7 @@ impl Catalog {
             .enum_types()
             .resolve(Some("public"), &name.name)
             .is_some()
+            || self.enum_types().multirange_named(&name.name).is_some()
             || self.enum_types().vector.owns_name(&name.name)
             || (name.name == "hstore" && self.enum_types().hstore.is_some())
         {
@@ -380,6 +381,7 @@ impl Catalog {
                 || self.tables.contains_key(name)
                 || self.sequences.contains_key(name)
                 || self.enum_types().resolve(Some("public"), name).is_some()
+                || self.enum_types().multirange_named(name).is_some()
             {
                 return Err(limit("invalid stored view name"));
             }

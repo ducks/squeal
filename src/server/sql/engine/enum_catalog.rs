@@ -66,6 +66,7 @@ impl Catalog {
                 if self.tables.contains_key(&new)
                     || self.views.contains_key(&new)
                     || registry.resolve(Some("public"), &new).is_some()
+                    || registry.multirange_named(&new).is_some()
                 {
                     return Err(SqlError::new(
                         "42710",
@@ -330,6 +331,7 @@ impl Catalog {
         }
         match ty {
             Type::Range(kind) => kind.registered(self.enum_types()),
+            Type::MultiRange(kind) => kind.registered(self.enum_types()),
             Type::Array(super::super::array::Element::Range(super::super::ranges::Kind::User(
                 ..,
             ))) => false,
@@ -384,6 +386,7 @@ impl Catalog {
             if definition
                 .array_oid
                 .iter()
+                .chain(&definition.multirange_oid)
                 .chain(&definition.label_oids)
                 .chain(&definition.relation)
                 .any(|id| {
@@ -396,6 +399,10 @@ impl Catalog {
             if u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
                 || self.relation_oids.values().any(|value| value == oid)
                 || self.tables.contains_key(&definition.name)
+                || (definition.multirange_oid.is_some()
+                    && self
+                        .tables
+                        .contains_key(&super::super::enums::multirange_name(&definition.name)))
             {
                 return Err(limit("invalid stored enum identity"));
             }
@@ -437,7 +444,20 @@ impl Catalog {
         self.check_relation_oid_capacity()?;
         let oid = self.next_relation_oid.expect("checked allocator") as u32;
         let mut registry = self.enum_types().clone();
-        let count = if range.is_none() { 2 + labels.len() } else { 1 };
+        let count = match range {
+            None => 2 + labels.len(),
+            Some(super::super::ranges::Definition::TextC) => {
+                let companion = super::super::enums::multirange_name(&name);
+                if self.tables.contains_key(&companion) || self.views.contains_key(&companion) {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("type \"{companion}\" already exists"),
+                    ));
+                }
+                2
+            }
+            Some(_) => 1,
+        };
         registry.insert_type(oid, name, labels, range)?;
         registry
             .definitions
@@ -476,8 +496,10 @@ impl Catalog {
             self.namespaces.acls.move_owner(old, oid);
         }
         let def = &self.enum_types().definitions[&oid];
-        let next =
-            u64::from(oid) + 1 + u64::from(def.array_oid.is_some()) + def.label_oids.len() as u64;
+        let next = u64::from(oid)
+            + 1
+            + u64::from(def.array_oid.is_some() || def.multirange_oid.is_some())
+            + def.label_oids.len() as u64;
         self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(next));
         self.enum_type_catalog.take();
         self.enum_label_catalog.take();
