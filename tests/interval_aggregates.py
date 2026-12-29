@@ -1,5 +1,5 @@
 """Compare interval extrema, sums and averages against PostgreSQL."""
-from interval_fields import compare
+from query_comparison import compare
 from storage import ROOT
 
 

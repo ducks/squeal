@@ -1,5 +1,5 @@
 """Check interval field normalization including PostgreSQL overflow cases."""
-from interval_fields import compare
+from query_comparison import compare
 from storage import ROOT
 
 

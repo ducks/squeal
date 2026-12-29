@@ -59,6 +59,9 @@ pub enum Function {
     TextLeft = 3060,
     TextRight = 3061,
     Reverse = 3062,
+    BothTrim = 885,
+    LeftTrim = 881,
+    RightTrim = 882,
     QuoteLiteral = 1283,
     Concat = 3058,
     ConcatWs = 3059,
@@ -266,6 +269,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("left", Function::TextLeft),
     ("right", Function::TextRight),
     ("reverse", Function::Reverse),
+    ("btrim", Function::BothTrim),
+    ("ltrim", Function::LeftTrim),
+    ("rtrim", Function::RightTrim),
     ("quote_literal", Function::QuoteLiteral),
     ("concat", Function::Concat),
     ("concat_ws", Function::ConcatWs),
@@ -530,6 +536,10 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        6382 => return Some("reverse"),
+        875 | 6195 => return Some("ltrim"),
+        876 | 6196 => return Some("rtrim"),
+        884 | 2015 => return Some("btrim"),
         6430 => return Some("uuidv7"),
         384 => return Some("array_to_string"),
         219 => return Some("float8mi"),

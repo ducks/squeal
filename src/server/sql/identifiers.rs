@@ -101,6 +101,14 @@ pub(super) fn bind(
         (Function::ArrayLength, 2) => Type::Int4,
         (Function::UserById, 1) => Type::Name,
         (Function::ArrayToString, 2 | 3) => Type::Text,
+        (Function::Reverse, 1) if args[0].ty == Type::Bytea => Type::Bytea,
+        (Function::BothTrim | Function::LeftTrim | Function::RightTrim, 1..=2) => {
+            if args.len() == 2 && args.iter().any(|a| a.ty == Type::Bytea) {
+                Type::Bytea
+            } else {
+                Type::Text
+            }
+        }
         (Function::Reverse | Function::QuoteLiteral, 1)
         | (Function::TextRight, 2)
         | (Function::Concat, 1..=100)
@@ -117,6 +125,10 @@ pub(super) fn bind(
     };
     for (i, arg) in args.iter_mut().enumerate() {
         let target = match (function, i) {
+            (
+                Function::Reverse | Function::BothTrim | Function::LeftTrim | Function::RightTrim,
+                _,
+            ) => result,
             (Function::RowToJson, 0) => {
                 if matches!(arg.ty, Type::Composite(_) | Type::Record)
                     || matches!(arg.kind, Kind::Literal(Value::Null))
@@ -296,6 +308,67 @@ pub(super) fn evaluate(
             Ok(Value::Text(out))
         }
         (_, args) if args.contains(&Value::Null) => Ok(Value::Null),
+        (Function::Reverse, [Value::Bytes(bytes)]) => {
+            Ok(Value::Bytes(bytes.iter().rev().copied().collect()))
+        }
+        (
+            Function::BothTrim | Function::LeftTrim | Function::RightTrim,
+            [Value::Text(text), rest @ ..],
+        ) => {
+            let set = match rest {
+                [] => " ",
+                [Value::Text(set)] => set.as_str(),
+                _ => return Err(SqlError::new("XX000", "invalid trim characters")),
+            };
+            // A bit per Unicode scalar keeps membership checks bounded even
+            // when the trim set repeats a character many times.
+            let mut bits = Vec::<u64>::new();
+            for ch in set.chars() {
+                let code = ch as usize;
+                if bits.len() <= code / 64 {
+                    bits.resize(code / 64 + 1, 0);
+                }
+                bits[code / 64] |= 1 << (code % 64);
+            }
+            let member = |ch: char| {
+                let code = ch as usize;
+                bits.get(code / 64)
+                    .is_some_and(|word| word & (1 << (code % 64)) != 0)
+            };
+            let text = if function != Function::RightTrim {
+                text.trim_start_matches(member)
+            } else {
+                text
+            };
+            let text = if function != Function::LeftTrim {
+                text.trim_end_matches(member)
+            } else {
+                text
+            };
+            Ok(Value::Text(text.into()))
+        }
+        (
+            Function::BothTrim | Function::LeftTrim | Function::RightTrim,
+            [Value::Bytes(bytes), Value::Bytes(set)],
+        ) => {
+            let mut member = [false; 256];
+            for &byte in set {
+                member[byte as usize] = true;
+            }
+            let mut start = 0;
+            let mut end = bytes.len();
+            if function != Function::RightTrim {
+                while start < end && member[bytes[start] as usize] {
+                    start += 1;
+                }
+            }
+            if function != Function::LeftTrim {
+                while end > start && member[bytes[end - 1] as usize] {
+                    end -= 1;
+                }
+            }
+            Ok(Value::Bytes(bytes[start..end].to_vec()))
+        }
         (Function::Reverse, [Value::Text(text)]) => Ok(Value::Text(text.chars().rev().collect())),
         (Function::TextRight, [Value::Text(text), Value::Integer(count)]) => {
             let n = count.unsigned_abs() as usize;

@@ -2957,6 +2957,9 @@ fn bind_scalar(
                 | Function::Format
                 | Function::Concat
                 | Function::ConcatWs
+                | Function::BothTrim
+                | Function::LeftTrim
+                | Function::RightTrim
                 | Function::Reverse
                 | Function::QuoteLiteral
                 | Function::TextRight
