@@ -2,10 +2,10 @@
 
 ## In-memory SQL compatibility
 
-At eb6c80b0, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
-files in memory. The rangetypes script passed with its original test_setup
-dependency. All 107 files from the [previous result](../evidence/milestones/414-upstream-timestamp.json)
-still pass. Reaching 202 requires 94 more files.
+At eba65931, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
+files in memory. The [previous 108 files](../evidence/milestones/427-upstream-ranges.json)
+all still pass. The four direct failures improved without adding any
+whole-file passes. Reaching 202 requires 94 more files.
 
 Both engines passed all 85 standalone files independently. Squeal also
 passed setup alone. The full run finished with pg_regress exit 1 and 125
@@ -14,7 +14,7 @@ and select_distinct_on depends on a failed create_index. Both remain excluded.
 After prerequisite checks, strings, timestamptz, interval and multirangetypes
 failed directly and 123 files were blocked.
 
-The [recorded evidence](../evidence/milestones/427-upstream-ranges.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/435-upstream-inputs.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,46 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Progress on direct failures (435)
+
+The table compares output lines added and removed in each unified diff.
+Cascading errors can affect many lines. These counts measure the size
+of the output differences and carry no credit toward the pass count.
+
+| File | Lines at 427 | Lines at 435 | First remaining difference |
+| --- | ---: | ---: | --- |
+| [strings](STRING-CONTINUATION.md) | 2113 | 2069 | Disabling standard_conforming_strings |
+| [interval](INTERVAL-FIELDS.md) | 1780 | 971 | Ordinary btree index on interval |
+| [timestamptz](RELATIVE-DATES.md) | 3432 | 2594 | AT TIME ZONE |
+| [multirangetypes](TEXT-MULTIRANGE.md) | 3422 | 3075 | Multirange unnest |
+
+For each run, use its core artifacts directory from the milestone JSON as
+`run`. The first two lines of each diff are file headers.
+
+```sh
+expected=.cache/core-reference/postgresql-18.7/src/test/regress/expected
+for t in strings interval timestamptz multirangetypes; do
+    diff -U0 "$expected/$t.out" "$run/regress/results/$t.out" | sed '1,2d' | grep -c '^[+-]'
+done
+make lint
+RUST_MIN_STACK=8388608 make test
+cargo build --bin squeal
+for t in interval_fields interval_operators interval_arithmetic epoch_interval \
+    string_continuation escape_strings relative_dates timestamp_input \
+    text_multirange range_subtypes range_outputs range_polymorphism; do
+    python3 "tests/$t.py" || exit 1
+done
+make test-sql
+make test-storage
+```
+
+Strict lint passed on Rust 1.86 and 1.99.1. The unit suites passed 486 Rust
+tests (six ignored) and 26 Python tests. The focused comparisons passed
+with the protocol limitation described in [Text multiranges](TEXT-MULTIRANGE.md).
+All 2,102 SQL comparisons and 205 storage tests passed. A concurrent debug
+rebuild interrupted the first storage run. The suite was rerun after the
+debug executable was in place.
 
 ## Range verification
 
@@ -56,7 +96,7 @@ All focused suites passed. Strict lint passed on Rust 1.86 and 1.99.1.
 The integrated build passed 482 Rust tests (six ignored), 26 Python tests,
 2,102 SQL comparisons, the protocol checks and 205 storage tests.
 
-The first differences in the four direct failures involve newline-separated
+At milestone 427 the first differences in the four direct failures involved newline-separated
 string literals, relative dates such as `today` for timestamptz, mixed-sign
 day and time intervals, and the multirange type for a user-defined text range.
 
