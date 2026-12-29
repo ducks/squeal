@@ -404,7 +404,8 @@ impl Definition {
             }) {
                 return Err(limit("invalid btree text class"));
             }
-            if !key.ty.is_mac()
+            if !crate::sql::ranges::btree(key.ty)
+                && !key.ty.is_mac()
                 && key.ty != crate::sql::tid::TYPE
                 && !matches!(
                     key.ty,
@@ -420,7 +421,6 @@ impl Definition {
                         | Type::Date
                         | Type::Timestamp(_)
                         | Type::Timestamptz(_)
-                        | Type::Range(crate::sql::ranges::Kind::Numeric)
                         | Type::Uuid
                         | crate::sql::txid::XID8
                         | Type::Inet

@@ -1,0 +1,15 @@
+what = "Define int4 array and varying bit ranges with ordered bounds and btree support including C-collated text ranges."
+why = "The rangetypes regression compares array endpoints and subtracts sets of varbit ranges without a hash operator."
+how = "Use native array and bit codecs, register subtype identities and handle EXCEPT by subtracting sorted bounded query inputs."
+backup = "Keep unsupported subtypes and hash index classes explicit. Preserve the range text and set-operation budgets."
+[context]
+id = "418-range-subtypes"
+status = "complete"
+branch = "feat/range-subtypes"
+depends_on = ["044-user-ranges","364-numrange-indexes","011b128-union"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes.c","src/backend/executor/nodeSetOp.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare typed constructors, containment, set difference, text and binary codecs, metadata and ordered index scans including restart on both storage layouts."]
+validation = ["cargo build --bin squeal && python3 tests/range_subtypes.py && python3 tests/user_ranges.py && python3 tests/union.py"]
+evidence = ["docs/RANGE-SUBTYPES.md"]

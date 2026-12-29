@@ -131,6 +131,14 @@ pub enum DerivedMode {
     #[serde(skip)]
     LateralValues,
 }
+// Preserve the existing boolean representation of UNION arms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum SetOp {
+    Union(bool),
+    Except { all: bool },
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Select {
@@ -138,7 +146,7 @@ pub struct Select {
     #[serde(default)]
     pub distinct_on: Box<[Expr]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unions: Vec<(bool, Select)>,
+    pub unions: Vec<(SetOp, Select)>,
     #[serde(skip)]
     pub exists_keys: Option<usize>,
     #[serde(skip)]
@@ -2812,7 +2820,7 @@ impl Parser<'_> {
         }
         let mut rows = rows.into_iter();
         let mut query = rows.next().unwrap();
-        query.unions = rows.map(|row| (true, row)).collect();
+        query.unions = rows.map(|row| (SetOp::Union(true), row)).collect();
         Ok(query)
     }
 
@@ -3815,7 +3823,11 @@ impl Parser<'_> {
         Ok(())
     }
     fn select_tail(&mut self, mut query: Select) -> Result<Select> {
-        while self.eat("union") {
+        while self.is("union") || self.is("except") {
+            let except = self.eat("except");
+            if !except {
+                self.expect("union")?;
+            }
             if query.unions.len() >= 15 {
                 return Err(SqlError::new("54000", "UNION arm limit exceeded"));
             }
@@ -3841,7 +3853,12 @@ impl Parser<'_> {
                 self.expect("select")?;
                 self.select_arm()?
             };
-            query.unions.push((all, arm));
+            let operation = if except {
+                SetOp::Except { all }
+            } else {
+                SetOp::Union(all)
+            };
+            query.unions.push((operation, arm));
         }
         let outer = self
             .memberships
@@ -7214,7 +7231,20 @@ impl Parser<'_> {
                 "type attribute \"subtype\" is required",
             )),
             Some(Type::Int4) if diff.is_none() && collation.is_none() => Ok(Definition::Int4),
-            Some(Type::Int4 | Type::Float8) if collation.is_some() => Err(SqlError::new(
+            Some(Type::Array(super::array::Element::Int4))
+                if diff.is_none() && collation.is_none() =>
+            {
+                Ok(Definition::Int4Array)
+            }
+            Some(Type::Varbit(_)) if diff.is_none() && collation.is_none() => {
+                Ok(Definition::Varbit)
+            }
+            Some(
+                Type::Int4
+                | Type::Float8
+                | Type::Array(super::array::Element::Int4)
+                | Type::Varbit(_),
+            ) if collation.is_some() => Err(SqlError::new(
                 "42809",
                 "range collation specified but subtype does not support collation",
             )),
@@ -7226,7 +7256,12 @@ impl Parser<'_> {
             {
                 Ok(Definition::Float8Diff)
             }
-            Some(Type::Float8 | Type::Text) if diff.is_some() => Err(SqlError::new(
+            Some(
+                Type::Float8
+                | Type::Text
+                | Type::Array(super::array::Element::Int4)
+                | Type::Varbit(_),
+            ) if diff.is_some() => Err(SqlError::new(
                 "42883",
                 "unsupported subtype difference function",
             )),
@@ -7239,7 +7274,7 @@ impl Parser<'_> {
             }
             _ => Err(SqlError::new(
                 "0A000",
-                "expected int4, float8 or C-collated text range subtype",
+                "unsupported range subtype or collation",
             )),
         }
     }

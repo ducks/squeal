@@ -13,10 +13,13 @@ pub(super) fn prepare<'a>(
     catalog: &'a Catalog,
     context: BindingContext,
 ) -> Result<SourcePlan<'a>> {
-    let (all, term) = query
+    let (op, term) = query
         .unions
         .pop()
         .ok_or_else(|| SqlError::new("XX000", "missing recursive term"))?;
+    let crate::sql::parser::SetOp::Union(all) = op else {
+        return Err(SqlError::new("0A000", "recursive terms require UNION"));
+    };
     let mut seed = prepare_select_bound(query, catalog, &[], None, context)?;
     let mut columns = seed.describe();
     if labels.len() > columns.len() {

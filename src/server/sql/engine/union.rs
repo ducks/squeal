@@ -1,9 +1,12 @@
-use super::super::{inference, order, parser::ExprKind};
+use super::super::{
+    inference, order,
+    parser::{ExprKind, SetOp},
+};
 use super::*;
 use std::cmp::Ordering;
 
 pub(super) struct Tail<'a> {
-    pub(super) arms: Vec<(bool, PreparedSelect<'a>)>,
+    pub(super) arms: Vec<(SetOp, PreparedSelect<'a>)>,
     order: Vec<(usize, bool)>,
     pub(super) offset: Option<Bound>,
     pub(super) count: Option<Bound>,
@@ -48,14 +51,18 @@ pub(super) fn prepare<'a>(
     };
     let first_positions = positions(&select);
     let mut first = arm(select)?;
-    let mut arms: Vec<(bool, PreparedSelect<'a>)> = Vec::new();
-    for (all, query) in unions {
+    let mut arms: Vec<(SetOp, PreparedSelect<'a>)> = Vec::new();
+    for (op, query) in unions {
+        let name = match op {
+            SetOp::Union(_) => "UNION",
+            SetOp::Except { .. } => "EXCEPT",
+        };
         let right_positions = positions(&query);
         let mut right = arm(query)?;
         if right.projections.len() != first.projections.len() {
             return Err(SqlError::new(
                 "42601",
-                "each UNION query must have the same number of columns",
+                format!("each {name} query must have the same number of columns"),
             ));
         }
         // Type resolution is pairwise. Two unknowns form text before the next arm.
@@ -69,13 +76,9 @@ pub(super) fn prepare<'a>(
                 first_positions.get(i).copied().unwrap_or(1),
                 right_positions.get(i).copied().unwrap_or(1),
             ];
-            let (ty, mut coerced) = bind::common_type(
-                vec![left.clone(), next.clone()],
-                &locations,
-                "UNION",
-                binding,
-            )?;
-            if !all {
+            let (ty, mut coerced) =
+                bind::common_type(vec![left.clone(), next.clone()], &locations, name, binding)?;
+            if op != SetOp::Union(true) {
                 super::super::array_cast::require_concrete(ty)?;
                 if matches!(ty, Type::PgNodeTree | Type::Cstring | Type::Json) {
                     return Err(SqlError::new(
@@ -88,7 +91,11 @@ pub(super) fn prepare<'a>(
                 }
             }
             // Moving a lossy conversion ahead of DISTINCT could merge unequal rows.
-            if (left.ty != ty && (first.distinct || arms.iter().any(|(all, p)| !all || p.distinct)))
+            if (left.ty != ty
+                && (first.distinct
+                    || arms
+                        .iter()
+                        .any(|(prior, p)| *prior != SetOp::Union(true) || p.distinct)))
                 || (next.ty != ty && right.distinct)
             {
                 return Err(SqlError::new(
@@ -107,7 +114,7 @@ pub(super) fn prepare<'a>(
         }
         // The compound statement supplies a shared relation registry to all arms.
         right.relations = Default::default();
-        arms.push((all, right));
+        arms.push((op, right));
     }
 
     let aliases = BTreeMap::new();
@@ -184,15 +191,17 @@ impl Tail<'_> {
         if count == 0 {
             return Ok(());
         }
-        let stream = self.order.is_empty() && self.arms.iter().all(|(all, _)| *all);
+        let stream =
+            self.order.is_empty() && self.arms.iter().all(|(op, _)| *op == SetOp::Union(true));
         let max_input = if stream { MAX_TABLE_ROWS } else { MAX_ROWS };
         let mut rows = Vec::new();
         let mut seen = 0u64;
         let mut bytes = relations.bytes();
         let mut done = false;
-        for (all, arm) in
-            std::iter::once((true, first)).chain(self.arms.iter().map(|(all, arm)| (*all, arm)))
+        for (op, arm) in std::iter::once((SetOp::Union(true), first))
+            .chain(self.arms.iter().map(|(op, arm)| (*op, arm)))
         {
+            let split = rows.len();
             arm.visit_single(parameters, context, &mut |row| {
                 seen += 1;
                 bytes += row.iter().map(Value::bytes).sum::<usize>();
@@ -211,9 +220,13 @@ impl Tail<'_> {
             if done {
                 return Ok(());
             }
-            if !all {
-                rows.sort_unstable();
-                rows.dedup();
+            match op {
+                SetOp::Union(true) => {}
+                SetOp::Union(false) => {
+                    rows.sort_unstable();
+                    rows.dedup();
+                }
+                SetOp::Except { all } => subtract(&mut rows, split, all),
             }
         }
         if !self.order.is_empty() {
@@ -236,6 +249,30 @@ impl Tail<'_> {
         }
         Ok(())
     }
+}
+
+// Set operations compare whole rows with NULLs equal. A sorted merge works
+// without a hash operator for the subtype and consumes one right-hand row
+// per match for EXCEPT ALL.
+fn subtract(rows: &mut Vec<Vec<Value>>, split: usize, all: bool) {
+    let mut right = rows.split_off(split);
+    rows.sort_unstable();
+    right.sort_unstable();
+    if !all {
+        rows.dedup();
+    }
+    let mut remaining = right.iter().peekable();
+    rows.retain(|left| {
+        while remaining.peek().is_some_and(|v| *v < left) {
+            remaining.next();
+        }
+        if remaining.peek() == Some(&left) {
+            remaining.next();
+            false
+        } else {
+            true
+        }
+    });
 }
 
 #[cfg(test)]
