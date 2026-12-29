@@ -316,17 +316,17 @@ impl Catalog {
                         "ALTER VIEW"
                     }
                     Command::AddColumn(n, col, ty, only) => {
-                        require_writable_with_path(&n, path, "table")?;
+                        candidate.require_public_alter_target(&n, context, "table")?;
                         candidate.add_column(&n.name, &col, ty, only, actor, notices)?;
                         "ALTER TABLE"
                     }
                     Command::RenameTable(name, new) => {
-                        require_writable_with_path(&name, path, "relation")?;
+                        candidate.require_public_alter_target(&name, context, "relation")?;
                         candidate.rename_table(&name.name, new, actor)?;
                         "ALTER TABLE"
                     }
                     Command::RenameColumn(n, old, new, only) => {
-                        require_writable_with_path(&n, path, "table")?;
+                        candidate.require_public_alter_target(&n, context, "table")?;
                         candidate.rename_column(&n.name, &old, &new, only, actor)?;
                         "ALTER TABLE"
                     }
