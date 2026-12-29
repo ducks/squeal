@@ -94,6 +94,9 @@ fn local_offset(
     {
         return Ok(east);
     }
+    if let ("", timezone::TimeZone::Fixed(east)) = (zone, context.timezone) {
+        return Ok(east);
+    }
     let tz = match zone {
         "" if context.timezone == timezone::TimeZone::Utc => return Ok(0),
         "" | "america/los_angeles" => timezone::los_angeles(),

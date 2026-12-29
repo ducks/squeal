@@ -142,7 +142,7 @@ pub(in crate::sql) fn rows(context: EvaluationContext, group: &str) -> Result<(R
         values.insert(name.to_string(), entry);
     }
     let local = match context.timezone {
-        TimeZone::Utc => &jiff::tz::TimeZone::UTC,
+        TimeZone::Utc | TimeZone::Fixed(_) => &jiff::tz::TimeZone::UTC,
         TimeZone::LosAngeles => los_angeles(),
     };
     for (name, entry) in meanings(local, now) {

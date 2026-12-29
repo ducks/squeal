@@ -1,0 +1,15 @@
+what = "Interpret numeric session time zone settings as fixed offsets."
+why = "The upstream tstzrange comparisons use a fixed session displacement for local rendering."
+how = "Parse numeric hours, preserve the canonical setting and use the same offset for local input, timestamp output and time conversion."
+backup = "Keep unsupported zone names explicit and leave named-zone transition rules intact."
+[context]
+id = "419-fixed-timezone"
+status = "complete"
+branch = "feat/fixed-timezone"
+depends_on = ["104-time-zones","415-rust-lint"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/variable.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare fixed offsets, session reset, typed timestamp conversions and range output with the pinned server."]
+validation = ["cargo build --bin squeal && python3 tests/fixed_timezone.py"]
+evidence = ["docs/FIXED-TIMEZONE.md"]

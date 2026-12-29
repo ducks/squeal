@@ -230,7 +230,7 @@ impl Settings {
             statement_deadline: None,
             statement_timestamp: None,
             transaction_timestamp: None,
-            timezone: super::timezone::TimeZone::from_name(&self.timezone)
+            timezone: super::timezone::TimeZone::from_setting(&self.timezone)
                 .expect("validated timezone setting"),
             bytea_escape: self.bytea_output == "escape",
             iso_interval: self.interval_style == "iso_8601",
@@ -724,17 +724,15 @@ impl Settings {
                 };
             }
             "TimeZone" => {
-                self.timezone = match lower.as_str() {
-                    "utc" => "UTC",
-                    "america/los_angeles" => "America/Los_Angeles",
-                    _ => {
-                        return Err(SqlError::new(
-                            "0A000",
-                            "only UTC and America/Los_Angeles time zones are supported",
-                        ));
-                    }
-                }
-                .into();
+                self.timezone = super::timezone::TimeZone::from_setting(&lower)
+                    .ok_or_else(|| {
+                        if lower.parse::<f64>().is_ok_and(|n| !n.is_finite()) {
+                            invalid().detail("UTC timezone offset is out of range.")
+                        } else {
+                            SqlError::new("0A000", "unsupported session time zone")
+                        }
+                    })?
+                    .setting();
             }
             "DateStyle" => {
                 let mut style = None;
