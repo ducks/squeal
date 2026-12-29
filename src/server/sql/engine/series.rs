@@ -1,5 +1,5 @@
 use super::*;
-use crate::sql::numeric;
+use crate::sql::{clock_types, discovery::Kind as Scalar, numeric, timezone::TimeZone};
 
 pub(super) fn plan<'a>(
     alias: String,
@@ -11,27 +11,52 @@ pub(super) fn plan<'a>(
     if !(2..=3).contains(&args.len()) {
         return Err(invalid());
     }
-    let mut ty = Type::Int4;
-    let mut bound = Vec::new();
-    for expr in &args {
-        let value = bind::bind_with_context(expr, columns, context)?;
-        match value.ty.numeric_base() {
-            Type::Numeric => ty = Type::Numeric,
-            Type::Int8 if ty != Type::Numeric => ty = Type::Int8,
-            Type::Int8 | Type::Int4 | Type::Int2 | Type::Unknown => {}
-            _ => return Err(invalid()),
-        }
-        bound.push(value);
-    }
+    let bound = args
+        .iter()
+        .map(|expr| bind::bind_with_context(expr, columns, context))
+        .collect::<Result<Vec<_>>>()?;
     if bound.iter().all(|v| v.ty == Type::Unknown) {
         return Err(SqlError::new(
             "42725",
             "generate_series argument types are ambiguous",
         ));
     }
+    let ty = if bound[..2]
+        .iter()
+        .any(|v| matches!(v.ty, Type::Timestamp(_)))
+    {
+        if bound.len() != 3
+            || !bound[..2]
+                .iter()
+                .all(|v| matches!(v.ty, Type::Timestamp(_) | Type::Unknown))
+            || !matches!(bound[2].ty, Type::Scalar(Scalar::Interval) | Type::Unknown)
+        {
+            return Err(invalid());
+        }
+        Type::Timestamp(None)
+    } else {
+        let mut ty = Type::Int4;
+        for value in &bound {
+            match value.ty.numeric_base() {
+                Type::Numeric => ty = Type::Numeric,
+                Type::Int8 if ty != Type::Numeric => ty = Type::Int8,
+                Type::Int8 | Type::Int4 | Type::Int2 | Type::Unknown => {}
+                _ => return Err(invalid()),
+            }
+        }
+        ty
+    };
     let args = bound
         .into_iter()
-        .map(|v| bind::coerce(v, ty))
+        .enumerate()
+        .map(|(index, v)| {
+            let target = if index == 2 && matches!(ty, Type::Timestamp(_)) {
+                Type::Scalar(Scalar::Interval)
+            } else {
+                ty
+            };
+            bind::coerce_with_context(v, target, context)
+        })
         .collect::<Result<_>>()?;
     Ok(SourcePlan {
         columns: vec![Column {
@@ -91,6 +116,20 @@ pub(super) fn visit(
     max: usize,
     mut emit: impl FnMut(Value) -> Result<()>,
 ) -> Result<()> {
+    visit_until(args, row, parameters, context, max, |value| {
+        emit(value)?;
+        Ok(true)
+    })
+}
+
+pub(super) fn visit_until(
+    args: &[Bound],
+    row: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+    max: usize,
+    mut emit: impl FnMut(Value) -> Result<bool>,
+) -> Result<()> {
     let mut values = [Value::Null, Value::Null, Value::Integer(1)];
     for (slot, arg) in values.iter_mut().zip(args) {
         *slot = bind::evaluate(arg, row, parameters, context)?;
@@ -121,7 +160,9 @@ pub(super) fn visit(
                 return Err(zero_step());
             }
             while if step > 0 { n <= end } else { n >= end } {
-                push(Value::Integer(n))?;
+                if !push(Value::Integer(n))? {
+                    break;
+                }
                 let Some(next) = n.checked_add(step) else {
                     break;
                 };
@@ -151,11 +192,40 @@ pub(super) fn visit(
             }
             let ascending = step > zero;
             while if ascending { n <= end } else { n >= end } {
-                push(Value::Numeric(n.clone()))?;
-                if n == end {
+                if !push(Value::Numeric(n.clone()))? || n == end {
                     break;
                 }
                 n = n.combine(step.clone(), false)?;
+            }
+        }
+        [
+            Value::Timestamp(mut current),
+            Value::Timestamp(end),
+            Value::Scalar(Scalar::Interval, text),
+        ] => {
+            if text.ends_with("infinity") {
+                return Err(SqlError::new("22023", "step size cannot be infinite"));
+            }
+            let parts @ (months, days, micros) = clock_types::interval_parts(&text)?;
+            // Interval comparison counts a month as 30 days. Actual stepping
+            // uses the calendar, including month-end clipping on each advance.
+            let sign =
+                (i128::from(months) * 30 + i128::from(days)) * 86_400_000_000 + i128::from(micros);
+            if sign == 0 {
+                return Err(zero_step());
+            }
+            while if sign > 0 {
+                current <= end
+            } else {
+                current >= end
+            } {
+                // PostgreSQL computes the successor before returning a row,
+                // including the last row, so overflow remains observable.
+                let next = clock_types::shift_parts(current, parts, TimeZone::Utc)?;
+                if !push(Value::Timestamp(current))? {
+                    break;
+                }
+                current = next;
             }
         }
         _ => return Err(SqlError::new("XX000", "invalid series operands")),

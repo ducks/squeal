@@ -1,0 +1,15 @@
+what = "Generate timestamp rows with signed calendar intervals and stop when a streaming consumer has enough rows."
+why = "timestamp.sql exercises hourly scans, limited infinite projections, zero steps and infinite steps."
+how = "Bind timestamp endpoints and an interval, advance local calendar months, days and elapsed microseconds, and retain scan and timeout budgets."
+backup = "Reject nonfinite or zero strides, unsupported signatures and overflows. Keep integer and numeric series behavior."
+[context]
+id = "409-timestamp-series"
+status = "complete"
+branch = "feat/timestamp-series"
+depends_on = ["405-timestamp-bins","359-numeric-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/timestamp.sql"]
+acceptance = ["Compare all timestamp.sql series statements and check calendar boundaries, filters, LIMIT, errors and native resource limits."]
+validation = ["cargo build --bin squeal && python3 tests/timestamp_series.py && python3 tests/numeric_series.py && python3 tests/integer_series.py && python3 tests/uuid_functions.py"]
+evidence = ["docs/TIMESTAMP-SERIES.md"]
