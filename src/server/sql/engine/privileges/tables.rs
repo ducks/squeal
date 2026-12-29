@@ -239,6 +239,7 @@ impl Catalog {
             .keys()
             .filter(|n| owned(n))
             .map(|n| RelationName {
+                position: None,
                 schema: Some("public".into()),
                 name: n.clone(),
             })
@@ -261,6 +262,7 @@ impl Catalog {
                 .ok_or_else(|| SqlError::new("2BP01", "cannot drop dependent views"))?;
             self.drop_view(
                 RelationName {
+                    position: None,
                     schema: Some("public".into()),
                     name: pending.swap_remove(i),
                 },
@@ -281,6 +283,7 @@ impl Catalog {
         for name in sequences {
             execute_with_context(
                 Statement::DropSequence(RelationName {
+                    position: None,
                     schema: Some("public".into()),
                     name,
                 }),
