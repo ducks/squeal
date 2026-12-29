@@ -49,7 +49,7 @@ def observe(port, native=False):
             errors = [(e['fields']['M'], e['fields'].get('P')) for e in events if e['tag'] == 'E']
             results.append((sql, [] if code else fields, rows(events), code, errors))
         if native:
-            assert error_code(query(client, "SELECT date_trunc('day', DATE '2020-01-01')")) == '0A000'
+            assert error_code(query(client, "SELECT date_trunc('timezone', DATE '2020-01-01')")) == '0A000'
     return results
 
 

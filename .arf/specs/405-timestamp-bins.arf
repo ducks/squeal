@@ -1,0 +1,15 @@
+what = "Construct timestamps, truncate calendar fields and bin timestamps relative to an origin."
+why = "timestamp.sql compares aligned bins with date_trunc for AD and BC values and checks separate overflow paths."
+how = "Use typed arguments, checked microsecond arithmetic, Euclidean remainders, calendar month boundaries and canonical interval components."
+backup = "Reject nonpositive, nonfinite or calendar-month strides and report timestamp or interval overflow separately."
+[context]
+id = "405-timestamp-bins"
+status = "complete"
+branch = "feat/timestamp-bins"
+depends_on = ["395-date-constructors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamp.sql"]
+acceptance = ["Compare all timestamp.sql date_bin, date_trunc and make_timestamp statements and test boundary and fractional intervals."]
+validation = ["cargo build --bin squeal && python3 tests/timestamp_bins.py && python3 tests/date_constructors.py && python3 tests/epoch_interval.py && python3 tests/discovery_clock.py"]
+evidence = ["docs/TIMESTAMP-BINS.md"]

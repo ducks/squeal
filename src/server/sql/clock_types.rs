@@ -82,6 +82,32 @@ fn fraction(value: i128) -> String {
         .to_owned()
 }
 
+/// Keep calendar components separate from elapsed microseconds. Callers
+/// handle infinite intervals before requesting their finite components.
+pub(super) fn interval_parts(text: &str) -> Result<(i32, i32, i64)> {
+    let i = Interval::read(text)?;
+    Ok((
+        i32::try_from(i.months).map_err(|_| overflow())?,
+        i32::try_from(i.days).map_err(|_| overflow())?,
+        i64::try_from(i.micros).map_err(|_| overflow())?,
+    ))
+}
+
+pub(super) fn unit(text: &str) -> Option<&'static str> {
+    Some(match text {
+        "y" | "year" | "years" | "yr" | "yrs" => "year",
+        "month" | "months" | "mon" | "mons" => "mon",
+        "w" | "week" | "weeks" => "week",
+        "d" | "day" | "days" => "day",
+        "h" | "hr" | "hrs" | "hour" | "hours" => "hour",
+        "m" | "minute" | "minutes" | "min" | "mins" => "min",
+        "s" | "second" | "seconds" | "sec" | "secs" => "sec",
+        "ms" | "msec" | "msecs" | "msecond" | "mseconds" | "millisecond" | "milliseconds" => "ms",
+        "us" | "usec" | "usecs" | "usecond" | "useconds" | "microsecond" | "microseconds" => "us",
+        _ => return None,
+    })
+}
+
 pub(super) fn interval_key(text: &str) -> Result<String> {
     if text.ends_with("infinity") {
         return Ok(text.into());
@@ -142,6 +168,17 @@ impl Interval {
                 "hour" => value.micros += n * 3600,
                 "min" => value.micros += n * 60,
                 "sec" => value.micros += n,
+                "ms" | "us" => {
+                    // decimal() scales the unit by 10^6. Round sub-microsecond
+                    // fractions to nearest, keeping exact halves toward zero.
+                    let divisor = if unit == "ms" { 1000 } else { SECOND };
+                    let whole = n / divisor;
+                    let twice = (n % divisor).abs() * 2;
+                    value.micros += whole;
+                    if twice > divisor {
+                        value.micros += n.signum();
+                    }
+                }
                 _ => return Err(syntax()),
             }
             Ok(())
@@ -186,22 +223,16 @@ impl Interval {
                     duration = Some(clock(word, true)?);
                     break;
                 }
-                let unit = match words.next() {
-                    Some("year" | "years") => "year",
-                    Some("month" | "months" | "mon" | "mons") => "mon",
-                    Some("week" | "weeks") => "week",
-                    Some("day" | "days") => "day",
-                    Some("hour" | "hours") => "hour",
-                    Some("minute" | "minutes" | "min" | "mins") => "min",
-                    Some("second" | "seconds" | "sec" | "secs") | None => "sec",
-                    _ => return Err(syntax()),
+                let (number, suffix) = match word.find(|c: char| c.is_ascii_alphabetic()) {
+                    Some(i) => word.split_at(i),
+                    None => (word, words.next().unwrap_or("sec")),
                 };
-                add(word, unit)?;
+                add(number, unit(suffix).ok_or_else(syntax)?)?;
             }
             if let Some(duration) = duration {
                 if seen
                     .iter()
-                    .any(|unit| matches!(unit.as_str(), "hour" | "min" | "sec"))
+                    .any(|unit| matches!(unit.as_str(), "hour" | "min" | "sec" | "ms" | "us"))
                 {
                     return Err(unsupported());
                 }
@@ -321,15 +352,18 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
 pub(super) fn scale(left: Value, right: Value) -> Result<Value> {
     match (left, right) {
         (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
-        (Value::Scalar(Kind::Interval, text), Value::Integer(n)) => {
+        (Value::Scalar(Kind::Interval, text), Value::Integer(n))
+        | (Value::Integer(n), Value::Scalar(Kind::Interval, text)) => {
             if text.ends_with("infinity") {
                 return Err(unsupported());
             }
             let mut v = Interval::read(&text)?;
-            if v.months != 0 || v.days != 0 {
-                return Err(unsupported());
-            }
-            v.micros *= i128::from(n);
+            let factor = i128::from(n);
+            v.months *= factor;
+            v.days *= factor;
+            v.micros *= factor;
+            i32::try_from(v.months).map_err(|_| overflow())?;
+            i32::try_from(v.days).map_err(|_| overflow())?;
             i64::try_from(v.micros).map_err(|_| overflow())?;
             Ok(Value::Scalar(Kind::Interval, v.postgres()))
         }
