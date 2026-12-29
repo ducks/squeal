@@ -4492,7 +4492,7 @@ impl PreparedSelect<'_> {
             } else if let Some(plan) = &table {
                 plan.scan(parameters, context, &mut visit)?;
             } else if !grouped {
-                view_execution::scan(plans, parameters, context, &mut visit)?;
+                view_execution::scan(plans, filter.as_ref(), parameters, context, &mut visit)?;
             } else {
                 grouping::scan(self, parameters, context, &mut visit)?;
             }

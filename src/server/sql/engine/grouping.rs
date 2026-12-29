@@ -238,7 +238,13 @@ pub(super) fn scan(
             accumulate(&[n]).map(|_| ())
         })?;
     } else {
-        view_execution::scan(&plan.plans, parameters, context, &mut accumulate)?;
+        view_execution::scan(
+            &plan.plans,
+            plan.filter.as_ref(),
+            parameters,
+            context,
+            &mut accumulate,
+        )?;
     }
     for (mut row, totals) in groups.into_values() {
         totals.append(&plan.aggregates, &mut row)?;

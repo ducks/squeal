@@ -234,7 +234,7 @@ pub(super) fn execute(
 ) -> Result<Value> {
     let mut value = None;
     let mut input = Vec::new();
-    view_execution::scan(&plan.plans, parameters, context, &mut |row| {
+    view_execution::scan(&plan.plans, None, parameters, context, &mut |row| {
         context.check_timeout()?;
         if pairs.fetch_add(1, Ordering::Relaxed) >= 1_000_000 {
             return Err(limit("correlated scalar row comparison limit exceeded"));

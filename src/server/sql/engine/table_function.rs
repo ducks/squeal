@@ -67,6 +67,21 @@ pub(super) fn plan<'a>(
     })
 }
 
+// Only duplicate comparisons whose operands cannot fail or change on
+// recheck. A predicate on the function output needs the joined row.
+fn outer_comparison(filter: &Bound, width: usize) -> bool {
+    let Kind::Binary(op, a, b) = &filter.kind else {
+        return false;
+    };
+    let column_literal = |x: &Bound, y: &Bound| {
+        matches!(x.kind, Kind::Column(i) if i < width) && matches!(y.kind, Kind::Literal(_))
+    };
+    matches!(op.as_str(), "=" | "!=" | "<>" | "<" | ">" | "<=" | ">=")
+        && matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Text)
+        && a.ty == b.ty
+        && (column_literal(a, b) || column_literal(b, a))
+}
+
 impl Plan {
     pub(super) fn expand(
         &self,
@@ -75,12 +90,33 @@ impl Plan {
         context: EvaluationContext,
     ) -> Result<Vec<Vec<Value>>> {
         let mut results = Vec::new();
+        self.visit(&inputs, None, parameters, context, &mut |row| {
+            results.push(row);
+            Ok(true)
+        })?;
+        Ok(results)
+    }
+
+    pub(super) fn visit(
+        &self,
+        inputs: &[Vec<Value>],
+        filter: Option<&Bound>,
+        parameters: &[Value],
+        context: EvaluationContext,
+        visit: &mut dyn FnMut(Vec<Value>) -> Result<bool>,
+    ) -> Result<()> {
         let mut bytes = 0;
+        let mut candidates = 0;
         for input in inputs {
             context.check_timeout()?;
+            if let Some(filter) = filter.filter(|f| outer_comparison(f, input.len())) {
+                if bind::evaluate(filter, input, parameters, context)? != Value::Bool(true) {
+                    continue;
+                }
+            }
             let width = input.iter().map(Value::bytes).sum::<usize>();
-            for values in self.rows(&input, parameters, context)? {
-                if results.len() == MAX_ROWS {
+            for values in self.rows(input, parameters, context)? {
+                if candidates == MAX_ROWS {
                     return Err(limit("cross join row limit exceeded"));
                 }
                 bytes = write::budget(
@@ -89,10 +125,13 @@ impl Plan {
                 )?;
                 let mut row = input.clone();
                 row.extend(values);
-                results.push(row);
+                candidates += 1;
+                if !visit(row)? {
+                    return Ok(());
+                }
             }
         }
-        Ok(results)
+        Ok(())
     }
 
     pub(super) fn rows(
