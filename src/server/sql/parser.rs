@@ -1,3 +1,4 @@
+mod aggregate;
 mod write_rule;
 use super::relation::RelationName;
 use super::types::*;
@@ -434,6 +435,7 @@ pub enum Statement {
     Administration(Administration, String),
     CreateHashClass(RelationName, Type, RelationName),
     CreateFunction(RelationName, super::routines::Body, bool),
+    AggregateDdl(Box<aggregate::Ddl>),
     DropFunction(RelationName, Option<Vec<Type>>),
     CreateView(RelationName, Select, Vec<String>, bool, bool),
     DropView(RelationName, bool),
@@ -2511,29 +2513,9 @@ impl Parser<'_> {
         let ExprKind::Call(name, mut args) = result else {
             return Err(SqlError::new("0A000", "unsupported FILTER expression").at(position));
         };
-        if !matches!(
-            name.as_str(),
-            "count"
-                | "sum"
-                | "avg"
-                | "variance"
-                | "var_samp"
-                | "var_pop"
-                | "stddev"
-                | "stddev_samp"
-                | "stddev_pop"
-                | "bool_or"
-                | "bool_and"
-                | "every"
-                | "min"
-                | "max"
-                | "array_agg"
-                | "range_agg"
-                | "range_intersect_agg"
-                | "string_agg"
-                | "json_agg"
-                | "\0distinct_count"
-        ) && !name.starts_with("\0array_")
+        if !aggregate::builtin_name(&name)
+            && name != "\0distinct_count"
+            && !name.starts_with("\0array_")
         {
             return Err(SqlError::new(
                 "42809",
@@ -5772,6 +5754,9 @@ impl Parser<'_> {
                     invoker,
                 ));
             }
+            if !replace && self.eat("aggregate") {
+                return self.create_aggregate();
+            }
             if self.eat("function") {
                 return self.create_function(replace);
             }
@@ -6739,6 +6724,9 @@ impl Parser<'_> {
                     self.eat("restrict");
                 }
                 return Ok(Statement::DropView(name, cascade));
+            }
+            if self.eat("aggregate") {
+                return self.drop_aggregate();
             }
             if self.eat("function") {
                 let name = self.relation_name()?;
@@ -7789,6 +7777,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateSchema(_)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
+        | Statement::AggregateDdl(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
         | Statement::Collation(..)

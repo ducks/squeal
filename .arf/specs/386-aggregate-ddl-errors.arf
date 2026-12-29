@@ -1,0 +1,15 @@
+what = "Diagnose legacy CREATE AGGREGATE options and missing DROP AGGREGATE signatures."
+why = "The errors regression relies on distinguishing syntax, missing input types and missing support functions."
+how = "Resolve declared types, then look up exact support signatures in the builtin and user routine catalogs."
+backup = "Explicitly reject aggregate creation, replacement and removal."
+[context]
+id = "386-aggregate-ddl-errors"
+status = "complete"
+branch = "feat/aggregate-ddl-errors"
+depends_on = ["382-syntax-diagnostics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/aggregatecmds.c","src/backend/catalog/pg_aggregate.c","src/backend/parser/parse_func.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/errors.sql"]
+acceptance = ["Compare SQLSTATE, message and position for aggregate syntax, option, type and support function errors. Verify rejected DDL preserves catalog state."]
+validation = ["cargo build --bin squeal && python3 tests/aggregate_ddl_errors.py && python3 tests/syntax_diagnostics.py"]
+evidence = ["docs/AGGREGATE-DDL-ERRORS.md"]

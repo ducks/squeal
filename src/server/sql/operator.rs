@@ -216,6 +216,13 @@ const FUNCTIONS: &[(u32, &str, [Type; 2], Type)] = &[
     ),
 ];
 
+pub(super) fn function_result(name: &str, types: &[Type]) -> Option<Type> {
+    FUNCTIONS
+        .iter()
+        .find(|f| f.1 == name && args(&f.2) == types)
+        .map(|f| f.3)
+}
+
 pub fn resolve(name: &str, args: [Type; 2]) -> Option<u32> {
     FUNCTIONS
         .iter()
