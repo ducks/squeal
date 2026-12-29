@@ -78,6 +78,63 @@ pub(super) fn scan(
     Ok(())
 }
 
+// For a simple comparison against a literal the right input can be
+// restricted before building the product. Keep the original column slots
+// for both the comparison and the emitted rows.
+fn restricted_product(
+    plans: &[SourcePlan<'_>],
+    filter: Option<&Bound>,
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Option<Vec<Vec<Value>>>> {
+    let [left, right] = plans else {
+        return Ok(None);
+    };
+    if !matches!(left.kind, SourceKind::Derived(_, false))
+        || !matches!(right.kind, SourceKind::Derived(_, false))
+    {
+        return Ok(None);
+    }
+    let Some(
+        predicate @ Bound {
+            kind: Kind::Binary(op, a, b),
+            ..
+        },
+    ) = filter
+    else {
+        return Ok(None);
+    };
+    let constant = |v: &Bound| {
+        matches!(v.kind, Kind::Literal(_))
+            || matches!(&v.kind, Kind::Cast(inner, _) if v.ty == Type::Numeric && matches!(inner.kind, Kind::Literal(Value::Integer(_))))
+    };
+    let right_column = |v: &Bound| matches!(v.kind, Kind::Column(i) if i >= left.columns.len());
+    if !matches!(op.as_str(), "=" | "<>" | "!=" | ">" | "<" | ">=" | "<=")
+        || !(right_column(a) && constant(b) || right_column(b) && constant(a))
+    {
+        return Ok(None);
+    }
+    let lhs = source_rows(left, 0, parameters, context)?;
+    let rhs = source_rows(right, 0, parameters, context)?;
+    if lhs.len().saturating_mul(rhs.len()) > MAX_ROWS {
+        return Err(limit("cross join row limit exceeded"));
+    }
+    let mut selected = Vec::new();
+    let mut row = vec![Value::Null; left.columns.len()];
+    for candidate in rhs {
+        row.extend(candidate.iter().cloned());
+        if bind::evaluate(predicate, &row, parameters, context)? == Value::Bool(true) {
+            selected.push(candidate);
+        }
+        row.truncate(left.columns.len());
+    }
+    let mut rows = join_rows(selected, &lhs, None, parameters, None, context)?;
+    for row in &mut rows {
+        row.rotate_left(right.columns.len());
+    }
+    Ok(Some(rows))
+}
+
 impl PreparedSelect<'_> {
     pub(super) fn visit_rows(
         &self,
@@ -162,9 +219,12 @@ impl PreparedSelect<'_> {
         }
         let physical = series_plan::Plan::build(self, context.scans.hashagg);
         let tid = tid_plan::Scan::plan(self, context.scans);
+        let restricted =
+            restricted_product(&self.plans, self.filter.as_ref(), parameters, context)?;
         let mut project = |row: &[Value]| {
             if let Some(filter) = self.filter.as_ref().filter(|_| {
-                physical.is_none()
+                restricted.is_none()
+                    && physical.is_none()
                     && table.is_none()
                     && tid.as_ref().is_none_or(tid_plan::Scan::recheck)
             }) {
@@ -188,6 +248,14 @@ impl PreparedSelect<'_> {
             }
             Ok(count.is_none_or(|count| seen < offset.saturating_add(count)))
         };
+        if let Some(rows) = &restricted {
+            for row in rows {
+                if !project(row)? {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         if let Some(plan) = &tid {
             return plan.scan(context, &mut project);
         }

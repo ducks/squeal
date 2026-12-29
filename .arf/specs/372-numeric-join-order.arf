@@ -1,0 +1,15 @@
+what = "Push simple right-side comparisons below derived cross joins and report numeric logarithm wrapper errors."
+why = "The numeric regression divides a repeated VALUES input by a restricted second input and checks SQL function error context."
+how = "Scan a restricted derived input first, evaluate the restriction once per candidate and preserve the logical column order."
+backup = "Leave volatile and mixed-side predicates on the ordinary path and keep candidate limits."
+[context]
+id = "372-numeric-join-order"
+status = "complete"
+branch = "feat/numeric-join-order"
+depends_on = ["362-values-joins","355-numeric-logarithms"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/numeric.sql","src/backend/catalog/system_functions.sql"]
+acceptance = ["Compare unordered division rows and log diagnostics with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/values_joins.py && python3 tests/numeric_logarithms.py"]
+evidence = ["docs/NUMERIC-JOIN-ORDER.md"]

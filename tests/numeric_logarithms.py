@@ -20,7 +20,7 @@ def observe(port):
             assert error_code(events) == code, (sql, events)
             if code:
                 fields = next(e['fields'] for e in events if e['tag'] == 'E')
-                value = (code, fields['M'], events[-1]['status'])
+                value = (code, fields['M'], fields.get('W'), events[-1]['status'])
             else:
                 value = frames(events)
             results.append((sql, value))
@@ -52,6 +52,8 @@ def observe(port):
         check("SELECT log(0,-1.0)", '2201E')
         check("SELECT log(1.0,'inf'::numeric),ln(1e3000)")
         check("SELECT ln(1e-1001),log(10,1e-1001)")
+        check("SELECT log(v) FROM (VALUES (-1.0),(1.0)) t(v)", "2201E")
+        check("SELECT log10(-1.0)", "2201E")
         rng = Random(1355)
         for _ in range(200):
             x = f"{rng.randrange(1, 10**16)}e{rng.randrange(-95, 40)}"

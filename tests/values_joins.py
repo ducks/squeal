@@ -21,7 +21,7 @@ def observe(port):
         scans = " FROM v AS v1(x1), v AS v2(x2)"
         check(numeric + "SELECT x1, x2, x1 + x2 AS sum, x1 - x2 AS diff, x1 * x2 AS prod" + scans)
         check(numeric + "SELECT x1, x2, x1 / x2 AS quot, x1 % x2 AS mod, div(x1, x2) AS div"
-              + scans + " WHERE x2 != 0 ORDER BY x2, x1")
+              + scans + " WHERE x2 != 0")
         check("WITH v(x) AS (VALUES('2'::numeric),('4.2'),('inf'),('nan')) "
               "SELECT x1, x2, log(x1, x2)" + scans)
         pairs = "WITH pairs(a,b) AS (VALUES (-1,'red'),(2,'blue'),(NULL,'cyan')) "
@@ -29,6 +29,8 @@ def observe(port):
         check(pairs + "SELECT * FROM pairs p(x,y), pairs q(z,w) WHERE x < z")
         check(pairs + "SELECT p.a,q.a FROM pairs p LEFT JOIN pairs q ON p.a < q.a ORDER BY p.a")
         check(pairs + "SELECT a,p.b,q.b FROM pairs p JOIN pairs q USING (a) ORDER BY a")
+        check(pairs + "SELECT p.a,q.a FROM pairs p, pairs q WHERE q.a >= 0")
+        check(pairs + "SELECT p.a,q.a FROM pairs p, pairs q WHERE 0 > q.a")
         check(pairs + "SELECT count(*) FROM pairs p, pairs q, pairs r WHERE p.a = q.a")
         check(pairs + "SELECT a FROM pairs p, pairs q", "42702")
         check(pairs + "SELECT * FROM pairs p, pairs p", "42712")

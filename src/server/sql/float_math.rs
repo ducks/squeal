@@ -24,6 +24,7 @@ pub enum Op {
     Exp,
     Ln,
     Log,
+    Log10,
     Sinh,
     Cosh,
     Tanh,
@@ -55,7 +56,8 @@ pub(super) fn named(name: &str) -> Option<Op> {
         "cbrt" | "||/" => Cbrt,
         "exp" => Exp,
         "ln" => Ln,
-        "log" | "log10" => Log,
+        "log" => Log,
+        "log10" => Log10,
         "sinh" => Sinh,
         "cosh" => Cosh,
         "tanh" => Tanh,
@@ -80,7 +82,7 @@ pub(super) fn named(name: &str) -> Option<Op> {
 }
 
 pub(super) fn bind_call(name: &str, op: Op, args: Vec<Bound>) -> Result<Bound> {
-    if matches!(op, Exp | Ln | Log) {
+    if matches!(op, Exp | Ln | Log | Log10) {
         let invalid = || SqlError::new("42883", format!("unsupported function signature: {name}"));
         if !(args.len() == 1 || (name == "log" && args.len() == 2)) {
             return Err(invalid());
@@ -192,6 +194,17 @@ fn degrees(op: Op, x: f64) -> Result<f64> {
     } + 0.)
 }
 
+// PostgreSQL folds constant SQL wrapper calls before inlining. A call
+// over a column instead runs as the inlined two-argument logarithm.
+fn constant_argument(arg: &Bound) -> bool {
+    match &arg.kind {
+        Kind::Literal(_) => true,
+        Kind::Cast(x, _) | Kind::UnaryMinus(x) | Kind::UnaryPlus(x) => constant_argument(x),
+        Kind::Binary(_, a, b) => constant_argument(a) && constant_argument(b),
+        _ => false,
+    }
+}
+
 pub(super) fn evaluate(
     op: Op,
     args: &[Bound],
@@ -199,7 +212,7 @@ pub(super) fn evaluate(
     params: &[Value],
     ctx: EvaluationContext,
 ) -> Result<Value> {
-    if matches!(op, Exp | Ln | Log) && args[0].ty.is_numeric() {
+    if matches!(op, Exp | Ln | Log | Log10) && args[0].ty.is_numeric() {
         let values = args
             .iter()
             .map(|a| bind::evaluate(a, row, params, ctx))
@@ -210,7 +223,16 @@ pub(super) fn evaluate(
         let result = match values.as_slice() {
             [Value::Numeric(x)] if op == Exp => x.exponential()?,
             [Value::Numeric(x)] if op == Ln => x.logarithm(None)?,
-            [Value::Numeric(x)] => x.logarithm(Some(&super::numeric::input("10")?))?,
+            [Value::Numeric(x)] => {
+                let name = if op == Log10 { "log10" } else { "log" };
+                x.logarithm(Some(&super::numeric::input("10")?))
+                    .map_err(|mut e| {
+                        if constant_argument(&args[0]) {
+                            e.context = Some(format!("SQL function \"{name}\" statement 1").into());
+                        }
+                        e
+                    })?
+            }
             [Value::Numeric(base), Value::Numeric(x)] => x.logarithm(Some(base))?,
             _ => {
                 return Err(SqlError::new("XX000", "invalid numeric math arguments"));
@@ -250,15 +272,17 @@ pub(super) fn evaluate(
         Sqrt => x.sqrt(),
         Cbrt => x.cbrt(),
         Trunc => x.trunc(),
-        Ln | Log if x == 0. => return Err(SqlError::new("2201E", "cannot take logarithm of zero")),
-        Ln | Log if x < 0. => {
+        Ln | Log | Log10 if x == 0. => {
+            return Err(SqlError::new("2201E", "cannot take logarithm of zero"));
+        }
+        Ln | Log | Log10 if x < 0. => {
             return Err(SqlError::new(
                 "2201E",
                 "cannot take logarithm of a negative number",
             ));
         }
         Ln => x.ln(),
-        Log => x.log10(),
+        Log | Log10 => x.log10(),
         Exp => x.exp(),
         Sinh => x.sinh(),
         Cosh => x.cosh(),
