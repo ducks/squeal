@@ -71,6 +71,18 @@ pub(super) fn evaluate(
     parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Value> {
+    build(
+        fields
+            .iter()
+            .map(|field| Ok((field.ty, bind::evaluate(field, row, parameters, context)?))),
+        context,
+    )
+}
+
+pub(super) fn build(
+    fields: impl ExactSizeIterator<Item = Result<(Type, Value)>>,
+    context: EvaluationContext,
+) -> Result<Value> {
     check_width(fields.len())?;
     let mut record = Record {
         fields: Vec::with_capacity(fields.len()),
@@ -79,7 +91,7 @@ pub(super) fn evaluate(
         depth: 1,
     };
     for field in fields {
-        let value = bind::evaluate(field, row, parameters, context)?;
+        let (ty, value) = field?;
         if let Value::Record(inner) = &value {
             record.depth = record.depth.max(inner.depth + 1);
             if record.depth > MAX_DEPTH {
@@ -122,7 +134,7 @@ pub(super) fn evaluate(
                 record.output.push('"');
             }
         }
-        record.fields.push((field.ty, value));
+        record.fields.push((ty, value));
     }
     record.output.push(')');
     record.bytes += record.output.len();
@@ -216,10 +228,15 @@ impl Record {
         Ok(data)
     }
 
-    fn key(&self) -> impl Iterator<Item = (i32, i32, &Value)> {
-        self.fields
-            .iter()
-            .map(|(ty, value)| (field_oid(*ty), ty.typmod(), value))
+    fn key(&self) -> impl Iterator<Item = (i32, i32, bool, &Value)> {
+        self.fields.iter().map(|(ty, value)| {
+            (
+                field_oid(*ty),
+                ty.typmod(),
+                matches!(value, Value::Null),
+                value,
+            )
+        })
     }
 }
 

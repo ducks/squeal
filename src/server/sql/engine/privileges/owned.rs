@@ -32,6 +32,25 @@ impl Catalog {
         if self.effective_role(Some(actor))?.1 {
             return Ok(());
         }
+        if let CreateRange(_, crate::sql::ranges::Definition::Int4Composite(id, _)) = statement {
+            let acl = &self.namespaces.acls;
+            if !acl.inherits(actor, acl.owner_id(*id))
+                && acl.rights.get(id).is_some_and(|roles| {
+                    !roles.contains(&0) && !roles.iter().any(|role| acl.inherits(actor, *role))
+                })
+            {
+                let name = &self
+                    .enum_types()
+                    .definitions
+                    .get(id)
+                    .ok_or_else(|| limit("missing range subtype"))?
+                    .name;
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied for type {name}"),
+                ));
+            }
+        }
         if matches!(
             statement,
             CreateFunction(..) | CreateEnum(..) | CreateRange(..)

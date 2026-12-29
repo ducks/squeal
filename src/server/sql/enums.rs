@@ -292,6 +292,16 @@ impl Registry {
         let mut identities = self.definitions.keys().copied().collect::<BTreeSet<_>>();
         let mut names = BTreeSet::new();
         for (oid, definition) in &self.definitions {
+            if let Some(super::ranges::Definition::Int4Composite(id, width)) = definition.range {
+                let fields = self.base.composites.get(&id).ok_or_else(invalid)?;
+                if id == *oid
+                    || width == 0
+                    || fields.len() != usize::from(width)
+                    || fields.iter().any(|(_, ty)| *ty != Type::Int4)
+                {
+                    return Err(invalid());
+                }
+            }
             if *oid < 16384
                 || definition.name.is_empty()
                 || (definition.name == "halfvec"

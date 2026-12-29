@@ -2860,7 +2860,8 @@ fn bind_scalar(
                 });
             }
             if let Some(
-                function @ (Function::ParseIdent
+                function @ (Function::RowToJson
+                | Function::ParseIdent
                 | Function::ArrayLength
                 | Function::UserById
                 | Function::ArrayToString

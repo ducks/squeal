@@ -106,6 +106,7 @@ pub(super) fn bind(
         | (Function::Concat, 1..=100)
         | (Function::ConcatWs, 2..=100) => Type::Text,
         (Function::ToDate, 2) => Type::Date,
+        (Function::RowToJson, 1) => Type::Json,
         (Function::ToNumber, 2) => Type::Numeric,
         (Function::ParseIdent, 1 | 2) => Type::Array(Element::Text),
         (Function::DescribeObject, 3)
@@ -116,6 +117,14 @@ pub(super) fn bind(
     };
     for (i, arg) in args.iter_mut().enumerate() {
         let target = match (function, i) {
+            (Function::RowToJson, 0) => {
+                if matches!(arg.ty, Type::Composite(_) | Type::Record)
+                    || matches!(arg.kind, Kind::Literal(Value::Null))
+                {
+                    continue;
+                }
+                return Err(invalid());
+            }
             (Function::ToChar, 0)
                 if matches!(
                     arg.ty.numeric_base(),
@@ -323,6 +332,9 @@ pub(super) fn evaluate(
                 Value::Integer(sub),
             ],
         ) => super::base::describe(*class, *obj, *sub, context),
+        (Function::RowToJson, [Value::Record(record)]) => {
+            super::json::row(record, input_type, context)
+        }
         (Function::ParseIdent, [Value::Text(input)]) => parse(input, true),
         (Function::ParseIdent, [Value::Text(input), Value::Bool(strict)]) => parse(input, *strict),
         (Function::ToChar, [Value::Timestamp(d), Value::Text(mask)]) => {

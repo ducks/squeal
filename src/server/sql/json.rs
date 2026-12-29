@@ -44,6 +44,42 @@ pub(super) fn append(output: &mut String, value: Value) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn row(
+    record: &super::record::Record,
+    ty: Option<Type>,
+    context: EvaluationContext,
+) -> Result<Value> {
+    let descriptor = if let Some(Type::Composite(id)) = ty {
+        Some(
+            context
+                .enums
+                .and_then(|r| r.base.composites.get(&id))
+                .filter(|d| d.len() == record.len())
+                .ok_or_else(|| SqlError::new("42704", "missing record descriptor"))?,
+        )
+    } else {
+        None
+    };
+    let mut output = String::from("{");
+    for i in 0..record.len() {
+        let (ty, value) = record.field(i + 1).expect("in bounds");
+        check_value(ty)?;
+        if i > 0 {
+            output.push(',');
+        }
+        if let Some(fields) = descriptor {
+            super::jsonb::write_string(&fields[i].0, &mut output);
+        } else {
+            output.push_str(&format!("\"f{}\"", i + 1));
+        }
+        output.push(':');
+        append(&mut output, value.clone())?;
+    }
+    output.push('}');
+    validate(&output)?;
+    Ok(Value::Json(output))
+}
+
 pub(super) fn object(
     fields: &[super::bind::Bound],
     row: &[Value],

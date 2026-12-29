@@ -1,0 +1,15 @@
+what = "Create ranges over named integer composites and preserve subtype dependencies."
+why = "The rangetypes regression checks USAGE before creation, ordered row endpoints, JSON output and cycle prevention."
+how = "Resolve descriptor identity and field count in the registry. Bind row fields, compare records, validate stored dependencies and cascade through the staged type drop."
+backup = "Reject unsupported field types, missing grants, descriptor mismatches and dependent drops without CASCADE."
+[context]
+id = "422-composite-ranges"
+status = "complete"
+branch = "feat/composite-ranges"
+depends_on = ["418-range-subtypes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/backend/utils/adt/rowtypes.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Match composite subtype grants, denial, construction, field output, cycle prevention and cascading drop against PostgreSQL before and after restart."]
+validation = ["cargo build --bin squeal && python3 tests/composite_ranges.py"]
+evidence = ["docs/COMPOSITE-RANGES.md"]

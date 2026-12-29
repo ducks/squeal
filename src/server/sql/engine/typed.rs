@@ -168,6 +168,14 @@ impl Catalog {
                 tables.push(RelationName::new(None, table.clone()));
             }
         }
+        let mut ranges = Vec::new();
+        for (&oid, definition) in &self.enum_types().definitions {
+            if matches!(definition.range, Some(crate::sql::ranges::Definition::Int4Composite(parent, _)) if parent == id)
+            {
+                dependencies.insert(oid, format!("type {}", quote(&definition.name)));
+                ranges.push(oid);
+            }
+        }
         let mut functions = Vec::new();
         for (&oid, f) in &self.routines.definitions {
             if let Some(sig) = &f.sql {
@@ -210,6 +218,11 @@ impl Catalog {
             drop_tables::execute(self, &tables, context.search_path)?;
         }
         let e = self.enums.as_mut().unwrap();
+        for oid in ranges {
+            self.namespaces.acls.remove_rights(oid);
+            e.definitions.remove(&oid);
+        }
+        self.range_catalog.take();
         self.namespaces.acls.remove_rights(id);
         e.base.composites.remove(&id);
         e.definitions.remove(&id);

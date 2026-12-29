@@ -44,7 +44,8 @@ impl Privileges {
             })
             || self.rights.iter().any(|(id, r)| {
                 (!c.routines.definitions.contains_key(id)
-                    && c.enum_types().definition(*id).is_none())
+                    && c.enum_types().definition(*id).is_none()
+                    && !c.enum_types().base.composites.contains_key(id))
                     || r.iter().any(|n| *n != 0 && !roles.contains(n))
             })
             || self.schema_rights.iter().any(|(id, r)| {
@@ -145,9 +146,12 @@ impl Catalog {
                 }
                 return Ok(tag);
             }
-            Target::Type(Type::Enum(id)) => id,
+            Target::Type(Type::Enum(id) | Type::Composite(id)) => id,
             Target::Type(_) => {
-                return Err(SqlError::new("0A000", "only enum usage rights supported"));
+                return Err(SqlError::new(
+                    "0A000",
+                    "only enum and composite usage rights supported",
+                ));
             }
             Target::Function(n, types) => {
                 let schema = self.function_schema(&n, path)?;

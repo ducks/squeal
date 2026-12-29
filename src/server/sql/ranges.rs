@@ -1,4 +1,5 @@
 pub(super) mod calls;
+mod composite;
 pub(crate) mod multirange;
 use super::types::*;
 use std::cmp::Reverse;
@@ -25,6 +26,8 @@ pub enum Definition {
     TextC,
     Int4Array,
     Varbit,
+    // Retain the arity so catalog-independent recovery can parse the bounds.
+    Int4Composite(u32, u8),
 }
 
 pub(super) fn btree(ty: Type) -> bool {
@@ -127,6 +130,7 @@ impl Kind {
             Self::User(_, Definition::TextC) => Type::Text,
             Self::User(_, Definition::Int4Array) => Type::Array(super::array::Element::Int4),
             Self::User(_, Definition::Varbit) => Type::Varbit(None),
+            Self::User(_, Definition::Int4Composite(id, _)) => Type::Composite(id),
             Self::User(_, Definition::Float8 | Definition::Float8Diff) => Type::Float8,
         }
     }
@@ -141,7 +145,10 @@ impl Kind {
                 bounds: None,
             });
         };
-        let parse = |s| {
+        let parse = |s: String| {
+            if let Self::User(_, Definition::Int4Composite(_, width)) = self {
+                return composite::input(&s, width);
+            }
             cast_context(
                 Value::Text(s),
                 Type::Unknown,
@@ -242,6 +249,9 @@ impl Kind {
             let len = u32::from_be_bytes(len.try_into().unwrap()) as usize;
             let (raw, tail) = tail.split_at_checked(len).ok_or_else(short)?;
             data = tail;
+            if let Self::User(_, Definition::Int4Composite(_, width)) = self {
+                return composite::binary(raw, width).map(Some);
+            }
             Ok(Some(decode(raw)?))
         };
         let lower = read(8)?;
