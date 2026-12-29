@@ -1,0 +1,15 @@
+what = "Evaluate exact decimal division, remainders, square roots and rounding functions."
+why = "The numeric regression divides decimals and checks the results at specific scales."
+how = "Scale integer coefficients, use the first base-10000 group to select precision, then round once."
+backup = "Reject invalid signatures, division by zero and results outside Squeal's decimal bounds."
+[context]
+id = "354-decimal-arithmetic"
+status = "complete"
+branch = "feat/decimal-arithmetic"
+depends_on = ["349-numeric-infinity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare signed rounding, square roots, quotient scale, special values and errors on both servers."]
+validation = ["RUST_MIN_STACK=8388608 make test","cargo build --bin squeal && python3 tests/decimal_arithmetic.py","make lint"]
+evidence = ["docs/DECIMAL-ARITHMETIC.md"]
