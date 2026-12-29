@@ -1,0 +1,15 @@
+what = "Prevent ALTER TABLE from changing a public heap hidden by an earlier schema."
+why = "ADD COLUMN, RENAME COLUMN and RENAME TO could silently alter the wrong relation."
+how = "Resolve the target against the live search path and refuse unsupported nonpublic heaps before mutation."
+backup = "Preserve explicit public qualification, public fallback, empty paths and temporary shadowing checks."
+[context]
+id = "390-scoped-alter-target"
+status = "complete"
+branch = "feat/scoped-alter-target"
+depends_on = ["383-relation-rename-errors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c","src/backend/commands/tablecmds.c"]
+acceptance = ["Exercise competing schema names, public fallback, transaction-local shadowing and unchanged data after rejection."]
+validation = ["cargo build --bin squeal && python3 tests/scoped_alter_target.py && python3 tests/relation_rename.py && python3 tests/schemas.py"]
+evidence = ["docs/SCOPED-ALTER-TARGET.md"]

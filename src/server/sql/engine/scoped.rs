@@ -13,6 +13,56 @@ fn custom(schema: &str) -> bool {
     )
 }
 impl Catalog {
+    // These ALTER commands only support public heaps. Check the live path
+    // at execution time so a prepared command cannot bypass a new shadow.
+    pub(super) fn require_public_alter_target(
+        &self,
+        name: &RelationName,
+        context: EvaluationContext,
+        kind: &str,
+    ) -> Result<()> {
+        let unsupported = || SqlError::new("0A000", "ALTER TABLE requires a public heap");
+        if let Some(schema) = name.schema.as_deref() {
+            if custom(schema) && self.namespaces.oid(schema).is_some() {
+                return Err(unsupported());
+            }
+        }
+        require_writable_with_path(name, context.search_path, kind)?;
+        if name.schema.is_some() {
+            return Ok(());
+        }
+        for schema in context
+            .path_text
+            .unwrap_or("public")
+            .split(',')
+            .map(str::trim)
+        {
+            if schema == "public" {
+                return Ok(());
+            }
+            if !custom(schema) || self.namespaces.oid(schema).is_none() {
+                continue;
+            }
+            // Legacy tables and series CTAS have separate storage and do
+            // not appear in the ordinary relation OID map.
+            let scoped = &self.namespaces.scoped;
+            if scoped.contains_key(&format!("{schema}\0{}", name.name))
+                || scoped
+                    .get(schema)
+                    .is_some_and(|entry| entry.name == name.name)
+                || self
+                    .relation_oids
+                    .contains_key(&self.schema_relation(schema, &name.name)?)
+            {
+                return Err(unsupported());
+            }
+        }
+        Err(SqlError::new(
+            "42P01",
+            format!("{kind} \"{name}\" does not exist"),
+        ))
+    }
+
     pub(in crate::sql) fn schema_relation(&self, schema: &str, relation: &str) -> Result<String> {
         if schema == "public" {
             return Ok(relation.into());
