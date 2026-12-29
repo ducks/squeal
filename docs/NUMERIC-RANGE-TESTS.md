@@ -8,8 +8,8 @@ TMPDIR=/tmp nix-shell --run 'make test-numeric-ranges'
 TMPDIR=/tmp nix-shell --run 'make -n test-upstream-sql'
 ```
 
-The first command builds Squeal and runs 13 scripts covering bucket
-selection, special values, formatting, arithmetic, logarithms, exponentials,
+The first command builds Squeal and runs 18 scripts covering bucket
+selection, input syntax, special values, formatting, arithmetic, logarithms, exponentials,
 powers, series, range operators, multiranges, aggregates, indexes and
 exclusion constraints. Each script starts its own servers. A failed check
 stops the target. Individual scripts remain runnable after the build.
@@ -20,6 +20,6 @@ These checks do not assign a pass to either upstream regression file.
 
 ## Evidence
 
-All 2,772 observations matched PostgreSQL 18.7. Squeal also rejected
-conflicting checkpoint and WAL rows. The dry run listed each of the 13
+All 3,305 observations matched PostgreSQL 18.7. Squeal also rejected
+conflicting checkpoint and WAL rows. The dry run listed each of the 18
 scripts exactly once.

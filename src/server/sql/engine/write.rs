@@ -396,6 +396,11 @@ fn prepare_bound(
             let unknown = bound.ty == Type::Unknown;
             row.push(Some(
                 bind::coerce_with_context(bound, target, binding).map_err(|error| {
+                    // Input syntax errors point at the literal. Overflow from
+                    // applying a numeric typmod occurs after input conversion.
+                    if unknown && target.is_numeric() && error.code == "22P02" {
+                        return error.at(expr.position);
+                    }
                     if unknown
                         && matches!(
                             target,

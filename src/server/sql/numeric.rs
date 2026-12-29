@@ -705,17 +705,10 @@ pub fn cast(
         let value = match value {
             Value::Numeric(v) => v,
             Value::Text(v) => input(&v)?,
-            Value::Float8(v) if !v.get().is_finite() => input(&v.get().to_string())?,
-            Value::Float4(v) if !v.get().is_finite() => input(&v.get().to_string())?,
-            Value::Float4(_) | Value::Float8(_) => {
-                return Err(SqlError::new(
-                    "0A000",
-                    format!(
-                        "finite {} to numeric casts are not supported",
-                        source.name()
-                    ),
-                ));
-            }
+            // numeric.c converts at FLT_DIG / DBL_DIG regardless of the
+            // session's extra_float_digits setting.
+            Value::Float8(v) => input(&super::float8::render(v, 0))?,
+            Value::Float4(v) => input(&super::float4::render(v, 0))?,
             Value::Integer(v) => input(&v.to_string())?,
             _ => return Err(SqlError::new("XX000", "invalid numeric conversion")),
         };
@@ -814,7 +807,8 @@ mod tests {
 
     #[test]
     fn bounded_input_and_deserialization_fail_closed() {
-        for value in ["", ".", "1e", "1e+", "1.2.3", "--1", "1\0", "1e1_0", "x"] {
+        assert_eq!(input("1e1_0").unwrap().output(), "10000000000");
+        for value in ["", ".", "1e", "1e+", "1.2.3", "--1", "1\0", "1e1__0", "x"] {
             assert_eq!(input(value).unwrap_err().code, "22P02", "{value:?}");
             assert!(
                 serde_json::from_str::<Numeric>(&serde_json::to_string(value).unwrap()).is_err()
