@@ -394,6 +394,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
             vec!["test_setup".into()],
         );
     }
+    if name == "errors" {
+        return (
+            "requires test_setup: checks emp, student and stud_emp inheritance and name collisions",
+            vec!["test_setup".into()],
+        );
+    }
     if name == "portals_p2" {
         return (
             "requires test_setup: SELECT reads only onek and onek2 from setup",
@@ -1112,6 +1118,8 @@ mod tests {
         let prior = vec!["test_setup".to_string(), "create_index".to_string()];
         assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);
+        assert_eq!(dependencies("errors", &prior).1, ["test_setup"]);
+        assert!(standalone_audit("errors").is_none());
         assert_eq!(dependencies("select_distinct_on", &prior).1, prior);
         assert!(dependencies("case", &prior).1.is_empty());
     }

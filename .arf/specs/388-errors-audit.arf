@@ -1,0 +1,15 @@
+what = "Audit setup dependencies of the upstream errors regression."
+why = "The inheritance and duplicate name checks require the original emp, student and stud_emp."
+how = "Run unmodified test_setup followed by errors with the pinned pg_regress client and compare complete output."
+backup = "Leave unrelated prerequisites unchanged. Never score an incomplete or mismatching result."
+[context]
+id = "388-errors-audit"
+status = "complete"
+branch = "feat/errors-audit"
+depends_on = ["382-syntax-diagnostics","383-relation-rename-errors","384-drop-operator-errors","385-query-errors","386-aggregate-ddl-errors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/test_setup.sql","src/test/regress/sql/errors.sql"]
+acceptance = ["Pass both scripts unchanged in order. Verify dependency blocking."]
+validation = ["cargo test --bin squeal-regress"]
+evidence = ["docs/ERRORS-AUDIT.md"]
