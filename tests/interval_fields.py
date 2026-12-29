@@ -10,7 +10,7 @@ from storage import ROOT, Server
 from transaction_timeout_reference import reference
 
 
-def observe(port):
+def input_queries():
     path = ROOT / '.cache/reference/postgresql-18.7/src/test/regress/sql/interval.sql'
     block = path.read_text().split('-- test interval operators')[0]
     queries = [s for s in block.splitlines() if s.startswith(('SET ', 'SELECT ', 'INSERT ', 'CREATE '))]
@@ -28,6 +28,10 @@ def observe(port):
         '178956971 years', '9223372036854775808 us', '1:61', '1:02:62',
     ):
         queries.append(f"SELECT interval '{literal}'")
+    return queries
+
+
+def observe(port, queries):
     results = []
     with closing(Client(port)) as client:
         for sql in queries:
@@ -43,21 +47,25 @@ def observe(port):
     return results
 
 
-if __name__ == '__main__':
+def compare(queries, label):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         pg = reference(base)
         try:
-            expected = observe(pg.port)
+            expected = observe(pg.port, queries)
         finally:
             pg.kill()
         server = Server(base / 'native', base)
         try:
-            actual = observe(server.port)
+            actual = observe(server.port, queries)
         finally:
             server.kill()
         errors = [(a, b) for a, b in zip(expected, actual, strict=True) if a != b]
         for a, b in errors:
             print(a[0], a[1], b[1])
         assert not errors, len(errors)
-        print(len(actual), 'interval field comparisons matched PostgreSQL')
+        print(len(actual), label, 'comparisons matched PostgreSQL')
+
+
+if __name__ == '__main__':
+    compare(input_queries(), 'interval field')

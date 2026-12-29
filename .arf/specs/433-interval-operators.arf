@@ -1,0 +1,15 @@
+what = "Support interval comparison, ordering and unary negation."
+why = "The upstream interval table compares calendar and elapsed components including infinities and large values."
+how = "Compare on a wide microsecond scale with thirty days per month. Keep original fields on output and check each negated field."
+backup = "Do not infer full arithmetic or index support from comparison checks."
+[context]
+id = "433-interval-operators"
+status = "complete"
+branch = "feat/interval-operators"
+depends_on = ["429-interval-fields"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare predicates and sorts for equivalent durations, infinities and large values. Verify negation overflow and NULLs."]
+validation = ["cargo build --bin squeal && python3 tests/interval_operators.py","make lint"]
+evidence = ["docs/INTERVAL-FIELDS.md"]

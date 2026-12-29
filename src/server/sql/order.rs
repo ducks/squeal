@@ -4,13 +4,16 @@ use super::types::*;
 use std::collections::BTreeMap;
 
 pub(super) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
-    use super::discovery::Kind::OidVector;
+    use super::discovery::Kind::{Interval, OidVector};
     use std::cmp::Ordering;
     match (a, b) {
         (
             Value::Scalar(super::discovery::Kind::Xid8, a),
             Value::Scalar(super::discovery::Kind::Xid8, b),
         ) => (a.len(), a).cmp(&(b.len(), b)),
+        (Value::Scalar(Interval, a), Value::Scalar(Interval, b)) => {
+            super::clock_types::compare(a, b)
+        }
         (Value::Null, Value::Null) => Ordering::Equal,
         (
             Value::Scalar(super::discovery::Kind::Money, a),
@@ -87,7 +90,12 @@ pub fn bind(
 }
 
 pub(super) fn require_ordering(ty: Type, position: usize) -> Result<()> {
-    if ty == super::money::TYPE || ty == Type::Scalar(super::discovery::Kind::OidVector) {
+    if matches!(
+        ty,
+        super::money::TYPE
+            | super::clock_types::INTERVAL
+            | Type::Scalar(super::discovery::Kind::OidVector)
+    ) {
         return Ok(());
     }
     super::array_cast::require_concrete(ty)?;

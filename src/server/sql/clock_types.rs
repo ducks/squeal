@@ -111,12 +111,55 @@ pub(super) fn unit(text: &str) -> Option<&'static str> {
     })
 }
 
+pub(super) const INTERVAL: Type = Type::Scalar(Kind::Interval);
+
+// The full int32 month and day ranges plus int64 microseconds fit in i128.
+// Infinities sort strictly outside every finite combination.
+fn comparison_micros(text: &str) -> Result<i128> {
+    match text {
+        "-infinity" => Ok(i128::MIN),
+        "infinity" => Ok(i128::MAX),
+        _ => {
+            let i = Interval::read(text)?;
+            Ok((i.months * 30 + i.days) * DAY + i.micros)
+        }
+    }
+}
+
+pub(super) fn compare(a: &str, b: &str) -> std::cmp::Ordering {
+    let key = |text| comparison_micros(text).expect("canonical interval");
+    key(a).cmp(&key(b))
+}
+
+pub(super) fn negate(text: &str) -> Result<Value> {
+    let result = match text {
+        "infinity" => "-infinity".into(),
+        "-infinity" => "infinity".into(),
+        _ => {
+            let (months, days, micros) = interval_parts(text)?;
+            let overflow = || SqlError::new("22008", "interval out of range");
+            let months = months.checked_neg().ok_or_else(overflow)?;
+            let days = days.checked_neg().ok_or_else(overflow)?;
+            let micros = micros.checked_neg().ok_or_else(overflow)?;
+            if (months, days, micros) == (i32::MAX, i32::MAX, i64::MAX) {
+                return Err(overflow());
+            }
+            Interval {
+                months: months.into(),
+                days: days.into(),
+                micros: micros.into(),
+            }
+            .postgres()
+        }
+    };
+    Ok(Value::Scalar(Kind::Interval, result))
+}
+
 pub(super) fn interval_key(text: &str) -> Result<String> {
     if text.ends_with("infinity") {
         return Ok(text.into());
     }
-    let i = Interval::read(text)?;
-    Ok(((i.months * 30 + i.days) * DAY + i.micros).to_string())
+    Ok(comparison_micros(text)?.to_string())
 }
 
 pub(super) fn hash_micros(kind: Kind, text: &str) -> Result<i64> {
