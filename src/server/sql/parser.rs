@@ -2483,6 +2483,8 @@ impl Parser<'_> {
                 | "min"
                 | "max"
                 | "array_agg"
+                | "range_agg"
+                | "range_intersect_agg"
                 | "string_agg"
                 | "json_agg"
                 | "\0distinct_count"

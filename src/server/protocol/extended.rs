@@ -466,6 +466,21 @@ fn decode_with_relations(
     }
 }
 
+fn encode_multirange(
+    parts: &[Value],
+    component: Type,
+    context: sql::EvaluationContext,
+) -> Result<Vec<u8>> {
+    let mut out = (parts.len() as i32).to_be_bytes().to_vec();
+    for part in parts {
+        let bytes = encode(part, component, 1, context)?
+            .ok_or_else(|| SqlError::new("XX000", "null multirange component"))?;
+        out.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
+        out.extend(bytes);
+    }
+    Ok(out)
+}
+
 pub(super) fn encode(
     value: &Value,
     ty: Type,
@@ -538,6 +553,15 @@ pub(super) fn encode(
         (Value::Halfvec(value), Type::Halfvec(_)) => Some(value.encode()),
         (Value::Vector(value), Type::Vector(_)) => Some(value.encode()),
         (Value::Hstore(id, value), Type::Hstore(oid)) if *id == oid => Some(value.encode()),
+        (Value::MultiRange(parts), Type::MultiRange(kind)) => Some(encode_multirange(
+            parts,
+            Type::Range(kind.range()),
+            context,
+        )?),
+        (Value::Text(_), Type::Int4MultiRange) => {
+            let parts = sql::ranges::multirange::components(value.clone())?;
+            Some(encode_multirange(&parts, Type::Int4Range, context)?)
+        }
         (Value::Range(value), Type::Range(kind)) if value.kind == kind => {
             Some(value.binary(|v| {
                 encode(v, kind.subtype(), 1, context)

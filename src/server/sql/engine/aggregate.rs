@@ -1,6 +1,7 @@
 use super::*;
 use crate::sql::array::{Array, Dimension, Element};
 use crate::sql::parser::{Expr, ExprKind};
+use crate::sql::ranges::multirange;
 
 #[derive(PartialEq)]
 enum Operation {
@@ -8,6 +9,8 @@ enum Operation {
     DistinctCount,
     Collect(Element, Option<Box<Bound>>, bool, bool),
     BoolOr,
+    RangeUnion(Type),
+    RangeIntersection(Type),
     JsonAgg,
     StringAgg(String),
     Average,
@@ -104,7 +107,14 @@ pub(super) fn bind_aggregate(
         return bind::comparison(op, a, b, expr.position, context).map(Some);
     }
     if let ExprKind::MinMax(_, args) | ExprKind::Coalesce(args) = &expr.kind {
-        if !args.iter().any(|e| matches!(&e.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"min"|"max"|"sum"|"count"|"bool_or"))) {
+        let aggregate = |arg: &Expr| match &arg.kind {
+            ExprKind::Call(name, _) => matches!(
+                name.strip_prefix("\0filtered.").unwrap_or(name),
+                "min" | "max" | "sum" | "count" | "bool_or" | "range_agg" | "range_intersect_agg"
+            ),
+            _ => false,
+        };
+        if !args.iter().any(aggregate) {
             return Ok(None);
         }
         let mut inputs = Vec::new();
@@ -202,6 +212,37 @@ pub(super) fn bind_aggregate(
                 Operation::StringAgg(delimiter),
                 Some(bind::coerce_with_context(value, Type::Text, context)?),
             )
+        }
+        ("range_intersect_agg" | "range_agg", [arg]) => {
+            let input = bind_arg(arg)?;
+            let ty = input.ty;
+            let op = match ty {
+                Type::Unknown => {
+                    return Err(SqlError::new(
+                        "42725",
+                        format!("function {name}(unknown) is not unique"),
+                    )
+                    .at(expr.position));
+                }
+                Type::Int4Range | Type::Range(_) | Type::Int4MultiRange | Type::MultiRange(_) => {
+                    if name == "range_intersect_agg" {
+                        Operation::RangeIntersection(ty)
+                    } else {
+                        Operation::RangeUnion(multirange::union_type(ty).ok_or_else(|| {
+                            SqlError::new("0A000", "user-defined multiranges are unsupported")
+                                .at(expr.position)
+                        })?)
+                    }
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("function {name}({}) does not exist", ty.display_name()),
+                    )
+                    .at(expr.position));
+                }
+            };
+            (op, Some(input))
         }
         ("avg", [arg]) => {
             let input = bind_arg(arg)?;
@@ -322,7 +363,7 @@ pub(super) fn bind_aggregate(
             };
             (Operation::Sum(output), Some(argument))
         }
-        ("sum" | "count" | "bool_or" | "min" | "max", _) => {
+        ("sum" | "count" | "bool_or" | "min" | "max" | "range_agg" | "range_intersect_agg", _) => {
             return Err(
                 SqlError::new("42883", format!("{name} requires one argument")).at(expr.position),
             );
@@ -336,6 +377,7 @@ pub(super) fn bind_aggregate(
         Operation::JsonAgg => Type::Json,
         Operation::StringAgg(_) => Type::Text,
         Operation::Average => Type::Numeric,
+        Operation::RangeUnion(ty) | Operation::RangeIntersection(ty) => ty,
         Operation::Sum(ty) | Operation::Min(ty) | Operation::Max(ty) => ty,
     };
     let label = match operation {
@@ -398,6 +440,8 @@ pub(super) struct State {
     extrema: BTreeMap<usize, Value>,
     strings: BTreeMap<usize, String>,
     counts: BTreeMap<usize, i64>,
+    unions: BTreeMap<usize, Vec<Value>>,
+    intersections: BTreeMap<usize, (Value, usize)>,
 }
 
 impl State {
@@ -455,6 +499,39 @@ impl State {
                     values.push((key, value));
                 }
                 (_, Some(Value::Null)) => {}
+                (Operation::RangeUnion(_), Some(value)) => {
+                    // An empty multirange creates an entry even though it has no
+                    // components. Only a group without non-null inputs yields NULL.
+                    let ranges = match self.unions.entry(index) {
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            self.retained = write::budget(
+                                self.retained,
+                                std::mem::size_of::<Vec<Value>>() + 64,
+                            )?;
+                            entry.insert(Vec::new())
+                        }
+                    };
+                    for part in multirange::components(value)? {
+                        self.retained = write::budget(
+                            self.retained,
+                            part.bytes() + 2 * std::mem::size_of::<Value>(),
+                        )?;
+                        ranges.push(part);
+                    }
+                }
+                (Operation::RangeIntersection(ty), Some(value)) => {
+                    let (result, peak) = match self.intersections.remove(&index) {
+                        None => (value, 0),
+                        Some((previous, peak)) => {
+                            (multirange::intersect(previous, value, *ty)?, peak)
+                        }
+                    };
+                    // Grouping charges changes in retained memory monotonically.
+                    let bytes = result.bytes() + std::mem::size_of::<Value>() + 64;
+                    self.retained = write::budget(self.retained, bytes.saturating_sub(peak))?;
+                    self.intersections.insert(index, (result, peak.max(bytes)));
+                }
                 (Operation::DistinctCount, Some(value)) => {
                     let value = match value {
                         Value::Scalar(crate::sql::discovery::Kind::Interval, text) => {
@@ -582,7 +659,19 @@ impl State {
                 Some(n) if plan.operation == Operation::Average => Value::Numeric(
                     crate::sql::numeric::input(&n.to_string())?.divide_integer(self.counts[&i])?,
                 ),
-                None => self.extrema.remove(&i).unwrap_or(Value::Null),
+                None => match plan.operation {
+                    Operation::RangeUnion(ty) => self
+                        .unions
+                        .remove(&i)
+                        .map(|parts| multirange::union(parts, ty))
+                        .transpose()?
+                        .unwrap_or(Value::Null),
+                    Operation::RangeIntersection(_) => self
+                        .intersections
+                        .remove(&i)
+                        .map_or(Value::Null, |(value, _)| value),
+                    _ => self.extrema.remove(&i).unwrap_or(Value::Null),
+                },
                 Some(n) if plan.operation == Operation::Sum(Type::Numeric) => {
                     Value::Numeric(crate::sql::numeric::input(&n.to_string())?)
                 }

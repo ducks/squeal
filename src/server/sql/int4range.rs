@@ -279,16 +279,24 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     if source == target {
         return Ok(());
     }
-    if !matches!(source, Type::Int4Range | Type::Range(_) | Type::AnyRange)
-        && !matches!(target, Type::Int4Range | Type::Range(_) | Type::AnyRange)
-    {
+    if !matches!(
+        source,
+        Type::Int4Range | Type::Range(_) | Type::MultiRange(_) | Type::AnyRange
+    ) && !matches!(
+        target,
+        Type::Int4Range | Type::Range(_) | Type::MultiRange(_) | Type::AnyRange
+    ) {
         return Ok(());
     }
     if matches!(
         (source, target),
-        (Type::Range(_), Type::Text | Type::Name)
-            | (Type::Unknown | Type::Text | Type::Name, Type::Range(_))
-            | (Type::Int4Range, Type::Int4Range | Type::Text | Type::Name)
+        (
+            Type::Range(_) | Type::MultiRange(_),
+            Type::Text | Type::Name
+        ) | (
+            Type::Unknown | Type::Text | Type::Name,
+            Type::Range(_) | Type::MultiRange(_)
+        ) | (Type::Int4Range, Type::Int4Range | Type::Text | Type::Name)
             | (Type::Unknown | Type::Text | Type::Name, Type::Int4Range)
             | (Type::AnyRange, Type::AnyRange | Type::Text | Type::Name)
             | (Type::Unknown, Type::AnyRange)
@@ -323,6 +331,15 @@ pub fn cast(
             "0A000",
             "cannot accept a value of type anyrange",
         )),
+        (value @ Value::MultiRange(_), Type::MultiRange(_)) => Ok(value),
+        (Value::Text(text), Type::MultiRange(kind)) => kind.input(&text, context),
+        (Value::MultiRange(parts), _) => cast_context(
+            Value::Text(super::ranges::multirange::output(&parts, context)),
+            Type::Text,
+            target,
+            explicit,
+            context,
+        ),
         (Value::Range(value), Type::Range(_)) => Ok(Value::Range(value)),
         (Value::Text(value), Type::Range(kind)) => kind.input(&value, context),
         (Value::Range(value), _) => cast_context(
@@ -361,7 +378,14 @@ impl Int4Range {
     }
 }
 
-fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
+pub(super) fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
+    parse_parts(input_text, input).map(normalize)
+}
+
+pub(super) fn parse_parts<T>(
+    input_text: &str,
+    parse: impl Fn(&str) -> Result<T>,
+) -> Result<Vec<T>> {
     let invalid = || {
         SqlError::new(
             "22P02",
@@ -384,7 +408,7 @@ fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
         } else {
             rest.find(',').unwrap_or(rest.len())
         };
-        let range = input(&rest[..len])?;
+        let range = parse(&rest[..len])?;
         parts.push(range);
         rest = rest[len..].trim_start();
         if !rest.is_empty() {
@@ -394,7 +418,7 @@ fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
             }
         }
     }
-    Ok(normalize(parts))
+    Ok(parts)
 }
 
 fn normalize(mut parts: Vec<Int4Range>) -> Vec<Int4Range> {

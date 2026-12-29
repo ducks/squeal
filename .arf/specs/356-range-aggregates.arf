@@ -1,0 +1,15 @@
+what = "Compute range_intersect_agg and range_agg over typed ranges."
+why = "The rangetypes and multirangetypes regressions require intersections and grouped unions."
+how = "Fold intersections through existing bounds logic and merge sorted components at union finalization."
+backup = "Reject unsupported custom multirange results and bound aggregate memory."
+[context]
+id = "356-range-aggregates"
+status = "complete"
+branch = "feat/range-aggregates"
+depends_on = ["351-range-operators","352-int4multirange"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes.c","src/backend/utils/adt/multirangetypes.c","src/include/catalog/pg_type.dat","src/test/regress/sql/rangetypes.sql","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare range intersections and unions including FILTER, empty sets, grouping and null inputs."]
+validation = ["RUST_MIN_STACK=8388608 make test","CARGO_TARGET_DIR=target/previous make lint","cargo build --bin squeal && python3 tests/range_aggregates.py && python3 tests/int4multirange.py && python3 tests/range_operators.py"]
+evidence = ["docs/RANGE-AGGREGATES.md"]
