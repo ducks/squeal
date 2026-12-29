@@ -19,6 +19,8 @@ type Rect = [[f64; 2]; 2];
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) range_offset: Option<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) include: Vec<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -189,6 +191,7 @@ impl Definition {
         columns: &[usize],
         table: &Table,
         partitioned: bool,
+        range_offset: Option<i32>,
         fillfactor: Option<u8>,
     ) -> Result<Self> {
         let (&column, include) = columns
@@ -197,6 +200,7 @@ impl Definition {
         let index = Self {
             name,
             column,
+            range_offset,
             include: include.to_vec(),
             exclusion: false,
             overlap: None,
@@ -222,6 +226,17 @@ impl Definition {
             return Err(limit("invalid SP-GiST fillfactor"));
         }
         self.validate_exclusion(table)?;
+        if let Some(offset) = self.range_offset {
+            if !self.partitioned
+                || offset < 0
+                || !self.include.is_empty()
+                || table.columns.get(self.column).map(|c| c.ty) != Some(Type::Int4)
+            {
+                return Err(limit("invalid SP-GiST range expression"));
+            }
+            self.partition(table)?;
+            return Ok(());
+        }
         if !self.include.is_empty()
             && (self.include.len() >= 32
                 || table.columns.get(self.column).map(|c| c.ty) != Some(Type::Scalar(BoxType))

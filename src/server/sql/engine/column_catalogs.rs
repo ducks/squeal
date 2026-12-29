@@ -741,7 +741,11 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             add(&index.name, &columns, keys, false, false, false)?;
         }
         for index in &table.gist_indexes {
-            let mut attrs = vec![index.column + 1];
+            let mut attrs = vec![if index.range_offset.is_some() {
+                0
+            } else {
+                index.column + 1
+            }];
             attrs.extend(index.overlap.map(|i| i + 1));
             let keys = attrs.len();
             attrs.extend(index.include.iter().map(|i| i + 1));

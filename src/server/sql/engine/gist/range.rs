@@ -84,6 +84,49 @@ pub(in crate::sql::engine) fn condition(term: &Bound) -> Option<(&'static str, &
     (a.ty == Type::Int4Range).then_some((symbol, a, b))
 }
 
+// DDL and scans recognize the same typed tree, including the column identity.
+pub(in crate::sql::engine) fn expression(expr: &Bound) -> Option<(usize, i32)> {
+    let Kind::RangeCall(Op::Construct(Type::Int4Range), args) = &expr.kind else {
+        return None;
+    };
+    let [lower, upper] = args.as_slice() else {
+        return None;
+    };
+    let Kind::Column(column) = lower.kind else {
+        return None;
+    };
+    let Kind::Binary(op, base, delta) = &upper.kind else {
+        return None;
+    };
+    let Kind::Literal(Value::Integer(n)) = delta.kind else {
+        return None;
+    };
+    if lower.ty != Type::Int4
+        || upper.ty != Type::Int4
+        || op != "+"
+        || base.kind != lower.kind
+        || delta.ty != Type::Int4
+        || n < 0
+    {
+        return None;
+    }
+    Some((column, i32::try_from(n).ok()?))
+}
+
+pub(in crate::sql::engine) fn expression_value(value: &Value, offset: i32) -> Result<Int4Range> {
+    let overflow = || SqlError::new("22003", "integer out of range");
+    let lower = match value {
+        Value::Integer(v) => Some(i32::try_from(*v).map_err(|_| overflow())?),
+        // A NULL constructor argument denotes an unbounded endpoint.
+        Value::Null => None,
+        _ => return Err(limit("invalid SP-GiST expression input")),
+    };
+    let upper = lower
+        .map(|n| n.checked_add(offset).ok_or_else(overflow))
+        .transpose()?;
+    int4range::canonical(lower, upper, true, false)
+}
+
 pub(in crate::sql::engine) fn key(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Literal(_) | Kind::Parameter(_) => true,
@@ -108,18 +151,28 @@ impl<'a> Scan<'a> {
         index_only: bool,
     ) -> Option<Self> {
         let (op, a, b) = condition(term)?;
-        let Kind::Column(column) = a.kind else {
-            return None;
+        let (column, offset) = match a.kind {
+            Kind::Column(column) => (column, None),
+            _ => {
+                let (column, offset) = expression(a)?;
+                (column, Some(offset))
+            }
         };
         if !key(b) {
             return None;
         }
-        let index = table.gist_indexes.iter().find(|i| i.column == column)?;
+        let index = table
+            .gist_indexes
+            .iter()
+            .find(|i| i.column == column && i.range_offset == offset)?;
         Some(Self {
             index,
             op,
             key: b,
-            covering: index_only && index.partitioned && table.columns.len() == 1,
+            covering: offset.is_none()
+                && index_only
+                && index.partitioned
+                && table.columns.len() == 1,
         })
     }
 
@@ -242,4 +295,49 @@ fn integer_range_indexes_prune_unrelated_intervals() {
             [vec![Value::Integer(2)]]
         );
     }
+}
+
+#[test]
+fn expression_partition_prunes_offsets_and_preserves_unbounded_nulls() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE spans (x int, y int)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO spans SELECT i, i FROM generate_series(1,512) i",
+        &mut catalog,
+    )
+    .unwrap();
+    run("INSERT INTO spans VALUES (NULL, 500)", &mut catalog).unwrap();
+    let bad = run(
+        "CREATE INDEX wrong ON spans USING spgist(int4range(x, y + 7))",
+        &mut catalog,
+    );
+    assert_eq!(bad.err().unwrap().code, "0A000");
+    run(
+        "CREATE INDEX spans_expr ON spans USING spgist(int4range(x, x + 7))",
+        &mut catalog,
+    )
+    .unwrap();
+    let table = &catalog.tables["spans"];
+    let index = &table.gist_indexes[0];
+    let query = window("@>", &Value::Integer(120)).unwrap().unwrap();
+    let matches = index
+        .partition(table)
+        .unwrap()
+        .range_entries(index.leaf_capacity(), query);
+    let mut slots = matches
+        .into_iter()
+        .map(|(_, slot)| slot)
+        .collect::<Vec<_>>();
+    slots.sort_unstable();
+    assert_eq!(slots, [113, 114, 115, 116, 117, 118, 119, 512]);
+    assert_eq!(
+        run(
+            "SELECT count(*) FROM spans WHERE int4range(x, x + 6) @> 120",
+            &mut catalog
+        )
+        .unwrap()
+        .rows,
+        [vec![Value::Integer(7)]]
+    );
 }

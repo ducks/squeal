@@ -115,7 +115,9 @@ impl Definition {
             let key = row
                 .get(self.column)
                 .ok_or_else(|| limit("invalid spatial key"))?;
-            if *key != Value::Null {
+            if let Some(offset) = self.range_offset {
+                entries.push((range::point(range::expression_value(key, offset)?), slot));
+            } else if *key != Value::Null {
                 let bounds = match key {
                     Value::Int4Range(r) => range::point(*r),
                     _ => polygon::bounds(key)?,

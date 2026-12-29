@@ -92,10 +92,26 @@ pub(super) fn create(
             format!("relation \"{name}\" already exists"),
         ));
     }
+    let range_key = if let IndexKind::SpGist(_, Some(expression)) = &kind {
+        let key = bind::bind_with_context(expression, &target.columns, context.into())?;
+        Some(gist::range::expression(&key).ok_or_else(|| {
+            SqlError::new(
+                "0A000",
+                "SP-GiST range expression requires int4range(column, column + integer constant)",
+            )
+        })?)
+    } else {
+        None
+    };
     let columns = columns
         .iter()
         .enumerate()
         .map(|(position, name)| {
+            if position == 0 {
+                if let Some((slot, _)) = range_key {
+                    return Ok(slot);
+                }
+            }
             if matches!(&kind,IndexKind::Unique{numeric_keys,..} if numeric_keys.iter().any(|(pos,key)|*pos==position && matches!(key,crate::sql::parser::NumericKey::Constant(_)))) {
                 return Ok(target.columns.len());
             }
@@ -131,7 +147,7 @@ pub(super) fn create(
         | IndexKind::Rtree
         | IndexKind::InetGist
         | IndexKind::Gist
-        | IndexKind::SpGist(_) => 0,
+        | IndexKind::SpGist(..) => 0,
     };
     for column in columns.iter().take(btree_keys) {
         if target
@@ -153,13 +169,14 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
-        IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist | IndexKind::SpGist(_) => {
+        IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist | IndexKind::SpGist(..) => {
             owner.gist_indexes.push(gist::Definition::build(
                 name,
                 &columns,
                 target,
-                matches!(kind, IndexKind::SpGist(_)),
-                if let IndexKind::SpGist(f) = kind {
+                matches!(kind, IndexKind::SpGist(..)),
+                range_key.map(|(_, offset)| offset),
+                if let IndexKind::SpGist(f, _) = kind {
                     f
                 } else {
                     None

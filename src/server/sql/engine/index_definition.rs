@@ -354,8 +354,15 @@ impl Catalog {
                 if !idx.partitioned && table.columns[idx.column].ty == Type::Inet {
                     key.push_str(" inet_ops");
                 }
-                let mut columns = vec![key.into()];
-                let mut keys = vec![column(idx.column)];
+                let (first, description) = if let Some(offset) = idx.range_offset {
+                    let sql = format!("int4range({key}, ({key} + {offset}))");
+                    let pretty = Some(format!("int4range({key}, {key} + {offset})"));
+                    (sql.clone(), IndexKey { sql, pretty })
+                } else {
+                    (column(idx.column), key.into())
+                };
+                let mut columns = vec![description];
+                let mut keys = vec![first];
                 if let Some(j) = idx.overlap {
                     keys.push(column(j));
                     columns.push(column(j).into());
