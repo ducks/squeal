@@ -17,6 +17,10 @@ def observe(port):
     queries.extend(f"select '{expr}'::jsonpath" for expr in (
         "strict $.prices[*] ? (@ > 17)", "2 * (3 + 4)", "1 - (2 - 3)",
         "$.a[last - 2].b", "last + 1", "@.outside", "lax $.a ? (@ == 1)",
+        "$ starts with $", "$ starts with $.x", "$ starts with $foo.x",
+        "$ starts with $foo", "$.time(2.2)", "$.decimal(1e2)", "$.**{1e2}",
+        "$.**{2147483648}", "TRUE", "NULL", "FALSE", "$?(!exists(@.x))",
+        "$.decimal(0x10, -1)", "$.time(2147483648)", "$.**{1_0}",
     ))
     results = []
     with closing(Client(port)) as client:

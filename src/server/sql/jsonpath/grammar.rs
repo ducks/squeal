@@ -106,7 +106,7 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-    fn number(&mut self) -> Result<String> {
+    fn number(&mut self, integer_only: bool) -> Result<String> {
         static TOKEN: LazyLock<regex::Regex> = LazyLock::new(|| {
             regex::Regex::new(
                 r"(?x)^(?:0[xX][a-fA-F0-9](?:_?[a-fA-F0-9])*
@@ -140,6 +140,13 @@ impl<'a> Parser<'a> {
             }
             return Err(syntax("trailing junk after numeric literal", &input[..end]));
         }
+        if integer_only
+            && !token.starts_with("0x")
+            && !token.starts_with("0X")
+            && token.contains(['.', 'e', 'E'])
+        {
+            return Err(syntax("syntax error", token));
+        }
         Ok(crate::sql::numeric::input(token)?.output())
     }
     fn expression(&mut self, min: u8, depth: usize) -> Result<Expr> {
@@ -172,9 +179,16 @@ impl<'a> Parser<'a> {
                 if left.predicate || !self.word("with") || !self.rest().starts_with(['$', '"']) {
                     return Err(self.error());
                 }
-                let right = self.primary(depth + 1)?;
                 left.text.push_str(" starts with ");
-                left.text.push_str(&right.text);
+                if self.take("$") {
+                    if !self.text.starts_with('"') && !self.text.starts_with(|c| !special(c)) {
+                        return Err(syntax("syntax error", "$"));
+                    }
+                    left.text.push('$');
+                    string(&mut self.text, &mut left.text)?;
+                } else {
+                    left.text.push_str(&self.quoted()?);
+                }
                 left.predicate = true;
                 left.precedence = 3;
                 continue;
@@ -247,15 +261,22 @@ impl<'a> Parser<'a> {
             });
         } else if self.take("!") || self.word("exists") {
             let negated = input.starts_with('!');
+            let negated_exists = negated && self.word("exists");
             self.expect("(")?;
             let operand = self.expression(0, depth + 1)?;
             self.expect(")")?;
-            if operand.predicate != negated {
+            if operand.predicate != (negated && !negated_exists) {
                 return Err(self.error());
             }
-            let prefix = if negated { "!" } else { "exists " };
+            let text = if negated_exists {
+                format!("!(exists ({}))", operand.text)
+            } else if negated {
+                format!("!({})", operand.text)
+            } else {
+                format!("exists ({})", operand.text)
+            };
             Expr {
-                text: format!("{prefix}({})", operand.text),
+                text,
                 predicate: true,
                 ..Expr::atom(String::new())
             }
@@ -289,10 +310,14 @@ impl<'a> Parser<'a> {
         {
             Expr {
                 number: true,
-                ..Expr::atom(self.number()?)
+                ..Expr::atom(self.number(false)?)
             }
         } else if self.word("true") || self.word("false") || self.word("null") {
-            Expr::atom(input[..input.len() - self.text.len()].to_ascii_lowercase())
+            let literal = &input[..input.len() - self.text.len()];
+            if !matches!(literal, "true" | "false" | "null") {
+                return Err(syntax("syntax error", ""));
+            }
+            Expr::atom(literal.to_owned())
         } else {
             return Err(self.error());
         };
@@ -357,10 +382,13 @@ impl<'a> Parser<'a> {
         if self.word("last") {
             return Ok("last".into());
         }
-        let n = self.number()?;
-        n.parse::<u32>()
-            .map(|v| v.to_string())
-            .map_err(|_| self.error())
+        let n = self.number(true)?;
+        n.parse::<i32>().map(|v| v.to_string()).map_err(|_| {
+            SqlError::new(
+                "22003",
+                format!(r#"value "{n}" is out of range for type integer"#),
+            )
+        })
     }
 
     fn member(&mut self, out: &mut String) -> Result<()> {
@@ -424,13 +452,13 @@ impl<'a> Parser<'a> {
             if key == "datetime" {
                 out.push_str(&self.quoted()?)
             } else {
-                out.push_str(&self.number()?);
+                out.push_str(&self.number(true)?);
                 if max == 2 && self.take(",") {
                     out.push(',');
                     if self.take("-") {
                         out.push('-')
                     }
-                    out.push_str(&self.number()?);
+                    out.push_str(&self.number(true)?);
                 }
             }
             self.expect(")")?;

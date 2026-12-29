@@ -1,0 +1,15 @@
+what = "Tighten JSONPath literal, variable and integer argument grammar."
+why = "The path parser accepted accessor chains after STARTS WITH and decimal arguments where the grammar requires integers."
+how = "Consume exactly one string or variable and distinguish integer tokens from normalized numeric output."
+backup = "Retain depth and size checks and fail explicitly on overflow."
+[context]
+id = "393-jsonpath-tokens"
+status = "complete"
+branch = "feat/jsonpath-tokens"
+depends_on = ["378-jsonpath-grammar"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/jsonpath_gram.y","src/backend/utils/adt/jsonpath_scan.l"]
+acceptance = ["Compare invalid and valid path expressions with PostgreSQL, including error positions and messages."]
+validation = ["cargo build --bin squeal && python3 tests/jsonpath_grammar.py && python3 tests/jsonpath_encoding.py"]
+evidence = ["docs/JSONPATH-GRAMMAR.md"]
