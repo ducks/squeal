@@ -1031,6 +1031,7 @@ impl Parser<'_> {
                 super::domains::Domain::UserEnum(..)
                 | super::domains::Domain::UserVarchar(_)
                 | super::domains::Domain::UserText(_)
+                | super::domains::Domain::UserInt4(_)
                 | super::domains::Domain::UserInt4Range(_)
                 | super::domains::Domain::UserIntArray(_),
             )
@@ -5422,6 +5423,7 @@ impl Parser<'_> {
                     base,
                     Type::Bool
                         | Type::Date
+                        | Type::Int4
                         | Type::Varchar(None)
                         | Type::Text
                         | Type::Array(super::array::Element::Int4)
@@ -6867,8 +6869,11 @@ impl Parser<'_> {
             }
             if self.eat("domain") {
                 let name = self.relation_name()?;
-                self.eat("restrict");
-                return Ok(Administration::DropDomain(name).statement());
+                let cascade = self.eat("cascade");
+                if !cascade {
+                    self.eat("restrict");
+                }
+                return Ok(Administration::DropDomain(name, cascade).statement());
             }
             if self.eat("operator") {
                 return self.domain_equality(false);
@@ -7287,6 +7292,11 @@ impl Parser<'_> {
                 "42601",
                 "type attribute \"subtype\" is required",
             )),
+            Some(Type::Domain(super::domains::Domain::UserInt4(id)))
+                if diff.is_none() && collation.is_none() =>
+            {
+                Ok(Definition::Int4Domain(id))
+            }
             Some(Type::Int4) if diff.is_none() && collation.is_none() => Ok(Definition::Int4),
             Some(Type::Array(super::array::Element::Int4))
                 if diff.is_none() && collation.is_none() =>

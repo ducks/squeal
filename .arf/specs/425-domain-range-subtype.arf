@@ -1,0 +1,15 @@
+what = "Preserve the subtype identity of ranges over int4 domains."
+why = "Dropping a domain must account for range types built on that domain."
+how = "Track the domain OID in the range definition, resolve bounds through the base type and validate catalog dependencies on creation and recovery."
+backup = "Reject unsatisfied dependent objects during cascade and keep unsupported domain constraints explicit."
+[context]
+id = "425-domain-range-subtype"
+status = "complete"
+branch = "feat/domain-range-subtype"
+depends_on = ["420-range-domain-checks","418-range-subtypes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Check containment, dependency errors, cascade notices, restart and rollback against the pinned server."]
+validation = ["cargo build --bin squeal && python3 tests/domain_range_subtype.py"]
+evidence = ["docs/DOMAIN-RANGE-SUBTYPE.md"]

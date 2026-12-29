@@ -25,6 +25,7 @@ pub enum Definition {
     Float8Diff,
     TextC,
     Int4Array,
+    Int4Domain(u32),
     Varbit,
 }
 
@@ -125,6 +126,9 @@ impl Kind {
             Self::Date => Type::Date,
             Self::Int8 => Type::Int8,
             Self::User(_, Definition::Int4) => Type::Int4,
+            Self::User(_, Definition::Int4Domain(id)) => {
+                Type::Domain(super::domains::Domain::UserInt4(id))
+            }
             Self::User(_, Definition::TextC) => Type::Text,
             Self::User(_, Definition::Int4Array) => Type::Array(super::array::Element::Int4),
             Self::User(_, Definition::Varbit) => Type::Varbit(None),

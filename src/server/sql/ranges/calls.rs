@@ -52,6 +52,7 @@ fn construct(ty: Type, lo: Option<Value>, hi: Option<Value>, li: bool, ui: bool)
 fn implicit(from: Type, target: Type) -> bool {
     from == Type::Unknown
         || from.base_type() == target
+        || (from == Type::Int4 && target.domain_base() == Type::Int4)
         || matches!(
             (from, target),
             (Type::Int2, Type::Int4 | Type::Int8)

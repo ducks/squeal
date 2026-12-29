@@ -24,7 +24,7 @@ pub enum Administration {
         Vec<String>,
         Option<crate::sql::domains::RangeCheck>,
     ),
-    DropDomain(RelationName),
+    DropDomain(RelationName, bool),
     SecurityLabel(Option<String>),
 }
 
