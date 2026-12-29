@@ -1,0 +1,15 @@
+what = "Parse calendar timestamps, zone-bearing wall clocks and transaction-relative input."
+why = "The timestamp script uses typed literals, textual months, offsets, input diagnostics and relative days."
+how = "Split clock and zone tokens, validate the zone against the bundled inventory, resolve dates with the session order and round fractional seconds."
+backup = "Reject unrecognized zones and unsupported spellings explicitly. Keep timestamp and timestamptz semantics separate."
+[context]
+id = "408-timestamp-input"
+status = "complete"
+branch = "feat/timestamp-input"
+depends_on = ["011b5-timestamp","396-date-input-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamp.sql"]
+acceptance = ["Compare input and diagnostics with the pinned server including date order, precision and transaction time."]
+validation = ["cargo build --bin squeal && python3 tests/timestamp_input.py"]
+evidence = ["docs/TIMESTAMP-INPUT.md"]

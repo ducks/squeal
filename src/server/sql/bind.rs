@@ -4406,7 +4406,7 @@ fn evaluate_scalar(
                 let value = if timestamptz {
                     super::timestamptz::input(text, context.timezone)?
                 } else {
-                    super::timestamp::input(text)?
+                    super::timestamp::input_with_context(text, context)?
                 };
                 if value == i64::MIN || value == i64::MAX {
                     if timestamptz {

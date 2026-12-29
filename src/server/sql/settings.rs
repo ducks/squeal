@@ -770,10 +770,10 @@ impl Settings {
                 let order = order
                     .map(str::to_ascii_uppercase)
                     .unwrap_or_else(|| self.date_style.split_once(", ").unwrap().1.to_string());
-                if style == "Postgres" && order != "MDY" {
+                if style == "Postgres" && order == "DMY" {
                     return Err(SqlError::new(
                         "0A000",
-                        "Postgres date display requires MDY order",
+                        "Postgres date display does not support DMY order",
                     ));
                 }
                 self.date_style = format!("{style}, {order}");

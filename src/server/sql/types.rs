@@ -1233,9 +1233,12 @@ pub fn cast_context(
         (Value::Float8(value), Type::Text) => {
             Value::Text(super::float8::render(value, context.extra_float_digits))
         }
-        (Value::Text(value), Type::Timestamp(precision)) => Value::Timestamp(
-            super::timestamp::round(super::timestamp::input(&value)?, precision)?,
-        ),
+        (Value::Text(value), Type::Timestamp(precision)) => {
+            Value::Timestamp(super::timestamp::round(
+                super::timestamp::input_with_context(&value, context)?,
+                precision,
+            )?)
+        }
         (Value::Timestamp(value), Type::Timestamp(precision)) => {
             Value::Timestamp(super::timestamp::round(value, precision)?)
         }

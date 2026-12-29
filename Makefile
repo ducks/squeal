@@ -91,6 +91,7 @@ test-unique-indexes:
 	python3 tests/index_predicate_text.py
 	python3 tests/date_btree.py
 	python3 tests/date_input_order.py
+	python3 tests/timestamp_input.py
 	python3 tests/jsonb_field_text.py
 	python3 tests/jsonb_btree.py
 	python3 tests/expression_index_storage.py
