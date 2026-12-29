@@ -1,0 +1,15 @@
+what = "Audit the upstream timestamp file as an independent schedule entry."
+why = "The file supplies its own table and test values, and can be checked on a fresh database."
+how = "Register the standalone dependency audit and run the pinned regression tools."
+backup = "Preserve the original SQL and output. Report only actual qualified matches."
+[context]
+id = "412-timestamp-profile"
+status = "complete"
+branch = "feat/timestamp-profile"
+depends_on = ["408-timestamp-input","411-session-sleep"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/timestamp.sql","src/test/regress/expected/timestamp.out"]
+acceptance = ["Verify the dependency audit with a fresh isolated run."]
+validation = ["cargo test --bin squeal-regress standalone"]
+evidence = ["docs/TIMESTAMP-PROFILE.md"]
