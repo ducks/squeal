@@ -64,6 +64,7 @@ fn implicit(from: Type, target: Type) -> bool {
                     Type::Float4 | Type::Numeric | Type::NumericModified { .. },
                     Type::Float8
                 )
+                | (Type::Bit(_), Type::Varbit(_))
                 | (Type::Varchar(_), Type::Text)
                 | (Type::Date, Type::Timestamp(_) | Type::Timestamptz(_))
                 | (Type::Timestamp(_), Type::Timestamptz(_))

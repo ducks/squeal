@@ -111,7 +111,7 @@ pub(super) fn resolve(catalog: &Catalog, spec: &IndexClass, ty: Type) -> Result<
             )
         })?;
     if class.input != ty.oid()
-        && !(class.input == 3831 && ty == Type::Range(crate::sql::ranges::Kind::Numeric))
+        && !(class.input == 3831 && crate::sql::ranges::btree(ty))
         && !(matches!(ty, Type::Text | Type::Varchar(_)) && matches!(class.input, 25 | 1042))
     {
         return Err(SqlError::new(

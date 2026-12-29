@@ -24,6 +24,21 @@ pub enum Definition {
     Float8,
     Float8Diff,
     TextC,
+    Int4Array,
+    Varbit,
+}
+
+pub(super) fn btree(ty: Type) -> bool {
+    matches!(
+        ty,
+        Type::Range(
+            Kind::Numeric
+                | Kind::User(
+                    _,
+                    Definition::TextC | Definition::Int4Array | Definition::Varbit
+                )
+        )
+    )
 }
 
 pub const KINDS: [Kind; 5] = [
@@ -111,7 +126,9 @@ impl Kind {
             Self::Int8 => Type::Int8,
             Self::User(_, Definition::Int4) => Type::Int4,
             Self::User(_, Definition::TextC) => Type::Text,
-            Self::User(_, _) => Type::Float8,
+            Self::User(_, Definition::Int4Array) => Type::Array(super::array::Element::Int4),
+            Self::User(_, Definition::Varbit) => Type::Varbit(None),
+            Self::User(_, Definition::Float8 | Definition::Float8Diff) => Type::Float8,
         }
     }
     pub fn input(self, text: &str, context: EvaluationContext) -> Result<Value> {
@@ -198,9 +215,14 @@ impl Kind {
             }),
         };
         // Stored values are decoded by the same bounded text parser. Quoting
-        // a text endpoint can increase its size even for valid input.
-        if matches!(self, Self::User(_, Definition::TextC))
-            && range.output(Default::default()).len() > super::int4range::MAX_INPUT
+        // or expanding an endpoint can increase its size even for valid input.
+        if matches!(
+            self,
+            Self::User(
+                _,
+                Definition::TextC | Definition::Int4Array | Definition::Varbit
+            )
+        ) && range.output(Default::default()).len() > super::int4range::MAX_INPUT
         {
             return Err(SqlError::new(
                 "54000",

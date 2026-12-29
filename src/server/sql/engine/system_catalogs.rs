@@ -775,6 +775,8 @@ pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
         if let Some(range) = definition.range {
             let (subtype, collation, diff) = match range {
                 Definition::Int4 => (Type::Int4, 0, 0),
+                Definition::Int4Array => (Type::Array(crate::sql::array::Element::Int4), 0, 0),
+                Definition::Varbit => (Type::Varbit(None), 0, 0),
                 Definition::Float8 => (Type::Float8, 0, 0),
                 Definition::Float8Diff => (Type::Float8, 0, 219),
                 Definition::TextC => (Type::Text, C_COLLATION, 0),

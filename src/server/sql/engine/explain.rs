@@ -217,6 +217,20 @@ fn typed_expression(
         Kind::Literal(Value::Range(r)) if r.kind == crate::sql::ranges::Kind::Numeric => {
             format!("'{}'::numrange", r.output(Default::default()))
         }
+        Kind::Literal(Value::Range(r)) if crate::sql::ranges::btree(expr.ty) => {
+            let crate::sql::ranges::Kind::User(oid, _) = r.kind else {
+                return Err(unsupported());
+            };
+            let name = &enums
+                .and_then(|registry| registry.definitions.get(&oid))
+                .ok_or_else(unsupported)?
+                .name;
+            format!(
+                "'{}'::{}",
+                r.output(Default::default()).replace("'", "''"),
+                quote(name)
+            )
+        }
         Kind::Literal(Value::Int4Range(r)) => format!("'{}'::int4range", r.output()),
         Kind::Literal(Value::Text(s)) if expr.ty == Type::Int4MultiRange => {
             format!("'{s}'::int4multirange")
