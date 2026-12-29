@@ -1,0 +1,15 @@
+what = "Normalize interval fields with justify_hours, justify_days and justify_interval."
+why = "PostgreSQL can carry elapsed time into days and days into months while balancing component signs."
+how = "Use separate normalization steps with checked fields and preserve infinity and null inputs."
+backup = "Do not change the representation of unnormalized interval literals."
+[context]
+id = "442-interval-justify"
+status = "complete"
+branch = "feat/interval-justify"
+depends_on = ["441-interval-aggregates"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare mixed signs, extreme totals, fractional time and the original justification block."]
+validation = ["cargo build --bin squeal && python3 tests/interval_justify.py","make lint"]
+evidence = ["docs/INTERVAL-AGGREGATES.md"]

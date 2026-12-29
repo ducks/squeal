@@ -319,6 +319,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::Justify(_, e)
         | Kind::IsFinite(e)
         | Kind::Floor(e)
         | Kind::Abs(e)

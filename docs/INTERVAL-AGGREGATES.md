@@ -21,3 +21,18 @@ All 40 observations matched, including grouped and filtered aggregates,
 empty inputs, mixed infinities, finite overflow and the long millenniums
 literal. Strict lint passed. The next upstream mismatch in this slice was
 justify_hours. No window support or restricted interval typmods were added.
+
+## Interval normalization (442)
+
+```sh
+cargo build --bin squeal && python3 tests/interval_justify.py
+make lint
+```
+
+All 72 observations matched PostgreSQL, including the upstream justification
+block, schema-qualified calls, overflow diagnostics, mixed signs and nulls.
+The hours operation carries whole days and the days operation carries whole
+months. The combined operation uses wider intermediate fields to avoid
+overflow before carrying days to months. The next upstream mismatch was
+the SECOND qualifier after an interval literal.
+Strict lint passed.

@@ -334,6 +334,10 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
             name,
             "float8"
                 | "factorial"
+                | "justify_days"
+                | "justify_hours"
+                | "justify_interval"
+                | "isfinite"
                 | "pg_lsn"
                 | "array_eq"
                 | "count"
@@ -453,6 +457,7 @@ fn scalar(expr: &Bound) -> bool {
             Kind::Field(a, _)
             | Kind::Cast(a, _)
             | Kind::Size(_, a)
+            | Kind::Justify(_, a)
             | Kind::IsFinite(a)
             | Kind::Floor(a)
             | Kind::Abs(a)
