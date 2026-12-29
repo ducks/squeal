@@ -117,7 +117,7 @@ pub(super) const INTERVAL: Type = Type::Scalar(Kind::Interval);
 
 // The full int32 month and day ranges plus int64 microseconds fit in i128.
 // Infinities sort strictly outside every finite combination.
-fn comparison_micros(text: &str) -> Result<i128> {
+pub(super) fn comparison_micros(text: &str) -> Result<i128> {
     match text {
         "-infinity" => Ok(i128::MIN),
         "infinity" => Ok(i128::MAX),
