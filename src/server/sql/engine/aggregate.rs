@@ -1,5 +1,6 @@
 use super::*;
 use crate::sql::array::{Array, Dimension, Element};
+use crate::sql::clock_types::{INTERVAL, IntervalAggregate};
 use crate::sql::numeric::aggregate::{Operation as DecimalOp, State as DecimalState};
 use crate::sql::parser::{Expr, ExprKind};
 use crate::sql::ranges::multirange;
@@ -16,6 +17,7 @@ enum Operation {
     JsonAgg,
     StringAgg(String),
     Average,
+    IntervalAverage,
     Decimal(DecimalOp),
     Sum(Type),
     Min(Type),
@@ -308,12 +310,13 @@ pub(super) fn bind_aggregate(
         ("avg", [arg]) => {
             let input = bind_arg(arg)?;
             let op = match input.ty.domain_base().numeric_base() {
+                INTERVAL => Operation::IntervalAverage,
                 Type::Numeric => Operation::Decimal(DecimalOp::Average),
                 Type::Int2 | Type::Int4 | Type::Int8 => Operation::Average,
                 _ => {
                     return Err(SqlError::new(
                         "0A000",
-                        "only integer and numeric AVG inputs are supported",
+                        "only integer, numeric and interval AVG inputs are supported",
                     ));
                 }
             };
@@ -393,6 +396,7 @@ pub(super) fn bind_aggregate(
                     | Type::Float8
                     | Type::Timestamp(_)
                     | Type::Inet
+                    | INTERVAL
                     | crate::sql::txid::XID8
                     | crate::sql::tid::TYPE
                     | Type::Enum(_)
@@ -417,6 +421,7 @@ pub(super) fn bind_aggregate(
             let operation = match argument.ty.domain_base().numeric_base() {
                 Type::Int2 | Type::Int4 => Operation::Sum(Type::Int8),
                 Type::Int8 => Operation::Sum(Type::Numeric),
+                INTERVAL => Operation::Sum(INTERVAL),
                 Type::Numeric => Operation::Decimal(DecimalOp::Sum),
                 Type::Unknown => {
                     return Err(
@@ -427,7 +432,7 @@ pub(super) fn bind_aggregate(
                 Type::Float4 | Type::Float8 => {
                     return Err(SqlError::new(
                         "0A000",
-                        "only integer and numeric SUM inputs are supported",
+                        "only integer, numeric and interval SUM inputs are supported",
                     )
                     .at(expr.position));
                 }
@@ -473,6 +478,7 @@ pub(super) fn bind_aggregate(
         Operation::JsonAgg => Type::Json,
         Operation::StringAgg(_) => Type::Text,
         Operation::Average | Operation::Decimal(_) => Type::Numeric,
+        Operation::IntervalAverage => INTERVAL,
         Operation::RangeUnion(ty) | Operation::RangeIntersection(ty) => ty,
         Operation::Sum(ty) | Operation::Min(ty) | Operation::Max(ty) => ty,
     };
@@ -537,6 +543,7 @@ pub(super) struct State {
     strings: BTreeMap<usize, String>,
     decimals: BTreeMap<usize, DecimalState>,
     counts: BTreeMap<usize, i64>,
+    intervals: BTreeMap<usize, IntervalAggregate>,
     unions: BTreeMap<usize, Vec<Value>>,
     intersections: BTreeMap<usize, (Value, usize)>,
 }
@@ -553,6 +560,7 @@ impl State {
             + self.extrema.values().map(Value::bytes).sum::<usize>()
             + self.extrema.len() * (std::mem::size_of::<Value>() + 64)
             + self.counts.len() * 80
+            + self.intervals.len() * (std::mem::size_of::<IntervalAggregate>() + 64)
             + self
                 .strings
                 .values()
@@ -661,6 +669,12 @@ impl State {
                 (Operation::Decimal(op), Some(Value::Numeric(n))) => {
                     self.decimals.entry(index).or_default().add(*op, n)?;
                 }
+                (
+                    Operation::IntervalAverage | Operation::Sum(INTERVAL),
+                    Some(Value::Scalar(_, text)),
+                ) => {
+                    self.intervals.entry(index).or_default().add(&text)?;
+                }
                 (Operation::Average, Some(Value::Integer(n))) => {
                     *total = Some(total.unwrap_or(0) + i128::from(n));
                     *self.counts.entry(index).or_default() += 1;
@@ -672,7 +686,11 @@ impl State {
                         | Value::Enum(_)
                         | Value::Inet(_)
                         | Value::PgLsn(_)
-                        | Value::Scalar(crate::sql::discovery::Kind::Xid8, _)
+                        | Value::Scalar(
+                            crate::sql::discovery::Kind::Xid8
+                            | crate::sql::discovery::Kind::Interval,
+                            _,
+                        )
                         | Value::Tid(..)
                         | Value::Float4(_)
                         | Value::Float8(_)),
@@ -770,6 +788,12 @@ impl State {
                     crate::sql::numeric::input(&n.to_string())?.divide_integer(self.counts[&i])?,
                 ),
                 None => match plan.operation {
+                    Operation::IntervalAverage | Operation::Sum(INTERVAL) => self
+                        .intervals
+                        .remove(&i)
+                        .unwrap_or_default()
+                        .finish(plan.operation == Operation::IntervalAverage)?,
+
                     Operation::Decimal(op) => {
                         self.decimals.remove(&i).unwrap_or_default().finish(op)?
                     }

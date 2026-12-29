@@ -1,5 +1,5 @@
 mod arithmetic;
-pub(super) use arithmetic::{binary, negate};
+pub(super) use arithmetic::{IntervalAggregate, binary, negate};
 pub(super) mod time;
 use super::discovery::Kind;
 use super::types::*;
@@ -293,7 +293,7 @@ impl Interval {
                 let field = match suffix {
                     "decade" | "decades" | "dec" | "decs" => "decade",
                     "century" | "centuries" | "cent" | "c" => "century",
-                    "millennium" | "millennia" | "mil" | "mils" => "millennium",
+                    "millennium" | "millenniums" | "millennia" | "mil" | "mils" => "millennium",
                     _ => unit(suffix).ok_or_else(syntax)?,
                 };
                 add(decimal(number)?, field)?;
