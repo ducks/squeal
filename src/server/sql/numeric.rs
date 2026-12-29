@@ -1,3 +1,5 @@
+mod logarithm;
+
 use super::{decimal::Number, types::*};
 use std::cmp::Ordering;
 
