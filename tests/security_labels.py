@@ -54,6 +54,7 @@ def observe(port, restart=False):
             check("CREATE DOMAIN label_text AS text", '42710')
             check("CREATE TABLE objects (x label_text)")
             check("INSERT INTO objects VALUES ('stored')")
+            check("SET ROLE missing_person", '22023')
             check("ALTER TABLE objects OWNER TO missing_person", '42704')
             check("ALTER TABLE objects OWNER TO label_person")
             check("BEGIN")
