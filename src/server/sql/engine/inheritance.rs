@@ -307,7 +307,6 @@ impl Catalog {
                 "unsupported column change dependencies",
             ));
         }
-        self.require_no_view_dependents(name)?;
         Ok(table)
     }
 
@@ -344,15 +343,6 @@ impl Catalog {
         let affected: BTreeSet<_> = targets.iter().collect();
         for name in &targets {
             let table = self.column_target(name, actor, "cannot rename column of typed table")?;
-            if !table.checks.is_empty()
-                || !table.defaults.is_empty()
-                || table.index_names().next().is_some()
-            {
-                return Err(SqlError::new(
-                    "0A000",
-                    "cannot rename columns with these dependencies",
-                ));
-            }
             if !table.columns.iter().any(|c| c.name == old) {
                 return Err(SqlError::new(
                     "42703",
@@ -369,6 +359,21 @@ impl Catalog {
             }
             if table.columns.iter().any(|c| c.name == new) {
                 return Err(duplicate(name, new));
+            }
+        }
+        // Name errors do not require rewriting any dependent object.
+        // Validate rewrite support only after the entire hierarchy binds.
+        for name in &targets {
+            self.require_no_view_dependents(name)?;
+            let table = &self.tables[name];
+            if !table.checks.is_empty()
+                || !table.defaults.is_empty()
+                || table.index_names().next().is_some()
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "cannot rename columns with these dependencies",
+                ));
             }
         }
         for name in targets {
@@ -402,6 +407,7 @@ impl Catalog {
                 children.insert(name.clone());
             }
             let table = self.column_target(&name, actor, "cannot add column to typed table")?;
+            self.require_no_view_dependents(&name)?;
             if let Some(existing) = table.columns.iter().find(|c| c.name == column) {
                 if name == root {
                     return Err(duplicate(root, column));

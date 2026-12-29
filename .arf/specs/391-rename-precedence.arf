@@ -1,0 +1,15 @@
+what = "Check rename conflicts before rejecting unsupported dependency updates."
+why = "A preexisting view over emp masks missing and duplicate column diagnostics in the full schedule."
+how = "Validate permissions and names across the inheritance graph before checking dependency rewrite support."
+backup = "Do not allow otherwise-valid changes to bypass dependent-object protections."
+[context]
+id = "391-rename-precedence"
+status = "complete"
+branch = "feat/rename-precedence"
+depends_on = ["383-relation-rename-errors","388-errors-audit"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/errors.sql"]
+acceptance = ["Verify collision diagnostics with an existing dependent view."]
+validation = ["cargo build --bin squeal && python3 tests/relation_rename.py && python3 tests/inherited_columns.py"]
+evidence = ["docs/ERRORS-AUDIT.md"]

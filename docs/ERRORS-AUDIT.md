@@ -25,3 +25,7 @@ cat run.log
 ```
 
 Both files matched their unchanged expected output and the ten runner unit tests passed. This audit requires successful setup, including its transitive qualification. The error probes exercise rejected statements. They provide no evidence of support for successful aggregate DDL or execution of locking reads.
+
+The first full schedule after integration exposed a difference masked by the isolated run. An earlier view over emp caused three rejected renames to report a dependency error. Name validation now completes across the hierarchy before dependency checks and publication. The same protections still apply to changes that would require rewriting a view.
+
+Run `cargo build --bin squeal && python3 tests/relation_rename.py && python3 tests/inherited_columns.py` in the Nix shell. With a dependent view present, 70 rename observations and 136 inherited-column checks matched in each storage layout. Recovery also rejected inconsistent inherited positions.
