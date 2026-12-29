@@ -2980,8 +2980,95 @@ impl Parser<'_> {
         Ok(source)
     }
 
-    // A single CTE scan uses a derived source. Scalar column reads retain
-    // one source per CTE so repeated references see the same materialization.
+    fn expand_values_cte(
+        outer: &mut Select,
+        name: String,
+        labels: Vec<String>,
+        values: Select,
+    ) -> Result<()> {
+        // Copy only literal rows with signs and built-in casts. Calls would
+        // require a shared materialization to ensure once-only evaluation.
+        fn literal(expr: &Expr) -> bool {
+            match &expr.kind {
+                ExprKind::Literal(..) => true,
+                ExprKind::UnaryPlus(inner)
+                | ExprKind::UnaryMinus(inner)
+                | ExprKind::Cast(
+                    inner,
+                    Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Numeric
+                    | Type::NumericModified { .. }
+                    | Type::Float4
+                    | Type::Float8
+                    | Type::Text
+                    | Type::Bool,
+                    ..,
+                ) => literal(inner),
+                _ => false,
+            }
+        }
+        fn sources(query: &mut Select) -> Result<&mut [Source]> {
+            if query.sources.is_empty()
+                || !query.unions.is_empty()
+                || !query.memberships.is_empty()
+                || query.exists_keys.is_some()
+            {
+                return Err(SqlError::new("0A000", "expected direct VALUES scans"));
+            }
+            Ok(&mut query.sources)
+        }
+        let mut pending: Vec<_> = sources(outer)?.iter_mut().collect();
+        let mut scans = Vec::new();
+        while let Some(source) = pending.pop() {
+            match source {
+                // Column alias lists use a SELECT * wrapper. Keep it so
+                // partial aliases inherit the remaining CTE labels.
+                Source::Derived(inner, _, DerivedMode::Table, _) => pending.extend(sources(inner)?),
+                Source::Join(left, right, ..) | Source::Using(left, right, ..) => {
+                    pending.push(left);
+                    pending.push(right);
+                }
+                Source::Table(table, _) if table.schema.is_none() && table.name == name => {
+                    if scans.len() == 8 {
+                        return Err(SqlError::new("54000", "VALUES scan limit exceeded"));
+                    }
+                    scans.push(source);
+                }
+                _ => return Err(SqlError::new("0A000", "expected direct VALUES scans")),
+            }
+        }
+        let first = scans.pop().unwrap();
+        if !scans.is_empty()
+            && !std::iter::once(&values)
+                .chain(values.unions.iter().map(|(_, row)| row))
+                .flat_map(|row| &row.items)
+                .all(|item| matches!(item, Item::Expr(expr, _) if literal(expr)))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "repeated VALUES scans require literals",
+            ));
+        }
+        let replace = |source: &mut Source, query| {
+            let Source::Table(_, alias) = source else {
+                unreachable!()
+            };
+            *source = Source::Derived(
+                Box::new(query),
+                Some(alias.take().unwrap_or_else(|| name.clone())),
+                DerivedMode::Table,
+                labels.clone(),
+            );
+        };
+        for source in scans {
+            replace(source, values.clone());
+        }
+        replace(first, values);
+        Ok(())
+    }
+
     fn nonrecursive_ctes(&mut self) -> Result<Select> {
         let mut names = std::collections::BTreeSet::new();
         let mut sources = Vec::new();
@@ -3003,35 +3090,7 @@ impl Parser<'_> {
                 self.expect(")")?;
                 self.expect("select")?;
                 let mut outer = self.select()?;
-                let unsupported = || SqlError::new("0A000", "expected a single VALUES scan");
-                let mut scan = &mut outer;
-                loop {
-                    if !scan.unions.is_empty()
-                        || !scan.memberships.is_empty()
-                        || scan.exists_keys.is_some()
-                    {
-                        return Err(unsupported());
-                    }
-                    match scan.sources.as_mut_slice() {
-                        [Source::Derived(inner, ..)] => scan = inner,
-                        [source @ Source::Table(..)] => {
-                            let Source::Table(table, alias) = source else {
-                                unreachable!()
-                            };
-                            if table.schema.is_some() || table.name != name {
-                                return Err(unsupported());
-                            }
-                            *source = Source::Derived(
-                                Box::new(values),
-                                Some(alias.take().unwrap_or(name)),
-                                DerivedMode::Table,
-                                labels,
-                            );
-                            break;
-                        }
-                        _ => return Err(unsupported()),
-                    }
-                }
+                Self::expand_values_cte(&mut outer, name, labels, values)?;
                 return Ok(outer);
             }
             self.expect("as")?;

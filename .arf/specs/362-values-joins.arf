@@ -1,0 +1,15 @@
+what = "Join repeated scans of a literal VALUES common table expression with independent aliases."
+why = "The numeric regression pairs finite values, infinities and NaN from the same WITH input."
+how = "Resolve each direct scan to the typed derived VALUES source, retaining column aliases on each scan."
+backup = "Bound repeated scans and reject expressions that need shared materialization."
+[context]
+id = "362-values-joins"
+status = "complete"
+branch = "feat/values-joins"
+depends_on = ["167-values-cte","342-float-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_cte.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare aliased products, predicates, numeric specials, duplicate names and unsupported scans."]
+validation = ["cargo build --bin squeal && python3 tests/values_joins.py && python3 tests/values_cte.py && python3 tests/constant_values.py"]
+evidence = ["docs/VALUES-JOINS.md"]
