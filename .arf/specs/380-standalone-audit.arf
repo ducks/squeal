@@ -1,0 +1,15 @@
+what = "Audit create_misc and jsonpath for independent regression runs."
+why = "Conservative schedule dependencies include unrelated prior stages."
+how = "Review all SQL inputs and run unchanged pg_regress files in empty catalogs."
+backup = "Keep other schedule dependencies and skip exclusions unchanged."
+[context]
+id = "380-standalone-audit"
+status = "complete"
+branch = "feat/standalone-audit"
+depends_on = ["374-inherited-scans","375-inherited-columns","376-toast-catalog","377-regclass-in","378-jsonpath-grammar","379-lateral-input-info"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_misc.sql","src/test/regress/sql/jsonpath.sql"]
+acceptance = ["Verify both files independently and retain conservative fallback for other files."]
+validation = ["cargo test --bin squeal-regress standalone"]
+evidence = ["docs/STANDALONE-AUDIT.md"]
