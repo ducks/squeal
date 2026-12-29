@@ -44,22 +44,15 @@ pub(super) fn bind(
             text(key)?;
             (Operation::Setting, Type::Text)
         }
-        ("timezone", [val]) if matches!(val.ty, Type::Timetz(_)) => {
-            (Operation::Convert, Type::Timetz(None))
-        }
-        ("timezone", [zone, val]) if matches!(val.ty, Type::Timetz(_)) => {
-            if zone.ty != Type::Scalar(Scalar::Interval) {
-                text(zone)?;
-            }
-            (Operation::Convert, Type::Timetz(None))
-        }
         ("timezone", [zones @ .., val]) if zones.len() <= 1 => {
-            if let [zone] = zones
-                && zone.ty != Type::Scalar(Scalar::Interval)
+            if let Some(zone) = zones
+                .first_mut()
+                .filter(|arg| arg.ty != Type::Scalar(Scalar::Interval))
             {
                 text(zone)?;
             }
             let ty = match val.ty {
+                Type::Timetz(_) => Type::Timetz(None),
                 Type::Timestamp(_) => Type::Timestamptz(None),
                 Type::Timestamptz(_) => Type::Timestamp(None),
                 Type::Unknown | Type::Date => {
@@ -69,7 +62,12 @@ pub(super) fn bind(
                 }
                 _ => return Err(invalid()),
             };
-            (Operation::Timestamp, ty)
+            let operation = if matches!(ty, Type::Timetz(_)) {
+                Operation::Convert
+            } else {
+                Operation::Timestamp
+            };
+            (operation, ty)
         }
         _ => return Err(invalid()),
     };

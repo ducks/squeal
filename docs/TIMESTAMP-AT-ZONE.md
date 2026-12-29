@@ -43,3 +43,15 @@ All 134 zone conversion observations matched PostgreSQL 18.7 under the
 checks above. Existing comparisons passed for 146 relative and zoned
 timestamps, 86 timestamp inputs, 98 timetz queries, nine wire
 conversations and a restart. Strict lint passed.
+
+## Rust 1.86 compatibility (444)
+
+Timestamp and timetz conversions share an optional zone argument check.
+The original let chain did not compile on Rust 1.86. With the shared check,
+both lint runs, 134 timestamp conversions, 98 timetz comparisons, nine wire
+conversations and the restart check passed. Zone coverage is unchanged.
+
+```sh
+TMPDIR=/tmp nix-shell --run 'cargo build --bin squeal && python3 tests/timestamp_at_zone.py && python3 tests/timetz.py && make lint'
+TMPDIR=/tmp nix-shell -I nixpkgs=/nix/store/4jnnysmn3mpb7ndi3i71zlc0qj73srkc-nixos-25.05/nixos --run 'CARGO_TARGET_DIR=/home/ducks/dev/squeal/target/previous make lint'
+```
