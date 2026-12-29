@@ -367,6 +367,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
+        | Kind::MultiRange(_, args)
         | Kind::RangeCall(_, args)
         | Kind::RangeInput(args, _)
         | Kind::EnumFunction(_, args)

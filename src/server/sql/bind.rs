@@ -90,6 +90,7 @@ pub enum Kind {
     VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
     ArrayInput(Vec<Bound>),
     ArrayConstructor(super::array::Element, Vec<Bound>, bool),
+    MultiRange(super::int4range::multirange::Op, Vec<Bound>),
     RangeCall(super::ranges::calls::Op, Vec<Bound>),
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
@@ -263,6 +264,7 @@ pub(super) fn validate_enum_references(
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
+        | Kind::MultiRange(_, args)
         | Kind::RangeCall(_, args)
         | Kind::RangeInput(args, _)
         | Kind::EnumFunction(_, args)
@@ -388,6 +390,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
+        | Kind::MultiRange(_, args)
         | Kind::RangeCall(_, args)
         | Kind::RangeInput(args, _)
         | Kind::EnumFunction(_, args)
@@ -1570,6 +1573,13 @@ fn bind_scalar(
                     return super::operator::bind(name, vec![a, child(b)?], context);
                 }
             }
+            if let Some(operation) = super::int4range::multirange::predicate(op)
+                .filter(|_| matches!(a.ty, Type::Int4MultiRange | Type::Int4Range))
+            {
+                return operation
+                    .bind(a, child(b)?)
+                    .map_err(|e| e.at(expr.position));
+            }
             let numeric_range_op = a.ty == Type::Range(super::ranges::Kind::Numeric)
                 || (a.ty.is_numeric() && op == "<@");
             if let Some(operation) =
@@ -2183,6 +2193,12 @@ fn bind_scalar(
                 );
             }
 
+            if name == "int4multirange" {
+                return super::int4range::multirange::constructor(
+                    args.iter().map(child).collect::<Result<_>>()?,
+                )
+                .map_err(|e| e.at(expr.position));
+            }
             if let Some(op) = super::ranges::calls::Op::named(name) {
                 return op
                     .bind(name, args.iter().map(child).collect::<Result<_>>()?)
@@ -3987,6 +4003,13 @@ fn evaluate_scalar(
             } else {
                 return Err(SqlError::new("XX000", "invalid enum input arguments"));
             }
+        }
+        Kind::MultiRange(op, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            op.evaluate(&values)?
         }
         Kind::RangeCall(op, args) => {
             let values = args
