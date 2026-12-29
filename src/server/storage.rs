@@ -325,7 +325,7 @@ fn encode_payload(sequence: u64, magic: &[u8; 8], payload: &[u8]) -> Result<Vec<
 enum Frame {
     End,
     Torn,
-    Complete(u64, Record),
+    Complete(u64, Box<Record>),
 }
 enum Record {
     Snapshot(Catalog),
@@ -385,7 +385,7 @@ fn read_frame_until(file: &mut File, end: u64) -> Result<Frame> {
         delta.validate_shape()?;
         Record::Delta(delta)
     };
-    Ok(Frame::Complete(sequence, record))
+    Ok(Frame::Complete(sequence, Box::new(record)))
 }
 
 impl Store {
@@ -396,11 +396,13 @@ impl Store {
             let mut file = open_existing(&checkpoint)?;
             check_header(&mut file, CHECKPOINT_MAGIC, &self.identity)?;
             match read_frame(&mut file)? {
-                Frame::Complete(sequence, Record::Snapshot(restored)) => {
+                Frame::Complete(sequence, record) => {
+                    let Record::Snapshot(restored) = *record else {
+                        bail!("checkpoint cannot contain a delta");
+                    };
                     self.sequence = sequence;
                     catalog = restored;
                 }
-                Frame::Complete(_, Record::Delta(_)) => bail!("checkpoint cannot contain a delta"),
                 _ => bail!("checkpoint is empty or truncated"),
             }
             ensure!(
@@ -455,7 +457,7 @@ impl Store {
                             "WAL is missing a committed-state predecessor"
                         );
                         self.sequence = sequence;
-                        catalog = match restored {
+                        catalog = match *restored {
                             Record::Snapshot(restored) => restored,
                             Record::Delta(delta) => delta.apply(&catalog)?,
                         };

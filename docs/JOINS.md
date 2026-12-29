@@ -45,9 +45,8 @@ the matched output are limited to 10,000 rows. The lookup skips NULL
 keys, preserves duplicate order and charges NULL-extended left rows.
 All other materialized joins still reject larger Cartesian products before
 evaluating ON. The 32 MiB candidate payload bound remains in effect.
-A nonzero LIMIT cannot bypass either bound. Joined
-source column counts are capped at 512, while SELECT output remains capped at
-128; see [wide-source qualification](WIDE-JOIN-SOURCES.md). Source binding and evaluation have
+A nonzero LIMIT cannot bypass either bound. Joined sources and SELECT output
+each have a [512-column limit](WIDE-JOIN-SOURCES.md). Source binding and evaluation have
 a 64-level tree-depth guard. These are execution limits, not a total RSS bound.
 For left joins, an empty right input counts as one candidate per left row for
 the row bound. NULL-extended output also counts toward the payload budget,

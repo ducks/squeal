@@ -356,12 +356,13 @@ async fn send_reply(
                 send(stream, b'n', &[]).await
             }
         }
-        extended::Reply::Executed {
-            output,
-            formats,
-            notice,
-            failure,
-        } => {
+        extended::Reply::Executed(execution) => {
+            let extended::Execution {
+                output,
+                formats,
+                notice,
+                failure,
+            } = *execution;
             if let Some(notice) = notice {
                 let fields = format!(
                     "SWARNING\0VWARNING\0C{}\0M{}\0\0",
@@ -565,12 +566,12 @@ async fn simple_statement(
             }
             send_reply(
                 stream,
-                extended::Reply::Executed {
+                extended::Reply::Executed(Box::new(extended::Execution {
                     output,
                     formats,
                     notice,
                     failure: failure.map(|error| error.offset(offset)),
-                },
+                })),
                 context,
                 name,
                 session,
@@ -773,10 +774,7 @@ pub async fn session(
                         send_notices(&mut stream, session.take_notices(), name).await?;
                         let context = if matches!(
                             &reply,
-                            extended::Reply::Executed {
-                                failure: Some(_),
-                                ..
-                            }
+                            extended::Reply::Executed(execution) if execution.failure.is_some()
                         ) {
                             prior_context
                         } else {

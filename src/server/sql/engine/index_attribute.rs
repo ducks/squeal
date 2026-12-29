@@ -12,14 +12,13 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
         i.attributes()
     } else if let Some(i) = t.ordered_indexes.iter().find(|i| i.name.as_ref() == name) {
         i.attributes(t.columns.len()).1
-    } else if let Some(i) = t.gist_indexes.iter().find(|i| i.name == name) {
+    } else {
+        let i = t.gist_indexes.iter().find(|i| i.name == name)?;
         std::iter::once(&i.column)
             .chain(&i.overlap)
             .chain(&i.include)
             .map(|x| x + 1)
             .collect()
-    } else {
-        return None;
     };
     let mut used = BTreeSet::new();
     attrs

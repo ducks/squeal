@@ -48,8 +48,9 @@ The focused comparisons passed 536 checks, including the elapsed wait
 and statement timeout. The wider checks passed 481 Rust tests (six ignored),
 26 Python unit tests, 2,102 SQL differential statements and associated
 protocol cases, nine transaction tests and two clock storage tests.
-[Compiler checks](TIMESTAMP-SERIES.md#scan-dispatch-recheck) still show
-202 pre-existing diagnostics with Rust 1.99.
+At that revision, [compiler checks](TIMESTAMP-SERIES.md#scan-dispatch-recheck)
+reported 202 diagnostics on Rust 1.99. [Slice 415](RUST-LINT.md) restored
+strict lint on both supported toolchains.
 
 ## Earlier verification
 

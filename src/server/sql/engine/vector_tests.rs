@@ -253,9 +253,13 @@ fn prepared_vector_parameters_reject_removed_and_replaced_identities() {
     let plan = PreparedStatement::prepare(syntax, &catalog, &[]).unwrap();
     let value = Value::Vector(crate::sql::vector::input("[1,2]").unwrap());
     assert_eq!(
-        plan.execute_select(&catalog, &[value.clone()], EvaluationContext::default())
-            .unwrap()
-            .rows,
+        plan.execute_select(
+            &catalog,
+            std::slice::from_ref(&value),
+            EvaluationContext::default()
+        )
+        .unwrap()
+        .rows,
         vec![vec![value]]
     );
     assert_eq!(
