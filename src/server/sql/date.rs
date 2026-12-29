@@ -195,7 +195,11 @@ enum DateField {
 fn date_field(field: &str, float: bool, infinite: bool) -> Result<DateField> {
     use DateField::*;
     // PostgreSQL folds unit names like identifiers and compares up to TOKMAXLEN bytes.
-    let field = field[..field.floor_char_boundary(63)].to_ascii_lowercase();
+    let mut end = field.len().min(63);
+    while !field.is_char_boundary(end) {
+        end -= 1;
+    }
+    let field = field[..end].to_ascii_lowercase();
     let ty = if float {
         "timestamp without time zone"
     } else {

@@ -33,3 +33,13 @@ restart check also passed. Formatting passed. The broader SQL suite matched
 The two CURRENT_DATE queries require separate current-date support. Date input,
 DateStyle, constructors, arithmetic and truncation are outside this slice.
 These differential checks give no whole-file compatibility credit.
+
+Field names are clipped to 63 bytes at a UTF-8 boundary. The compatible
+implementation avoids the newer floor_char_boundary API. Four more probes put
+a three-byte code point across the boundary. All 178 extraction comparisons
+matched. The earlier Rust 1.86 toolchain passed lint.
+
+```sh
+TMPDIR=/tmp nix-shell --run 'cargo build --bin squeal && python3 tests/date_extract.py'
+TMPDIR=/tmp nix-shell -I nixpkgs=/nix/store/4jnnysmn3mpb7ndi3i71zlc0qj73srkc-nixos-25.05/nixos --run 'CARGO_TARGET_DIR=target/previous make lint'
+```

@@ -24,7 +24,7 @@ def cases():
         yield 'SELECT ' + ', '.join(f"extract({f} from date '{date}')" for f in fields)
         yield 'SELECT ' + ', '.join(f"date_part('{f}', date '{date}')" for f in fields)
     for date in ('infinity', '2010-03-14'):
-        for field in ('Hr', 'mm', 'secs', 'millisecond', 'microseconds', 'timezone_hour',
+        for field in ('a' * 62 + '雪', 'Hr', 'mm', 'secs', 'millisecond', 'microseconds', 'timezone_hour',
                       'timezone_minute', 'timezone', 'MICROSEC', 'unknown', 'today',
                       'centuries', 'millennia', 'qtr', 'JD', 'decs', 'yr', 'mons', 'w'):
             yield f"SELECT extract('{field}' from date '{date}')"

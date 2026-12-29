@@ -1,0 +1,15 @@
+what = "Keep UTF-8 date field clipping compatible with Rust 1.86."
+why = "floor_char_boundary requires a newer standard library than the earlier lint environment."
+how = "Walk back from the byte limit until it falls on a character boundary."
+backup = "Retain PostgreSQL's 63-byte limit and compare multibyte diagnostics."
+[context]
+id = "398-date-compatibility"
+status = "complete"
+branch = "feat/date-compatibility"
+depends_on = ["394-date-extract-fields"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c"]
+acceptance = ["Pass the earlier compiler lint checks and date extraction comparisons."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/date_extract.py"]
+evidence = ["docs/DATE-EXTRACT.md"]
