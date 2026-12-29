@@ -1928,6 +1928,7 @@ impl Session {
                 | Statement::CreateSchema(..)
                 | Statement::CreateHashClass(..)
                 | Statement::CreateFunction(..)
+                | Statement::AggregateDdl(..)
                 | Statement::DropFunction(..)
                 | Statement::CreateTrigger(..)
                 | Statement::Collation(..)

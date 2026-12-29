@@ -1264,6 +1264,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSchema(..)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
+        | Statement::AggregateDdl(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
         | Statement::Collation(..)

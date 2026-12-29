@@ -1602,6 +1602,7 @@ pub(super) fn execute_from(
             catalog.create_function(name, body, replace, context)?;
             Ok(Output::command("CREATE FUNCTION"))
         }
+        Statement::AggregateDdl(ddl) => Err(ddl.diagnose(catalog, context.search_path)),
         Statement::DropFunction(name, types) => {
             catalog.drop_function(name, types.as_deref(), context.search_path)?;
             Ok(Output::command("DROP FUNCTION"))
