@@ -116,6 +116,44 @@ pub fn input(original: &str) -> Result<Numeric> {
             format!("invalid input syntax for type numeric: \"{original}\""),
         )
     };
+    let radix = match unsigned.as_bytes() {
+        [b'0', b'x' | b'X', ..] => Some(16),
+        [b'0', b'o' | b'O', ..] => Some(8),
+        [b'0', b'b' | b'B', ..] => Some(2),
+        _ => None,
+    };
+    if let Some(base) = radix {
+        // One separator immediately after a base prefix is allowed.
+        let digits = &unsigned[2..];
+        if digits.ends_with('_')
+            || digits.contains("__")
+            || !digits.chars().all(|ch| ch == '_' || ch.is_digit(base))
+        {
+            return Err(invalid());
+        }
+        let magnitude =
+            num_bigint::BigUint::parse_bytes(digits.trim_start_matches('_').as_bytes(), base)
+                .ok_or_else(invalid)?;
+        return Numeric::from_coefficient(magnitude, text.starts_with('-'), 0);
+    }
+    // Decimal separators must sit between digits, including in the exponent.
+    let normalized;
+    let text = if text.contains('_') {
+        let bytes = text.as_bytes();
+        for (i, byte) in bytes.iter().enumerate() {
+            if *byte == b'_'
+                && (i == 0
+                    || !bytes[i - 1].is_ascii_digit()
+                    || !bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
+            {
+                return Err(invalid());
+            }
+        }
+        normalized = text.replace('_', "");
+        &normalized
+    } else {
+        text
+    };
     let i = prefix_len(text).ok_or_else(invalid)?;
     if i != text.len() {
         return Err(invalid());

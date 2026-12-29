@@ -347,6 +347,7 @@ test-numeric-ranges:
 	cargo build --bin squeal
 	python3 tests/width_bucket.py
 	python3 tests/numeric_infinity.py
+	python3 tests/numeric_input.py
 	python3 tests/number_format.py
 	python3 tests/decimal_arithmetic.py
 	python3 tests/numeric_logarithms.py
