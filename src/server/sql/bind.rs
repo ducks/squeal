@@ -89,6 +89,7 @@ pub enum Kind {
     VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
     ArrayInput(Vec<Bound>),
     ArrayConstructor(super::array::Element, Vec<Bound>, bool),
+    RangeCall(super::ranges::calls::Op, Vec<Bound>),
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
     EnumFunction(super::functions::Function, Vec<Bound>),
@@ -260,6 +261,7 @@ pub(super) fn validate_enum_references(
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
+        | Kind::RangeCall(_, args)
         | Kind::RangeInput(args, _)
         | Kind::EnumFunction(_, args)
         | Kind::EnumInput(args)
@@ -383,6 +385,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
+        | Kind::RangeCall(_, args)
         | Kind::RangeInput(args, _)
         | Kind::EnumFunction(_, args)
         | Kind::EnumInput(args)
@@ -1564,6 +1567,23 @@ fn bind_scalar(
                     return super::operator::bind(name, vec![a, child(b)?], context);
                 }
             }
+            if a.ty == Type::Range(super::ranges::Kind::Numeric)
+                || (a.ty.is_numeric() && op == "<@")
+            {
+                if let Some(operation) = super::ranges::calls::Op::operator(op) {
+                    let right = child(b)?;
+                    let operation = operation.for_types(a.ty, right.ty);
+                    return operation
+                        .bind("?column?", vec![a, right])
+                        .map_err(|e| e.at(expr.position));
+                }
+            }
+            if op == "-|-" {
+                return Err(
+                    SqlError::new("42883", "range adjacency requires matching ranges")
+                        .at(expr.position),
+                );
+            }
             if op == "unnest_prefix" {
                 let ty = Type::Array(super::array::Element::Text);
                 let b = coerce(child(b)?, ty)?;
@@ -2160,6 +2180,11 @@ fn bind_scalar(
                 );
             }
 
+            if let Some(op) = super::ranges::calls::Op::named(name) {
+                return op
+                    .bind(name, args.iter().map(child).collect::<Result<_>>()?)
+                    .map_err(|e| e.at(expr.position));
+            }
             if name == "int4range" && args.len() == 2 {
                 return Ok(Bound {
                     ty: Type::Int4Range,
@@ -3020,6 +3045,17 @@ fn bind_scalar(
                     return Err(invalid());
                 };
                 let input = child(arg)?;
+                if matches!(input.ty, Type::Range(_))
+                    && matches!(function, Function::Lower | Function::Upper)
+                {
+                    use super::ranges::calls::Op;
+                    let op = if function == Function::Lower {
+                        Op::Lower
+                    } else {
+                        Op::Upper
+                    };
+                    return op.bind(name, vec![input]);
+                }
                 if function == Function::Length && input.ty.is_bits() {
                     return super::bits::bind("length", vec![input], expr.position, context);
                 }
@@ -3942,6 +3978,13 @@ fn evaluate_scalar(
             } else {
                 return Err(SqlError::new("XX000", "invalid enum input arguments"));
             }
+        }
+        Kind::RangeCall(op, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            op.evaluate(&values)?
         }
         Kind::RangeInput(args, pseudo) => {
             let values = args

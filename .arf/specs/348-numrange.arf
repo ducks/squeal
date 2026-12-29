@@ -1,0 +1,15 @@
+what = "Construct numeric ranges, inspect their endpoints and combine them."
+why = "Missing numrange calls prevent insertion and downstream range comparisons."
+how = "Bind typed endpoints and reuse canonical range bounds for SQL operations."
+backup = "Reject unsupported signatures and discontiguous results."
+[context]
+id = "348-numrange"
+status = "complete"
+branch = "feat/ranges-348"
+depends_on = ["310-upstream-century"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Exercise numeric range flags, empty and infinite endpoints, comparisons and set operations."]
+validation = ["RUST_MIN_STACK=8388608 make test","CARGO_TARGET_DIR=target/previous make lint"]
+evidence = ["docs/NUMRANGE.md"]
