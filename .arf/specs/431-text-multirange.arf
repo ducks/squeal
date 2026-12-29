@@ -1,0 +1,15 @@
+what = "Register the companion multirange for new C-collated text ranges."
+why = "The multirangetypes regression parses quoted ranges and constructs normalized multiranges."
+how = "Persist the companion identity, bind typed constructors and casts, and scan components with escaping before range normalization."
+backup = "Reject unsupported subtypes and preserve old catalog records with absent companion metadata."
+[context]
+id = "431-text-multirange"
+status = "complete"
+branch = "feat/text-multirange"
+depends_on = ["044-user-ranges","352-int4multirange"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/multirangetypes.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare text input, constructor, casts and errors against the reference and check restart."]
+validation = ["cargo build --bin squeal && python3 tests/text_multirange.py"]
+evidence = ["docs/TEXT-MULTIRANGE.md"]

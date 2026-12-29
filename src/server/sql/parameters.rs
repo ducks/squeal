@@ -255,6 +255,10 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Char, Value::Byte(_)) => {}
             (Type::Registered(k), Value::Registered(other, _)) if k == other => {}
             (Type::Range(kind), Value::Range(v)) if v.kind == *kind => {}
+            (Type::MultiRange(kind), Value::MultiRange(parts))
+                if parts
+                    .iter()
+                    .all(|part| matches!(part,Value::Range(v) if v.kind==kind.range())) => {}
             (Type::AnyRange, Value::Range(_)) => {}
             (Type::Hstore(oid), Value::Hstore(id, value)) if oid == id && value.valid() => {}
             (Type::Halfvec(dim), Value::Halfvec(value)) => {

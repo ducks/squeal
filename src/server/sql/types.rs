@@ -967,6 +967,9 @@ pub fn cast_context(
     {
         return Ok(value);
     }
+    if source == Type::Int4Range && target == Type::Int4MultiRange {
+        return super::int4range::multirange::Op::Construct.evaluate(&[value]);
+    }
     if target == Type::Int4MultiRange && matches!(source, Type::Text | Type::Unknown | Type::Name) {
         return match value {
             Value::Null => Ok(Value::Null),

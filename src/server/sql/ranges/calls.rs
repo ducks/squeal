@@ -143,7 +143,6 @@ impl Op {
             return None;
         }
         let registry = context.enums?;
-        let kind = registry.range(registry.resolve(schema, name)?)?;
         // Leave same-name routine overloads to the ordinary function resolver.
         if context
             .routines
@@ -151,6 +150,10 @@ impl Op {
         {
             return None;
         }
+        if let Some(kind) = registry.multirange_named(name) {
+            return Some(Self::Construct(Type::MultiRange(kind)));
+        }
+        let kind = registry.range(registry.resolve(schema, name)?)?;
         Some(Self::Construct(Type::Range(kind)))
     }
 
@@ -205,6 +208,25 @@ impl Op {
         use Op::*;
         let invalid = || SqlError::new("42883", format!("unsupported function signature: {name}"));
         let (ty, args) = match self {
+            Construct(ty @ Type::MultiRange(kind)) => {
+                if args.len() == 1 && matches!(args[0].ty, Type::Unknown | Type::Text) {
+                    let mut value =
+                        bind::coerce_with_context(args.into_iter().next().unwrap(), ty, context)?;
+                    value.label = name.into();
+                    return Ok(value);
+                }
+                let target = Type::Range(kind.range());
+                let args = args
+                    .into_iter()
+                    .map(|arg| {
+                        if arg.ty != target && arg.ty != Type::Unknown {
+                            return Err(invalid());
+                        }
+                        bind::coerce_with_context(arg, target, context)
+                    })
+                    .collect::<Result<_>>()?;
+                (ty, args)
+            }
             Construct(ty) => {
                 if args.len() == 1 && args[0].ty == ty {
                     let mut value = args.into_iter().next().expect("one argument");
@@ -302,6 +324,18 @@ impl Op {
 
     pub fn evaluate(self, args: &[Value], result: Type) -> Result<Value> {
         use Op::*;
+        if let Construct(ty @ Type::MultiRange(_)) = self {
+            if matches!(args, [Value::Null]) {
+                return Ok(Value::Null);
+            }
+            if args.contains(&Value::Null) {
+                return Err(SqlError::new(
+                    "22004",
+                    "multirange values cannot contain null members",
+                ));
+            }
+            return multirange::union(args.to_vec(), ty);
+        }
         if let Construct(ty) = self {
             let (li, ui) = match args.get(2) {
                 None => (true, false),

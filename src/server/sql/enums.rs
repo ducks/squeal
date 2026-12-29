@@ -52,6 +52,8 @@ pub struct Definition {
     pub relation: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_oid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multirange_oid: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_oids: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,6 +70,22 @@ pub struct EnumValue {
     pub label: String,
 }
 
+pub(super) fn multirange_name(range: &str) -> String {
+    let mut name = if range.contains("range") {
+        range.replacen("range", "multirange", 1)
+    } else {
+        let mut prefix = range.to_owned();
+        while prefix.len() + "_multirange".len() > MAX_NAME {
+            prefix.pop();
+        }
+        format!("{prefix}_multirange")
+    };
+    while name.len() > MAX_NAME {
+        name.pop();
+    }
+    name
+}
+
 impl Definition {
     pub(super) fn array_name(&self) -> String {
         let mut name = format!("_{}", self.name);
@@ -78,7 +96,12 @@ impl Definition {
     }
 
     pub(super) fn assign_ids(&mut self, oid: u32) -> Result<()> {
-        if self.range.is_none() {
+        if self.range == Some(super::ranges::Definition::TextC) {
+            self.multirange_oid = Some(
+                oid.checked_add(1)
+                    .ok_or_else(|| SqlError::new("54000", "range OID space exhausted"))?,
+            );
+        } else if self.range.is_none() {
             let last = oid
                 .checked_add(1 + self.labels.len() as u32)
                 .ok_or_else(|| SqlError::new("54000", "enum OID space exhausted"))?;
@@ -118,6 +141,17 @@ impl Registry {
             .find_map(|(oid, definition)| (definition.name == name).then_some(*oid))
     }
 
+    pub fn multirange_named(&self, name: &str) -> Option<super::ranges::multirange::MultiKind> {
+        self.definitions.iter().find_map(|(&oid, d)| {
+            (d.multirange_oid.is_some() && multirange_name(&d.name) == name)
+                .then_some(super::ranges::multirange::MultiKind::Text(oid))
+        })
+    }
+    pub fn multirange(&self, oid: u32) -> Option<super::ranges::multirange::MultiKind> {
+        let base = oid.checked_sub(1)?;
+        (self.definitions.get(&base)?.multirange_oid == Some(oid))
+            .then_some(super::ranges::multirange::MultiKind::Text(base))
+    }
     pub(super) fn array_element(&self, oid: u32) -> Option<super::array::Element> {
         if let Some(d) = self.domain(oid) {
             return Some(super::array::Element::Domain(d));
@@ -368,41 +402,52 @@ impl Registry {
             {
                 return Err(invalid());
             }
-            if let Some(array_oid) = definition.array_oid {
+            if definition.array_oid.is_some() {
                 if definition.range.is_some()
                     || definition.label_oids.len() != definition.labels.len()
                     || !names.insert(definition.array_name())
                 {
                     return Err(invalid());
                 }
-                for id in std::iter::once(array_oid)
-                    .chain(definition.label_oids.iter().copied())
-                    .chain(definition.relation)
-                {
-                    if id < 16384
-                        || !identities.insert(id)
-                        || self
-                            .vector
-                            .installation()
-                            .is_some_and(|v| v.ids().contains(&id))
-                        || self
-                            .hstore
-                            .as_ref()
-                            .is_some_and(|v| v.ids().any(|i| i == id))
-                        || self
-                            .pg_trgm
-                            .as_ref()
-                            .is_some_and(|v| v.ids().any(|i| i == id))
-                        || self
-                            .unaccent
-                            .as_ref()
-                            .is_some_and(|v| v.ids().any(|i| i == id))
-                    {
-                        return Err(invalid());
-                    }
-                }
             } else if !definition.label_oids.is_empty() {
                 return Err(invalid());
+            }
+            if let Some(mid) = definition.multirange_oid {
+                if definition.range != Some(super::ranges::Definition::TextC)
+                    || oid.checked_add(1) != Some(mid)
+                    || !names.insert(multirange_name(&definition.name))
+                {
+                    return Err(invalid());
+                }
+            }
+            for id in definition
+                .array_oid
+                .into_iter()
+                .chain(definition.multirange_oid)
+                .chain(definition.label_oids.iter().copied())
+                .chain(definition.relation)
+            {
+                if id < 16384
+                    || !identities.insert(id)
+                    || self
+                        .vector
+                        .installation()
+                        .is_some_and(|v| v.ids().contains(&id))
+                    || self
+                        .hstore
+                        .as_ref()
+                        .is_some_and(|v| v.ids().any(|i| i == id))
+                    || self
+                        .pg_trgm
+                        .as_ref()
+                        .is_some_and(|v| v.ids().any(|i| i == id))
+                    || self
+                        .unaccent
+                        .as_ref()
+                        .is_some_and(|v| v.ids().any(|i| i == id))
+                {
+                    return Err(invalid());
+                }
             }
             let mut labels = BTreeSet::new();
             for label in &definition.labels {
@@ -449,11 +494,29 @@ impl Registry {
                 .type_oid(super::vector_catalog::Kind::Half)
                 .is_some())
             || self.resolve(Some("public"), &name).is_some()
+            || self.multirange_named(&name).is_some()
         {
             return Err(SqlError::new(
                 "42710",
                 format!("type \"{name}\" already exists"),
             ));
+        }
+        if range == Some(super::ranges::Definition::TextC) {
+            let companion = multirange_name(&name);
+            if companion == name
+                || self.resolve(None, &companion).is_some()
+                || self.multirange_named(&companion).is_some()
+                || self
+                    .definitions
+                    .values()
+                    .any(|d| d.array_oid.is_some() && d.array_name() == companion)
+            {
+                return Err(
+                    SqlError::new("42710", format!("type \"{companion}\" already exists")).detail(
+                        format!("Failed while creating a multirange type for type \"{name}\"."),
+                    ),
+                );
+            }
         }
         if self.definitions.len() >= MAX_TYPES {
             return Err(SqlError::new("54000", "enum type count limit exceeded"));
@@ -510,6 +573,7 @@ impl Registry {
                 pending: BTreeSet::new(),
                 relation: None,
                 array_oid: None,
+                multirange_oid: None,
                 label_oids: Vec::new(),
                 name,
                 labels,
@@ -683,6 +747,32 @@ pub fn cast(
 mod tests {
     use super::*;
     #[test]
+    fn legacy_text_range_keeps_neighboring_identity() {
+        let mut registry = Registry::default();
+        registry
+            .insert_type(
+                16384,
+                "span".into(),
+                vec![],
+                Some(super::super::ranges::Definition::TextC),
+            )
+            .unwrap();
+        registry.insert(16385, "neighbor".into(), vec![]).unwrap();
+        let old = serde_json::to_string(&registry).unwrap();
+        assert!(!old.contains("multirange_oid"));
+        let mut restored: Registry = serde_json::from_str(&old).unwrap();
+        restored.validate().unwrap();
+        assert!(restored.multirange_named("span_multirange").is_none());
+        assert!(restored.multirange(16385).is_none());
+        restored
+            .definitions
+            .get_mut(&16384)
+            .unwrap()
+            .assign_ids(16384)
+            .unwrap();
+        assert!(restored.validate().is_err());
+    }
+    #[test]
     fn vector_ownership_survives_serialization_and_rejects_collisions() {
         use super::super::vector_catalog::{Installation, State};
         let old: Registry = serde_json::from_str(r#"{"definitions":{}}"#).unwrap();
@@ -733,6 +823,7 @@ mod tests {
                 pending: BTreeSet::new(),
                 relation: None,
                 array_oid: None,
+                multirange_oid: None,
                 label_oids: Vec::new(),
                 name: "mood".into(),
                 labels: vec![],
@@ -754,6 +845,7 @@ mod tests {
                 pending: BTreeSet::new(),
                 relation: None,
                 array_oid: None,
+                multirange_oid: None,
                 label_oids: Vec::new(),
                 name: "vector".into(),
                 labels: vec![],

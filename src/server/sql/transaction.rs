@@ -186,7 +186,10 @@ impl Database {
             && working.enum_types().pg_trgm.is_none();
         let new_user_type = match &statement {
             Statement::CreateEnum(name, labels) => Some((name.name.clone(), 1 + labels.len())),
-            Statement::CreateRange(name, _) => Some((name.name.clone(), 0)),
+            Statement::CreateRange(name, spec) => Some((
+                name.name.clone(),
+                usize::from(spec.definition == super::ranges::Definition::TextC),
+            )),
             _ => None,
         };
         let new_function = if let Statement::CreateFunction(name, body, _) = &statement {

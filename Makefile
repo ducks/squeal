@@ -369,6 +369,7 @@ test-numeric-ranges:
 	python3 tests/range_operators.py
 	python3 tests/range_plans.py
 	python3 tests/int4multirange.py
+	python3 tests/text_multirange.py
 	python3 tests/range_aggregates.py
 	python3 tests/gist_ranges.py
 	python3 tests/range_expression_index.py

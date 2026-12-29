@@ -850,6 +850,8 @@ impl State {
                         Type::Domain(domain)
                     } else if let Some(kind) = registry.range(oid as u32) {
                         Type::Range(kind)
+                    } else if let Some(kind) = registry.multirange(oid as u32) {
+                        Type::MultiRange(kind)
                     } else if let Some(element) = registry.enum_array(oid as u32) {
                         Type::Array(element)
                     } else if registry.definition(oid as u32).is_some() {

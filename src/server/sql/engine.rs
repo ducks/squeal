@@ -2060,6 +2060,7 @@ pub(super) fn execute_from(
                 .enum_types()
                 .resolve(Some("public"), &name)
                 .is_some()
+                || catalog.enum_types().multirange_named(&name).is_some()
             {
                 return Err(SqlError::new(
                     "42710",
@@ -2431,6 +2432,7 @@ pub(super) fn execute_from(
                 .enum_types()
                 .resolve(Some("public"), &name.name)
                 .is_some()
+                || catalog.enum_types().multirange_named(&name.name).is_some()
             {
                 return Err(SqlError::new(
                     "42710",
