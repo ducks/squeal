@@ -3390,11 +3390,11 @@ fn scan_rows<'a>(
     }
     let mut rows = vec![vec![]];
     for plan in plans {
-        if let SourceKind::TableFunction(function) = &plan.kind {
-            if function.lateral {
-                rows = function.expand(rows, parameters, context)?;
-                continue;
-            }
+        if let SourceKind::TableFunction(function @ table_function::Plan { lateral: true, .. }) =
+            &plan.kind
+        {
+            rows = function.expand(rows, parameters, context)?;
+            continue;
         }
         if let SourceKind::LateralValues(values) = &plan.kind {
             rows = lateral_values::expand(values, rows, parameters, context)?;

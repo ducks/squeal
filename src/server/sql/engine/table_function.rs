@@ -109,10 +109,10 @@ impl Plan {
         let mut candidates = 0;
         for input in inputs {
             context.check_timeout()?;
-            if let Some(filter) = filter.filter(|f| outer_comparison(f, input.len())) {
-                if bind::evaluate(filter, input, parameters, context)? != Value::Bool(true) {
-                    continue;
-                }
+            if matches!(filter, Some(f) if outer_comparison(f,input.len())
+                && bind::evaluate(f, input, parameters, context)? != Value::Bool(true))
+            {
+                continue;
             }
             let width = input.iter().map(Value::bytes).sum::<usize>();
             for values in self.rows(input, parameters, context)? {

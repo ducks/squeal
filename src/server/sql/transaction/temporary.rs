@@ -290,13 +290,11 @@ impl Session {
             }
             Administration(crate::sql::parser::Administration::RoleCommand(command), _) => {
                 use crate::sql::parser::RoleCommand;
-                if let RoleCommand::RenameTable(name, ..)
+                if matches!(command.as_ref(), RoleCommand::RenameTable(name, ..)
                 | RoleCommand::RenameColumn(name, ..)
-                | RoleCommand::AddColumn(name, ..) = command.as_ref()
+                | RoleCommand::AddColumn(name, ..) if self.is_temporary(name))
                 {
-                    if self.is_temporary(name) {
-                        return Err(unsupported());
-                    }
+                    return Err(unsupported());
                 }
             }
             DropIndex(name)

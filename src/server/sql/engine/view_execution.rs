@@ -63,17 +63,15 @@ pub(super) fn scan(
     if let [
         _,
         SourcePlan {
-            kind: SourceKind::TableFunction(function),
+            kind: SourceKind::TableFunction(function @ table_function::Plan { lateral: true, .. }),
             ..
         },
     ] = plans
     {
-        if function.lateral {
-            // Stop at the consumer's boundary, after OFFSET and joined-row
-            // filtering. Sorting and grouping still drain their inputs.
-            let inputs = scan_rows(&plans[..1], parameters, context)?;
-            return function.visit(&inputs, filter, parameters, context, &mut |row| visit(&row));
-        }
+        // Stop at the consumer's boundary, after OFFSET and joined-row
+        // filtering. Sorting and grouping still drain their inputs.
+        let inputs = scan_rows(&plans[..1], parameters, context)?;
+        return function.visit(&inputs, filter, parameters, context, &mut |row| visit(&row));
     }
     match scan_rows(plans, parameters, context)? {
         Cow::Borrowed(rows) => {
