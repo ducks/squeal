@@ -371,14 +371,7 @@ pub(super) fn scale(left: Value, right: Value) -> Result<Value> {
     }
 }
 
-pub(super) fn shift(
-    mut value: i64,
-    interval: &str,
-    zone: super::timezone::TimeZone,
-) -> Result<i64> {
-    use super::timestamp::{date_to_julian, julian_to_date};
-    const EPOCH: i64 = 2_451_545;
-    let range = || SqlError::new("22008", "timestamp out of range");
+pub(super) fn shift(value: i64, interval: &str, zone: super::timezone::TimeZone) -> Result<i64> {
     if interval.ends_with("infinity") {
         let infinite = if interval.starts_with('-') {
             i64::MIN
@@ -386,38 +379,56 @@ pub(super) fn shift(
             i64::MAX
         };
         if value == !infinite {
-            return Err(range());
+            return Err(SqlError::new("22008", "timestamp out of range"));
         }
         return Ok(infinite);
     }
+    shift_parts(value, interval_parts(interval)?, zone)
+}
+
+/// Apply an already decoded finite interval. Timestamp without time zone
+/// uses UTC here so every day has exactly 24 wall-clock hours.
+pub(super) fn shift_parts(
+    mut value: i64,
+    (months, days, micros): (i32, i32, i64),
+    zone: super::timezone::TimeZone,
+) -> Result<i64> {
+    use super::timestamp::{END_TIMESTAMP, MIN_TIMESTAMP, date_to_julian, julian_to_date};
+    const EPOCH: i64 = 2_451_545;
+    let range = || SqlError::new("22008", "timestamp out of range");
     if matches!(value, i64::MIN | i64::MAX) {
         return Ok(value);
     }
-    let shift = Interval::read(interval)?;
     // Apply calendar months and days separately in session time, then elapsed time.
-    for months in [true, false] {
-        if (if months { shift.months } else { shift.days }) == 0 {
+    for (is_month, delta) in [(true, months), (false, days)] {
+        if delta == 0 {
             continue;
         }
         let local = value
             .checked_add(i64::from(zone.offset(value)?.0) * 1_000_000)
             .ok_or_else(range)?;
         let days = local.div_euclid(DAY as i64);
-        let shifted = if months {
+        let shifted = if is_month {
             let (year, month, day) = julian_to_date(days + EPOCH);
-            let n = year * 12 + month - 1 + i64::try_from(shift.months).map_err(|_| range())?;
+            let n = year * 12 + month - 1 + i64::from(delta);
             let year = n.div_euclid(12);
             let month = n.rem_euclid(12) + 1;
             let first = date_to_julian(year, month, 1);
             let last = date_to_julian(year, month + 1, 1) - 1;
             i128::from((first + day - 1).min(last) - EPOCH)
         } else {
-            i128::from(days) + shift.days
+            i128::from(days) + i128::from(delta)
         };
         let micros = shifted * DAY + i128::from(local).rem_euclid(DAY);
         value = zone.local_to_utc(i64::try_from(micros).map_err(|_| range())?)?;
+        if !(MIN_TIMESTAMP..END_TIMESTAMP).contains(&value) {
+            return Err(range());
+        }
     }
-    i64::try_from(i128::from(value) + shift.micros).map_err(|_| range())
+    value
+        .checked_add(micros)
+        .filter(|v| (MIN_TIMESTAMP..END_TIMESTAMP).contains(v))
+        .ok_or_else(range)
 }
 
 pub(super) fn subtract(left: Value, right: Value, context: EvaluationContext) -> Result<Value> {

@@ -47,6 +47,19 @@ pub(super) fn scan(
     context: EvaluationContext,
     visit: &mut Visitor<'_>,
 ) -> Result<()> {
+    // A timestamp series can end at infinity. Let the consumer stop it
+    // after filtering and OFFSET, keeping the candidate row cap in place.
+    if let [
+        SourcePlan {
+            kind: SourceKind::Series(args),
+            ..
+        },
+    ] = plans
+    {
+        if matches!(args[0].ty, Type::Timestamp(_)) {
+            return series::visit_until(args, &[], parameters, context, MAX_ROWS, |v| visit(&[v]));
+        }
+    }
     if let [
         SourcePlan {
             kind: SourceKind::View(inner) | SourceKind::Derived(inner, false),
