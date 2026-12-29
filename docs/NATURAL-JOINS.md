@@ -13,3 +13,7 @@ TMPDIR=/tmp nix-shell --run 'cargo build --bin squeal && python3 tests/join_usin
 
 All 29 join comparisons matched PostgreSQL 18.7. The three natural joins in
 the unchanged range script matched, with unrelated range differences remaining.
+
+The previous unsupported-syntax unit case now compares all 101 natural
+self-join rows with JOIN USING and checks the single merged column. NATURAL
+FULL JOIN still has a negative test. `RUST_MIN_STACK=8388608 make test` passed.
