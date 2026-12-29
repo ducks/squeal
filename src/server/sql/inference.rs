@@ -349,6 +349,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::FloatMath(_, args)
+        | Kind::WidthBucket(args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)

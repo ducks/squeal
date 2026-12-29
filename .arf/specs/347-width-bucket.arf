@@ -1,0 +1,15 @@
+what = "Resolve and evaluate four-argument width_bucket for numeric and float8."
+why = "The numeric regression needs exact decimal bucket boundaries and safe double arithmetic."
+how = "Compare bounded decimal products and rescale floating differences that overflow."
+backup = "Reject unsupported signatures, numeric infinities and oversized decimal intermediates."
+[context]
+id = "347-width-bucket"
+status = "complete"
+branch = "feat/numeric-347"
+depends_on = ["343-numeric-powers"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/numeric.sql","src/backend/utils/adt/numeric.c","src/backend/utils/adt/float.c"]
+acceptance = ["Compare both overloads, reversed bounds, rounding and errors with PostgreSQL."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","cargo build --bin squeal && python3 tests/width_bucket.py"]
+evidence = ["docs/WIDTH-BUCKET.md"]

@@ -77,6 +77,7 @@ pub enum Kind {
     HashValue(bool, Vec<Bound>),
     AclCall(bool, Vec<Bound>),
     FloatMath(super::float_math::Op, Vec<Bound>),
+    WidthBucket(Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
@@ -243,6 +244,7 @@ pub(super) fn validate_enum_references(
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::FloatMath(_, args)
+        | Kind::WidthBucket(args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)
@@ -366,6 +368,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::FloatMath(_, args)
+        | Kind::WidthBucket(args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)
@@ -2176,6 +2179,12 @@ fn bind_scalar(
                     name,
                     args.iter().map(child).collect::<Result<_>>()?,
                 );
+            }
+            if name == "width_bucket" {
+                return super::width_bucket::bind_call(
+                    args.iter().map(child).collect::<Result<_>>()?,
+                )
+                .map_err(|e| e.at(expr.position));
             }
             if let Some(op) = super::float_math::named(name) {
                 return super::float_math::bind_call(
@@ -4051,6 +4060,7 @@ fn evaluate_scalar(
                 context,
             )?
         }
+        Kind::WidthBucket(args) => super::width_bucket::evaluate(args, row, parameters, context)?,
         Kind::FloatMath(op, args) => {
             super::float_math::evaluate(*op, args, row, parameters, context)?
         }
