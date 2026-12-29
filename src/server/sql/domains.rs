@@ -11,6 +11,7 @@ pub enum Domain {
     UserVarchar(u32),
     UserBool(u32),
     UserDate(u32),
+    UserInt4(u32),
     UserInt4Range(u32),
     UserIntArray(u32),
     CardinalNumber,
@@ -82,6 +83,7 @@ impl Domain {
             YesOrNo => 12450,
             UserEnum(oid, _)
             | UserBool(oid)
+            | UserInt4(oid)
             | UserInt4Range(oid)
             | UserDate(oid)
             | UserVarchar(oid)
@@ -93,6 +95,7 @@ impl Domain {
         match self {
             UserEnum(oid, _)
             | UserBool(oid)
+            | UserInt4(oid)
             | UserInt4Range(oid)
             | UserDate(oid)
             | UserVarchar(oid)
@@ -103,8 +106,8 @@ impl Domain {
     }
     pub fn name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserInt4Range(_) | UserDate(_) | UserVarchar(_)
-            | UserText(_) | UserIntArray(_) => "domain",
+            UserEnum(..) | UserBool(_) | UserInt4(_) | UserInt4Range(_) | UserDate(_)
+            | UserVarchar(_) | UserText(_) | UserIntArray(_) => "domain",
             CardinalNumber => "cardinal_number",
             CharacterData => "character_data",
             SqlIdentifier => "sql_identifier",
@@ -114,8 +117,8 @@ impl Domain {
     }
     pub fn array_name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserInt4Range(_) | UserDate(_) | UserVarchar(_)
-            | UserText(_) | UserIntArray(_) => "_domain",
+            UserEnum(..) | UserBool(_) | UserInt4(_) | UserInt4Range(_) | UserDate(_)
+            | UserVarchar(_) | UserText(_) | UserIntArray(_) => "_domain",
             CardinalNumber => "_cardinal_number",
             CharacterData => "_character_data",
             SqlIdentifier => "_sql_identifier",
@@ -125,8 +128,8 @@ impl Domain {
     }
     pub fn array_display_name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserInt4Range(_) | UserDate(_) | UserVarchar(_)
-            | UserText(_) | UserIntArray(_) => "domain[]",
+            UserEnum(..) | UserBool(_) | UserInt4(_) | UserInt4Range(_) | UserDate(_)
+            | UserVarchar(_) | UserText(_) | UserIntArray(_) => "domain[]",
             CardinalNumber => "information_schema.cardinal_number[]",
             CharacterData => "information_schema.character_data[]",
             SqlIdentifier => "information_schema.sql_identifier[]",
@@ -140,6 +143,7 @@ impl Domain {
             UserText(_) => Type::Text,
             UserBool(_) => Type::Bool,
             UserDate(_) => Type::Date,
+            UserInt4(_) => Type::Int4,
             UserInt4Range(_) => Type::Int4Range,
             UserVarchar(_) => Type::Varchar(None),
             UserIntArray(_) => Type::Array(super::array::Element::Int4),

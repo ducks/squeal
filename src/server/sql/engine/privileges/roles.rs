@@ -705,8 +705,8 @@ impl Catalog {
                 candidate.create_domain(base, name, path, labels, range_check)?;
                 "CREATE DOMAIN"
             }
-            DropDomain(name) => {
-                candidate.drop_domain(name, path)?;
+            DropDomain(name, cascade) => {
+                candidate.drop_domain(name, path, cascade, notices)?;
                 "DROP DOMAIN"
             }
             SecurityLabel(_) => unreachable!(),

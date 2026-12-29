@@ -152,6 +152,9 @@ impl Registry {
         if let Some((base, _)) = &d.enum_domain {
             return Some(super::domains::Domain::UserEnum(oid, *base));
         }
+        if d.scalar_domain == Some(Type::Int4) {
+            return Some(super::domains::Domain::UserInt4(oid));
+        }
         if d.scalar_domain == Some(Type::Int4Range) {
             return Some(super::domains::Domain::UserInt4Range(oid));
         }
@@ -177,6 +180,7 @@ impl Registry {
             Type::Composite(id) => self.base.composites.contains_key(&id),
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserEnum(oid, _)
+                | super::domains::Domain::UserInt4(oid)
                 | super::domains::Domain::UserInt4Range(oid)
                 | super::domains::Domain::UserBool(oid)
                 | super::domains::Domain::UserDate(oid)
@@ -308,6 +312,8 @@ impl Registry {
                 || definition.name.len() > MAX_NAME
                 || definition.name.contains('\0')
                 || !names.insert(definition.name.clone())
+                || matches!(definition.range, Some(super::ranges::Definition::Int4Domain(base))
+                    if self.domain(base) != Some(super::domains::Domain::UserInt4(base)))
                 || (definition.range.is_some() && !definition.labels.is_empty())
                 || definition
                     .enum_domain
@@ -325,7 +331,7 @@ impl Registry {
                 || (definition.range_check.is_some()
                     && definition.scalar_domain != Some(Type::Int4Range))
                 || definition.scalar_domain.is_some_and(|ty| {
-                    !matches!(ty, Type::Date | Type::Bool | Type::Int4Range)
+                    !matches!(ty, Type::Date | Type::Bool | Type::Int4 | Type::Int4Range)
                         || definition.enum_domain.is_some()
                         || definition.varchar_domain
                         || definition.text_domain

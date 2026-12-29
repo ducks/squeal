@@ -169,7 +169,8 @@ impl Catalog {
         d.enum_domain = domain;
         d.text_domain = base == Type::Text;
         d.range_check = range_check;
-        d.scalar_domain = matches!(base, Type::Bool | Type::Date | Type::Int4Range).then_some(base);
+        d.scalar_domain =
+            matches!(base, Type::Bool | Type::Date | Type::Int4 | Type::Int4Range).then_some(base);
         d.varchar_domain = base == Type::Varchar(None);
         d.int_array_domain = base == Type::Array(crate::sql::array::Element::Int4);
         Ok(())
@@ -179,6 +180,8 @@ impl Catalog {
         &mut self,
         name: RelationName,
         path: crate::sql::SearchPath,
+        cascade: bool,
+        notices: &mut Vec<crate::sql::Notice>,
     ) -> Result<()> {
         name.require_public_write()?;
         let oid = self
@@ -199,6 +202,29 @@ impl Catalog {
             )
             .hint("Use DROP ... CASCADE to drop the dependent objects too.")
         };
+        let ranges: Vec<_> = self
+            .enum_types()
+            .definitions
+            .values()
+            .filter(|d| d.range == Some(crate::sql::ranges::Definition::Int4Domain(oid)))
+            .map(|d| d.name.clone())
+            .collect();
+        let mut dropped = Vec::new();
+        for range in ranges {
+            if !cascade {
+                return Err(message().detail(format!("type {range} depends on type {name}")));
+            }
+            self.change_enum(
+                RelationName {
+                    schema: Some("public".into()),
+                    name: range.clone(),
+                    position: None,
+                },
+                crate::sql::parser::EnumChange::Drop,
+                path,
+            )?;
+            dropped.push(format!("drop cascades to type {range}"));
+        }
         self.enums.as_mut().unwrap().definitions.remove(&oid);
         self.enum_type_catalog.take();
         for (relation, table) in &self.tables {
@@ -212,6 +238,18 @@ impl Catalog {
             }
         }
         self.validate().map_err(|_| message())?;
+        if !dropped.is_empty() {
+            let detail = dropped.join("\n");
+            notices.push(if dropped.len() == 1 {
+                SqlError::new("00000", detail)
+            } else {
+                SqlError::new(
+                    "00000",
+                    format!("drop cascades to {} other objects", dropped.len()),
+                )
+                .detail(detail)
+            });
+        }
         Ok(())
     }
 
