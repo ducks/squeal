@@ -116,7 +116,7 @@ impl Numeric {
     }
 }
 
-fn coefficient(n: &Number, scale: u16) -> BigUint {
+pub(super) fn coefficient(n: &Number, scale: u16) -> BigUint {
     if n.digits.is_empty() {
         return BigUint::default();
     }

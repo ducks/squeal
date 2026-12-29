@@ -276,6 +276,8 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
         || matches!(
             name,
             "float8"
+                | "factorial"
+                | "pg_lsn"
                 | "array_eq"
                 | "count"
                 | "sum"

@@ -55,6 +55,7 @@ def observe(port):
                 record('execute', c.named_execute())
                 c.sync()
         check("SELECT gcd(6, 15::int8), lcm(15::int8, 6), gcd('8', 22)")
+        check('SELECT gcd(1::numeric,2)')
         check('SELECT gcd(NULL,NULL)', '42725')
         check('SELECT lcm(1::int2, 2::int2)', '42725')
         check('SELECT gcd(true,1)', '42883')
@@ -75,8 +76,6 @@ def main():
         db = Server(base / 'native', base)
         try:
             actual = observe(db.port)
-            with closing(NamedClient(db.port)) as c:
-                assert error_code(query(c, 'SELECT gcd(1::numeric,2)')) == '0A000'
         finally:
             db.kill()
         for left, right in zip(expected, actual, strict=True):

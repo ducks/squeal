@@ -229,26 +229,6 @@ pub fn args(types: &[Type; 2]) -> &[Type] {
         types
     }
 }
-pub fn factorial(a: Value, b: Value) -> Result<Value> {
-    let (Value::Integer(lo), Value::Integer(hi)) = (a, b) else {
-        return Ok(Value::Null);
-    };
-    if hi < 0 {
-        return Err(SqlError::new(
-            "22023",
-            "factorial of a negative number is undefined",
-        ));
-    }
-    if hi > 1000 {
-        return Err(SqlError::new("54000", "factorial argument exceeds 1000"));
-    }
-    let mut n = super::numeric::input("1")?;
-    for i in lo..=hi {
-        n = n.multiply(&super::numeric::input(&i.to_string())?)?
-    }
-    Ok(Value::Numeric(n))
-}
-
 pub fn bind(
     name: &str,
     values: Vec<super::bind::Bound>,
@@ -275,18 +255,16 @@ pub fn bind(
             .zip(args(&op.args))
             .map(|(v, t)| coerce(v, *t))
             .collect::<Result<Vec<_>>>()?;
+        if op.code == 1376 {
+            return super::numeric::rounding::Op::Factorial.bind("?column?", vals);
+        }
         let right = vals.pop().ok_or_else(missing)?;
-        let left = vals.pop().unwrap_or(Bound {
-            label: String::new(),
-            ty: Type::Int8,
-            kind: Kind::Literal(Value::Integer(1)),
-        });
+        let left = vals.pop().ok_or_else(missing)?;
         let key = match op.code {
             65 => "=",
             144 => "<>",
             177 => "+",
             973 => "path_inter",
-            1376 => "factorial",
             _ => return Err(missing()),
         };
         return Ok(Bound {

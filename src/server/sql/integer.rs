@@ -63,7 +63,9 @@ pub(super) fn bind_gcd_lcm(
         return Err(diagnostic(&[a, b], "42883", "does not exist"));
     }
     let ty = if types.iter().any(|ty| ty.numeric_base() == Type::Numeric) {
-        return Err(SqlError::new("0A000", "numeric gcd and lcm are not supported").at(position));
+        use super::numeric::rounding::Op;
+        let op = if name == "gcd" { Op::Gcd } else { Op::Lcm };
+        return op.bind(name, vec![a, b]).map_err(|e| e.at(position));
     } else if types.contains(&Type::Int8) {
         Type::Int8
     } else if types.contains(&Type::Int4) {

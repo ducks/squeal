@@ -3678,9 +3678,6 @@ fn evaluate_scalar(
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
                 "unnest_prefix" => super::array::prefix(a, evaluate(b, row, parameters, context)?)?,
-                "factorial" => {
-                    super::operator::factorial(a, evaluate(b, row, parameters, context)?)?
-                }
                 "path_inter" => {
                     super::geometry::path_inter(a, evaluate(b, row, parameters, context)?)?
                 }

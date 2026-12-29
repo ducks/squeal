@@ -6,6 +6,10 @@ use crate::sql::{
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Op {
+    Gcd,
+    Lcm,
+    Factorial,
+    PgLsn,
     Sqrt,
     Round,
     Trunc,
@@ -25,6 +29,8 @@ use Op::*;
 impl Op {
     pub fn named(name: &str, arity: usize) -> Option<Self> {
         Some(match name {
+            "factorial" => Factorial,
+            "pg_lsn" => PgLsn,
             "round" => Round,
             "sqrt" => Sqrt,
             "trunc" if arity == 2 => Trunc,
@@ -48,11 +54,22 @@ impl Op {
         }
         let arity = match self {
             Round | Trunc => 1..=2,
-            Div | Mod => 2..=2,
+            Div | Mod | Gcd | Lcm => 2..=2,
             _ => 1..=1,
         };
         if !arity.contains(&args.len()) {
             return Err(invalid());
+        }
+        // A type-name call with a string literal resolves as a cast before
+        // the numeric overload. A parameter still needs numeric inference.
+        if self == PgLsn
+            && (matches!(args[0].ty, Type::Text | Type::PgLsn)
+                || (args[0].ty == Type::Unknown && matches!(args[0].kind, Kind::Literal(_))))
+        {
+            let mut result =
+                bind::coerce_mode(args.into_iter().next().unwrap(), Type::PgLsn, true)?;
+            result.label = name.into();
+            return Ok(result);
         }
         if self == Mod
             && args
@@ -77,7 +94,15 @@ impl Op {
             .into_iter()
             .enumerate()
             .map(|(i, arg)| {
-                let ty = if i == 1 && matches!(self, Round | Trunc) {
+                let ty = if self == Factorial {
+                    if !matches!(
+                        arg.ty.domain_base(),
+                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown
+                    ) {
+                        return Err(invalid());
+                    }
+                    Type::Int8
+                } else if i == 1 && matches!(self, Round | Trunc) {
                     if !matches!(arg.ty, Type::Int2 | Type::Int4 | Type::Unknown) {
                         return Err(invalid());
                     }
@@ -96,7 +121,9 @@ impl Op {
             .collect::<Result<Vec<_>>>()?;
         Ok(Bound {
             kind: Kind::NumericCall(self, args),
-            ty: if matches!(self, Scale | MinScale) {
+            ty: if self == PgLsn {
+                Type::PgLsn
+            } else if matches!(self, Scale | MinScale) {
                 Type::Int4
             } else {
                 Type::Numeric
@@ -110,13 +137,28 @@ impl Op {
             return Ok(Value::Null);
         }
         let mut args = args.into_iter();
+        if self == Factorial {
+            let Some(Value::Integer(n)) = args.next() else {
+                return Err(SqlError::new("XX000", "invalid factorial argument"));
+            };
+            return Numeric::factorial(n).map(Value::Numeric);
+        }
         let Some(Value::Numeric(mut x)) = args.next() else {
             return Err(SqlError::new("XX000", "invalid numeric argument"));
         };
-        if matches!(self, Div | Mod) {
+        if self == PgLsn {
+            if x.is_nan() {
+                return Err(SqlError::new("0A000", "cannot convert NaN to pg_lsn"));
+            }
+            return x.adjust_lsn(0, false).map(Value::PgLsn);
+        }
+        if matches!(self, Div | Mod | Gcd | Lcm) {
             let Some(Value::Numeric(y)) = args.next() else {
                 return Err(SqlError::new("XX000", "invalid numeric divisor"));
             };
+            if matches!(self, Gcd | Lcm) {
+                return x.gcd_lcm(&y, self == Lcm).map(Value::Numeric);
+            }
             let mode = if self == Div {
                 Division::Integral
             } else {
@@ -169,7 +211,7 @@ impl Op {
                     x = x.combine(input("1")?, self == Floor)?;
                 }
             }
-            Sign | Div | Mod | Sqrt => unreachable!(),
+            Sign | Div | Mod | Sqrt | Gcd | Lcm | Factorial | PgLsn => unreachable!(),
         }
         if !x.valid() {
             return Err(SqlError::new("54000", "numeric result limit exceeded"));
