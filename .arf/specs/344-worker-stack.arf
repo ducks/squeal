@@ -1,0 +1,15 @@
+what = "Provide a consistent stack size for SQL execution on runtime workers."
+why = "The debug server overflows a default worker stack during a correlated catalog join."
+how = "Set the runtime worker stack explicitly while keeping the parser depth limits."
+backup = "Keep the existing two workers and reject excessive expression depth."
+[context]
+id = "344-worker-stack"
+status = "complete"
+branch = "feature/worker-stack"
+depends_on = ["320-membership-stack"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/sanity_check.sql"]
+acceptance = ["Run the unchanged catalog sanity script without a worker stack overflow."]
+validation = ["make lint test","make CORE_REFERENCE=.cache/core-reference test-standalone"]
+evidence = ["docs/WORKER-STACK.md"]

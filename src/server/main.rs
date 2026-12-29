@@ -30,8 +30,17 @@ fn instance(name: String, mut db: sql::Database) -> (String, Instance) {
     )
 }
 
-#[tokio::main(worker_threads = 2)]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        // Nested queries can exhaust Tokio's default stack in debug builds.
+        .thread_stack_size(8 * 1024 * 1024)
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let mut address: SocketAddr = "127.0.0.1:55432".parse()?;
     let mut names = BTreeSet::from(["postgres".to_string()]);
