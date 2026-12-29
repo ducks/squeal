@@ -155,12 +155,9 @@ impl Op {
                     None => 0,
                     _ => return Err(SqlError::new("XX000", "invalid numeric scale")),
                 };
-                // Any negative scale past the largest possible whole part
-                // produces zero. Positive scales must fit the rendered limit.
-                if scale > MAX_DECIMAL as i64 {
-                    return Err(SqlError::new("54000", "numeric result limit exceeded"));
-                }
-                x.rescale(scale.max(-(MAX_DECIMAL as i64) - 1) as i16, self == Round);
+                // One place beyond the whole part always rounds to zero.
+                let scale = scale.clamp(i64::from(-MAX_BEFORE_DECIMAL - 1), i64::from(MAX_SCALE));
+                x.rescale(scale as i32, self == Round);
             }
             Ceil | Floor => {
                 let adjust = significant_scale > 0 && n.negative == (self == Floor);
@@ -172,7 +169,7 @@ impl Op {
             Sign | Div | Mod | Sqrt => unreachable!(),
         }
         if !x.valid() {
-            return Err(SqlError::new("54000", "numeric result limit exceeded"));
+            return Err(numeric_overflow());
         }
         Ok(Value::Numeric(x))
     }

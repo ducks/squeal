@@ -45,10 +45,10 @@ indexes, subsequent constraints, extensions, COPY data or application traffic.
 The retained capture includes optional plugins. Full import and Discourse boot
 remain unqualified; unchanged whole upstream coverage remains 2/235.
 
-## Boundaries
+## Original slice boundaries
 
-Numeric input and expanded decimal output are each bounded to 4,096 bytes. Larger
-values fail explicitly; PostgreSQL supports a wider range. Precision/scale
+[Large decimals](LARGE-DECIMALS.md) supersedes the original 4,096-byte
+input and display cap. Precision/scale
 modifiers are now qualified in [slice 011b34](NUMERIC-TYPMODS.md). Special values
 (NaN/infinities), binary input parameters, numeric arrays,
 arithmetic and float8-to-numeric conversion remain unsupported. Decimal input

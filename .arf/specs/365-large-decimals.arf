@@ -1,0 +1,15 @@
+what = "Support the decimal range used by PostgreSQL numeric rounding and arithmetic boundary checks."
+why = "The previous 4096-byte rendering cap blocked sparse high powers and long fractional inputs."
+how = "Use the existing decimal weight and scale bounds, clamp round/trunc scales, cancel shared decimal shifts and limit dense bigint work."
+backup = "Reject expensive unsupported calculations before bigint conversion and report numeric overflow separately."
+[context]
+id = "365-large-decimals"
+status = "complete"
+branch = "feat/large-decimals"
+depends_on = ["354-decimal-arithmetic","359-numeric-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare extreme decimal input, display, rounding, overflow, multiplication, division and powers on live servers."]
+validation = ["cargo build --bin squeal && python3 tests/large_decimals.py"]
+evidence = ["docs/LARGE-DECIMALS.md"]

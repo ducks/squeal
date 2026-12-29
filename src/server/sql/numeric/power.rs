@@ -30,12 +30,25 @@ fn integral(x: &Number, y: &Number, exponent: i32) -> Result<Numeric> {
     if estimate < -1001.0 {
         return Numeric::from_coefficient(BigUint::ZERO, false, 1000);
     }
-    if estimate >= MAX_DECIMAL as f64 {
-        return Err(SqlError::new("54000", "expanded numeric limit exceeded"));
-    }
     let weight = estimate as i32;
     let output = scale(x, y, weight);
     let negative = x.negative && exponent & 1 != 0;
+    // Integral powers of ten only change the decimal point. Avoid building
+    // a large fixed-point unit and squaring all its implied zeros.
+    if x.digits == "1" {
+        if weight >= MAX_BEFORE_DECIMAL {
+            return Err(overflow());
+        }
+        if weight + output < 0 {
+            return Numeric::from_coefficient(BigUint::ZERO, false, output as u16);
+        }
+        return Ok(Numeric(Finite(Number {
+            digits: "1".into(),
+            point: weight + 1,
+            negative,
+            scale: output as u16,
+        })));
+    }
     let mut n = exponent.unsigned_abs();
     // Retain the exact input and guard digits for squaring. For reciprocals
     // of very small products both the leading zeros and the whole digits
@@ -48,6 +61,7 @@ fn integral(x: &Number, y: &Number, exponent: i32) -> Result<Numeric> {
             weight.max(0)
         })
     .max(i32::from(x.scale));
+    check_work((work + x.point.max(weight).max(0)) as usize)?;
     let unit = ten(work);
     let mut factor = BigUint::parse_bytes(x.digits.as_bytes(), 10).expect("decimal digits")
         * ten(work + x.point - x.digits.len() as i32);
@@ -77,6 +91,7 @@ fn integral(x: &Number, y: &Number, exponent: i32) -> Result<Numeric> {
 // Multiply ln(abs(x)) by y and round back to the same scale. Keeping the
 // coefficient separate avoids expanding intermediate values into SQL text.
 fn log_product(x: &Number, y: &Number, precision: i32) -> Result<BigInt> {
+    check_work(y.digits.len().max(y.point.max(0) as usize))?;
     let ln = logarithm::ln_scaled(x, precision)?;
     let digits = BigInt::parse_bytes(y.digits.as_bytes(), 10).expect("decimal digits");
     let shift = y.point - y.digits.len() as i32;

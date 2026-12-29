@@ -154,7 +154,15 @@ fn scientific(value: &Value, mask: &str) -> Result<String> {
             // Normalize before rounding so very small decimals retain their significant digits.
             let point = text.find('.').unwrap_or(text.len());
             let exp = point as i32 - start as i32 - i32::from(start < point);
-            let mut mantissa = numeric::input(&format!("{}e{}", n.output(), -exp))?;
+            // Use only significant digits through the first rounding digit.
+            // Normalizing a fully expanded integer can exceed the scale limit.
+            let digits: String = text[start..]
+                .chars()
+                .filter(|&c| c != '.')
+                .take(precision + 2)
+                .collect();
+            let sign = if n.output().starts_with('-') { "-" } else { "" };
+            let mut mantissa = numeric::input(&format!("{sign}{digits}e-{}", digits.len() - 1))?;
             mantissa.round_scale(precision as i16);
             (mantissa.output(), exp)
         }

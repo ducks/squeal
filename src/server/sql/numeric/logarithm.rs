@@ -62,6 +62,7 @@ pub(super) fn ln_scaled(x: &Number, scale: i32) -> Result<BigInt> {
     }
     // Four bits per decimal digit plus 64 guard bits cover truncation in
     // the series and cancellation of the exponent term for x near one.
+    check_work(x.digits.len().max(x.point.max(0) as usize))?;
     let bits = scale as usize * 4 + 64;
     let unit = BigUint::from(1u32) << bits;
     let mut n = BigUint::parse_bytes(x.digits.as_bytes(), 10).expect("decimal digits");
