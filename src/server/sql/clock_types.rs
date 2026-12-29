@@ -1,3 +1,4 @@
+pub use arithmetic::Justify;
 mod arithmetic;
 pub(super) use arithmetic::{IntervalAggregate, binary, negate};
 pub(super) mod time;

@@ -168,3 +168,52 @@ impl IntervalAggregate {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Justify {
+    Hours,
+    Days,
+    Interval,
+}
+
+impl Justify {
+    pub(in super::super) fn apply(self, input: Value) -> Result<Value> {
+        let Value::Scalar(Kind::Interval, ref text) = input else {
+            return Ok(Value::Null);
+        };
+        if text.ends_with("infinity") {
+            return Ok(input);
+        }
+        let mut span = Interval::read(text)?;
+        // Wide intermediates avoid overflowing the day field before it
+        // can be carried into months by the combined operation.
+        if self != Self::Days {
+            span.days += span.micros / DAY;
+            span.micros %= DAY;
+            if self == Self::Hours {
+                i32::try_from(span.days).map_err(|_| range_error())?;
+            }
+        }
+        if self != Self::Hours {
+            span.months += span.days / 30;
+            span.days %= 30;
+            i32::try_from(span.months).map_err(|_| range_error())?;
+            let lower_sign = if span.days == 0 && self == Self::Interval {
+                span.micros.signum()
+            } else {
+                span.days.signum()
+            };
+            if span.months.signum() * lower_sign < 0 {
+                let borrow = span.months.signum();
+                span.months -= borrow;
+                span.days += borrow * 30;
+            }
+        }
+        if self != Self::Days && span.days.signum() * span.micros.signum() < 0 {
+            let borrow = span.days.signum();
+            span.days -= borrow;
+            span.micros += borrow * DAY;
+        }
+        finite(span)
+    }
+}

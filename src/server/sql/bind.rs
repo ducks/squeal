@@ -36,6 +36,7 @@ pub enum Kind {
     Cast(Box<Bound>, bool),
     Floor(Box<Bound>),
     IsFinite(Box<Bound>),
+    Justify(super::clock_types::Justify, Box<Bound>),
     Abs(Box<Bound>),
     Size(super::functions::Function, Box<Bound>),
     UnaryPlus(Box<Bound>),
@@ -217,6 +218,7 @@ pub(super) fn validate_enum_references(
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::Justify(_, e)
         | Kind::IsFinite(e)
         | Kind::Floor(e)
         | Kind::Abs(e)
@@ -350,6 +352,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::Justify(_, e)
         | Kind::IsFinite(e)
         | Kind::Floor(e)
         | Kind::Abs(e)
@@ -2587,6 +2590,26 @@ fn bind_scalar(
                     });
                 }
             }
+            if args.len() == 1 {
+                use super::clock_types::{INTERVAL, Justify};
+                let justify = match name.as_str() {
+                    "justify_hours" => Some(Justify::Hours),
+                    "justify_days" => Some(Justify::Days),
+                    "justify_interval" => Some(Justify::Interval),
+                    _ => None,
+                };
+                if let Some(op) = justify {
+                    let input = child(&args[0])?;
+                    if matches!(input.ty, Type::Unknown | INTERVAL) {
+                        let input = coerce_with_context(input, INTERVAL, context)?;
+                        return Ok(Bound {
+                            kind: Kind::Justify(op, Box::new(input)),
+                            ty: INTERVAL,
+                            label: local.into(),
+                        });
+                    }
+                }
+            }
             if local == "isfinite" && args.len() == 1 {
                 let input = child(&args[0])?;
                 if matches!(
@@ -3759,6 +3782,7 @@ fn evaluate_scalar(
             evaluate(inner, row, parameters, context)?,
             context,
         )?,
+        Kind::Justify(op, inner) => op.apply(evaluate(inner, row, parameters, context)?)?,
         Kind::IsFinite(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Date(day) => Value::Bool(!matches!(day, i32::MIN | i32::MAX)),
