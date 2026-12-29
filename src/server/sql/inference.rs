@@ -334,6 +334,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
+        | Kind::TimestampAge(a, b)
         | Kind::NullIf(a, b) => {
             finish(a)?;
             finish(b)?;
