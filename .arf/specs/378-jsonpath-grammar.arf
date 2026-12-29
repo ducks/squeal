@@ -1,0 +1,15 @@
+what = "Parse and print PostgreSQL JSONPath expressions."
+why = "The jsonpath regression covers paths, predicates, methods, numeric syntax and error details."
+how = "Use a bounded precedence parser with context checks and canonical rendering."
+backup = "Reject invalid scopes, unimplemented syntax and excessive input or recursion explicitly."
+[context]
+id = "378-jsonpath-grammar"
+status = "complete"
+branch = "feat/jsonpath-grammar"
+depends_on = ["092-jsonpath-encoding","368-numeric-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/jsonpath.c","src/backend/utils/adt/jsonpath_gram.y","src/backend/utils/adt/jsonpath_scan.l","src/test/regress/sql/jsonpath.sql"]
+acceptance = ["Compare scalar path input, output, errors and binary I/O with the pinned PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/jsonpath_grammar.py && python3 tests/jsonpath_encoding.py"]
+evidence = ["docs/JSONPATH-GRAMMAR.md"]
