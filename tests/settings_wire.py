@@ -202,6 +202,25 @@ class SettingsWireTest(unittest.TestCase):
         self.no_error(result)
         self.assertEqual([wire.row_values(data) for tag, data in result if tag == b'D'], [[b'iso_8601']])
 
+    def test_numeric_locale_is_session_local_and_transactional(self):
+        sock = self.connect()
+        self.show(sock, 'lc_numeric', 'C')
+        self.command(sock, "SET lc_numeric = 'POSIX'")
+        self.show(self.connect(), 'lc_numeric', 'C')
+        self.command(sock, 'BEGIN', b'T')
+        self.command(sock, "SET LOCAL lc_numeric = 'C'", b'T')
+        self.show(sock, 'lc_numeric', 'C', b'T')
+        self.command(sock, 'COMMIT')
+        self.show(sock, 'lc_numeric', 'POSIX')
+        self.command(sock, 'BEGIN', b'T')
+        self.command(sock, 'RESET lc_numeric', b'T')
+        self.show(sock, 'lc_numeric', 'C', b'T')
+        self.command(sock, 'ROLLBACK')
+        self.error(self.simple(sock, "SET lc_numeric = 'missing_locale'"), '22023')
+        self.show(sock, 'lc_numeric', 'POSIX')
+        self.command(sock, 'RESET lc_numeric')
+        self.show(sock, 'lc_numeric', 'C')
+
     def test_client_min_messages_filters_warnings_but_never_errors(self):
         sock = self.connect()
         self.assertTrue(any(tag == b'N' for tag, _ in self.command(sock, 'COMMIT')))

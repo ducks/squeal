@@ -1,0 +1,15 @@
+what = "Support C and POSIX lc_numeric session settings."
+why = "The numeric formatting regression explicitly selects the C locale."
+how = "Track both names with normal session and transaction settings. They share decimal punctuation."
+backup = "Reject other locale names before changing the setting."
+[context]
+id = "353-numeric-locale"
+status = "complete"
+branch = "feat/numeric-locale"
+depends_on = ["011b45-utf8-client-encoding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/pg_locale.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Exercise SHOW, SET, RESET, rollback, transaction-local assignment and invalid values."]
+validation = ["make test-settings-wire"]
+evidence = ["docs/NUMERIC-LOCALE.md"]

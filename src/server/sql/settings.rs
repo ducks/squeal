@@ -100,6 +100,7 @@ pub struct Settings {
     md5_password_warnings: bool,
     client_encoding: &'static str,
     client_min_messages: String,
+    lc_numeric: &'static str,
     standard_conforming_strings: String,
     interval_style: String,
     timezone: String,
@@ -132,6 +133,7 @@ impl Default for Settings {
             md5_password_warnings: true,
             client_encoding: "UTF8",
             client_min_messages: "notice".into(),
+            lc_numeric: "C",
             extra_float_digits: "1".into(),
             bytea_output: "hex".into(),
             statement_timeout: Default::default(),
@@ -249,6 +251,7 @@ impl Settings {
             "default_toast_compression" => Ok("default_toast_compression"),
             "default_table_access_method" => Ok("default_table_access_method"),
             "client_min_messages" => Ok("client_min_messages"),
+            "lc_numeric" => Ok("lc_numeric"),
             "client_encoding" => Ok("client_encoding"),
             "check_function_bodies" => Ok("check_function_bodies"),
             "xmloption" => Ok("xmloption"),
@@ -296,6 +299,7 @@ impl Settings {
             "default_toast_compression" => "pglz",
             "default_table_access_method" => "heap",
             "client_min_messages" => &self.client_min_messages,
+            "lc_numeric" => self.lc_numeric,
             "client_encoding" => self.client_encoding,
             "xmloption" => &self.xmloption,
             "allow_in_place_tablespaces" => {
@@ -665,6 +669,14 @@ impl Settings {
                 self.extra_float_digits = number.to_string();
             }
 
+            "lc_numeric" => {
+                // Both supported locales use the formatter's decimal point and comma grouping.
+                self.lc_numeric = match value {
+                    "C" => "C",
+                    "POSIX" => "POSIX",
+                    _ => return Err(invalid()),
+                };
+            }
             "client_min_messages" => {
                 if ![
                     "debug5", "debug4", "debug3", "debug2", "debug1", "debug", "log", "info",
