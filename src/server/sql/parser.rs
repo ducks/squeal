@@ -1751,6 +1751,15 @@ impl Parser<'_> {
                     ExprKind::Array(self.array_elements(0)?, None)
                 }
             }
+            TokenKind::Word(s) if s == "current_date" => ExprKind::Cast(
+                Box::new(Expr {
+                    kind: ExprKind::CurrentTimestamp(None),
+                    position,
+                }),
+                Type::Date,
+                None,
+                Some("current_date".into()),
+            ),
             TokenKind::Word(s) if s == "current_timestamp" => {
                 self.timestamp_expression(position)?
             }

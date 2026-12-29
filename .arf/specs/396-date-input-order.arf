@@ -1,0 +1,15 @@
+what = "Interpret date input using session date order and transaction-local calendar days."
+why = "The date regression uses all three date orders, textual months, Julian and ordinal dates, and relative days."
+how = "Resolve date fields before existing calendar validation. Carry date order with the evaluation context and compute local today from transaction time."
+backup = "Leave unsupported display styles explicit and compare each accepted spelling with the pinned server."
+[context]
+id = "396-date-input-order"
+status = "complete"
+branch = "feat/date-input-order"
+depends_on = ["011b11-date"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/datetime.c","src/backend/utils/adt/date.c","src/test/regress/sql/date.sql"]
+acceptance = ["Match the date literal matrix and relative arithmetic across date orders."]
+validation = ["cargo build --bin squeal && python3 tests/date_input_order.py"]
+evidence = ["docs/DATE.md"]

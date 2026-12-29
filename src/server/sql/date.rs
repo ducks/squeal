@@ -1,4 +1,6 @@
 use super::types::*;
+mod fields;
+pub use fields::Order;
 
 const EPOCH: i64 = 2_451_545;
 const DAY: i64 = 86_400_000_000;
@@ -10,12 +12,28 @@ pub fn valid(value: i32) -> bool {
 }
 
 pub fn input(original: &str) -> Result<i32> {
+    input_with_context(original, EvaluationContext::default())
+}
+
+pub fn input_with_context(original: &str, context: EvaluationContext) -> Result<i32> {
     let space = |c| matches!(c, ' ' | '\t'..='\r');
     let mut text = original.trim_matches(space);
     match text.to_ascii_lowercase().as_str() {
         "infinity" | "+infinity" => return Ok(i32::MAX),
         "-infinity" => return Ok(i32::MIN),
         "epoch" => return Ok(-10957),
+        keyword @ ("now" | "today" | "tomorrow" | "yesterday") => {
+            let now = context
+                .transaction_timestamp
+                .ok_or_else(|| SqlError::new("0A000", "relative date requires transaction time"))?;
+            let day = from_timestamp(super::timestamptz::to_timestamp(now, context.timezone)?);
+            return Ok(day
+                + match keyword {
+                    "tomorrow" => 1,
+                    "yesterday" => -1,
+                    _ => 0,
+                });
+        }
         _ => {}
     }
     let syntax = || {
@@ -48,22 +66,7 @@ pub fn input(original: &str) -> Result<i32> {
             text = &text[..at];
         }
     }
-    let parts: Vec<_> = text.split('-').collect();
-    if parts.len() != 3 || parts[0].len() < 4 || text.contains(space) {
-        return Err(SqlError::new(
-            "0A000",
-            "date input supports numeric ISO dates, BC/AD, epoch and infinity only",
-        ));
-    }
-    if parts
-        .iter()
-        .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return Err(syntax());
-    }
-    let year: i64 = parts[0].parse().map_err(|_| range())?;
-    let month: i64 = parts[1].parse().map_err(|_| field())?;
-    let day: i64 = parts[2].parse().map_err(|_| field())?;
+    let (year, month, day) = fields::decode(text, original, context.date_order, bc)?;
     if year == 0 {
         return Err(field());
     }
@@ -233,12 +236,10 @@ mod tests {
             input("2026-12-05 12:00:00").unwrap(),
             input("2026-12-05").unwrap()
         );
-        for text in [
-            "today",
-            "2026/12/05",
-            "December 5, 2026",
-            "2026-12-05 12:00:00 UTC",
-        ] {
+        for text in ["2026/12/05", "December 5, 2026"] {
+            assert_eq!(input(text).unwrap(), input("2026-12-05").unwrap());
+        }
+        for text in ["today", "2026-12-05 12:00:00 UTC"] {
             assert_eq!(input(text).unwrap_err().code, "0A000");
         }
         let mut catalog = crate::sql::Catalog::default();

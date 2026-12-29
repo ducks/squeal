@@ -378,6 +378,7 @@ fn scalar(expr: &Bound) -> bool {
             Kind::Field(a, _)
             | Kind::Cast(a, _)
             | Kind::Size(_, a)
+            | Kind::IsFinite(a)
             | Kind::Floor(a)
             | Kind::Abs(a)
             | Kind::UnaryPlus(a)

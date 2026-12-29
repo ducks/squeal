@@ -236,6 +236,11 @@ impl Settings {
             iso_interval: self.interval_style == "iso_8601",
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.interval_style == "postgres_verbose",
+            date_order: match self.date_style.split_once(", ").map(|(_, o)| o) {
+                Some("DMY") => super::date::Order::Dmy,
+                Some("YMD") => super::date::Order::Ymd,
+                _ => super::date::Order::Mdy,
+            },
             postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self
                 .extra_float_digits
@@ -749,12 +754,10 @@ impl Settings {
                         _ => return Err(invalid()),
                     }
                 }
-                if order.is_some_and(|order| order != "mdy")
-                    || matches!(style, Some("sql" | "german"))
-                {
+                if matches!(style, Some("sql" | "german")) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only ISO, MDY and Postgres, MDY date styles are supported",
+                        "only ISO and Postgres date styles are supported",
                     ));
                 }
                 let style = match style {
@@ -764,7 +767,16 @@ impl Settings {
                     None => "Postgres",
                     _ => unreachable!("validated date style"),
                 };
-                self.date_style = format!("{style}, MDY");
+                let order = order
+                    .map(str::to_ascii_uppercase)
+                    .unwrap_or_else(|| self.date_style.split_once(", ").unwrap().1.to_string());
+                if style == "Postgres" && order != "MDY" {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "Postgres date display requires MDY order",
+                    ));
+                }
+                self.date_style = format!("{style}, {order}");
             }
             "search_path" => {
                 let normalized = value
@@ -971,7 +983,10 @@ mod tests {
         current.assign("DateStyle", "Postgres, MDY").unwrap();
         let before = current.clone();
         assert_eq!(
-            current.assign("DateStyle", "ISO, DMY").unwrap_err().code,
+            current
+                .assign("DateStyle", "Postgres, DMY")
+                .unwrap_err()
+                .code,
             "0A000"
         );
         assert_eq!(
