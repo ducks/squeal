@@ -296,7 +296,15 @@ pub(super) fn drop(
     name: RelationName,
     context: EvaluationContext,
 ) -> Result<Output> {
-    require_writable_with_path(&name, context.search_path, "index")?;
+    let identity = require_writable_with_path(&name, context.search_path, "index")
+        .and_then(|_| catalog.relation_identity(&name))
+        .map_err(|error| {
+            if error.code == "42P01" {
+                SqlError::new("42704", format!("index \"{}\" does not exist", name.name))
+            } else {
+                error
+            }
+        })?;
     if catalog.partitions.indexes.contains_key(&name.name)
         || catalog.partitions.indexes.values().any(|i| i == &name.name)
     {
@@ -305,7 +313,6 @@ pub(super) fn drop(
             "index is part of a partition hierarchy",
         ));
     }
-    let identity = catalog.relation_identity(&name)?;
     if identity.kind != relation_identity::RelationKind::Index {
         return Err(SqlError::new(
             "42809",

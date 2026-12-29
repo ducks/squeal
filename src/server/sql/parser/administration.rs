@@ -670,6 +670,7 @@ pub enum RoleCommand {
     ViewOwner(RelationName, String),
     AddColumn(RelationName, String, Type, bool),
     RenameColumn(RelationName, String, String, bool),
+    RenameTable(RelationName, String),
     RevokeAll(RelationName),
     Comment(String, Option<String>),
     Grant(String, String, MemberOptions),

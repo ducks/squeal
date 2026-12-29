@@ -288,6 +288,17 @@ impl Session {
                     return Err(unsupported());
                 }
             }
+            Administration(crate::sql::parser::Administration::RoleCommand(command), _) => {
+                use crate::sql::parser::RoleCommand;
+                if let RoleCommand::RenameTable(name, ..)
+                | RoleCommand::RenameColumn(name, ..)
+                | RoleCommand::AddColumn(name, ..) = command.as_ref()
+                {
+                    if self.is_temporary(name) {
+                        return Err(unsupported());
+                    }
+                }
+            }
             DropIndex(name)
                 if name.schema.as_deref() == Some("pg_temp")
                     || name.schema.is_none()

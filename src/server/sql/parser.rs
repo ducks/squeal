@@ -4785,6 +4785,9 @@ impl Parser<'_> {
             }
             self.typed_alter(&name)?;
             if self.eat("rename") {
+                if self.eat("to") {
+                    return Ok(RoleCommand::RenameTable(name, self.identifier()?).statement());
+                }
                 self.expect("column")?;
                 let old = self.identifier()?;
                 self.expect("to")?;
