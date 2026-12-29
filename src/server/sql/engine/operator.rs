@@ -60,7 +60,11 @@ impl Catalog {
     }
     pub(super) fn operator(&mut self, command: Command, owner: u32) -> Result<&'static str> {
         let Command {
-            name, args, action, ..
+            name,
+            args,
+            action,
+            schema,
+            ..
         } = command;
         let existing = self.find_op(&name, args);
         let missing = || {
@@ -69,6 +73,9 @@ impl Catalog {
             } else {
                 format!("{} ", args[0].display_name())
             };
+            let name = schema
+                .as_ref()
+                .map_or_else(|| name.clone(), |s| format!("{s}.{name}"));
             SqlError::new(
                 "42883",
                 format!(

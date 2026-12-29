@@ -143,21 +143,93 @@ impl Parser<'_> {
         }
         self.datatype()
     }
+    fn operator_syntax(&self) -> SqlError {
+        let Some(token) = self.tokens.get(self.cursor) else {
+            return SqlError::new("42601", "syntax error at end of input")
+                .at(self.source.len() + 1);
+        };
+        let text = match &token.kind {
+            TokenKind::Symbol(s) => s.clone(),
+            _ => self.source[token.position - 1..]
+                .iter()
+                .take_while(|c| !c.is_whitespace() && !matches!(c, '(' | ')' | ',' | ';'))
+                .collect(),
+        };
+        self.fail(&format!(r#"syntax error at or near "{text}""#))
+    }
+
     fn operator_types(&mut self) -> Result<[Type; 2]> {
-        let left = if self.eat("none") {
+        // PostgreSQL parses the whole signature before looking up either
+        // type. Retain unresolved names until both argument slots exist.
+        let mut unresolved = None;
+        let mut operand = |parser: &mut Self| -> Result<Type> {
+            if !parser.at_identifier() {
+                return Err(parser.operator_syntax());
+            }
+            let start = parser.cursor;
+            match parser.datatype() {
+                Ok(ty) => Ok(ty.base_type()),
+                Err(mut error) if matches!(error.code, "42704" | "3F000") => {
+                    if error.code == "42704" && parser.is("[") {
+                        // All array ranks share one named array type.
+                        let name = parser.tokens[start..parser.cursor]
+                            .iter()
+                            .filter_map(|token| match &token.kind {
+                                TokenKind::Word(name) | TokenKind::Quoted(name) => {
+                                    Some(name.as_str())
+                                }
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        error.message = format!(r#"type "{name}[]" does not exist"#);
+                    }
+                    while parser.eat("[") {
+                        if !parser.eat("]") {
+                            return Err(parser.operator_syntax());
+                        }
+                    }
+                    unresolved.get_or_insert(error);
+                    Ok(Type::Unknown)
+                }
+                Err(error) => Err(error),
+            }
+        };
+        let prefix = self.eat("none");
+        let left = if prefix {
             Type::Unknown
         } else {
-            self.datatype()?
+            operand(self)?
         };
-        self.expect(",")?;
-        if self.eat("none") {
+        if !prefix && self.is(")") {
+            return Err(self
+                .fail("missing argument")
+                .hint("Use NONE to denote the missing argument of a unary operator."));
+        }
+        if !self.eat(",") || prefix && self.is("none") {
+            return Err(self.operator_syntax());
+        }
+        let postfix = self.eat("none");
+        let right = if postfix {
+            Type::Unknown
+        } else {
+            operand(self)?
+        };
+        if !self.is(")") {
+            return Err(self.operator_syntax());
+        }
+        if let Some(error) = unresolved {
+            return Err(error);
+        }
+        if postfix {
             return Err(SqlError::new(
-                "0A000",
+                "42601",
                 "postfix operators are not supported",
             ));
         }
-        Ok([left, self.datatype()?])
+        Ok([left, right])
     }
+
     pub(super) fn operator_comment(&mut self) -> Result<Statement> {
         let name = self.operator_name()?;
         self.expect("(")?;
@@ -179,20 +251,29 @@ impl Parser<'_> {
     pub(super) fn domain_equality(&mut self, create: bool) -> Result<Statement> {
         let schema = if self.at_identifier() {
             let s = self.identifier()?;
-            self.expect(".")?;
+            if !self.eat(".") {
+                return Err(self.operator_syntax());
+            }
             Some(s)
         } else {
             None
         };
         let mut warnings = vec![];
         let pos = self.tokens.get(self.cursor).map_or(1, |t| t.position);
-        let symbol = self.operator_name()?;
+        let symbol = if !create && (self.is("+") || self.is("-") || self.is("/")) {
+            self.cursor += 1;
+            self.source[pos - 1].to_string()
+        } else {
+            self.operator_name().map_err(|_| self.operator_syntax())?
+        };
         if symbol == "=>" {
             return Err(SqlError::new("42601", "syntax error at or near \"=>\"").at(pos));
         }
 
         let mut opts = Options::default();
-        self.expect("(")?;
+        if !self.eat("(") {
+            return Err(self.operator_syntax());
+        }
         let (left, right, function) = if create {
             let (mut left, mut right, mut function) = (None, None, None);
             loop {
@@ -266,21 +347,28 @@ impl Parser<'_> {
                     "int8eq" | "int8ne" | "int8lt" | "int8gt" | "int8le" | "int8ge"
                 )
             });
+        let domain_equality = symbol == "="
+            && left == right
+            && self
+                .enums
+                .and_then(|e| e.domain(left.oid() as u32))
+                .is_some();
         if !bigint
-            && [left, right].iter().all(|t| {
-                matches!(
-                    t,
-                    Type::Unknown
-                        | Type::Bool
-                        | Type::Float4
-                        | Type::Float8
-                        | Type::Int4
-                        | Type::Text
-                        | Type::Int8
-                        | Type::Enum(_)
-                        | Type::Scalar(crate::sql::discovery::Kind::Path)
-                )
-            })
+            && (!create && !domain_equality
+                || [left, right].iter().all(|t| {
+                    matches!(
+                        t,
+                        Type::Unknown
+                            | Type::Bool
+                            | Type::Float4
+                            | Type::Float8
+                            | Type::Int4
+                            | Type::Text
+                            | Type::Int8
+                            | Type::Enum(_)
+                            | Type::Scalar(crate::sql::discovery::Kind::Path)
+                    )
+                }))
         {
             let action = if let Some(f) = function {
                 if f.schema.as_deref().is_some_and(|n| n != "public") {

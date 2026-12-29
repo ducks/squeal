@@ -1,0 +1,15 @@
+what = "Diagnose malformed and unresolved DROP OPERATOR signatures."
+why = "The errors regression distinguishes a missing operand from a missing type or operator."
+how = "Parse operator qualification and the two operand slots before surfacing unresolved type names and use normal catalog lookup for complete signatures."
+backup = "Keep the existing bounded public operator support and explicit failure for unsupported forms."
+[context]
+id = "384-drop-operator-errors"
+status = "complete"
+branch = "feat/drop-operator-errors"
+depends_on = ["251-create-operator"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/backend/commands/operatorcmds.c","src/test/regress/sql/errors.sql"]
+acceptance = ["Compare syntax positions, messages, hints, unresolved types, actual operator drops and subsequent missing operators."]
+validation = ["cargo build --bin squeal && python3 tests/drop_operator_errors.py && python3 tests/create_operator.py && python3 tests/operator_ddl.py && python3 tests/operator_links.py && python3 tests/domain_equality.py"]
+evidence = ["docs/DROP-OPERATOR-ERRORS.md"]

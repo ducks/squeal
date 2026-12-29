@@ -586,6 +586,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/comma_joins.py
 	python3 tests/gist_exclusion.py
 	python3 tests/operator_ddl.py
+	python3 tests/drop_operator_errors.py
 	python3 tests/create_operator.py
 	python3 tests/unique_include.py
 	python3 tests/covering_constraints.py
