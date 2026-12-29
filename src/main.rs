@@ -85,6 +85,7 @@ struct Options {
     profile: String,
     timeout: Duration,
     negative: bool,
+    in_memory: bool,
     server: Option<PathBuf>,
 }
 
@@ -92,7 +93,7 @@ fn options() -> Result<Options> {
     let mut args = std::env::args().skip(1);
     ensure!(
         args.next().as_deref() == Some("run"),
-        "usage: squeal-regress run --engine reference|squeal [--profile standalone|NAME|test_setup|core|core-diagnostic|transactions-probe] [--reference-build PATH] [--timeout-secs N] [--negative-control] [--server PATH]"
+        "usage: squeal-regress run --engine reference|squeal [--profile standalone|NAME|test_setup|core|core-diagnostic|transactions-probe] [--reference-build PATH] [--timeout-secs N] [--negative-control] [--in-memory] [--server PATH]"
     );
     let mut opt = Options {
         reference: None,
@@ -100,6 +101,7 @@ fn options() -> Result<Options> {
         profile: "boolean".into(),
         timeout: Duration::from_secs(120),
         negative: false,
+        in_memory: false,
         server: None,
     };
     while let Some(arg) = args.next() {
@@ -114,6 +116,7 @@ fn options() -> Result<Options> {
             "--timeout-secs" => {
                 opt.timeout = Duration::from_secs(args.next().context("missing timeout")?.parse()?)
             }
+            "--in-memory" => opt.in_memory = true,
             "--negative-control" => opt.negative = true,
             "--server" => {
                 opt.server = Some(PathBuf::from(args.next().context("missing server path")?))
@@ -140,6 +143,10 @@ fn options() -> Result<Options> {
     ensure!(
         opt.profile != "core-diagnostic" || opt.engine == "squeal",
         "core-diagnostic requires --engine squeal"
+    );
+    ensure!(
+        !opt.in_memory || opt.engine == "squeal",
+        "--in-memory requires --engine squeal"
     );
     ensure!(!opt.timeout.is_zero(), "timeout must be positive");
     ensure!(
@@ -692,11 +699,12 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
         let mut args = vec![
             "--listen".into(),
             endpoint.clone(),
-            "--data-dir".into(),
-            data.display().to_string(),
             "--database".into(),
             "regression".into(),
         ];
+        if !opt.in_memory {
+            args.extend(["--data-dir".into(), data.display().to_string()]);
+        }
         if matches!(
             opt.profile.as_str(),
             "core"
@@ -963,7 +971,7 @@ fn main() -> Result<()> {
         regression_completed: false,
         regression_working_directory: None,
         database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" && ["core", "core-diagnostic", "test_setup"].contains(&opt.profile.as_str()) { "Server CLI creates empty postgres and regression catalogs; pg_regress attempts unchanged fixture setup; per-test eligibility requires successful conservative prerequisite closure" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; selected profile has audited standalone prerequisites" } else { "pg_regress creates and configures regression database" }.into(),
-        storage_mode: if opt.engine == "squeal" { "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions" } else { "reference PostgreSQL disposable data directory" }.into(),
+        storage_mode: if opt.in_memory { "Squeal in-memory database, no durability evidence" } else if opt.engine == "squeal" { "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions" } else { "reference PostgreSQL disposable data directory" }.into(),
         server_sha256: None,
     };
     let started = Instant::now();
