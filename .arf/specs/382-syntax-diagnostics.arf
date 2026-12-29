@@ -1,0 +1,15 @@
+what = "Point generic SQL syntax errors at the actual offending token or end of input."
+why = "The errors regression checks spelling and caret locations across tabs, newlines and long statements."
+how = "Retain source spans during tokenization and reuse them for identifier, required token and statement diagnostics."
+backup = "Keep explicit unsupported feature errors, parser limits and rejection of multiple prepared statements."
+[context]
+id = "382-syntax-diagnostics"
+status = "complete"
+branch = "feat/syntax-diagnostics"
+depends_on = ["247-ctas-diagnostics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/scan.l","src/backend/parser/gram.y","src/test/regress/sql/errors.sql"]
+acceptance = ["Compare SQLSTATE, message and character position for malformed statements, including EOF, tabs, case and Unicode."]
+validation = ["cargo build --bin squeal && python3 tests/syntax_diagnostics.py && python3 tests/ctas_diagnostics.py && python3 tests/numeric_input.py"]
+evidence = ["docs/SYNTAX-DIAGNOSTICS.md"]
