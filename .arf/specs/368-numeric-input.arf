@@ -1,4 +1,4 @@
-what = "Accept PostgreSQL numeric text with digit separators or binary, octal and hexadecimal prefixes."
+what = "Parse separated and based numeric inputs, locate INSERT errors and convert floating values to numeric."
 why = "The numeric input regression stores large nondecimal integers and decimals with separators."
 how = "Validate separators before normalizing decimal input and convert based integers directly to unsigned coefficients."
 backup = "Keep the original input for errors and reject fractional based numbers and invalid digits."
@@ -10,6 +10,6 @@ depends_on = ["354-decimal-arithmetic"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/backend/utils/adt/numeric.c","src/test/regress/sql/numeric.sql"]
-acceptance = ["Compare every upstream num_input_test insert and additional invalid forms against PostgreSQL."]
+acceptance = ["Compare every upstream num_input_test insert and additional invalid forms against PostgreSQL.", "Compare error positions and numeric casts from both float types."]
 validation = ["cargo build --bin squeal && python3 tests/numeric_input.py"]
 evidence = ["docs/NUMERIC-INPUT.md"]
