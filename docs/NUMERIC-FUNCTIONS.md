@@ -23,5 +23,5 @@ TMPDIR=/tmp nix-shell --run 'cargo build --bin squeal && python3 tests/numeric_f
 observations under each storage layout and 41 operator checks matched
 PostgreSQL. The new probes include both upstream decimal gcd and lcm
 tables, seeded signed inputs, factorials through 1000, domain errors,
-special values and unsigned LSN boundaries. Maximum-width calculations
-require the separate large decimal slice. No whole-file pass is claimed.
+special values and unsigned LSN boundaries. The [integrated comparisons](NUMERIC-AGGREGATES.md)
+also cover the maximum factorial length and LCM overflow. No whole-file pass is claimed.

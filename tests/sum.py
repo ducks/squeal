@@ -102,9 +102,9 @@ def observe(port, native=False):
         check('SELECT id FROM tags WHERE min(id)>1', '42803')
         sql = 'SELECT min($1::bigint) FROM stats'
         results.append((sql, _conversation(client, sql, 0, b'-9223372036854775808', 0, 1)))
+        check('SELECT sum(1.5::numeric), min(1::numeric), max(1::numeric)')
         if native:
-            for sql in ['SELECT sum(1.5::numeric)', 'SELECT sum(1::float8)',
-                        'SELECT min(1::numeric)', 'SELECT max(1::numeric)',
+            for sql in ['SELECT sum(1::float8)',
                         'CREATE VIEW counts AS SELECT count(*) FROM stats',
                         'CREATE VIEW totals AS SELECT sum(topic_count) FROM stats']:
                 assert error_code(query(client, sql)) == '0A000', sql

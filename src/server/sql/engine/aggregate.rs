@@ -1,5 +1,6 @@
 use super::*;
 use crate::sql::array::{Array, Dimension, Element};
+use crate::sql::numeric::aggregate::{Operation as DecimalOp, State as DecimalState};
 use crate::sql::parser::{Expr, ExprKind};
 use crate::sql::ranges::multirange;
 
@@ -14,6 +15,7 @@ enum Operation {
     JsonAgg,
     StringAgg(String),
     Average,
+    Decimal(DecimalOp),
     Sum(Type),
     Min(Type),
     Max(Type),
@@ -36,6 +38,13 @@ impl Plan {
             .iter_mut()
             .chain(key)
             .chain(self.filter.iter_mut())
+    }
+
+    pub(super) fn decimal(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::Decimal(_) | Operation::Min(Type::Numeric) | Operation::Max(Type::Numeric)
+        )
     }
 
     pub(super) fn counts_rows(&self) -> bool {
@@ -110,7 +119,20 @@ pub(super) fn bind_aggregate(
         let aggregate = |arg: &Expr| match &arg.kind {
             ExprKind::Call(name, _) => matches!(
                 name.strip_prefix("\0filtered.").unwrap_or(name),
-                "min" | "max" | "sum" | "count" | "bool_or" | "range_agg" | "range_intersect_agg"
+                "min"
+                    | "max"
+                    | "sum"
+                    | "avg"
+                    | "variance"
+                    | "var_samp"
+                    | "var_pop"
+                    | "stddev"
+                    | "stddev_samp"
+                    | "stddev_pop"
+                    | "count"
+                    | "bool_or"
+                    | "range_agg"
+                    | "range_intersect_agg"
             ),
             _ => false,
         };
@@ -244,15 +266,55 @@ pub(super) fn bind_aggregate(
             };
             (op, Some(input))
         }
+        ("trim_scale", [arg]) => {
+            let Some(input) = bind_aggregate(arg, columns, aliases, context, plans)? else {
+                return Ok(None);
+            };
+            return crate::sql::numeric::rounding::Op::TrimScale
+                .bind(name, vec![input])
+                .map(Some);
+        }
+        ("variance" | "var_samp" | "var_pop" | "stddev" | "stddev_samp" | "stddev_pop", [arg]) => {
+            let input = bind_arg(arg)?;
+            match input.ty.domain_base().numeric_base() {
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric => {}
+                Type::Unknown | Type::Float4 | Type::Float8 => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        format!("only integer and numeric {name} inputs are supported"),
+                    )
+                    .at(expr.position));
+                }
+                ty => {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("function {name}({}) does not exist", ty.display_name()),
+                    )
+                    .at(expr.position));
+                }
+            }
+            let op = DecimalOp::Dispersion {
+                sample: !name.ends_with("_pop"),
+                root: name.starts_with("stddev"),
+            };
+            (
+                Operation::Decimal(op),
+                Some(bind::coerce(input, Type::Numeric)?),
+            )
+        }
         ("avg", [arg]) => {
             let input = bind_arg(arg)?;
-            if !matches!(input.ty, Type::Int2 | Type::Int4 | Type::Int8) {
-                return Err(SqlError::new(
-                    "0A000",
-                    "only integer AVG inputs are supported",
-                ));
-            }
-            (Operation::Average, Some(input))
+            let op = match input.ty.domain_base().numeric_base() {
+                Type::Numeric => Operation::Decimal(DecimalOp::Average),
+                Type::Int2 | Type::Int4 | Type::Int8 => Operation::Average,
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only integer and numeric AVG inputs are supported",
+                    ));
+                }
+            };
+            (op, Some(input))
         }
         ("\0distinct_count", [arg]) => {
             let input = bind_arg(arg)?;
@@ -313,6 +375,7 @@ pub(super) fn bind_aggregate(
                 Type::Int2
                     | Type::Int4
                     | Type::Int8
+                    | Type::Numeric
                     | Type::Float4
                     | Type::Float8
                     | Type::Timestamp(_)
@@ -325,7 +388,7 @@ pub(super) fn bind_aggregate(
             ) {
                 return Err(SqlError::new(
                     "0A000",
-                    "only integer, floating point, enum, TID, pg_lsn and timestamp MIN and MAX inputs are supported",
+                    "only integer, numeric, floating point, enum, TID, pg_lsn and timestamp MIN and MAX inputs are supported",
                 )
                 .at(expr.position));
             }
@@ -338,20 +401,22 @@ pub(super) fn bind_aggregate(
         }
         ("sum", [arg]) => {
             let argument = bind_arg(arg)?;
-            let output = match argument.ty.domain_base() {
-                Type::Int2 | Type::Int4 => Type::Int8,
-                Type::Int8 => Type::Numeric,
+            let operation = match argument.ty.domain_base().numeric_base() {
+                Type::Int2 | Type::Int4 => Operation::Sum(Type::Int8),
+                Type::Int8 => Operation::Sum(Type::Numeric),
+                Type::Numeric => Operation::Decimal(DecimalOp::Sum),
                 Type::Unknown => {
                     return Err(
                         SqlError::new("42725", "function sum(unknown) is not unique")
                             .at(expr.position),
                     );
                 }
-                ty if ty.is_numeric() || matches!(ty, Type::Float4 | Type::Float8) => {
-                    return Err(
-                        SqlError::new("0A000", "only integer SUM inputs are supported")
-                            .at(expr.position),
-                    );
+                Type::Float4 | Type::Float8 => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only integer and numeric SUM inputs are supported",
+                    )
+                    .at(expr.position));
                 }
                 ty => {
                     return Err(SqlError::new(
@@ -361,9 +426,25 @@ pub(super) fn bind_aggregate(
                     .at(expr.position));
                 }
             };
-            (Operation::Sum(output), Some(argument))
+            (operation, Some(argument))
         }
-        ("sum" | "count" | "bool_or" | "min" | "max" | "range_agg" | "range_intersect_agg", _) => {
+        (
+            "sum"
+            | "avg"
+            | "variance"
+            | "var_samp"
+            | "var_pop"
+            | "stddev"
+            | "stddev_samp"
+            | "stddev_pop"
+            | "count"
+            | "bool_or"
+            | "min"
+            | "max"
+            | "range_agg"
+            | "range_intersect_agg",
+            _,
+        ) => {
             return Err(
                 SqlError::new("42883", format!("{name} requires one argument")).at(expr.position),
             );
@@ -376,7 +457,7 @@ pub(super) fn bind_aggregate(
         Operation::BoolOr => Type::Bool,
         Operation::JsonAgg => Type::Json,
         Operation::StringAgg(_) => Type::Text,
-        Operation::Average => Type::Numeric,
+        Operation::Average | Operation::Decimal(_) => Type::Numeric,
         Operation::RangeUnion(ty) | Operation::RangeIntersection(ty) => ty,
         Operation::Sum(ty) | Operation::Min(ty) | Operation::Max(ty) => ty,
     };
@@ -439,6 +520,7 @@ pub(super) struct State {
     arrays: BTreeMap<usize, Vec<(Value, Value)>>,
     extrema: BTreeMap<usize, Value>,
     strings: BTreeMap<usize, String>,
+    decimals: BTreeMap<usize, DecimalState>,
     counts: BTreeMap<usize, i64>,
     unions: BTreeMap<usize, Vec<Value>>,
     intersections: BTreeMap<usize, (Value, usize)>,
@@ -448,6 +530,12 @@ impl State {
     pub(super) fn bytes(&self) -> usize {
         self.retained
             + std::mem::size_of_val(self.totals.as_slice())
+            + self
+                .decimals
+                .values()
+                .map(DecimalState::bytes)
+                .sum::<usize>()
+            + self.extrema.values().map(Value::bytes).sum::<usize>()
             + self.extrema.len() * (std::mem::size_of::<Value>() + 64)
             + self.counts.len() * 80
             + self
@@ -555,6 +643,9 @@ impl State {
                     output.push_str(sep);
                     output.push_str(&text);
                 }
+                (Operation::Decimal(op), Some(Value::Numeric(n))) => {
+                    self.decimals.entry(index).or_default().add(*op, n)?;
+                }
                 (Operation::Average, Some(Value::Integer(n))) => {
                     *total = Some(total.unwrap_or(0) + i128::from(n));
                     *self.counts.entry(index).or_default() += 1;
@@ -562,7 +653,8 @@ impl State {
                 (
                     op @ (Operation::Min(_) | Operation::Max(_)),
                     Some(
-                        n @ (Value::Enum(_)
+                        n @ (Value::Numeric(_)
+                        | Value::Enum(_)
                         | Value::Inet(_)
                         | Value::PgLsn(_)
                         | Value::Scalar(crate::sql::discovery::Kind::Xid8, _)
@@ -660,6 +752,9 @@ impl State {
                     crate::sql::numeric::input(&n.to_string())?.divide_integer(self.counts[&i])?,
                 ),
                 None => match plan.operation {
+                    Operation::Decimal(op) => {
+                        self.decimals.remove(&i).unwrap_or_default().finish(op)?
+                    }
                     Operation::RangeUnion(ty) => self
                         .unions
                         .remove(&i)

@@ -19,6 +19,7 @@ fn check_work(digits: usize) -> Result<()> {
     Ok(())
 }
 
+pub(super) mod aggregate;
 mod discrete;
 mod division;
 mod power;

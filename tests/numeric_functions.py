@@ -43,6 +43,8 @@ def observe(port):
             check(f"SELECT pg_lsn('{value}'::numeric)", "22023")
         for value in ("NaN", "Infinity", "-Infinity"):
             check(f"SELECT pg_lsn('{value}'::numeric)", "0A000")
+        check("SELECT lcm(9999 * (10::numeric)^131068 + (10::numeric^131068 - 1), 2)", "22003")
+        check("SELECT length(factorial(32177)::text)")
         rng = random.Random(367)
         for _ in range(50):
             x = f"{rng.randrange(-10**30,10**30)}e-{rng.randrange(12)}"

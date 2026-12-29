@@ -1,0 +1,15 @@
+what = "Compute exact numeric sum, average, extrema, variance and standard deviation."
+why = "The pinned numeric regression compares aggregate scales and sums over long series."
+how = "Accumulate signed decimal coefficients and squares and use the numeric division scale at finalization."
+backup = "Bound retained state and streamed series input and reject oversized numeric results."
+[context]
+id = "366-numeric-aggregates"
+status = "complete"
+branch = "feat/numeric-aggregates"
+depends_on = ["354-decimal-arithmetic","359-numeric-series","322-aggregate-filter"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare grouped, filtered, special, high precision and empty aggregates and long series sums with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/numeric_aggregates.py && python3 tests/sum.py && python3 tests/numeric_series.py && python3 tests/decimal_arithmetic.py"]
+evidence = ["docs/NUMERIC-AGGREGATES.md"]

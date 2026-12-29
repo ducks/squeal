@@ -43,7 +43,7 @@ impl Numeric {
         };
 
         // Equalize input scales for the remainder. For a quotient, shift
-        // the numerator by the output scale as well.
+        // the numerator by the output scale as well. The division scale is at most 1000.
         let common = a.scale.max(b.scale);
         let scale = match mode {
             Division::Decimal => division_scale(a, b),
@@ -94,6 +94,10 @@ impl Numeric {
             (n.point - 1).div_euclid(4)
         };
         let scale = (15 - 2 * weight).max(i32::from(n.scale)).min(1000) as u16;
+        Self::root_at_scale(n, scale)
+    }
+
+    pub(super) fn root_at_scale(n: &Number, scale: u16) -> Result<Self> {
         // floor(2 * sqrt(n) * 10^scale) includes the half-unit needed
         // for rounding. Flooring the radicand preserves the integer root.
         let source_scale = n.scale.max(2 * scale);
@@ -107,9 +111,19 @@ impl Numeric {
     }
 
     pub(super) fn from_coefficient(magnitude: BigUint, negative: bool, scale: u16) -> Result<Self> {
+        let result = Self::intermediate(magnitude, negative, scale);
+        if !result.valid() {
+            return Err(numeric_overflow());
+        }
+        Ok(result)
+    }
+
+    // Aggregates can have a wide numerator. Validate the final quotient
+    // before it becomes a SQL value.
+    pub(super) fn intermediate(magnitude: BigUint, negative: bool, scale: u16) -> Self {
         let digits = magnitude.to_str_radix(10);
         let zero = digits == "0";
-        let result = Self(Finite(Number {
+        Self(Finite(Number {
             digits: digits.trim_end_matches('0').to_owned(),
             point: if zero {
                 0
@@ -118,11 +132,7 @@ impl Numeric {
             },
             negative: negative && !zero,
             scale,
-        }));
-        if !result.valid() {
-            return Err(numeric_overflow());
-        }
-        Ok(result)
+        }))
     }
 }
 
