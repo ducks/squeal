@@ -112,9 +112,13 @@ class TransactionTest(unittest.TestCase):
 
     def test_unsupported_transaction_forms_fail_explicitly(self):
         sock = self.client()
-        for statement in ['BEGIN ISOLATION LEVEL READ COMMITTED', 'BEGIN READ ONLY',
+        for statement in ['BEGIN ISOLATION LEVEL READ COMMITTED',
+                          'BEGIN ISOLATION LEVEL READ UNCOMMITTED',
+                          'BEGIN ISOLATION LEVEL REPEATABLE READ', 'BEGIN READ ONLY',
                           'COMMIT AND CHAIN']:
             self.query(sock, statement, error='0A000')
+        for level in ['READ', 'REPEATABLE WRITE', 'BOGUS']:
+            self.query(sock, 'BEGIN ISOLATION LEVEL ' + level, error='42601')
         self.query(sock, 'SAVEPOINT x', error='25P01')
 
     def test_savepoint_recovery(self):

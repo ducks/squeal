@@ -5071,8 +5071,21 @@ impl Parser<'_> {
             }
             if matches!(control, Statement::Begin) && self.eat("isolation") {
                 self.expect("level")?;
-                self.expect("serializable")?;
-                return Ok(Statement::Serializable);
+                if self.eat("serializable") {
+                    return Ok(Statement::Serializable);
+                }
+                if self.eat("repeatable") {
+                    self.expect("read")?;
+                } else {
+                    self.expect("read")?;
+                    if !self.eat("committed") {
+                        self.expect("uncommitted")?;
+                    }
+                }
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported transaction isolation level",
+                ));
             }
             if matches!(control, Statement::Rollback) && self.eat("to") {
                 self.eat("savepoint");
