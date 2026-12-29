@@ -1193,7 +1193,9 @@ class StorageTest(unittest.TestCase):
             filename = 'checkpoint' if checkpoint == 1 else 'wal'
             base = self.copy(f'views-corrupt-{checkpoint}')
             server = self.start(base, checkpoint=checkpoint)
-            self.ok(server, 'CREATE VIEW ledger_view AS SELECT n FROM ledger')
+            # A self-reference can bind legally to the first column. Redirect
+            # ledger's second column to a view with only one output instead.
+            self.ok(server, 'CREATE VIEW ledger_view AS SELECT label FROM ledger')
             server.kill()
             for case in ['encoding', 'version', 'dependency', 'descriptor', 'cycle']:
                 with self.subTest(checkpoint=checkpoint, case=case):
@@ -1219,7 +1221,15 @@ class StorageTest(unittest.TestCase):
                         views['ledger_view'] = json.dumps(definition)
 
                     self.rewrite_catalog_records(root, filename, mutate)
-                    self.fails_startup(root, '')
+                    # Re-read the records to check the new checksums before recovery.
+                    catalog = self.latest_catalog(root, filename)
+                    expected = 'invalid stored catalog'
+                    if case == 'cycle':
+                        view = json.loads(catalog['views']['ledger_view'])
+                        self.assertEqual(view['dependencies']['ledger'],
+                                         catalog['relation_oids']['ledger_view'])
+                        expected += ': stored view attribute no longer exists'
+                    self.fails_startup(root, expected)
 
     def test_extension_comment_corruption_and_legacy_loading(self):
         from extension_comments import DESCRIPTION
