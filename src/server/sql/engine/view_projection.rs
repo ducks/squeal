@@ -29,14 +29,14 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     }
     let has_view = plan.plans.iter().any(contains_view);
     if has_view
-        && plan
-            .plans
-            .iter()
-            .any(|source| matches!(source.kind, SourceKind::LateralValues(_)))
+        && plan.plans.iter().any(|source| {
+            matches!(source.kind, SourceKind::LateralValues(_))
+                || matches!(&source.kind, SourceKind::TableFunction(function) if function.lateral)
+        })
     {
         return Err(SqlError::new(
             "0A000",
-            "lateral VALUES with view sources are unsupported",
+            "lateral expressions with view sources are unsupported",
         ));
     }
     if !has_view {
@@ -175,7 +175,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::Series(args) | SourceKind::LateralSeries(args) => {
                 args.iter().any(bind::volatile)
             }
-            SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
+            SourceKind::TableFunction(function) => function.args.iter().any(bind::volatile),
             SourceKind::Inherited(..) | SourceKind::Heap(..) | SourceKind::Table(..) => false,
         }
     }

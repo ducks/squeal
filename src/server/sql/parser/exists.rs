@@ -13,6 +13,7 @@ pub(in super::super) fn local(source: &Source, name: &str) -> bool {
         | Source::Working(alias)
         | Source::Series(alias, _)
         | Source::Subscripts(alias, _)
+        | Source::TableFunction(_, _, alias, _)
         | Source::Function(alias, _) => alias == name,
         _ => false,
     }

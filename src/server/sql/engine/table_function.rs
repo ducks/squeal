@@ -1,0 +1,177 @@
+//! Single-array unnest and input diagnostics in FROM. PostgreSQL functions
+//! may reference preceding sources with or without an explicit LATERAL.
+use super::*;
+use crate::sql::parser::TableFunction;
+
+pub(super) struct Plan {
+    function: TableFunction,
+    pub(super) args: Vec<Bound>,
+    pub(super) lateral: bool,
+}
+
+pub(super) fn plan<'a>(
+    function: TableFunction,
+    args: Vec<Expr>,
+    alias: String,
+    labels: Vec<String>,
+    preceding: &[Column],
+    context: BindingContext,
+) -> Result<SourcePlan<'a>> {
+    let lateral = args
+        .iter()
+        .any(|expr| bind::variable_position(expr).is_some());
+    let column = |name: &str, ty| Column {
+        qualifier: None,
+        name: name.into(),
+        ty,
+    };
+    let (mut columns, args) = match (function, args.as_slice()) {
+        (TableFunction::Unnest, [expr]) => {
+            let arg = bind::bind_with_context(expr, preceding, context)?;
+            let Type::Array(element) = arg.ty else {
+                return Err(SqlError::new("42883", "unnest requires an array"));
+            };
+            (vec![column(&alias, element.ty())], vec![arg])
+        }
+        (TableFunction::InputErrorInfo, [input, datatype]) => (
+            ["message", "detail", "hint", "sql_error_code"]
+                .into_iter()
+                .map(|name| column(name, Type::Text))
+                .collect(),
+            vec![
+                bind_text_argument(input, preceding, context)?,
+                bind_text_argument(datatype, preceding, context)?,
+            ],
+        ),
+        (TableFunction::Unnest, [_, _, ..]) => {
+            return Err(SqlError::new(
+                "0A000",
+                "multiple arrays in unnest are unsupported",
+            ));
+        }
+        _ => {
+            return Err(SqlError::new(
+                "42883",
+                "unsupported table function signature",
+            ));
+        }
+    };
+    label_derived(&mut columns, &Some(alias), labels)?;
+    Ok(SourcePlan {
+        columns,
+        kind: SourceKind::TableFunction(Plan {
+            function,
+            args,
+            lateral,
+        }),
+    })
+}
+
+impl Plan {
+    pub(super) fn expand(
+        &self,
+        inputs: Vec<Vec<Value>>,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Vec<Vec<Value>>> {
+        let mut results = Vec::new();
+        let mut bytes = 0;
+        for input in inputs {
+            context.check_timeout()?;
+            let width = input.iter().map(Value::bytes).sum::<usize>();
+            for values in self.rows(&input, parameters, context)? {
+                if results.len() == MAX_ROWS {
+                    return Err(limit("cross join row limit exceeded"));
+                }
+                bytes = write::budget(
+                    bytes,
+                    width + values.iter().map(Value::bytes).sum::<usize>(),
+                )?;
+                let mut row = input.clone();
+                row.extend(values);
+                results.push(row);
+            }
+        }
+        Ok(results)
+    }
+
+    pub(super) fn rows(
+        &self,
+        input: &[Value],
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Vec<Vec<Value>>> {
+        let args = &self.args;
+        if matches!(self.function, TableFunction::Unnest) {
+            return match bind::evaluate(&args[0], input, parameters, context)? {
+                Value::Null => Ok(Vec::new()),
+                Value::Array(array) if array.values.len() > MAX_ROWS => {
+                    Err(limit("unnest row limit exceeded"))
+                }
+                Value::Array(array) => {
+                    Ok(array.values.into_iter().map(|item| vec![item]).collect())
+                }
+                _ => Err(SqlError::new("XX000", "invalid unnest input")),
+            };
+        }
+
+        let failure = match (
+            text_argument(&args[0], input, parameters, context)?,
+            text_argument(&args[1], input, parameters, context)?,
+        ) {
+            (Some(input), Some(datatype)) => {
+                let ty = crate::sql::parser::parse_type_name_with_path(
+                    &datatype,
+                    context
+                        .enums
+                        .unwrap_or_else(|| crate::sql::enums::empty_registry()),
+                    context.search_path,
+                )?;
+                let result = cast_context(Value::Text(input), Type::Unknown, ty, false, context);
+                // pgvector input raises hard errors instead of using ErrorSaveContext.
+                if matches!(ty, Type::Halfvec(_) | Type::Vector(_))
+                    || ty == Type::Regtype
+                        && result
+                            .as_ref()
+                            .is_err_and(|e| matches!(e.code, "42601" | "22023"))
+                {
+                    result?;
+                    None
+                } else {
+                    result.err()
+                }
+            }
+            _ => None,
+        };
+        let row = match failure {
+            Some(error) if matches!(error.code, "0A000" | "54001") => return Err(error),
+            Some(error) => vec![
+                Value::Text(error.message),
+                error.detail.map_or(Value::Null, |s| Value::Text(s.into())),
+                error.hint.map_or(Value::Null, |s| Value::Text(s.into())),
+                Value::Text(error.code.into()),
+            ],
+            None => vec![Value::Null; 4],
+        };
+        Ok(vec![row])
+    }
+}
+fn bind_text_argument(expr: &Expr, columns: &[Column], context: BindingContext) -> Result<Bound> {
+    let bound = bind::bind_with_context(expr, columns, context)?;
+    if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&bound.ty.string_cast_type()) {
+        return Err(SqlError::new("42883", "function requires text arguments"));
+    }
+    bind::coerce(bound, Type::Text)
+}
+fn text_argument(
+    bound: &Bound,
+    input: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Option<String>> {
+    match bind::evaluate(bound, input, parameters, context)? {
+        Value::Text(text) => Ok(Some(text)),
+        Value::Null => Ok(None),
+        _ => unreachable!("text argument bound above"),
+    }
+}

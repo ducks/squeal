@@ -96,6 +96,12 @@ pub enum JoinType {
     Left,
     Full,
 }
+#[derive(Clone, Copy, Debug)]
+pub enum TableFunction {
+    Unnest,
+    InputErrorInfo,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     Table(RelationName, Option<String>),
@@ -110,6 +116,8 @@ pub enum Source {
     #[serde(skip)]
     Series(String, Vec<Expr>),
     Function(String, Vec<Expr>),
+    #[serde(skip)]
+    TableFunction(TableFunction, Vec<Expr>, String, Vec<String>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
     #[serde(skip)]
     Using(Box<Source>, Box<Source>, Vec<String>, JoinType),
@@ -2799,9 +2807,9 @@ impl Parser<'_> {
         Ok(query)
     }
 
-    fn derived_source(&mut self, query: Select, alias: Option<String>) -> Result<Source> {
+    fn column_aliases(&mut self, has_alias: bool) -> Result<Vec<String>> {
         let mut labels = Vec::new();
-        if alias.is_some() && self.eat("(") {
+        if has_alias && self.eat("(") {
             loop {
                 labels.push(self.identifier()?);
                 if !self.eat(",") {
@@ -2810,6 +2818,11 @@ impl Parser<'_> {
             }
             self.expect(")")?;
         }
+        Ok(labels)
+    }
+
+    fn derived_source(&mut self, query: Select, alias: Option<String>) -> Result<Source> {
+        let labels = self.column_aliases(alias.is_some())?;
         Ok(Source::Derived(
             Box::new(query),
             alias,
@@ -2907,8 +2920,30 @@ impl Parser<'_> {
                 self.optional_relation_alias()?,
             ));
         }
+        let lateral = self.eat("lateral");
         let name = self.relation_name()?;
         if self.eat("(") {
+            if name.catalog_visible() {
+                let function = match name.name.as_str() {
+                    "unnest" => Some(TableFunction::Unnest),
+                    "pg_input_error_info" => Some(TableFunction::InputErrorInfo),
+                    _ => None,
+                };
+                if let Some(function) = function {
+                    let args = self.arguments()?;
+                    let alias = self.optional_relation_alias()?;
+                    let labels = self.column_aliases(alias.is_some())?;
+                    return Ok(Source::TableFunction(
+                        function,
+                        args,
+                        alias.unwrap_or(name.name),
+                        labels,
+                    ));
+                }
+            }
+            if lateral && name.name != "generate_series" {
+                return Err(SqlError::new("0A000", "unsupported lateral function"));
+            }
             if name.catalog_visible()
                 && super::functions::named(&name.name)
                     == Some(super::functions::Function::ShmemAllocationsNuma)
@@ -2990,6 +3025,8 @@ impl Parser<'_> {
                 ));
             }
             Ok(Source::Function(name.name, args))
+        } else if lateral {
+            Err(self.fail("expected a lateral function call"))
         } else {
             self.inheritance_marker()?;
             let alias = self.optional_relation_alias()?;
@@ -7860,7 +7897,10 @@ fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Resu
         Source::Recursive(query, ..) | Source::Derived(query, ..) => {
             validate_select_enum_references(query, enums)
         }
-        Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
+        Source::TableFunction(_, args, ..)
+        | Source::Function(_, args)
+        | Source::Series(_, args)
+        | Source::Subscripts(_, args) => {
             for arg in args {
                 validate_enum_expression(arg, enums)?;
             }
