@@ -47,28 +47,26 @@ pub(super) fn scan(
     context: EvaluationContext,
     visit: &mut Visitor<'_>,
 ) -> Result<()> {
-    // A timestamp series can end at infinity. Let the consumer stop it
-    // after filtering and OFFSET, keeping the candidate row cap in place.
-    if let [
-        SourcePlan {
-            kind: SourceKind::Series(args),
-            ..
-        },
-    ] = plans
-    {
-        if matches!(args[0].ty, Type::Timestamp(_)) {
+    match plans {
+        // Infinite timestamp series stop after filtering and OFFSET, subject to the row cap.
+        [
+            SourcePlan {
+                kind: SourceKind::Series(args),
+                ..
+            },
+        ] if matches!(args.first().map(|arg| arg.ty), Some(Type::Timestamp(_))) => {
             return series::visit_until(args, &[], parameters, context, MAX_ROWS, |v| visit(&[v]));
         }
-    }
-    if let [
-        SourcePlan {
-            kind: SourceKind::View(inner) | SourceKind::Derived(inner, false),
-            ..
-        },
-    ] = plans
-    {
-        // Definitions are parameter-free, but pushed outer predicates share the query scope.
-        return inner.visit_rows(parameters, context, visit);
+        [
+            SourcePlan {
+                kind: SourceKind::View(inner) | SourceKind::Derived(inner, false),
+                ..
+            },
+        ] => {
+            // Definitions are parameter-free, but pushed outer predicates share the query scope.
+            return inner.visit_rows(parameters, context, visit);
+        }
+        _ => {}
     }
     if plans.iter().any(view_cursor::contains_view) {
         return view_cursor::scan(plans, parameters, context, visit);

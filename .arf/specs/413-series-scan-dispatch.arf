@@ -1,0 +1,15 @@
+what = "Use a guarded scan match for streaming timestamp sources."
+why = "Keep the time series path compatible with both project compiler generations and avoid unchecked access to the first argument."
+how = "Match a single series or view in one dispatch and retain the fallback for other shapes."
+backup = "Keep the existing candidate cap and early stop semantics."
+[context]
+id = "413-series-scan-dispatch"
+status = "complete"
+branch = "feat/series-scan-dispatch"
+depends_on = ["409-timestamp-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/timestamp.sql"]
+acceptance = ["Match the timestamp series matrix and avoid adding new lint diagnostics."]
+validation = ["cargo build --bin squeal && python3 tests/timestamp_series.py"]
+evidence = ["docs/TIMESTAMP-SERIES.md"]
