@@ -164,8 +164,8 @@ pub(in super::super) fn prepare_insert_select(
             let context = context.with_relations(&plan.relations);
             let mut bytes = 0;
             empty.rows.clear();
-            series::visit(args, &[], context, MAX_TABLE_ROWS, |n| {
-                let row = [Value::Integer(n)];
+            series::visit(args, &[], &[], context, MAX_TABLE_ROWS, |value| {
+                let row = [value];
                 let mut projected = Vec::with_capacity(plan.projections.len());
                 let context = context.with_row_number(empty.projected.len() as u64);
                 bytes = budget(bytes, std::mem::size_of::<Vec<Value>>())?;

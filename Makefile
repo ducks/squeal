@@ -442,6 +442,7 @@ test-upstream-sql:
 	python3 tests/integer_arithmetic.py
 	python3 tests/integer_format.py
 	python3 tests/integer_series.py
+	python3 tests/numeric_series.py
 	python3 tests/explain_series.py
 	python3 tests/pg_lsn.py
 	python3 tests/time_extract.py

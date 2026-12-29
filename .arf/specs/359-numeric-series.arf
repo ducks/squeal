@@ -1,0 +1,15 @@
+what = "Evaluate numeric generate_series including bounds from preceding series."
+why = "The numeric regression checks exact decimal steps, invalid inputs and variable bounds."
+how = "Use exact decimal addition and comparison, binding correlated arguments against preceding columns."
+backup = "Reject special values and zero steps and retain the bounded scan limits."
+[context]
+id = "359-numeric-series"
+status = "complete"
+branch = "feat/numeric-series"
+depends_on = ["095-integer-series","354-decimal-arithmetic"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare decimal scale, variable bounds, special values and SQLSTATEs on both servers."]
+validation = ["RUST_MIN_STACK=8388608 make test","cargo build --bin squeal && python3 tests/numeric_series.py","make lint"]
+evidence = ["docs/NUMERIC-SERIES.md"]
