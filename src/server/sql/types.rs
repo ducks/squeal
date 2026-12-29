@@ -1524,7 +1524,7 @@ fn cast_timestamptz(
     match (value, target) {
         (Value::Text(text), Type::Timestamptz(precision)) => {
             Ok(Value::Timestamptz(super::timestamptz::round(
-                super::timestamptz::input(&text, context.timezone)?,
+                super::timestamptz::input_with_context(&text, context)?,
                 precision,
             )?))
         }

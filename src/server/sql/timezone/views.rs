@@ -47,6 +47,28 @@ pub(in crate::sql) fn known(name: &str) -> Result<bool> {
     Ok(zones()?.keys().any(|zone| zone.eq_ignore_ascii_case(name)))
 }
 
+pub(in crate::sql) fn local_to_utc(name: &str, local: i64) -> Result<i64> {
+    let entry = zones()?
+        .iter()
+        .find_map(|(n, entry)| n.eq_ignore_ascii_case(name).then_some(entry))
+        .ok_or_else(|| {
+            SqlError::new(
+                "22023",
+                format!("time zone \"{}\" not recognized", name.to_ascii_lowercase()),
+            )
+        })?;
+    let local = instant(local)?;
+    let civil = Zone::UTC.to_datetime(local);
+    // Gaps use the pre-transition offset and overlaps the post-transition
+    // offset, both corresponding to the later possible instant.
+    let utc = entry
+        .at(local)
+        .to_ambiguous_timestamp(civil)
+        .later()
+        .map_err(|_| SqlError::new("22008", "timestamp out of range"))?;
+    Ok(utc.as_microsecond() - UNIX_EPOCH_MICROS)
+}
+
 fn zones() -> Result<&'static Zones> {
     static MAP: OnceLock<Result<Zones>> = OnceLock::new();
     MAP.get_or_init(|| {

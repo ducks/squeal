@@ -1,4 +1,4 @@
-mod calendar_input;
+pub(super) mod calendar_input;
 use super::types::*;
 
 pub const MIN_TIMESTAMP: i64 = -211_813_488_000_000_000;
@@ -35,7 +35,7 @@ pub fn input_with_context(original: &str, context: EvaluationContext) -> Result<
         .as_str()
     {
         "infinity" | "+infinity" | "-infinity" | "epoch" => input(original),
-        _ => calendar_input::decode(original, context),
+        _ => calendar_input::decode(original, context, false),
     }
 }
 

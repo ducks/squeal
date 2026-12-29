@@ -229,9 +229,9 @@ fn decode_with_relations(
         return Ok(Value::Timetz(sql::timetz::input(text(bytes)?, p, context)?));
     }
     if matches!(ty, Type::Timestamptz(_)) && format == 0 {
-        return Ok(Value::Timestamptz(sql::timestamptz::input(
+        return Ok(Value::Timestamptz(sql::timestamptz::input_with_context(
             text(bytes)?,
-            context.timezone,
+            context,
         )?));
     }
     if (matches!(ty, Type::Registered(_) | Type::Regtype | Type::Regnamespace) && format == 0)

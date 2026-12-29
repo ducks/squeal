@@ -158,76 +158,52 @@ fn long_date(text: &str) -> Result<i64> {
     Ok(value)
 }
 
-pub fn input(original: &str, session_zone: TimeZone) -> Result<i64> {
-    let mut text = original.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'));
+#[cfg(test)]
+fn input(original: &str, timezone: TimeZone) -> Result<i64> {
+    input_with_context(
+        original,
+        EvaluationContext {
+            timezone,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn input_with_context(original: &str, context: EvaluationContext) -> Result<i64> {
+    let text = original.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'));
     match text.to_ascii_lowercase().as_str() {
-        "infinity" | "+infinity" => return Ok(i64::MAX),
-        "-infinity" => return Ok(i64::MIN),
-        "epoch" => return Ok(-946_684_800_000_000),
-        _ => {}
+        "infinity" | "+infinity" => Ok(i64::MAX),
+        "-infinity" => Ok(i64::MIN),
+        "epoch" => Ok(-946_684_800_000_000),
+        _ if text.contains(',') => long_date(text),
+        _ => timestamp::calendar_input::decode(original, context, true),
     }
-    if text.contains(',') {
-        return long_date(text);
+}
+
+pub(super) fn interpret(local: i64, name: &str, context: EvaluationContext) -> Result<i64> {
+    if name.is_empty() {
+        return from_timestamp(local, context.timezone);
     }
-    // ISO output places BC after the UTC offset. Keep the era with the
-    // local calendar fields while parsing the zone independently.
-    let era = text
-        .rsplit_once(char::is_whitespace)
-        .and_then(|(prefix, suffix)| {
-            if suffix.eq_ignore_ascii_case("bc") || suffix.eq_ignore_ascii_case("ad") {
-                text = prefix.trim_end();
-                Some(suffix)
-            } else {
-                None
-            }
-        });
-    let mut zone = session_zone;
-    let mut offset = None;
-    let mut explicit_zone = false;
-    if text.ends_with(['Z', 'z']) {
-        text = &text[..text.len() - 1];
-        zone = TimeZone::Utc;
-        explicit_zone = true;
-    } else if let Some((prefix, suffix)) = text.rsplit_once(char::is_whitespace) {
-        if let Some(named) = TimeZone::from_name(suffix) {
-            zone = named;
-            text = prefix.trim_end();
-            explicit_zone = true;
-        } else if suffix.bytes().any(|b| b.is_ascii_alphabetic())
-            && !suffix.eq_ignore_ascii_case("bc")
-            && !suffix.eq_ignore_ascii_case("ad")
-        {
-            return Err(unsupported());
-        }
+    if let Some(zone) = TimeZone::from_name(name) {
+        return from_timestamp(local, zone);
     }
-    // Numeric offsets occur after the date, never at its separating hyphens.
-    if let Some(start) = text.find(|c: char| c == 'T' || c == 't' || c.is_ascii_whitespace()) {
-        if let Some(at) = text[start..].find(['+', '-']) {
-            if explicit_zone {
-                return Err(SqlError::new(
-                    "22007",
-                    "multiple time zones in timestamptz input",
-                ));
-            }
-            let at = start + at;
-            offset = Some(numeric_offset(&text[at..])?);
-            text = text[..at].trim_end();
-        }
+    if let Some(east) = context
+        .abbreviation_set
+        .override_offset(name)
+        .or_else(|| super::timetz::fixed_offset(name))
+    {
+        return from_timestamp(local, TimeZone::Fixed(east));
     }
-    let local = if let Some(era) = era {
-        timestamp::input(&format!("{text} {era}"))?
-    } else {
-        timestamp::input(text)?
-    };
-    if let Some(offset) = offset {
-        let value = local
-            .checked_sub(offset)
-            .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))?;
-        validate_input(value)?;
-        Ok(value)
-    } else {
-        from_timestamp(local, zone)
+    if let Some(i) = name.find(['+', '-']).filter(|_| !name.contains('/')) {
+        // A bare numeric displacement is east-positive. POSIX names prefix
+        // a displacement west of UTC, independent of the abbreviation.
+        let offset = numeric_offset(&name[i..])? / 1_000_000;
+        let east = if i == 0 { offset } else { -offset };
+        return from_timestamp(local, TimeZone::Fixed(east as i32));
     }
+    let value = super::timezone::views::local_to_utc(name, local)?;
+    validate_input(value)?;
+    Ok(value)
 }
 
 pub fn output(value: i64, zone: TimeZone, postgres_style: bool) -> String {
@@ -257,6 +233,45 @@ pub fn output(value: i64, zone: TimeZone, postgres_style: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_days_are_session_calendar_dates() {
+        let relative = |now: &str, text: &str| {
+            let context = EvaluationContext {
+                timezone: TimeZone::LosAngeles,
+                transaction_timestamp: Some(timestamp::input(now).unwrap()),
+                ..Default::default()
+            };
+            input_with_context(text, context).unwrap()
+        };
+        // UTC March 9 is still March 8 locally. The next midnight uses
+        // daylight time even though March 8 started on standard time.
+        let now = "2026-03-09 01:00:00";
+        assert_eq!(
+            relative(now, "today"),
+            timestamp::input("2026-03-08 08:00:00").unwrap()
+        );
+        assert_eq!(
+            relative(now, "tomorrow"),
+            timestamp::input("2026-03-09 07:00:00").unwrap()
+        );
+        assert_eq!(
+            relative(now, "tomorrow EST"),
+            timestamp::input("2026-03-09 05:00:00").unwrap()
+        );
+        assert_eq!(
+            relative(now, "today 02:30"),
+            timestamp::input("2026-03-08 10:30:00").unwrap()
+        );
+        // The first occurrence of 01:30 must not round-trip through a
+        // local timestamp and become the second occurrence.
+        let overlap = "2026-11-01 08:30:00";
+        assert_eq!(relative(overlap, "now"), timestamp::input(overlap).unwrap());
+        assert_eq!(
+            relative(overlap, "tomorrow"),
+            timestamp::input("2026-11-02 08:00:00").unwrap()
+        );
+    }
 
     #[test]
     fn supported_bounds_are_calendar_bounds() {
