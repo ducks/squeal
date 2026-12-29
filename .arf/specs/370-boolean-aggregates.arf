@@ -1,0 +1,15 @@
+what = "Aggregate boolean expressions with bool_and and every."
+why = "The numeric regression verifies Roman conversion across every value from 1 to 3999 in one query."
+how = "Fold non-null booleans after FILTER and retain NULL when no input contributes."
+backup = "Reject unsupported argument types and arity, and preserve aggregate context and row limits."
+[context]
+id = "370-boolean-aggregates"
+status = "complete"
+branch = "feat/boolean-aggregates"
+depends_on = ["322-aggregate-filter","350-number-format"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/bool.c","src/backend/utils/adt/formatting.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare grouped, empty, all-null, filtered and failing inputs and the full Roman numeral roundtrip with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/boolean_aggregates.py && python3 tests/aggregate_filter.py && python3 tests/number_format.py"]
+evidence = ["docs/BOOLEAN-AGGREGATES.md"]

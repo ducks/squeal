@@ -2494,6 +2494,8 @@ impl Parser<'_> {
                 | "stddev_samp"
                 | "stddev_pop"
                 | "bool_or"
+                | "bool_and"
+                | "every"
                 | "min"
                 | "max"
                 | "array_agg"

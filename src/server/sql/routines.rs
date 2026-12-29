@@ -284,6 +284,8 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
                 | "min"
                 | "max"
                 | "bool_or"
+                | "bool_and"
+                | "every"
                 | "json_agg"
                 | "lag"
                 | "row_number"
