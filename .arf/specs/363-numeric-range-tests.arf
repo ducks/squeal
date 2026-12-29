@@ -1,0 +1,15 @@
+what = "Run numeric and range comparisons together from Make."
+why = "Several PostgreSQL comparisons were only run by hand."
+how = "Group focused scripts under one prerequisite of test-upstream-sql."
+backup = "Preserve individual scripts and propagate the first failure."
+[context]
+id = "363-numeric-range-tests"
+status = "complete"
+branch = "test/numeric-ranges"
+depends_on = ["359-numeric-series","360-range-exclusion","361-fractional-power"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/numeric.sql","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Verify the focused comparisons pass and appear once in test-upstream-sql."]
+validation = ["make test-numeric-ranges","make -n test-upstream-sql"]
+evidence = ["docs/NUMERIC-RANGE-TESTS.md"]

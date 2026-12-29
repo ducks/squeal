@@ -342,8 +342,24 @@ test-core-release:
 	cargo build --release
 	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs $(CORE_TIMEOUT) --engine squeal --server target/release/squeal --profile core-diagnostic
 
-test-upstream-sql:
+.PHONY: test-numeric-ranges
+test-numeric-ranges:
 	cargo build --bin squeal
+	python3 tests/width_bucket.py
+	python3 tests/numeric_infinity.py
+	python3 tests/number_format.py
+	python3 tests/decimal_arithmetic.py
+	python3 tests/numeric_logarithms.py
+	python3 tests/numeric_exp.py
+	python3 tests/numeric_powers.py
+	python3 tests/numeric_series.py
+	python3 tests/range_operators.py
+	python3 tests/int4multirange.py
+	python3 tests/range_aggregates.py
+	python3 tests/gist_ranges.py
+	python3 tests/range_exclusion.py
+
+test-upstream-sql: test-numeric-ranges
 	python3 tests/regress_module.py
 	python3 tests/sequence_publication.py
 	python3 tests/command_ids.py
@@ -442,7 +458,6 @@ test-upstream-sql:
 	python3 tests/integer_arithmetic.py
 	python3 tests/integer_format.py
 	python3 tests/integer_series.py
-	python3 tests/numeric_series.py
 	python3 tests/explain_series.py
 	python3 tests/pg_lsn.py
 	python3 tests/time_extract.py
@@ -507,7 +522,6 @@ test-upstream-sql:
 	python3 tests/double_casts.py
 	python3 tests/float_math.py
 	python3 tests/float_values.py
-	python3 tests/numeric_powers.py
 	python3 tests/planner_catalog.py
 	python3 tests/routine_indexes.py
 	python3 tests/routine_maintenance.py
@@ -557,7 +571,6 @@ test-upstream-sql:
 	python3 tests/column_rewrite.py
 	python3 tests/comma_joins.py
 	python3 tests/gist_exclusion.py
-	python3 tests/range_exclusion.py
 	python3 tests/operator_ddl.py
 	python3 tests/create_operator.py
 	python3 tests/unique_include.py
