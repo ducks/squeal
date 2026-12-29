@@ -1101,6 +1101,11 @@ impl PreparedInsert {
             available = available
                 .checked_sub(extra)
                 .ok_or_else(|| limit("GiST tree budget exceeded"))?;
+            if let Some(offset) = idx.range_offset {
+                for row in &staged {
+                    gist::range::expression_value(&row[idx.column], offset)?;
+                }
+            }
             if idx.exclusion {
                 let mut candidate = table.clone();
                 candidate.rows.extend(staged.clone());

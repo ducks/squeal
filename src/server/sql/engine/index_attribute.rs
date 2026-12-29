@@ -14,6 +14,13 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
         i.attributes(t.columns.len()).1
     } else {
         let i = t.gist_indexes.iter().find(|i| i.name == name)?;
+        if i.range_offset.is_some() {
+            return Some(vec![Column {
+                qualifier: None,
+                name: "int4range".into(),
+                ty: Type::Int4Range,
+            }]);
+        }
         std::iter::once(&i.column)
             .chain(&i.overlap)
             .chain(&i.include)
@@ -130,6 +137,13 @@ pub(super) fn bootstrap(rel: u32, key: &[usize]) -> Value {
 // Default operator classes from PostgreSQL 18.7 pg_opclass.
 pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
     vector(attrs.iter().enumerate().map(|(k, n)| {
+        if *n == 0
+            && t.gist_indexes
+                .iter()
+                .any(|i| i.name == index && i.range_offset.is_some())
+        {
+            return Some(10079);
+        }
         let ty = if *n == 0
             && t.unique_indexes
                 .iter()

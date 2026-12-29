@@ -183,7 +183,8 @@ fn spatial_key(expr: &Bound) -> bool {
 
 fn simple(expr: &Bound) -> bool {
     if let Some((_, a, b)) = gist::range::condition(expr) {
-        return matches!(a.kind, Kind::Column(_)) && gist::range::key(b);
+        return (matches!(a.kind, Kind::Column(_)) || gist::range::expression(a).is_some())
+            && gist::range::key(b);
     }
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,

@@ -205,6 +205,9 @@ fn typed_expression(
         )) => {
             format!("'{value}'::{}", expr.ty.name())
         }
+        Kind::RangeCall(_, args) if gist::range::expression(expr).is_some() => {
+            format!("int4range({}, {})", render(&args[0])?, render(&args[1])?)
+        }
         Kind::RangeCall(crate::sql::ranges::calls::Op::Construct(Type::Int4Range), args)
             if args.iter().all(|a| matches!(a.kind, Kind::Literal(_))) =>
         {

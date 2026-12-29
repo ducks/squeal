@@ -205,7 +205,7 @@ pub enum IndexKind {
     Gist,
     Rtree,
     InetGist,
-    SpGist(Option<u8>),
+    SpGist(Option<u8>, Option<Box<Expr>>),
     Gin,
     Hash {
         class: Option<IndexClass>,
@@ -5509,6 +5509,7 @@ impl Parser<'_> {
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
                 let mut inet_ops = false;
+                let mut range_expression = None;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
                 self.expect("(")?;
@@ -5600,6 +5601,10 @@ impl Parser<'_> {
                             numeric_keys.push((columns.len(), NumericKey::Abs));
                             columns.push(self.identifier()?);
                             self.expect(")")?;
+                        } else if method == "spgist" && name == "int4range" && self.is("(") {
+                            self.cursor -= 1;
+                            range_expression = Some(Box::new(self.expr(0)?));
+                            columns.push(name);
                         } else if ordinary && name != "lower" && self.is("(") {
                             let start = self.tokens[self.cursor - 1].position - 1;
                             self.expect("(")?;
@@ -5837,7 +5842,7 @@ impl Parser<'_> {
                     } else if method == "gin" {
                         IndexKind::Gin
                     } else if method == "spgist" {
-                        IndexKind::SpGist(fillfactor)
+                        IndexKind::SpGist(fillfactor, range_expression)
                     } else if obsolete {
                         IndexKind::Rtree
                     } else if method == "gist" {

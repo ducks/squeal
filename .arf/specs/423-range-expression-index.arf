@@ -1,0 +1,15 @@
+what = "Index SP-GiST int4range expressions with a shared integer column and constant upper offset."
+why = "The pinned range suite tests index access on an expression rather than a stored range."
+how = "Bind a checked expression key, persist its column and offset, build canonical endpoints and select the partition only for equivalent bound expressions."
+backup = "Reject unsupported key shapes. Validate arithmetic before publishing writes and recheck original heap predicates."
+[context]
+id = "423-range-expression-index"
+status = "complete"
+branch = "feat/range-expression-index"
+depends_on = ["357-gist-ranges", "416-range-plans"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes_spgist.c","src/backend/commands/indexcmds.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare expression index plans, results and metadata. Verify arithmetic overflow and recovery through real processes."]
+validation = ["make lint", "cargo build --bin squeal && python3 tests/range_expression_index.py && python3 tests/gist_ranges.py", "RUST_MIN_STACK=8388608 cargo test --bin squeal engine::gist::range"]
+evidence = ["docs/RANGE-EXPRESSION-INDEX.md"]
