@@ -414,6 +414,7 @@ fn prepare_bound(
                                 | Type::Int8
                                 | Type::Scalar(
                                     Scalar::Time
+                                        | Scalar::Interval
                                         | Scalar::Cidr
                                         | Scalar::Int2Vector
                                         | Scalar::JsonPath
