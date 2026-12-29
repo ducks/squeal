@@ -3168,7 +3168,7 @@ fn bind_scalar(
                     return Err(invalid());
                 };
                 let input = child(arg)?;
-                if matches!(input.ty, Type::Range(_) | Type::Int4Range)
+                if matches!(input.ty.domain_base(), Type::Range(_) | Type::Int4Range)
                     && matches!(function, Function::Lower | Function::Upper)
                 {
                     use super::ranges::calls::Op;

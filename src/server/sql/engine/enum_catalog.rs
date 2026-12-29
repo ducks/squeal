@@ -125,6 +125,7 @@ impl Catalog {
         name: RelationName,
         path: crate::sql::SearchPath,
         labels: Vec<String>,
+        range_check: Option<crate::sql::domains::RangeCheck>,
     ) -> Result<()> {
         if !path.public_visible(name.schema.as_deref()) {
             return Err(SqlError::new(
@@ -167,7 +168,8 @@ impl Catalog {
             .unwrap();
         d.enum_domain = domain;
         d.text_domain = base == Type::Text;
-        d.scalar_domain = matches!(base, Type::Bool | Type::Date).then_some(base);
+        d.range_check = range_check;
+        d.scalar_domain = matches!(base, Type::Bool | Type::Date | Type::Int4Range).then_some(base);
         d.varchar_domain = base == Type::Varchar(None);
         d.int_array_domain = base == Type::Array(crate::sql::array::Element::Int4);
         Ok(())

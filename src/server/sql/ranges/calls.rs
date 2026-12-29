@@ -4,7 +4,7 @@ use crate::sql::int4range;
 use std::borrow::Cow;
 
 pub fn subtype(ty: Type) -> Option<Type> {
-    match ty {
+    match ty.domain_base() {
         Type::Range(kind) => Some(kind.subtype()),
         Type::Int4Range => Some(Type::Int4),
         _ => None,
@@ -167,6 +167,12 @@ impl Op {
         mut right: Bound,
         context: BindingContext,
     ) -> Result<Bound> {
+        if left.ty.domain_base() == Type::Int4Range {
+            left = bind::coerce_with_context(left, Type::Int4Range, context)?;
+        }
+        if right.ty.domain_base() == Type::Int4Range {
+            right = bind::coerce_with_context(right, Type::Int4Range, context)?;
+        }
         if left.ty == Type::Unknown && subtype(right.ty).is_some() {
             left = bind::coerce_with_context(left, right.ty, context)?;
         }
