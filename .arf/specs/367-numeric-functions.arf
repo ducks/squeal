@@ -1,0 +1,15 @@
+what = "Evaluate decimal gcd, lcm, factorial and numeric conversion to pg_lsn."
+why = "PostgreSQL numeric regression exercises these functions with special values and overflow."
+how = "Align decimal coefficients for Euclid's algorithm, use an integer product tree for factorial and round numeric LSN values with the existing unsigned conversion."
+backup = "Reject overflow, invalid signatures and operations exceeding the arithmetic budget."
+[context]
+id = "367-numeric-functions"
+status = "complete"
+branch = "feat/numeric-functions"
+depends_on = ["090-integer-gcd-lcm","354-decimal-arithmetic"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Check scales, zero, signs, special operands, SQLSTATEs and 64-bit LSN boundaries."]
+validation = ["cargo build --bin squeal && python3 tests/numeric_functions.py && python3 tests/integer_gcd_lcm.py && python3 tests/pg_lsn.py && python3 tests/create_operator.py"]
+evidence = ["docs/NUMERIC-FUNCTIONS.md"]

@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 // Keep input and expanded decimal storage bounded independently of wire limits.
 const MAX_DECIMAL: usize = 4096;
 
+mod discrete;
 mod division;
 mod power;
 pub(super) use division::Division;
