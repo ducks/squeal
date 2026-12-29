@@ -619,7 +619,18 @@ fn resolve_expr_collect(
         }
         ExprKind::In(left, args, _) => {
             resolve_expr_collect(left, relations, targets, path)?;
+            // The scalar-array IN transformation chooses the regclass
+            // element type before resolving its equality operator to oid.
+            // Resolve names here so cached plans track every referenced OID.
+            let names = args.len() > 1
+                && matches!(left.kind, ExprKind::Cast(_, Type::Regclass, ..))
+                && args
+                    .iter()
+                    .all(|arg| matches!(arg.kind, ExprKind::Literal(_, Type::Unknown)));
             for arg in args {
+                if names {
+                    arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
+                }
                 resolve_expr_collect(arg, relations, targets, path)?;
             }
         }

@@ -1,0 +1,15 @@
+what = "Resolve constant relation name lists compared against explicit regclass expressions."
+why = "The create_misc catalog query identifies two inherited relations by name."
+how = "Resolve literal elements to catalog identities before IN binding and retain prepared relation dependencies."
+backup = "Leave implicit assignments and nonconstant lists on existing paths."
+[context]
+id = "377-regclass-in"
+status = "complete"
+branch = "feat/regclass-in"
+depends_on = ["011b24-regclass-type"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c","src/test/regress/sql/create_misc.sql"]
+acceptance = ["Compare catalog filters, NULL semantics, missing names, schemas and stale prepared identities."]
+validation = ["cargo build --bin squeal && python3 tests/regclass_in.py"]
+evidence = ["docs/REGCLASS-IN.md"]

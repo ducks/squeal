@@ -168,6 +168,8 @@ def check_protocol(reference_port, squeal_port):
         for client in clients:
             success(named_parse(client, 'rc_literal', "SELECT 'rc_prepared_target'::regclass"))
             client.sync()
+            success(named_parse(client, 'rc_in', "SELECT 1247::regclass IN ('pg_type','rc_prepared_target')"))
+            client.sync()
             success(named_parse(client, 'rc_runtime', 'SELECT $1::text::regclass'))
             client.sync()
 
@@ -186,6 +188,9 @@ def check_protocol(reference_port, squeal_port):
             return [e for e in client.events if e['direction'] == 'backend']
 
         query('DROP TABLE rc_prepared_target')
+        for client, expected in zip(clients, ('42P01', '0A000')):
+            actual = named_run(client, 'rc_in')
+            assert copy_cases.error_code(actual) == expected, actual
         reference = named_run(clients[0], 'rc_literal')
         assert copy_cases.error_code(reference) == '42P01', reference
         actual = named_run(clients[1], 'rc_literal')
