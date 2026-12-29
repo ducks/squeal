@@ -2200,6 +2200,15 @@ impl Parser<'_> {
                 };
                 continue;
             }
+            if minimum <= 3 && (self.is("isnull") || self.is("notnull")) {
+                let negate = self.is("notnull");
+                self.cursor += 1;
+                left = Expr {
+                    position,
+                    kind: ExprKind::Is(Box::new(left), None, negate, true),
+                };
+                continue;
+            }
             if self.is("is") && minimum <= 3 {
                 left = self.is_predicate(left, position)?;
                 continue;
@@ -2840,7 +2849,7 @@ impl Parser<'_> {
         } else if values {
             self.values_query(false)?
         } else if self.eat("table") {
-            Self::all_columns(Source::Table(self.relation_name()?, None))
+            Self::all_columns(self.table_scan()?)
         } else {
             self.expect("select")?;
             self.nested_select()?
@@ -2861,14 +2870,42 @@ impl Parser<'_> {
         Ok(derived)
     }
 
+    fn only_relation(&mut self) -> Result<RelationName> {
+        let wrapped = self.eat("(");
+        let name = self.relation_name()?;
+        if wrapped {
+            self.expect(")")?;
+        }
+        if self.is("*") {
+            return Err(self.fail("syntax error at or near \"*\""));
+        }
+        Ok(name)
+    }
+
+    // A trailing star explicitly requests the default scan of the
+    // relation and its descendants. ONLY uses a distinct source.
+    fn inheritance_marker(&mut self) -> Result<()> {
+        if self.eat("*") && self.is("*") {
+            return Err(self.fail("syntax error at or near \"*\""));
+        }
+        Ok(())
+    }
+
+    fn table_scan(&mut self) -> Result<Source> {
+        if self.eat("only") {
+            return Ok(Source::Only(self.only_relation()?, None));
+        }
+        let name = self.relation_name()?;
+        self.inheritance_marker()?;
+        Ok(Source::Table(name, None))
+    }
+
     fn named_source(&mut self) -> Result<Source> {
         if self.eat("only") {
-            let wrapped = self.eat("(");
-            let name = self.relation_name()?;
-            if wrapped {
-                self.expect(")")?;
-            }
-            return Ok(Source::Only(name, self.optional_relation_alias()?));
+            return Ok(Source::Only(
+                self.only_relation()?,
+                self.optional_relation_alias()?,
+            ));
         }
         let name = self.relation_name()?;
         if self.eat("(") {
@@ -2954,6 +2991,7 @@ impl Parser<'_> {
             }
             Ok(Source::Function(name.name, args))
         } else {
+            self.inheritance_marker()?;
             let alias = self.optional_relation_alias()?;
             if alias.is_some() && self.is("(") {
                 return self.derived_source(Self::all_columns(Source::Table(name, None)), alias);
@@ -5029,7 +5067,7 @@ impl Parser<'_> {
             return self.recursive_select().map(Statement::Select);
         }
         if self.eat("table") {
-            let source = Source::Table(self.relation_name()?, None);
+            let source = self.table_scan()?;
             return self
                 .select_tail(Self::all_columns(source))
                 .map(Statement::Select);
