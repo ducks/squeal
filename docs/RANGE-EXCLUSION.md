@@ -38,3 +38,10 @@ checkpoint and a rewritten WAL snapshot.
 Rust passed 478 tests with six ignored. Python passed 26 tests. Lint passed
 on the earlier Nix toolchain. The current compiler still warns about the
 existing fetch_update call in uuid.rs.
+
+After integration, the single-key path returns early to keep the compound
+validation compatible with both Clippy versions. The focused comparisons,
+unit suite and earlier-toolchain lint above passed again. Running
+`TMPDIR=/tmp nix-shell --run 'make lint'` on the current toolchain still
+fails with the same diagnostic counts as before the batch, 200 for the
+server and 202 for the server test build.
