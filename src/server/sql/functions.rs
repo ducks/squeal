@@ -40,6 +40,7 @@ pub enum Function {
     Repeat = 1622,
     Format = 3539,
     ToChar = 1773,
+    ToNumber = 1777,
     Masklen = 697,
     Abs = 1397,
     Floor = 2309,
@@ -245,6 +246,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("repeat", Function::Repeat),
     ("format", Function::Format),
     ("to_char", Function::ToChar),
+    ("to_number", Function::ToNumber),
     ("masklen", Function::Masklen),
     ("abs", Function::Abs),
     ("floor", Function::Floor),
@@ -762,6 +764,7 @@ mod tests {
                 Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
                 Function::TextRight
                 | Function::ToDate
+                | Function::ToNumber
                 | Function::ConcatWs
                 | Function::Decode
                 | Function::Encode
