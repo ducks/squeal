@@ -303,6 +303,10 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         }
         "time" => "standalone: creates TIME_TBL and uses built-in clock values and time zones",
         "dbsize" => "standalone: size formatting and parsing over literal input and VALUES",
+        "create_misc" => {
+            "standalone: creates its inheritance hierarchy and inspects its own pg_class rows"
+        }
+        "jsonpath" => "standalone: path literals and input validation over a literal array",
         "jsonpath_encoding" => "standalone: UTF8 JSONPath literals without relation dependencies",
         "sanity_check" => "standalone: checks catalog invariants with no prerequisite user objects",
         "copyselect" => "standalone: creates the tables, view and data used by COPY queries",
@@ -1110,6 +1114,15 @@ mod tests {
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("select_distinct_on", &prior).1, prior);
         assert!(dependencies("case", &prior).1.is_empty());
+    }
+
+    #[test]
+    fn standalone_paths_and_inheritance_require_no_prior_stage() {
+        let prior = vec!["test_setup".to_owned(), "create_table".to_owned()];
+        for name in ["create_misc", "jsonpath"] {
+            assert!(dependencies(name, &prior).1.is_empty());
+        }
+        assert_eq!(dependencies("select_distinct_on", &prior).1, prior);
     }
 
     #[test]
