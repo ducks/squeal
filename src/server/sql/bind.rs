@@ -1570,23 +1570,6 @@ fn bind_scalar(
                     return super::operator::bind(name, vec![a, child(b)?], context);
                 }
             }
-            let numeric_range_op = a.ty == Type::Range(super::ranges::Kind::Numeric)
-                || (a.ty.is_numeric() && op == "<@");
-            if let Some(operation) =
-                super::ranges::calls::Op::operator(op).filter(|_| numeric_range_op)
-            {
-                let right = child(b)?;
-                let operation = operation.for_types(a.ty, right.ty);
-                return operation
-                    .bind("?column?", vec![a, right])
-                    .map_err(|e| e.at(expr.position));
-            }
-            if op == "-|-" {
-                return Err(
-                    SqlError::new("42883", "range adjacency requires matching ranges")
-                        .at(expr.position),
-                );
-            }
             if op == "unnest_prefix" {
                 let ty = Type::Array(super::array::Element::Text);
                 let b = coerce(child(b)?, ty)?;
@@ -1677,9 +1660,23 @@ fn bind_scalar(
             if a.ty.is_bits() && matches!(op.as_str(), "<<" | ">>") {
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
-            let mut b;
+            let mut b = child(b_expr)?;
+            if let Some(operation) = super::ranges::calls::Op::operator(op).filter(|_| {
+                [a.ty, b.ty]
+                    .into_iter()
+                    .any(|ty| super::ranges::calls::subtype(ty).is_some())
+            }) {
+                return operation
+                    .bind_operator(a, b, context)
+                    .map_err(|e| e.at(expr.position));
+            }
+            if op == "-|-" {
+                return Err(
+                    SqlError::new("42883", "range adjacency requires matching ranges")
+                        .at(expr.position),
+                );
+            }
             if matches!(op.as_str(), "<<" | ">>") {
-                b = child(b_expr)?;
                 if a.ty == super::geometry::spatial::POINT
                     || b.ty == super::geometry::spatial::POINT
                 {
@@ -1704,14 +1701,12 @@ fn bind_scalar(
                 });
             }
             if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
-                b = child(b_expr)?;
                 if op == "+" && super::network::accepts(b.ty) {
                     return super::network::bind(op, a, b);
                 }
                 return arithmetic(op, a, b, expr.position, context);
             }
             if matches!(op.as_str(), "@@" | "|" | "&" | "#") {
-                let b = child(b_expr)?;
                 if op != "@@" && (a.ty.is_bits() || b.ty.is_bits()) {
                     return super::bits::bind(op, vec![a, b], expr.position, context);
                 }
@@ -1729,7 +1724,6 @@ fn bind_scalar(
                 return super::tsvector::matching::binary(op, a, b, expr.position);
             }
             if op == "->>" || (op == "->" && matches!(a.ty, Type::Json | Type::Jsonb)) {
-                b = child(b_expr)?;
                 let key = match (a.ty, b.ty) {
                     (Type::Json | Type::Jsonb, Type::Text | Type::Varchar(_) | Type::Unknown) => {
                         Type::Text
@@ -1760,7 +1754,6 @@ fn bind_scalar(
                 });
             }
             if op == "<<=" {
-                b = child(b_expr)?;
                 if ![a.ty, b.ty]
                     .iter()
                     .all(|ty| matches!(ty, Type::Inet | Type::Unknown))
@@ -1774,7 +1767,6 @@ fn bind_scalar(
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
             } else if matches!(op.as_str(), "~~" | "~~*" | "~" | "!~" | "~*" | "!~*") {
-                b = child(b_expr)?;
                 if ![a.ty, b.ty].iter().all(|ty| {
                     matches!(
                         ty,
@@ -1801,7 +1793,6 @@ fn bind_scalar(
                     b.ty = locale;
                 }
             } else {
-                b = child(b_expr)?;
                 if matches!(op.as_str(), "<<|" | "|>>" | "~=")
                     || (matches!(op.as_str(), "<->" | "<@" | "@>")
                         && (a.ty == super::geometry::spatial::POINT
@@ -2148,6 +2139,15 @@ fn bind_scalar(
         }
         ExprKind::RoutineCall(name, args) => {
             let schema = name.schema.as_deref().unwrap_or("public");
+            if let Some(op) = super::ranges::calls::Op::resolve(&name.name, Some(schema), context) {
+                return op
+                    .bind(
+                        &name.name,
+                        args.iter().map(child).collect::<Result<_>>()?,
+                        context,
+                    )
+                    .map_err(|e| e.at(expr.position));
+            }
             if let Some(r) = context.routines {
                 return super::routines::bind_call(
                     &name.name,
@@ -2183,21 +2183,14 @@ fn bind_scalar(
                 );
             }
 
-            if let Some(op) = super::ranges::calls::Op::named(name) {
+            if let Some(op) = super::ranges::calls::Op::resolve(name, None, context) {
                 return op
-                    .bind(name, args.iter().map(child).collect::<Result<_>>()?)
+                    .bind(
+                        name,
+                        args.iter().map(child).collect::<Result<_>>()?,
+                        context,
+                    )
                     .map_err(|e| e.at(expr.position));
-            }
-            if name == "int4range" && args.len() == 2 {
-                return Ok(Bound {
-                    ty: Type::Int4Range,
-                    label: name.into(),
-                    kind: Kind::Binary(
-                        name.clone(),
-                        Box::new(coerce(child(&args[0])?, Type::Int4)?),
-                        Box::new(coerce(child(&args[1])?, Type::Int4)?),
-                    ),
-                });
             }
             if matches!(name.as_str(), "makeaclitem" | "array_fill") {
                 return super::acl_functions::bind_call(
@@ -3054,7 +3047,7 @@ fn bind_scalar(
                     return Err(invalid());
                 };
                 let input = child(arg)?;
-                if matches!(input.ty, Type::Range(_))
+                if matches!(input.ty, Type::Range(_) | Type::Int4Range)
                     && matches!(function, Function::Lower | Function::Upper)
                 {
                     use super::ranges::calls::Op;
@@ -3063,7 +3056,7 @@ fn bind_scalar(
                     } else {
                         Op::Upper
                     };
-                    return op.bind(name, vec![input]);
+                    return op.bind(name, vec![input], context);
                 }
                 if function == Function::Length && input.ty.is_bits() {
                     return super::bits::bind("length", vec![input], expr.position, context);
@@ -3663,9 +3656,6 @@ fn evaluate_scalar(
                 "path_inter" => {
                     super::geometry::path_inter(a, evaluate(b, row, parameters, context)?)?
                 }
-                "int4range" => {
-                    super::int4range::construct(a, evaluate(b, row, parameters, context)?)?
-                }
                 "+" | "-" | "&" | "|" | "<<" | ">>" | "&&" | ">>="
                     if types.0 == Type::Inet || types.1 == Type::Inet =>
                 {
@@ -3993,7 +3983,7 @@ fn evaluate_scalar(
                 .iter()
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
-            op.evaluate(&values)?
+            op.evaluate(&values, expr.ty)?
         }
         Kind::RangeInput(args, pseudo) => {
             let values = args

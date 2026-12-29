@@ -1,0 +1,15 @@
+what = "Bind range constructors, predicates and set operations across supported range types."
+why = "Integer and date constructors and nonnumeric range operations fail in rangetypes."
+how = "Share typed range operations and preserve the existing int4range representation."
+backup = "Reject mismatched range identities and discontiguous set operations."
+[context]
+id = "351-range-operators"
+status = "complete"
+branch = "feat/range-operators"
+depends_on = ["348-numrange"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare constructors, flags, unbounded intervals, membership and set operations with PostgreSQL."]
+validation = ["RUST_MIN_STACK=8388608 make test","CARGO_TARGET_DIR=target/previous make lint","cargo build --bin squeal && python3 tests/range_operators.py"]
+evidence = ["docs/RANGE-OPERATORS.md"]
