@@ -30,6 +30,7 @@ def observe(port):
         check("SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname='transient'")
         check('SET ROLE schema_reader')
         check('SHOW role')
+        check('CREATE SCHEMA denied', '42501')
         check('ROLLBACK')
         check('SHOW role')
         check("SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname='transient'")
@@ -48,7 +49,7 @@ def verify_restart(port):
 
         check('SET ROLE schema_reader')
         check('SELECT rolname FROM pg_authid', '0A000')
-        check('CREATE SCHEMA denied', '0A000')
+        check('CREATE SCHEMA denied', '42501')
         check('SET ROLE schema_admin')
         assert check("SELECT rolsuper FROM pg_authid WHERE rolname='schema_admin'") == [['t']]
         check('RESET ROLE')

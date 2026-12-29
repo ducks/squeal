@@ -221,10 +221,10 @@ impl Privileges {
     }
     pub(in crate::sql::engine) fn database_create(&self, actor: u32) -> bool {
         actor == 10
-            || self
-                .roles
-                .values()
-                .any(|r| r.database.is_some() && self.inherits(actor, r.oid))
+            || self.roles.values().any(|r| {
+                (r.oid == actor && r.superuser)
+                    || (r.database.is_some() && self.inherits(actor, r.oid))
+            })
     }
     pub(super) fn role_command(
         &mut self,
