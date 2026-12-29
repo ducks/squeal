@@ -291,7 +291,13 @@ impl<'a> Plan<'a> {
             }
             return Ok(());
         }
-        view_execution::scan(&self.query.plans, parameters, context, visit)
+        view_execution::scan(
+            &self.query.plans,
+            self.query.filter.as_ref(),
+            parameters,
+            context,
+            visit,
+        )
     }
 
     fn compare(&self, a: &[Value], b: &[Value], keys: impl Iterator<Item = usize>) -> Ordering {

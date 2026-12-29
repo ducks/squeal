@@ -40,6 +40,22 @@ def observe(port):
         check("SELECT e.* FROM pg_input_error_info('bad','int') AS e(msg)")
         check("SELECT s, e.sql_error_code FROM unnest(ARRAY['12','a','1x']::text[]) AS s, "
               "pg_input_error_info(s,'integer') e WHERE e.message IS NOT NULL")
+        diagnostic = ("SELECT x, e.message FROM unnest(ARRAY['integer','nosuchtype']) x, "
+                      "LATERAL pg_input_error_info('1',x) e")
+        check(diagnostic + " LIMIT 1")
+        check(diagnostic + " WHERE x = 'integer'")
+        check(diagnostic + " OFFSET 1 LIMIT 1", '42704')
+        guarded = " FROM generate_series(0,2) i, unnest(ARRAY[4/i]) x"
+        check("SELECT i,x" + guarded + " WHERE i <> 0")
+        check("SELECT i,x" + guarded + " WHERE 0 < i ORDER BY x")
+        check("SELECT count(*)" + guarded + " WHERE i > 0")
+        check("SELECT i,x" + guarded + " WHERE x <> 0", '22012')
+        lateral = " FROM generate_series(1,3) i, unnest(ARRAY[i,10/(3-i)]) x"
+        check("SELECT i,x" + lateral + " LIMIT 1 OFFSET 2")
+        check("SELECT i,x" + lateral + " WHERE x > 5 LIMIT 1")
+        check("SELECT i,x" + lateral + " WHERE x > 10 LIMIT 1", '22012')
+        check("SELECT i,x" + lateral + " ORDER BY x LIMIT 1", '22012')
+        check("SELECT count(*)" + lateral + " LIMIT 1", '22012')
         check("SELECT * FROM unnest(1)", '42883')
         check("SELECT * FROM unnest(ARRAY[1]) a(x,y)", '42P10')
         check("SELECT * FROM unnest(ARRAY[1]) s, pg_input_error_info(s,'int') e", '42883')

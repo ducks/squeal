@@ -43,3 +43,42 @@ multiple-array unnest remain unsupported. Existing row and memory budgets
 apply. The final unmodified jsonpath.sql query still raises 0A000 on this
 isolated branch because the scalar JSONPath parser lacks LIKE_REGEX
 support. This slice claims no whole-file pass.
+
+## Slice 392 · Demand for correlated calls
+
+With two comma-separated sources, the executor now visits each result of
+a correlated `unnest` or `pg_input_error_info` as the consumer requests it.
+The executor still builds the outer input and one function result at a
+time. It stops before invoking the function on the next outer row when
+the consumer has enough matches.
+
+```sql
+SELECT x, e.message
+FROM unnest(ARRAY['integer','nosuchtype']) x,
+     LATERAL pg_input_error_info('1',x) e
+LIMIT 1;
+```
+
+Both servers return one row containing `integer` and NULL. Requiring the
+second row with `OFFSET 1 LIMIT 1` raises 42704. A simple comparison
+between an outer integer or text column and a same-type literal can
+exclude outer rows before the function runs. The consumer rechecks the
+comparison. Other filters retain their normal evaluation point, so more
+complex outer conditions can still expose errors on excluded rows.
+Three or more sources still use eager expansion. Candidate and byte
+limits apply to the rows visited.
+
+The reference came from the shared `.cache` and the build used an
+existing Cargo target. In a fresh checkout, build in the default target
+and omit the copy.
+
+```sh
+TMPDIR=/tmp nix-shell --run 'cargo fmt && CARGO_TARGET_DIR=/tmp/squeal-382/target cargo build --bin squeal && cp /tmp/squeal-382/target/debug/squeal target/debug/ && python3 tests/lateral_input_info.py && python3 tests/lateral_values.py && python3 tests/view_join_volatile.py && make check && git diff --check'
+```
+
+All 33 array and diagnostic checks and 20 lateral VALUES checks matched
+PostgreSQL 18.7. Squeal also passed the limit checks. The 12 new cases
+cover skipped and required errors, both sides of a filter, ordering,
+offsets and aggregation. The volatile view suite matched nine row checks,
+eight SQLSTATEs, 20 reuse checks and 12 prepared executions. No
+whole-script compatibility credit is claimed.

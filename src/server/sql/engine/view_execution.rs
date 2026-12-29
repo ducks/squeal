@@ -42,6 +42,7 @@ pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
 
 pub(super) fn scan(
     plans: &[SourcePlan<'_>],
+    filter: Option<&Bound>,
     parameters: &[Value],
     context: EvaluationContext,
     visit: &mut Visitor<'_>,
@@ -58,6 +59,21 @@ pub(super) fn scan(
     }
     if plans.iter().any(view_cursor::contains_view) {
         return view_cursor::scan(plans, parameters, context, visit);
+    }
+    if let [
+        _,
+        SourcePlan {
+            kind: SourceKind::TableFunction(function),
+            ..
+        },
+    ] = plans
+    {
+        if function.lateral {
+            // Stop at the consumer's boundary, after OFFSET and joined-row
+            // filtering. Sorting and grouping still drain their inputs.
+            let inputs = scan_rows(&plans[..1], parameters, context)?;
+            return function.visit(&inputs, filter, parameters, context, &mut |row| visit(&row));
+        }
     }
     match scan_rows(plans, parameters, context)? {
         Cow::Borrowed(rows) => {
@@ -264,7 +280,13 @@ impl PreparedSelect<'_> {
         }
         match &physical {
             Some(plan) => plan.scan(parameters, context, &mut project),
-            None => scan(&self.plans, parameters, context, &mut project),
+            None => scan(
+                &self.plans,
+                self.filter.as_ref(),
+                parameters,
+                context,
+                &mut project,
+            ),
         }
     }
 }

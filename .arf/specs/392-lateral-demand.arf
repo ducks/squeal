@@ -1,0 +1,15 @@
+what = "Evaluate a correlated table function only for demanded rows of its outer input."
+why = "Eager expansion can raise errors on rows excluded by a filter or LIMIT."
+how = "Visit function rows incrementally for two-source scans and precheck simple outer comparisons."
+backup = "Keep candidate budgets, avoid moving fallible or volatile filters, and preserve errors on demanded inputs."
+[context]
+id = "392-lateral-demand"
+status = "complete"
+branch = "feat/lateral-demand"
+depends_on = ["379-lateral-input-info"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeNestloop.c","src/backend/executor/nodeFunctionscan.c"]
+acceptance = ["Compare skipped and demanded errors, filters on each side, ordering, aggregates and offsets on both servers."]
+validation = ["cargo build --bin squeal && python3 tests/lateral_input_info.py"]
+evidence = ["docs/LATERAL-INPUT-INFO.md"]
