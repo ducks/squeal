@@ -40,6 +40,9 @@ impl Table {
                 format!("cannot use {kind} index \"{index}\" as replica identity"),
             )
         };
+        if self.deferrable(index) {
+            return Err(invalid("non-immediate"));
+        }
         if let Some(key) = self.primary_key.as_ref().filter(|k| k.name == index) {
             if key.deferred {
                 return Err(invalid("non-immediate"));
@@ -63,6 +66,19 @@ impl Table {
     pub(super) fn validate_replica(&self) -> Result<()> {
         if let Some(index) = self.replica_index() {
             for &column in self.replica_columns(index)? {
+                if let Some(label) = self.unvalidated_not_null(column) {
+                    let name = &self.columns[column].name;
+                    return Err(SqlError::new(
+                        "55000",
+                        format!("cannot use index \"{index}\" as replica identity"),
+                    )
+                    .detail(format!(
+                        "The constraint \"{label}\" on column \"{name}\" is marked NOT VALID."
+                    ))
+                    .hint(
+                        "You might need to validate it using ALTER TABLE ... VALIDATE CONSTRAINT.",
+                    ));
+                }
                 if !self.not_null.contains(&column) {
                     let name = &self.columns[column].name;
                     return Err(SqlError::new(

@@ -309,6 +309,7 @@ impl Session {
             AddCheck(name, ..)
             | ChangeColumn(name, ..)
             | CommentRelation(name, ..)
+            | NullConstraint(name, ..)
             | ReplicaIdentity(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)

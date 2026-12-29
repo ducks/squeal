@@ -54,6 +54,7 @@ pub enum Kind {
     Md5(Box<Bound>),
     TableIsVisible(Box<Bound>),
     PartitionRoot(Box<Bound>),
+    PartitionKeyDef(Box<Bound>),
     Publishable(Box<Bound>),
     ArrayUpper(Box<Bound>, Box<Bound>),
     CurrentSchemas(Box<Bound>),
@@ -190,6 +191,7 @@ pub(super) fn validate_enum_references(
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::PartitionRoot(e)
+        | Kind::PartitionKeyDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -315,6 +317,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::PartitionRoot(e)
+        | Kind::PartitionKeyDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -1561,6 +1564,15 @@ fn bind_scalar(
                     return super::operator::bind(name, vec![a, child(b)?], context);
                 }
             }
+            if op == "unnest_prefix" {
+                let ty = Type::Array(super::array::Element::Text);
+                let b = coerce(child(b)?, ty)?;
+                return Ok(Bound {
+                    kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                    ty,
+                    label: "array".into(),
+                });
+            }
             if op == "[]" && a.ty == super::geometry::spatial::POINT {
                 return super::geometry::spatial::bind_op(op, a, child(b)?, expr.position);
             }
@@ -2626,7 +2638,7 @@ fn bind_scalar(
             }
             if matches!(
                 named(name),
-                Some(Function::Publishable | Function::PartitionRoot)
+                Some(Function::Publishable | Function::PartitionRoot | Function::PartitionKeyDef)
             ) {
                 let [arg] = args.as_slice() else {
                     return Err(
@@ -2634,6 +2646,13 @@ fn bind_scalar(
                             .at(expr.position),
                     );
                 };
+                if named(name) == Some(Function::PartitionKeyDef) {
+                    return Ok(Bound {
+                        kind: Kind::PartitionKeyDef(Box::new(coerce(child(arg)?, Type::Oid)?)),
+                        ty: Type::Text,
+                        label: name.clone(),
+                    });
+                }
                 let arg = coerce(child(arg)?, Type::Regclass)?;
                 if named(name) == Some(Function::PartitionRoot) {
                     return Ok(Bound {
@@ -3592,6 +3611,7 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "unnest_prefix" => super::array::prefix(a, evaluate(b, row, parameters, context)?)?,
                 "factorial" => {
                     super::operator::factorial(a, evaluate(b, row, parameters, context)?)?
                 }
@@ -4262,6 +4282,15 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::PartitionKeyDef(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(oid) => context
+                .relations
+                .and_then(|r| r.partition_keys.get(&(oid as u32)))
+                .cloned()
+                .map_or(Value::Null, Value::Text),
+            _ => return Err(SqlError::new("XX000", "invalid partition key argument")),
+        },
         Kind::PartitionRoot(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Relation(id) => context

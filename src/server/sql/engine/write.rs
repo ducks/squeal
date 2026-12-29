@@ -879,7 +879,10 @@ impl PreparedInsert {
         let has_triggers = !target.triggers.is_empty();
         let remaining = MAX_TABLE_ROWS.saturating_sub(target.rows.len());
         let not_null = target.not_null.clone();
-        if self.conflict.is_some() && target.primary_key.as_ref().is_some_and(|key| key.deferred) {
+        if self.conflict.is_some()
+            && (target.primary_key.as_ref().is_some_and(|key| key.deferred)
+                || target.constraint_oids.values().any(|id| id.deferrable))
+        {
             return Err(SqlError::new(
                 "55000",
                 "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
@@ -949,7 +952,7 @@ impl PreparedInsert {
             _ => None,
         };
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
-        let mut keys = UniqueKeys::new(target)?;
+        let mut keys = UniqueKeys::new(target, false)?;
         let columns = self.describe();
         let prepared = self.rows.into_iter().map(|input| (input, Vec::new()));
         let projected = self.projected.into_iter().map(|row| (Vec::new(), row));
@@ -1124,11 +1127,11 @@ pub(super) struct UniqueKeys {
 }
 
 impl UniqueKeys {
-    pub(super) fn new(target: &Table) -> Result<Self> {
+    pub(super) fn new(target: &Table, replacing: bool) -> Result<Self> {
         let keys = target
             .primary_key
             .as_ref()
-            .filter(|key| !key.deferred)
+            .filter(|key| !(key.deferred || replacing && target.deferrable(&key.name)))
             .map(|definition| {
                 let mut keys = primary_key::Keys::primary(definition, target)?;
                 for row in &target.rows {
@@ -1140,6 +1143,9 @@ impl UniqueKeys {
         let mut retained_keys = keys.as_ref().map_or(0, primary_key::Keys::bytes);
         let mut indexes = Vec::with_capacity(target.unique_indexes.len());
         for index in &target.unique_indexes {
+            if replacing && target.deferrable(&index.name) {
+                continue;
+            }
             let (predicate, keys) = index.keys(target)?;
             retained_keys = budget(retained_keys, keys.bytes())?;
             indexes.push((predicate, keys));
@@ -1209,6 +1215,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::CreateView(name, ..)
     | Statement::Materialized(name, ..)
     | Statement::DropView(name, _)
+    | Statement::NullConstraint(name, ..)
     | Statement::ReplicaIdentity(name, ..)
     | Statement::AlterNotNull(name, ..)
     | Statement::AlterDefault(name, _, _)
@@ -1264,6 +1271,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CastDdl(_)
         | Statement::CreateEnum(..)
         | Statement::CreateRange(..)
+        | Statement::NullConstraint(..)
         | Statement::ReplicaIdentity(..)
         | Statement::AlterNotNull(..)
         | Statement::AlterDefault(..)
@@ -1285,6 +1293,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(..)
+        | Statement::AttachList(..)
         | Statement::AttachIndex(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)

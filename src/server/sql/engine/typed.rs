@@ -124,6 +124,7 @@ impl Catalog {
             .chain(unique.into_iter().map(|k| (k, false)))
         {
             options.keys.push(crate::sql::parser::TableKey {
+                deferrable: false,
                 name: None,
                 primary,
                 exclusion: false,

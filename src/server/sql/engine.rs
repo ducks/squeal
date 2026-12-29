@@ -953,7 +953,7 @@ impl Catalog {
                 return Err(limit("stored catalog exceeds memory budget"));
             }
             table.validate_not_null_names()?;
-            table.validate_replica()?;
+
             triggers::validate(self, table)?;
             rules::validate(table)?;
             if let Some(key) = &table.primary_key {
@@ -978,6 +978,7 @@ impl Catalog {
             for index in &table.unique_indexes {
                 index.keys(table)?;
             }
+            table.validate_replica()?;
             let generated = generated::Plan::compile(&table.columns, &table.defaults)?;
             let check_plan = checks::compile(&table.checks, &table.columns)?;
             if table
@@ -1048,6 +1049,7 @@ impl Catalog {
                         Type::Enum(_) | Type::Array(super::array::Element::Enum(..))
                     )
                 })
+                && !table.constraint_oids.values().any(|id| id.unvalidated)
                 && table
                     .rows
                     .validation_matches(&table.columns, &table.not_null, &table.checks)
@@ -1062,11 +1064,9 @@ impl Catalog {
                 if row.len() != table.columns.len() {
                     return Err(limit("invalid stored row width"));
                 }
-                if table
-                    .not_null
-                    .iter()
-                    .any(|index| row[*index] == Value::Null)
-                {
+                if table.not_null.iter().any(|index| {
+                    row[*index] == Value::Null && table.unvalidated_not_null(*index).is_none()
+                }) {
                     return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
@@ -1506,6 +1506,7 @@ pub(super) fn execute_from(
             | Statement::AddPrimaryKey(..)
             | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
+            | Statement::NullConstraint(..)
             | Statement::ReplicaIdentity(..)
             | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
@@ -1521,7 +1522,7 @@ pub(super) fn execute_from(
             "no schema has been selected to create in",
         ));
     }
-    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddCheck(name,..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name))
+    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddCheck(name,..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name) && !(catalog.partitioned(&name.name) && matches!(&statement,Statement::AddPrimaryKey(_,_,_,true))))
     {
         return Err(SqlError::new(
             "0A000",
@@ -1721,6 +1722,9 @@ pub(super) fn execute_from(
             "25P01",
             "LOCK TABLE can only be used in transaction blocks",
         )),
+        Statement::AttachList(parent, child, value) => {
+            catalog.attach_list(parent, child, value, context)
+        }
         Statement::AttachIndex(parent, child) => catalog.attach_index(parent, child, context),
         Statement::IndexStatistics(name, pos, target) => {
             index_attribute::statistics(catalog, name, pos, target, context)
@@ -1866,7 +1870,7 @@ pub(super) fn execute_from(
             Ok(Output::command("ALTER TABLE"))
         }
         Statement::AddKey(name, spec) => table_key::add(catalog, name, *spec, context),
-        Statement::AddPrimaryKey(name, constraint, columns) => {
+        Statement::AddPrimaryKey(name, constraint, columns, _) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
         Statement::CreateIndex(name, table, columns, kind, _) => {
@@ -1879,6 +1883,9 @@ pub(super) fn execute_from(
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
+        Statement::NullConstraint(name, label, column) => {
+            alter_not_null::validate(catalog, name, label, column, context.search_path)
+        }
         Statement::ReplicaIdentity(name, identity) => replica::alter(catalog, name, identity),
         Statement::AlterNotNull(name, column, set, only) => {
             alter_not_null::execute(catalog, name, column, set, only, context.search_path)

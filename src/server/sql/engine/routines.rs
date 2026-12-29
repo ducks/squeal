@@ -32,6 +32,7 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
         (2092, "array_upper", Int4, &[AnyArray, Int4], b'i'),
         (2079, "pg_table_is_visible", Bool, &[Oid], b's'),
         (3423, "pg_partition_tree", Record, &[Regclass], b'v'),
+        (3352, "pg_get_partkeydef", Text, &[Oid], b's'),
         (3424, "pg_partition_root", Regclass, &[Regclass], b's'),
         (3425, "pg_partition_ancestors", Regclass, &[Regclass], b'v'),
         (3528, "enum_first", AnyEnum, &[AnyEnum], b's'),

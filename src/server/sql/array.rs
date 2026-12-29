@@ -790,6 +790,39 @@ pub fn output(array: &Array, context: EvaluationContext) -> String {
     result
 }
 
+pub(super) fn prefix(prefix: Value, array: Value) -> Result<Value> {
+    let Value::Text(prefix) = prefix else {
+        return Err(SqlError::new("XX000", "invalid text prefix"));
+    };
+    let mut values = match array {
+        Value::Array(array) => array.values,
+        Value::Null => Vec::new(),
+        _ => return Err(SqlError::new("XX000", "invalid array")),
+    };
+    let mut size = 0usize;
+    for value in &mut values {
+        if let Value::Text(text) = value {
+            size = size.saturating_add(prefix.len()).saturating_add(text.len());
+            if size > MAX_INPUT {
+                return Err(capacity("array memory limit exceeded"));
+            }
+            text.insert_str(0, &prefix);
+        }
+    }
+    let dimensions = if values.is_empty() {
+        vec![]
+    } else {
+        vec![Dimension {
+            length: values.len(),
+            lower: 1,
+        }]
+    };
+    Ok(Value::Array(Box::new(Array {
+        values,
+        dimensions,
+        element: Element::Text,
+    })))
+}
 pub(super) fn concat(left: Value, right: Value) -> Result<Value> {
     let (mut a, b) = match (left, right) {
         (Value::Null, v) | (v, Value::Null) => return Ok(v),

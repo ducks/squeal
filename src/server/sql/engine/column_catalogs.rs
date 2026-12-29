@@ -514,6 +514,9 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             )?;
         }
     }
+    for row in &mut rows {
+        row.push(Value::Byte(0));
+    }
     Ok(relation(
         "pg_attribute",
         &[
@@ -533,6 +536,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attacl", Type::AclArray),
             ("attstorage", Type::Char),
             ("attstattarget", Type::Int2),
+            ("attcompression", Type::Char),
         ],
         rows,
     ))
@@ -694,7 +698,10 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(unique),
                     Value::Bool(nulls_not_distinct),
                     Value::Bool(primary),
-                    Value::Bool(!primary || !primary_key.is_some_and(|key| key.deferred)),
+                    Value::Bool(
+                        !table.deferrable(index)
+                            && (!primary || !primary_key.is_some_and(|key| key.deferred)),
+                    ),
                     Value::Bool(catalog.partition_index_valid(name, index)),
                     Value::Bool(true),
                     Value::Bool(true),

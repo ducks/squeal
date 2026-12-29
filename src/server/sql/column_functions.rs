@@ -271,6 +271,9 @@ pub(super) fn definition(args: &[Value], context: EvaluationContext) -> Result<V
                     "pretty printing this index definition is unsupported",
                 )
             })?;
+            if let Some((len, suffix)) = &definition.pretty_suffix {
+                sql.replace_range(sql.len() - len.., suffix);
+            }
             if context.search_path.public_visible(None) {
                 sql.replace_range(offset..offset + "public.".len(), "");
             }

@@ -1,0 +1,15 @@
+what = "Validate replica key eligibility across constraint timing, validation state and partition attachment."
+why = "A deferrable key or unvalidated NOT NULL does not guarantee a usable replica identity. Pending partition index attachment can leave a legitimate key temporarily invalid."
+how = "Store constraint timing and validation state, support immediate-mode deferrable updates and compare catalog values, enforce integer constant expression keys and support single-value list attachment."
+backup = "Restrict partition attachment to compatible standalone children of unindexed list parents. Reject unsupported key expressions."
+[context]
+id = "266-replica-constraints"
+status = "complete"
+branch = "feature/replica-constraints"
+depends_on = ["265-replica-identity","293-partition-tree"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/replica_identity.sql"]
+acceptance = ["Compare deferrable statement timing, NOT VALID through restart and validation and unchanged replica_identity.sql."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/not_valid_not_null.py","python3 tests/replica_constraints.py"]
+evidence = ["docs/REPLICA-CONSTRAINTS.md"]
