@@ -530,6 +530,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/row_values.py
 	python3 tests/row_fields.py
 	python3 tests/escape_strings.py
+	python3 tests/string_continuation.py
 	python3 tests/tablespaces.py
 	python3 tests/hash_opclasses.py
 	python3 tests/user_ranges.py

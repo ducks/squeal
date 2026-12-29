@@ -576,6 +576,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
     let mut i = 0;
     let mut byte_offset = 0;
     let mut previous_i = 0;
+    let mut has_unicode = false;
     while i < chars.len() {
         byte_offset += chars[previous_i..i]
             .iter()
@@ -587,7 +588,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             continue;
         }
         if chars[i..].starts_with(&['-', '-']) {
-            while i < chars.len() && chars[i] != '\n' {
+            while i < chars.len() && !matches!(chars[i], '\n' | '\r') {
                 i += 1;
             }
             continue;
@@ -612,8 +613,8 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             continue;
         }
         let position = i + 1;
-        let unicode = matches!(chars[i], 'u' | 'U') && chars[i + 1..].starts_with(&['&', '\'']);
-        if unicode {
+        if escape::unicode_prefix(&chars[i..]) {
+            has_unicode = true;
             i += 2;
         }
         let kind = if matches!(chars[i], 'e' | 'E') && chars.get(i + 1) == Some(&'\'') {
@@ -625,13 +626,20 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             let mut value = String::new();
             loop {
                 if i == chars.len() {
-                    return Err(SqlError::new("42601", "unterminated quoted value").at(position));
+                    let reason = if quote == '"' {
+                        "unterminated quoted identifier"
+                    } else {
+                        "unterminated quoted string"
+                    };
+                    return Err(escape::syntax(reason, &chars[position - 1..], position - 1));
                 }
                 if chars[i] == quote {
                     i += 1;
                     if i < chars.len() && chars[i] == quote {
                         value.push(quote);
                         i += 1;
+                    } else if quote == '\'' && escape::continuation(&chars, &mut i) {
+                        continue;
                     } else {
                         break;
                     }
@@ -640,10 +648,14 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                     i += 1;
                 }
             }
-            if unicode {
-                TokenKind::String(super::unicode::unescape(&value, position)?)
-            } else if quote == '\'' {
+            if quote == '\'' {
                 TokenKind::String(value)
+            } else if value.is_empty() {
+                return Err(escape::syntax(
+                    "zero-length delimited identifier",
+                    &chars[position - 1..i],
+                    position - 1,
+                ));
             } else {
                 TokenKind::Quoted(value)
             }
@@ -790,7 +802,11 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             return Err(SqlError::new("54000", "too many SQL tokens"));
         }
     }
-    Ok(tokens)
+    if has_unicode {
+        escape::decode_tokens(&chars, tokens)
+    } else {
+        Ok(tokens)
+    }
 }
 
 fn dollar_string(input: &str, position: usize) -> Result<Option<(String, usize)>> {
@@ -7940,6 +7956,9 @@ pub fn parse_with_path(
     parser.eat(";");
     if parser.cursor != parser.tokens.len() {
         let token = &parser.tokens[parser.cursor];
+        if matches!(token.kind, TokenKind::String(_) | TokenKind::Quoted(_)) {
+            return Err(parser.syntax());
+        }
         if matches!(token.kind, TokenKind::Decimal(_)) {
             let literal = parser.source[token.position - 1..]
                 .iter()

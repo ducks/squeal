@@ -1,0 +1,15 @@
+what = "Join newline-separated SQL string fragments and decode U& literals and identifiers with UESCAPE."
+why = "The opening strings.sql queries depend on the precise lexical boundaries of quotes, comments, and Unicode escapes."
+how = "Scan for continuation before discarding trivia, preserve the first fragment's lexical mode and decode Unicode after reading the escape clause."
+backup = "Keep unsupported nonstandard string mode explicit. Do not concatenate identifiers, dollar quotes, or block-comment-separated literals."
+[context]
+id = "430-string-continuation"
+status = "complete"
+branch = "feat/string-continuation"
+depends_on = ["032-upstream-unicode","061-escape-strings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/scan.l","src/backend/parser/parser.c","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare continued literals, identifiers, escape characters, metadata, positions and error hints on both protocols."]
+validation = ["make lint","RUST_MIN_STACK=8388608 cargo test --bin squeal parser::escape","cargo build --bin squeal && python3 tests/string_continuation.py && python3 tests/escape_strings.py && python3 tests/unicode_sql.py"]
+evidence = ["docs/STRING-CONTINUATION.md"]
