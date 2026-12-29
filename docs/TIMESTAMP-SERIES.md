@@ -29,3 +29,11 @@ resource checks are separate from reference comparisons.
 The existing 30 numeric and 15 integer observations passed, as did 85 UUID
 observations in each of the append and preallocated WAL modes. These
 focused checks do not establish a whole timestamp.sql pass.
+
+## Scan dispatch recheck
+
+Slice 413 guards the streaming path with the first argument type. Both
+`cargo build --bin squeal && python3 tests/timestamp_series.py` (29 observations)
+and `target/debug/squeal-regress run --engine squeal --server target/debug/squeal --in-memory --reference-build .cache/core-reference --profile timestamp`
+passed. `make lint` passed under Rust 1.86. Under Rust 1.99 the 202 diagnostics
+matched the pre-existing counts by file and message, with no additional warnings.
