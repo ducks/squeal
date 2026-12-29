@@ -1,0 +1,15 @@
+what = "Index canonical int4range endpoints with GiST and SP-GiST."
+why = "The range regression compares sequential, incremental and bulk index scans."
+how = "Index lower and upper coordinates, prune by conservative predicate bounds and recheck heap rows."
+backup = "Leave unsupported subtypes and expression indexes explicit."
+[context]
+id = "357-gist-ranges"
+status = "complete"
+branch = "feat/gist-ranges"
+depends_on = ["351-range-operators","352-int4multirange","230-gist-include","181-region-spgist"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes_gist.c","src/backend/utils/adt/rangetypes_spgist.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Verify tree pruning, compare predicate scans after mutation and recovery, and check index metadata."]
+validation = ["cargo build --bin squeal && python3 tests/gist_ranges.py","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/GIST-RANGES.md"]

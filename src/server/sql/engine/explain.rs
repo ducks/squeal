@@ -130,6 +130,23 @@ fn typed_expression(
         )) => {
             format!("'{value}'::{}", expr.ty.name())
         }
+        Kind::RangeCall(crate::sql::ranges::calls::Op::Construct(Type::Int4Range), args)
+            if args.iter().all(|a| matches!(a.kind, Kind::Literal(_))) =>
+        {
+            let Value::Int4Range(r) = bind::evaluate(expr, &[], &[], EvaluationContext::default())?
+            else {
+                return Err(unsupported());
+            };
+            format!("'{}'::int4range", r.output())
+        }
+        Kind::Literal(Value::Int4Range(r)) => format!("'{}'::int4range", r.output()),
+        Kind::Literal(Value::Text(s)) if expr.ty == Type::Int4MultiRange => {
+            format!("'{s}'::int4multirange")
+        }
+        Kind::RangeCall(..) | Kind::MultiRange(..) if gist::range::condition(expr).is_some() => {
+            let (op, a, b) = gist::range::condition(expr).ok_or_else(unsupported)?;
+            format!("({} {op} {})", render(a)?, render(b)?)
+        }
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Literal(Value::Inet(ip)) => format!("'{}'::inet", ip.output(false)),
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),

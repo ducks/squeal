@@ -361,7 +361,7 @@ impl Int4Range {
     }
 }
 
-fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
+pub(super) fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
     let invalid = || {
         SqlError::new(
             "22P02",

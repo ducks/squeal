@@ -146,6 +146,8 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
         };
         if let Some(i) = t.gist_indexes.iter().find(|i| i.name == index) {
             return match (i.partitioned, oid) {
+                (false, 3904) => Some(10078),
+                (true, 3904) => Some(10079),
                 (true, 25 | 1043) => Some(10086),
                 (true, 603) => Some(10083),
                 (true, 600) => Some(10084),
