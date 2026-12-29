@@ -36,3 +36,5 @@ The append WAL and preallocated checkpoint runs matched 136 observations
 each. A checkpoint with duplicate inherited positions failed startup.
 The existing comparison suites matched 46 inheritance observations plus
 20 after restart, 31 typed-table observations and 48 ownership observations.
+
+The local ADD COLUMN unit regression now verifies a NULL backfill on a populated table, defaults on subsequent inserts, and unchanged catalog state after a duplicate column. This replaces the former empty-table restriction. In the Nix shell, `RUST_MIN_STACK=8388608 make test` passed 471 server, 10 runner and 26 Python checks with six server tests ignored.
