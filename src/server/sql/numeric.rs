@@ -238,6 +238,10 @@ impl Numeric {
         Ok(value)
     }
 
+    pub(super) fn is_nan(&self) -> bool {
+        self.0.is_none()
+    }
+
     pub(super) fn power(&self, exponent: &Self) -> Result<Self> {
         let (Some(x), Some(y)) = (&self.0, &exponent.0) else {
             return Err(SqlError::new("0A000", "numeric NaN powers are unsupported"));

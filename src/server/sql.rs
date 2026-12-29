@@ -115,6 +115,7 @@ mod type_namespace_tests;
 mod types;
 pub(crate) mod uuid;
 mod varchar;
+mod width_bucket;
 #[cfg(test)]
 mod write_prepare_tests;
 mod xml_mapping;
