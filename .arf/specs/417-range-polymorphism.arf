@@ -1,0 +1,15 @@
+what = "Specialize scalar SQL function signatures from range subtypes and array elements."
+why = "Range calls must constrain both exact and compatible polymorphic argument families."
+how = "Resolve the concrete signature during binding and compile the stored expression against it."
+backup = "Reject incompatible calls and ambiguous range results. Keep unsupported function shapes explicit."
+[context]
+id = "417-range-polymorphism"
+status = "complete"
+branch = "feat/range-polymorphism"
+depends_on = ["348-numrange"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_coerce.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare scalar SQL functions, output types, argument promotion and diagnostics with the reference."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/range_polymorphism.py && python3 tests/routine_integration.py"]
+evidence = ["docs/RANGE-POLYMORPHISM.md"]

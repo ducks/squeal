@@ -122,6 +122,9 @@ fn supported_type(ty: Type) -> bool {
                 | Type::AnyArray
                 | Type::AnyRange
                 | Type::Any
+                | Type::AnyCompatible
+                | Type::AnyCompatibleArray
+                | Type::AnyCompatibleRange
                 | Type::AnyElement
                 | Type::AnyEnum
         )

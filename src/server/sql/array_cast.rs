@@ -36,7 +36,14 @@ pub fn require_concrete(ty: Type) -> Result<()> {
     }
     if matches!(
         ty,
-        Type::AnyArray | Type::AnyRange | Type::Any | Type::AnyElement | Type::AnyEnum
+        Type::AnyArray
+            | Type::AnyRange
+            | Type::Any
+            | Type::AnyCompatible
+            | Type::AnyCompatibleArray
+            | Type::AnyCompatibleRange
+            | Type::AnyElement
+            | Type::AnyEnum
     ) {
         return Err(SqlError::new(
             "0A000",

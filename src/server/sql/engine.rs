@@ -1014,6 +1014,9 @@ impl Catalog {
                             | Type::AnyArray
                             | Type::AnyRange
                             | Type::Any
+                            | Type::AnyCompatible
+                            | Type::AnyCompatibleArray
+                            | Type::AnyCompatibleRange
                             | Type::AnyElement
                             | Type::AnyEnum
                     )
@@ -2125,6 +2128,9 @@ pub(super) fn execute_from(
                         | Type::AnyArray
                         | Type::AnyRange
                         | Type::Any
+                        | Type::AnyCompatible
+                        | Type::AnyCompatibleArray
+                        | Type::AnyCompatibleRange
                         | Type::AnyElement
                         | Type::AnyEnum
                 ) {

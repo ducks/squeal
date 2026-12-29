@@ -12,16 +12,32 @@ fn unique<T>(slot: &mut Option<T>, value: T) -> Result<()> {
 }
 
 impl Parser<'_> {
-    pub(super) fn function_arguments(
+    pub(super) fn function_arguments(&mut self) -> Result<Vec<(Option<String>, Type)>> {
+        self.parse_arguments(None)
+    }
+
+    fn parse_arguments(
         &mut self,
-        named: bool,
+        output: Option<&mut Option<(String, Type)>>,
     ) -> Result<Vec<(Option<String>, Type)>> {
+        let named = output.is_some();
         self.expect("(")?;
         let mut args = Vec::new();
         if !self.eat(")") {
             loop {
                 if args.len() == MAX_ARGS {
                     return Err(SqlError::new("54000", "too many function arguments"));
+                }
+                if named && self.eat("out") {
+                    let name = self.identifier()?;
+                    *output.expect("named declaration") = Some((name, self.datatype()?));
+                    if !self.eat(")") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "only one trailing OUT argument is supported",
+                        ));
+                    }
+                    break;
                 }
                 let has_name = named
                     && matches!(
@@ -55,11 +71,17 @@ impl Parser<'_> {
     pub(super) fn create_function(&mut self, replace: bool) -> Result<Statement> {
         let name = self.relation_name()?;
         let argpos = self.tokens.get(self.cursor + 1).map_or(1, |t| t.position);
-        let args = self.function_arguments(true)?;
-        self.expect("returns")?;
-        let setof = self.eat("setof");
-        let event = self.eat("event_trigger");
-        let result = if self.eat("record") {
+        let mut output = None;
+        let args = self.parse_arguments(Some(&mut output))?;
+        let explicit = output.is_none() || self.is("returns");
+        if explicit {
+            self.expect("returns")?;
+        }
+        let setof = explicit && self.eat("setof");
+        let event = explicit && self.eat("event_trigger");
+        let result = if !explicit {
+            output.as_ref().map(|(_, ty)| *ty)
+        } else if self.eat("record") {
             Some(Type::Record)
         } else if self.eat("void") {
             Some(Type::Void)
@@ -68,6 +90,12 @@ impl Parser<'_> {
         } else {
             Some(self.datatype()?)
         };
+        if output.as_ref().is_some_and(|(_, ty)| Some(*ty) != result) {
+            return Err(SqlError::new(
+                "42P13",
+                "function result type must match OUT parameters",
+            ));
+        }
         let (mut language, mut body, mut strict, mut volatility, mut parallel) =
             (None, None, None, None, None);
         let mut leakproof = None;
@@ -177,6 +205,7 @@ impl Parser<'_> {
         }
         let sql = match (language.as_deref(), result) {
             (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
+                output_name: output.map(|(name, _)| name),
                 setof,
                 internal: language.as_deref() == Some("internal"),
                 plpgsql: language.as_deref() == Some("plpgsql"),
