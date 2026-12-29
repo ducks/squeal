@@ -1,3 +1,4 @@
+mod exponential;
 mod logarithm;
 
 use super::{decimal::Number, types::*};

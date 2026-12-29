@@ -1,0 +1,15 @@
+what = "Compute exp on numeric inputs at the selected PostgreSQL display scale."
+why = "The numeric regression exercises exponents beyond double precision and long decimal inputs."
+how = "Reduce the argument by powers of two, sum a fixed-point series and square back before decimal rounding."
+backup = "Bound working precision and reject overflow before constructing the result."
+[context]
+id = "358-numeric-exp"
+status = "complete"
+branch = "feat/numeric-exp"
+depends_on = ["355-numeric-logarithms"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/numeric.sql","src/backend/utils/adt/numeric.c"]
+acceptance = ["Check numeric and double overloads, long outputs, overflow, underflow, nonfinite inputs and binary results against PostgreSQL."]
+validation = ["RUST_MIN_STACK=8388608 make test","cargo build --bin squeal && python3 tests/numeric_exp.py && python3 tests/numeric_logarithms.py","CARGO_TARGET_DIR=target/previous make lint"]
+evidence = ["docs/NUMERIC-EXP.md"]

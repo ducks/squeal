@@ -80,7 +80,7 @@ pub(super) fn named(name: &str) -> Option<Op> {
 }
 
 pub(super) fn bind_call(name: &str, op: Op, args: Vec<Bound>) -> Result<Bound> {
-    if matches!(op, Ln | Log) {
+    if matches!(op, Exp | Ln | Log) {
         let invalid = || SqlError::new("42883", format!("unsupported function signature: {name}"));
         if !(args.len() == 1 || (name == "log" && args.len() == 2)) {
             return Err(invalid());
@@ -122,7 +122,7 @@ pub(super) fn bind_call(name: &str, op: Op, args: Vec<Bound>) -> Result<Bound> {
     }
     let arity = if matches!(op, Power | Atan2D) { 2 } else { 1 };
     if args.len() != arity
-        || matches!(op, Power | Round | Ceil | Sign | Sqrt | Exp)
+        || matches!(op, Power | Round | Ceil | Sign | Sqrt)
             && args.iter().any(|a| a.ty == Type::Numeric)
             && !args
                 .iter()
@@ -199,7 +199,7 @@ pub(super) fn evaluate(
     params: &[Value],
     ctx: EvaluationContext,
 ) -> Result<Value> {
-    if matches!(op, Ln | Log) && args[0].ty.is_numeric() {
+    if matches!(op, Exp | Ln | Log) && args[0].ty.is_numeric() {
         let values = args
             .iter()
             .map(|a| bind::evaluate(a, row, params, ctx))
@@ -208,14 +208,12 @@ pub(super) fn evaluate(
             return Ok(Value::Null);
         }
         let result = match values.as_slice() {
+            [Value::Numeric(x)] if op == Exp => x.exponential()?,
             [Value::Numeric(x)] if op == Ln => x.logarithm(None)?,
             [Value::Numeric(x)] => x.logarithm(Some(&super::numeric::input("10")?))?,
             [Value::Numeric(base), Value::Numeric(x)] => x.logarithm(Some(base))?,
             _ => {
-                return Err(SqlError::new(
-                    "XX000",
-                    "invalid numeric logarithm arguments",
-                ));
+                return Err(SqlError::new("XX000", "invalid numeric math arguments"));
             }
         };
         return Ok(Value::Numeric(result));
