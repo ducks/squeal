@@ -5,19 +5,25 @@ with independent infinity sentinels. Its finite range is 4714-11-24 BC through
 5874897-12-31, wider than timestamp. Calendar conversion reuses the licensed
 PostgreSQL translation already used by timestamp.
 
-Input supports numeric ISO dates with at least four year digits, BC/AD, epoch
-and infinities. Output follows the supported ISO/MDY or Postgres/MDY DateStyle.
-Relative dates, slash dates, month names and timestamps as date input remain
-explicitly unsupported. Input validation functions propagate that unsupported
-status rather than report a valid PostgreSQL spelling as invalid. Error-info
-rows now preserve input errors' detail and hint fields.
+Date input accepts numeric and compact dates, named months, Julian days,
+ordinal dates, BC/AD, epoch, infinities and ISO timestamps with a local clock.
+ISO display accepts MDY, DMY and YMD input orders. Postgres display requires
+MDY. SQL and German displays and the full PostgreSQL date lexer remain
+unsupported. The transaction timestamp and session zone determine CURRENT_DATE
+and the relative words now, yesterday, today and tomorrow. A cast without a
+transaction clock rejects relative input. Error-info rows preserve error details
+and hints.
+
+In the Nix shell, `cargo build --bin squeal && python3 tests/date_input_order.py`
+matched 161 observations on PostgreSQL 18.7 including the input matrix,
+calendar-day differences, isfinite, range errors and local setting rollback.
 
 String casts, date/timestamp casts and assignments, comparison, ordering and
 existing conditional expressions operate on typed values. Timestamp-to-date
 conversion floors negative timestamps to the correct day. Date-to-timestamp
 conversion checks timestamp's narrower range. NULL and infinities survive both
-directions. Mixed date/timestamp comparisons and common-type selection, date
-arithmetic, time zones and broader input grammar remain future work.
+directions. Subtracting finite dates yields an integer day count. More general
+calendar arithmetic and date/time coercions remain incomplete.
 
 Catalog discovery exposes the executable date_in routine. Text and four-byte
 binary parameters/results, atomic text COPY and durable WAL/checkpoint recovery

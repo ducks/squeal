@@ -37,6 +37,7 @@ pub struct EvaluationContext<'a> {
     pub iso_interval: bool,
     pub abbreviation_set: super::timezone::Abbreviations,
     pub verbose_interval: bool,
+    pub date_order: super::date::Order,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
     pub allow_in_place_tablespaces: bool,
@@ -71,6 +72,7 @@ impl Default for EvaluationContext<'_> {
             iso_interval: false,
             abbreviation_set: Default::default(),
             verbose_interval: false,
+            date_order: Default::default(),
             postgres_date_style: false,
             extra_float_digits: 1,
             allow_in_place_tablespaces: false,
@@ -140,6 +142,7 @@ impl<'a> EvaluationContext<'a> {
             transaction_timestamp: self.transaction_timestamp,
             bytea_escape: self.bytea_escape,
             iso_interval: self.iso_interval,
+            date_order: self.date_order,
             postgres_date_style: self.postgres_date_style,
             extra_float_digits: self.extra_float_digits,
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
@@ -156,6 +159,8 @@ impl<'a> EvaluationContext<'a> {
 pub struct BindingContext<'a> {
     pub(super) view_descriptors: bool,
     pub database: Option<&'a str>,
+    pub date_order: super::date::Order,
+    pub transaction_timestamp: Option<i64>,
     pub abbreviation_set: super::timezone::Abbreviations,
     pub verbose_interval: bool,
     pub(super) visible_columns: Option<&'a [usize]>,
@@ -181,6 +186,8 @@ impl<'a> BindingContext<'a> {
             enums: Some(enums),
             search_path: self.search_path,
             timezone: self.timezone,
+            date_order: self.date_order,
+            transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
             routines: self.routines,
@@ -190,6 +197,8 @@ impl<'a> BindingContext<'a> {
         BindingContext {
             search_path: self.search_path,
             timezone: self.timezone,
+            date_order: self.date_order,
+            transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
             routines: None,
@@ -205,6 +214,8 @@ impl<'a> BindingContext<'a> {
         EvaluationContext {
             search_path: self.search_path,
             timezone: self.timezone,
+            date_order: self.date_order,
+            transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
             enums: self.enums,
@@ -224,6 +235,8 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,
+            date_order: context.date_order,
+            transaction_timestamp: context.transaction_timestamp,
             abbreviation_set: context.abbreviation_set,
             verbose_interval: context.verbose_interval,
             enums: context.enums,
@@ -1176,7 +1189,9 @@ pub fn cast_context(
             Value::Json(value)
         }
         (Value::Json(value), Type::Text) => Value::Text(value),
-        (Value::Text(value), Type::Date) => Value::Date(super::date::input(&value)?),
+        (Value::Text(value), Type::Date) => {
+            Value::Date(super::date::input_with_context(&value, context)?)
+        }
         (Value::Date(value), Type::Text) => {
             Value::Text(super::date::output(value, context.postgres_date_style))
         }

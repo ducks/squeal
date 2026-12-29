@@ -34,6 +34,7 @@ pub enum Kind {
     Perform(Box<Bound>, Box<(String, String, String)>),
     Cast(Box<Bound>, bool),
     Floor(Box<Bound>),
+    IsFinite(Box<Bound>),
     Abs(Box<Bound>),
     Size(super::functions::Function, Box<Bound>),
     UnaryPlus(Box<Bound>),
@@ -213,6 +214,7 @@ pub(super) fn validate_enum_references(
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::IsFinite(e)
         | Kind::Floor(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
@@ -343,6 +345,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::IsFinite(e)
         | Kind::Floor(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
@@ -939,6 +942,7 @@ pub(super) fn arithmetic(
             a = coerce_with_context(a, Type::Numeric, context)?;
             Type::PgLsn
         }
+        ("-", Type::Date, Type::Date) => Type::Int4,
         ("%", Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8))
         | ("%", ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
             a = coerce_with_context(a, ty, context)?;
@@ -1528,7 +1532,9 @@ fn bind_scalar(
             }
             let original_unknown =
                 input.ty == Type::Unknown && !matches!(input.kind, Kind::Field(..));
-            let label = if preserves_label(inner) {
+            let label = if type_label.as_deref() == Some("current_date") && *target == Type::Date {
+                "current_date".into()
+            } else if preserves_label(inner) {
                 input.label.clone()
             } else {
                 type_label.clone().unwrap_or_else(|| target.name().into())
@@ -2472,6 +2478,19 @@ fn bind_scalar(
                     ty,
                     label: local.into(),
                 });
+            }
+            if local == "isfinite" && args.len() == 1 {
+                let input = child(&args[0])?;
+                if matches!(
+                    input.ty,
+                    Type::Date | Type::Timestamp(_) | Type::Timestamptz(_)
+                ) {
+                    return Ok(Bound {
+                        kind: Kind::IsFinite(Box::new(input)),
+                        ty: Type::Bool,
+                        label: "isfinite".into(),
+                    });
+                }
             }
             if matches!(name.as_str(), "date_part" | "extract") && args.len() == 2 {
                 let unit = child(&args[0])?;
@@ -3615,6 +3634,14 @@ fn evaluate_scalar(
             evaluate(inner, row, parameters, context)?,
             context,
         )?,
+        Kind::IsFinite(inner) => match evaluate(inner, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Date(day) => Value::Bool(!matches!(day, i32::MIN | i32::MAX)),
+            Value::Timestamp(t) | Value::Timestamptz(t) => {
+                Value::Bool(!matches!(t, i64::MIN | i64::MAX))
+            }
+            _ => unreachable!("bound finite input"),
+        },
         Kind::Floor(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Float8(x) => Value::Float8(super::float8::Float8::new(x.get().floor())),
@@ -3691,6 +3718,24 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "-" if types == (Type::Date, Type::Date) => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Date(left), Value::Date(right)) => {
+                            if [left, right]
+                                .iter()
+                                .any(|d| matches!(*d, i32::MIN | i32::MAX))
+                            {
+                                return Err(SqlError::new(
+                                    "22008",
+                                    "cannot subtract infinite dates",
+                                ));
+                            }
+                            Value::Integer(i64::from(left) - i64::from(right))
+                        }
+                        _ => unreachable!("bound dates"),
+                    }
+                }
                 "unnest_prefix" => super::array::prefix(a, evaluate(b, row, parameters, context)?)?,
                 "path_inter" => {
                     super::geometry::path_inter(a, evaluate(b, row, parameters, context)?)?
