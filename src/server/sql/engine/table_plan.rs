@@ -42,6 +42,7 @@ pub(super) struct Plan<'a> {
     count_rows: bool,
     dependent_exists: bool,
     spatial: Option<gist::Probe<'a>>,
+    range: Option<gist::range::Scan<'a>>,
     window: bool,
     spatial_order: Option<&'a Bound>,
     pair: Option<bitmap::Pair<'a>>,
@@ -175,6 +176,9 @@ fn spatial_key(expr: &Bound) -> bool {
 }
 
 fn simple(expr: &Bound) -> bool {
+    if let Some((_, a, b)) = gist::range::condition(expr) {
+        return matches!(a.kind, Kind::Column(_)) && gist::range::key(b);
+    }
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
         Kind::Is(arg, None, _) => simple(arg),
@@ -282,6 +286,7 @@ impl<'a> Plan<'a> {
             count_rows,
             dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
             spatial: None,
+            range: None,
             window: query.window.is_some(),
             spatial_order: None,
             pair: None,
@@ -323,6 +328,15 @@ impl<'a> Plan<'a> {
         }
         if scans.indexscan || scans.bitmapscan {
             if let [term] = plan.filters.as_slice() {
+                if let Some(scan) =
+                    gist::range::Scan::resolve(table, term, scans.indexscan && scans.indexonlyscan)
+                {
+                    plan.range = Some(scan);
+                    plan.disabled = false;
+                    plan.bitmap = !scans.indexscan;
+                    plan.conditions = std::mem::take(&mut plan.filters);
+                    return Some(plan);
+                }
                 if let Some(probe) = gist::Probe::resolve(table, term) {
                     if !scans.indexscan && !probe.partitioned() {
                         return Some(plan);
@@ -526,6 +540,7 @@ impl<'a> Plan<'a> {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
         let recheck = self.spatial.is_some()
+            || self.range.is_some()
             || self.bitmap
             || self
                 .index
@@ -547,6 +562,9 @@ impl<'a> Plan<'a> {
         };
         if let Some(scan) = &self.composite {
             return scan.run(self.table, context, &mut emit);
+        }
+        if let Some(scan) = &self.range {
+            return scan.scan(self.table, parameters, context, self.bitmap, &mut emit);
         }
         if let Some(probe) = &self.spatial {
             if probe.network_column().is_some() {
@@ -748,6 +766,7 @@ impl<'a> Plan<'a> {
             .index
             .as_ref()
             .map(|i| i.name)
+            .or_else(|| self.range.as_ref().map(|s| s.name()))
             .or_else(|| self.spatial.as_ref().map(|s| s.name()))
             .filter(|_| self.bitmap)
         {
@@ -783,7 +802,14 @@ impl<'a> Plan<'a> {
             )?;
             return Ok(explain::output(lines));
         }
-        let scan = if let Some(probe) = &self.spatial {
+        let scan = if let Some(scan) = &self.range {
+            let kind = if scan.covering {
+                "Index Only Scan"
+            } else {
+                "Index Scan"
+            };
+            format!("{kind} using {} on {target}", quote(scan.name()))
+        } else if let Some(probe) = &self.spatial {
             let kind = if self.covering || probe.covers(self.table) {
                 "Index Only Scan"
             } else {

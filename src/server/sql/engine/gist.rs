@@ -1,4 +1,4 @@
-// Native packed R-tree for point and box GiST predicates. Metadata is durable, the
+// Native packed R-tree for point, box and range GiST predicates. Metadata is durable, the
 // searchable tree is derived from the same immutable row snapshot as the scan.
 use super::*;
 use crate::sql::discovery::Kind::{Box as BoxType, Point};
@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 mod exclusion;
 mod network;
 mod radix;
+pub(super) mod range;
 pub(super) use exclusion::exclude;
 mod space;
 const FANOUT: usize = 16;
@@ -107,6 +108,7 @@ impl Tree {
         for (slot, row) in table.rows.iter().enumerate() {
             let key = match row.get(column) {
                 Some(Value::Null) => None,
+                Some(Value::Int4Range(r)) => Some(range::point(*r)),
                 Some(v @ Value::Scalar(Point | BoxType, _)) => {
                     Some(crate::sql::geometry::polygon::bounds(v)?)
                 }
@@ -256,14 +258,13 @@ impl Definition {
                 self.radix(table)?;
                 return Ok(());
             }
-            if !table
-                .columns
-                .get(self.column)
-                .is_some_and(|c| c.ty == POINT || crate::sql::geometry::polygon::region(c.ty))
-            {
+            if !table.columns.get(self.column).is_some_and(|c| {
+                matches!(c.ty, POINT | Type::Int4Range)
+                    || crate::sql::geometry::polygon::region(c.ty)
+            }) {
                 return Err(SqlError::new(
                     "0A000",
-                    "SP-GiST requires a point, box, polygon or text key",
+                    "SP-GiST requires a point, box, polygon, int4range or text key",
                 ));
             }
             self.partition(table)?;
@@ -271,11 +272,11 @@ impl Definition {
         }
         if !matches!(
             table.columns.get(self.column).map(|c| c.ty),
-            Some(POINT | Type::Scalar(BoxType))
+            Some(POINT | Type::Scalar(BoxType) | Type::Int4Range)
         ) {
             return Err(SqlError::new(
                 "0A000",
-                "GiST supports point and box columns",
+                "GiST supports point, box or int4range columns",
             ));
         }
         self.tree(table)?;

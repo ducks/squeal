@@ -85,6 +85,17 @@ fn walk(
 }
 
 impl Partition {
+    pub(super) fn range_entries(&self, leaf: usize, query: Rect) -> Vec<([f64; 2], usize)> {
+        let bounds = query.map(|[x, y]| [x, y, x, y]);
+        let mut slots = Vec::new();
+        walk(&self.entries, 0, leaf, &bounds, &mut |&(rect, slot)| {
+            if (0..2).all(|i| (query[0][i]..=query[1][i]).contains(&rect[0][i])) {
+                slots.push((rect[0], slot));
+            }
+        });
+        slots
+    }
+
     pub(super) fn bytes(rows: usize) -> usize {
         std::mem::size_of::<Self>() + rows * std::mem::size_of::<Entry>()
     }
@@ -105,7 +116,10 @@ impl Definition {
                 .get(self.column)
                 .ok_or_else(|| limit("invalid spatial key"))?;
             if *key != Value::Null {
-                let bounds = polygon::bounds(key)?;
+                let bounds = match key {
+                    Value::Int4Range(r) => range::point(*r),
+                    _ => polygon::bounds(key)?,
+                };
                 if bounds.iter().flatten().any(|x| x.is_nan()) {
                     return Err(SqlError::new(
                         "0A000",
