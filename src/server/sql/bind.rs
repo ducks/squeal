@@ -971,6 +971,11 @@ pub(super) fn arithmetic(
             "*",
             interval @ Type::Scalar(super::discovery::Kind::Interval),
             Type::Int2 | Type::Int4,
+        )
+        | (
+            "*",
+            Type::Int2 | Type::Int4,
+            interval @ Type::Scalar(super::discovery::Kind::Interval),
         ) => interval,
         ("*", left, right) => {
             let ty = super::product::result_type(left, right).ok_or_else(|| {
@@ -2439,7 +2444,13 @@ fn bind_scalar(
             }
             if matches!(
                 name.as_str(),
-                "timezone" | "current_setting" | "make_date" | "make_time" | "date_trunc"
+                "timezone"
+                    | "current_setting"
+                    | "make_date"
+                    | "make_time"
+                    | "date_trunc"
+                    | "make_timestamp"
+                    | "date_bin"
             ) {
                 return super::zone_call::bind(
                     name,

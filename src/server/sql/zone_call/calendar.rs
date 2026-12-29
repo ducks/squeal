@@ -1,4 +1,4 @@
-//! Calendar construction and long-period truncation.
+//! Calendar construction, truncation and timestamp bins.
 use super::*;
 use crate::sql::{clock_types, date, float8, timestamp, timestamptz};
 
@@ -9,6 +9,8 @@ const EPOCH: i64 = 2_451_545;
 pub enum Function {
     MakeDate,
     MakeTime,
+    MakeTimestamp,
+    Bin,
     Truncate,
 }
 
@@ -18,6 +20,26 @@ pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Boun
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
     let (function, ty, targets): (_, _, &[Type]) = match (name, args.as_slice()) {
         ("make_date", [_, _, _]) => (Function::MakeDate, Date, &[Int4; 3]),
+        ("make_timestamp", [_, _, _, _, _, _]) => (
+            Function::MakeTimestamp,
+            Timestamp(None),
+            &[Int4, Int4, Int4, Int4, Int4, Float8],
+        ),
+        ("date_bin", [stride, source, origin])
+            if matches!(stride.ty, Unknown | Scalar(super::Scalar::Interval))
+                && matches!(source.ty, Unknown | Timestamp(_))
+                && matches!(origin.ty, Unknown | Timestamp(_)) =>
+        {
+            (
+                Function::Bin,
+                Timestamp(None),
+                &[
+                    Scalar(super::Scalar::Interval),
+                    Timestamp(None),
+                    Timestamp(None),
+                ],
+            )
+        }
         ("make_time", [_, _, _]) => (
             Function::MakeTime,
             Type::Scalar(super::Scalar::Time),
@@ -61,7 +83,7 @@ pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Boun
     })
 }
 
-fn make_date(year: i64, month: i64, day: i64) -> Result<Value> {
+fn calendar_days(year: i64, month: i64, day: i64, timestamp: bool) -> Result<i64> {
     let invalid = |y| {
         SqlError::new(
             "22008",
@@ -72,29 +94,36 @@ fn make_date(year: i64, month: i64, day: i64) -> Result<Value> {
         return Err(invalid(year));
     }
     // SQL has no year zero. Astronomical year zero is 1 BC.
+    let input_year = year;
     let year = if year < 0 { year + 1 } else { year };
+    let display_year = if timestamp { input_year } else { year };
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let last = match month {
         2 if leap => 29,
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         1..=12 => 31,
-        _ => return Err(invalid(year)),
+        _ => return Err(invalid(display_year)),
     };
     if !(1..=last).contains(&day) {
-        return Err(invalid(year));
+        return Err(invalid(display_year));
     }
     let days = timestamp::date_to_julian(year, month, day) - EPOCH;
-    if !(i64::from(date::MIN)..i64::from(date::END)).contains(&days) {
+    let valid = if timestamp {
+        ((-4713, 11)..(5874898, 6)).contains(&(year, month))
+    } else {
+        (i64::from(date::MIN)..i64::from(date::END)).contains(&days)
+    };
+    if !valid {
         return Err(SqlError::new(
             "22008",
-            format!("date out of range: {year}-{month:02}-{day:02}"),
+            format!("date out of range: {display_year}-{month:02}-{day:02}"),
         ));
     }
-    Ok(Value::Date(days as i32))
+    Ok(days)
 }
 
-fn make_time(hour: i64, minute: i64, second: float8::Float8) -> Result<Value> {
+fn clock_micros(hour: i64, minute: i64, second: float8::Float8) -> Result<i64> {
     let invalid = || {
         // PostgreSQL reports seconds with six significant digits.
         let seconds = float8::render(second, -9);
@@ -114,45 +143,192 @@ fn make_time(hour: i64, minute: i64, second: float8::Float8) -> Result<Value> {
     if time > DAY {
         return Err(invalid());
     }
-    Ok(Value::Scalar(
-        Scalar::Time,
-        clock_types::format_clock(time.into()),
-    ))
+    Ok(time)
 }
 
-fn truncate(field: &str, local: i64) -> Result<i64> {
-    let (width, origin) = match field.to_ascii_lowercase().as_str() {
-        "decade" | "decades" | "dec" | "decs" => (10, 0),
-        "century" | "centuries" | "cent" | "c" => (100, 1),
-        "millennium" | "millennia" | "mil" | "mils" => (1000, 1),
-        _ => return Err(SqlError::new("0A000", "unsupported date_trunc field")),
-    };
-    if matches!(local, i64::MIN | i64::MAX) {
-        return Ok(local);
+fn make_timestamp(y: i64, m: i64, d: i64, h: i64, min: i64, s: float8::Float8) -> Result<Value> {
+    let days = calendar_days(y, m, d, true)?;
+    let time = clock_micros(h, min, s)?;
+    days.checked_mul(DAY)
+        .and_then(|day| day.checked_add(time))
+        .filter(|v| (timestamp::MIN_TIMESTAMP..timestamp::END_TIMESTAMP).contains(v))
+        .map(Value::Timestamp)
+        .ok_or_else(|| {
+            let sec = float8::render(s, -9);
+            SqlError::new(
+                "22008",
+                format!("timestamp out of range: {y}-{m:02}-{d:02} {h}:{min:02}:{sec:0>2}"),
+            )
+        })
+}
+
+fn timestamp_range() -> SqlError {
+    SqlError::new("22008", "timestamp out of range")
+}
+
+fn bin(stride: &str, source: i64, origin: i64) -> Result<i64> {
+    if matches!(source, i64::MIN | i64::MAX) {
+        return Ok(source);
     }
-    let (year, _, _) = timestamp::julian_to_date(local.div_euclid(DAY) + EPOCH);
-    // Centuries and millennia start in year one, decades in year zero.
-    let start = (year - origin).div_euclid(width) * width + origin;
-    (timestamp::date_to_julian(start, 1, 1) - EPOCH)
+    if matches!(origin, i64::MIN | i64::MAX) {
+        return Err(SqlError::new("22008", "origin out of range"));
+    }
+    if stride.ends_with("infinity") {
+        return Err(SqlError::new(
+            "22008",
+            "timestamps cannot be binned into infinite intervals",
+        ));
+    }
+    let (months, days, time) = clock_types::interval_parts(stride)?;
+    if months != 0 {
+        return Err(SqlError::new(
+            "0A000",
+            "timestamps cannot be binned into intervals containing months or years",
+        ));
+    }
+    let overflow = || SqlError::new("22008", "interval out of range");
+    let width = i64::from(days)
+        .checked_mul(DAY)
+        .and_then(|v| v.checked_add(time))
+        .ok_or_else(overflow)?;
+    if width <= 0 {
+        return Err(SqlError::new("22008", "stride must be greater than zero"));
+    }
+    let distance = source.checked_sub(origin).ok_or_else(overflow)?;
+    // A positive remainder rounds towards the earlier boundary, even if
+    // the source precedes the origin. Exact multiples stay unchanged.
+    source
+        .checked_sub(distance.rem_euclid(width))
+        .filter(|v| (timestamp::MIN_TIMESTAMP..timestamp::END_TIMESTAMP).contains(v))
+        .ok_or_else(timestamp_range)
+}
+
+enum Period {
+    Clock(i64),
+    Week,
+    Months(i64),
+    Years(i64, i64),
+}
+
+fn period(field: &str, ty: Type) -> Result<Period> {
+    let lower = field.to_ascii_lowercase();
+    let field = lower.as_str();
+    Ok(match clock_types::unit(field).unwrap_or(field) {
+        "us" => Period::Clock(1),
+        "ms" => Period::Clock(1_000),
+        "sec" => Period::Clock(1_000_000),
+        "min" => Period::Clock(60_000_000),
+        "hour" => Period::Clock(3_600_000_000),
+        "day" => Period::Clock(DAY),
+        "week" => Period::Week,
+        "mon" => Period::Months(1),
+        "quarter" | "qtr" => Period::Months(3),
+        "year" => Period::Years(1, 1),
+        "decade" | "decades" | "dec" | "decs" => Period::Years(10, 0),
+        "century" | "centuries" | "cent" | "c" => Period::Years(100, 1),
+        "millennium" | "millennia" | "mil" | "mils" => Period::Years(1000, 1),
+        _ => {
+            let (code, reason) = if matches!(
+                field,
+                "timezone" | "timezone_h" | "timezone_m" | "timezone_hour" | "timezone_minute"
+            ) {
+                ("0A000", "not supported")
+            } else {
+                ("22023", "not recognized")
+            };
+            return Err(SqlError::new(
+                code,
+                format!("unit \"{field}\" {reason} for type {}", ty.display_name()),
+            ));
+        }
+    })
+}
+
+fn truncate(field: &str, value: i64, zone: Option<TimeZone>) -> Result<i64> {
+    let ty = if zone.is_some() {
+        Type::Timestamptz(None)
+    } else {
+        Type::Timestamp(None)
+    };
+    let period = period(field, ty)?;
+    if matches!(value, i64::MIN | i64::MAX) {
+        return Ok(value);
+    }
+    let local = if let Some(zone) = zone {
+        timestamptz::to_timestamp(value, zone)?
+    } else {
+        value
+    };
+    let julian = local.div_euclid(DAY) + EPOCH;
+    let boundary = match period {
+        Period::Clock(step) if step < DAY => {
+            // Preserve the original offset inside repeated local hours.
+            let start = value
+                .checked_sub(local.rem_euclid(step))
+                .ok_or_else(timestamp_range)?;
+            if zone.is_some() {
+                timestamptz::validate_input(start)?;
+            }
+            return Ok(start);
+        }
+        Period::Clock(_) => julian,
+        Period::Week => julian - julian.rem_euclid(7),
+        Period::Months(width) => {
+            let (year, month, _) = timestamp::julian_to_date(julian);
+            timestamp::date_to_julian(year, (month - 1) / width * width + 1, 1)
+        }
+        Period::Years(width, origin) => {
+            let (year, _, _) = timestamp::julian_to_date(julian);
+            // Centuries and millennia start in year one, decades in year zero.
+            let start = (year - origin).div_euclid(width) * width + origin;
+            timestamp::date_to_julian(start, 1, 1)
+        }
+    };
+    let start = (boundary - EPOCH)
         .checked_mul(DAY)
         .filter(|&v| timestamp::valid_input(v))
-        .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))
+        .ok_or_else(timestamp_range)?;
+    if let Some(zone) = zone {
+        timestamptz::from_timestamp(start, zone)
+    } else {
+        Ok(start)
+    }
 }
 
 pub(super) fn evaluate(function: Function, args: &[Value], zone: TimeZone) -> Result<Value> {
     use Value::*;
     match (function, args) {
-        (Function::MakeDate, [Integer(y), Integer(m), Integer(d)]) => make_date(*y, *m, *d),
-        (Function::MakeTime, [Integer(h), Integer(m), Float8(s)]) => make_time(*h, *m, *s),
+        (Function::MakeDate, [Integer(y), Integer(m), Integer(d)]) => {
+            Ok(Date(calendar_days(*y, *m, *d, false)? as i32))
+        }
+        (Function::MakeTime, [Integer(h), Integer(m), Float8(s)]) => Ok(Scalar(
+            super::Scalar::Time,
+            clock_types::format_clock(clock_micros(*h, *m, *s)?.into()),
+        )),
+        (
+            Function::MakeTimestamp,
+            [
+                Integer(y),
+                Integer(m),
+                Integer(d),
+                Integer(h),
+                Integer(min),
+                Float8(s),
+            ],
+        ) => make_timestamp(*y, *m, *d, *h, *min, *s),
+        (
+            Function::Bin,
+            [
+                Scalar(super::Scalar::Interval, stride),
+                Timestamp(source),
+                Timestamp(origin),
+            ],
+        ) => Ok(Timestamp(bin(stride, *source, *origin)?)),
         (Function::Truncate, [Text(field), Timestamp(value)]) => {
-            Ok(Timestamp(truncate(field, *value)?))
+            Ok(Timestamp(truncate(field, *value, None)?))
         }
         (Function::Truncate, [Text(field), Timestamptz(value)]) => {
-            let local = timestamptz::to_timestamp(*value, zone)?;
-            Ok(Timestamptz(timestamptz::from_timestamp(
-                truncate(field, local)?,
-                zone,
-            )?))
+            Ok(Timestamptz(truncate(field, *value, Some(zone))?))
         }
         _ => Err(SqlError::new("XX000", "invalid calendar operands")),
     }

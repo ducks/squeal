@@ -14,7 +14,10 @@ pub enum Operation {
 }
 
 pub(super) fn bind(name: &str, mut args: Vec<Bound>, position: usize) -> Result<Bound> {
-    if matches!(name, "make_date" | "make_time" | "date_trunc") {
+    if matches!(
+        name,
+        "make_date" | "make_time" | "date_trunc" | "make_timestamp" | "date_bin"
+    ) {
         return calendar::bind(name, args, position);
     }
     let invalid =
