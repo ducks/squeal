@@ -49,7 +49,7 @@ impl PartialOrd for Int4Range {
         Some(self.cmp(other))
     }
 }
-fn canonical(
+pub(super) fn canonical(
     mut lower: Option<i32>,
     mut upper: Option<i32>,
     lower_inclusive: bool,
@@ -345,20 +345,13 @@ pub fn cast(
     }
 }
 
-pub(super) fn construct(a: Value, b: Value) -> Result<Value> {
-    let bound = |v| match v {
-        Value::Null => Ok(None),
-        Value::Integer(i) => Ok(Some(i as i32)),
-        _ => Err(SqlError::new("XX000", "invalid range bound")),
-    };
-    Ok(Value::Int4Range(canonical(
-        bound(a)?,
-        bound(b)?,
-        true,
-        false,
-    )?))
-}
 impl Int4Range {
+    pub(super) const EMPTY: Self = Self(None);
+
+    pub(super) fn endpoints(self) -> Option<(Option<i32>, Option<i32>)> {
+        self.0
+    }
+
     pub(super) fn hash(self, seed: u64) -> u64 {
         use super::hash_functions::{int, rotate};
         let flags = self.binary()[0];

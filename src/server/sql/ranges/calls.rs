@@ -1,11 +1,78 @@
 use super::*;
 use crate::sql::bind::{self, Bound};
+use crate::sql::int4range;
+use std::borrow::Cow;
 
-const NUMRANGE: Type = Type::Range(Kind::Numeric);
+pub fn subtype(ty: Type) -> Option<Type> {
+    match ty {
+        Type::Range(kind) => Some(kind.subtype()),
+        Type::Int4Range => Some(Type::Int4),
+        _ => None,
+    }
+}
+
+// Keep the compact int4range representation in storage and on the wire.
+// Its finite endpoints are always canonical [lower, upper).
+fn bounds(value: &Value) -> Result<Option<Cow<'_, Bounds>>> {
+    match value {
+        Value::Range(r) => Ok(r.bounds.as_ref().map(Cow::Borrowed)),
+        Value::Int4Range(r) => Ok(r.endpoints().map(|(lo, hi)| {
+            Cow::Owned(Bounds {
+                lower: lo.map(|i| (Value::Integer(i.into()), Reverse(true))),
+                upper: hi.map_or(Upper::Infinite, |i| {
+                    Upper::Finite(Value::Integer(i.into()), false)
+                }),
+            })
+        })),
+        _ => Err(SqlError::new("XX000", "invalid range argument")),
+    }
+}
+
+fn construct(ty: Type, lo: Option<Value>, hi: Option<Value>, li: bool, ui: bool) -> Result<Value> {
+    match ty {
+        Type::Int4Range => {
+            let int = |v| match v {
+                Value::Integer(i) => {
+                    i32::try_from(i).map_err(|_| SqlError::new("22003", "integer out of range"))
+                }
+                _ => Err(SqlError::new("XX000", "invalid integer range bound")),
+            };
+            Ok(Value::Int4Range(int4range::canonical(
+                lo.map(int).transpose()?,
+                hi.map(int).transpose()?,
+                li,
+                ui,
+            )?))
+        }
+        Type::Range(kind) => Ok(Value::Range(Box::new(kind.canonical(lo, hi, li, ui)?))),
+        _ => Err(SqlError::new("XX000", "invalid range type")),
+    }
+}
+
+fn implicit(from: Type, target: Type) -> bool {
+    from == Type::Unknown
+        || from.base_type() == target
+        || matches!(
+            (from, target),
+            (Type::Int2, Type::Int4 | Type::Int8)
+                | (Type::Int4, Type::Int8)
+                | (
+                    Type::Int2 | Type::Int4 | Type::Int8,
+                    Type::Numeric | Type::Float8
+                )
+                | (
+                    Type::Float4 | Type::Numeric | Type::NumericModified { .. },
+                    Type::Float8
+                )
+                | (Type::Varchar(_), Type::Text)
+                | (Type::Date, Type::Timestamp(_) | Type::Timestamptz(_))
+                | (Type::Timestamp(_), Type::Timestamptz(_))
+        )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
-    Construct,
+    Construct(Type),
     Lower,
     Upper,
     LowerInc,
@@ -32,7 +99,7 @@ pub enum Op {
 impl Op {
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
-            "numrange" => Self::Construct,
+            "int4range" => Self::Construct(Type::Int4Range),
             "lower_inc" => Self::LowerInc,
             "lower_inf" => Self::LowerInf,
             "upper_inc" => Self::UpperInc,
@@ -52,8 +119,29 @@ impl Op {
             "range_merge" => Self::Merge,
             "range_intersect" => Self::Intersect,
             "range_minus" => Self::Minus,
-            _ => return None,
+            _ => Self::Construct(Type::Range(KINDS.into_iter().find(|k| k.name() == name)?)),
         })
+    }
+
+    pub fn resolve(name: &str, schema: Option<&str>, context: BindingContext) -> Option<Self> {
+        if let Some(op) =
+            Self::named(name).filter(|_| schema.is_none() || schema == Some("pg_catalog"))
+        {
+            return Some(op);
+        }
+        if !context.search_path.public_visible(schema) {
+            return None;
+        }
+        let registry = context.enums?;
+        let kind = registry.range(registry.resolve(schema, name)?)?;
+        // Leave same-name routine overloads to the ordinary function resolver.
+        if context
+            .routines
+            .is_some_and(|r| r.named("public", name).next().is_some())
+        {
+            return None;
+        }
+        Some(Self::Construct(Type::Range(kind)))
     }
 
     pub fn operator(symbol: &str) -> Option<Self> {
@@ -73,63 +161,67 @@ impl Op {
         })
     }
 
-    pub fn for_types(self, left: Type, right: Type) -> Self {
-        match self {
-            Self::Contains if right.is_numeric() => Self::ContainsElement,
-            Self::Contained if left.is_numeric() => Self::ElementContained,
-            _ => self,
+    pub fn bind_operator(
+        self,
+        mut left: Bound,
+        mut right: Bound,
+        context: BindingContext,
+    ) -> Result<Bound> {
+        if left.ty == Type::Unknown && subtype(right.ty).is_some() {
+            left = bind::coerce_with_context(left, right.ty, context)?;
         }
+        if right.ty == Type::Unknown && subtype(left.ty).is_some() {
+            right = bind::coerce_with_context(right, left.ty, context)?;
+        }
+        let op = match self {
+            Self::Contains if subtype(left.ty) == Some(right.ty.base_type()) => {
+                Self::ContainsElement
+            }
+            Self::Contained if subtype(right.ty) == Some(left.ty.base_type()) => {
+                Self::ElementContained
+            }
+            _ => self,
+        };
+        op.bind("?column?", vec![left, right], context)
     }
 
-    pub fn bind(self, name: &str, args: Vec<Bound>) -> Result<Bound> {
+    pub fn bind(self, name: &str, args: Vec<Bound>, context: BindingContext) -> Result<Bound> {
         use Op::*;
         let invalid = || SqlError::new("42883", format!("unsupported function signature: {name}"));
         let (ty, args) = match self {
-            Construct => {
+            Construct(ty) => {
                 if !(2..=3).contains(&args.len()) {
                     return Err(invalid());
                 }
+                let element = subtype(ty).ok_or_else(invalid)?;
                 let args = args
                     .into_iter()
                     .enumerate()
                     .map(|(i, arg)| {
-                        let target = match (i, arg.ty.string_cast_type()) {
-                            (
-                                0 | 1,
-                                Type::Unknown
-                                | Type::Int2
-                                | Type::Int4
-                                | Type::Int8
-                                | Type::Numeric,
-                            ) => Type::Numeric,
-                            (2, Type::Unknown | Type::Text) => Type::Text,
-                            _ => return Err(invalid()),
-                        };
-                        bind::coerce(arg, target)
+                        let target = if i == 2 { Type::Text } else { element };
+                        if !implicit(arg.ty, target) {
+                            return Err(invalid());
+                        }
+                        bind::coerce_with_context(arg, target, context)
                     })
                     .collect::<Result<_>>()?;
-                (NUMRANGE, args)
+                (ty, args)
             }
             ContainsElement | ElementContained => {
                 let idx = usize::from(self == ContainsElement);
-                if args.len() != 2 || !args[idx].ty.is_numeric() || args[1 - idx].ty != NUMRANGE {
+                if args.len() != 2 || subtype(args[1 - idx].ty) != Some(args[idx].ty.base_type()) {
                     return Err(invalid());
                 }
                 (Type::Bool, args)
             }
             Lower | Upper | LowerInc | UpperInc | LowerInf | UpperInf | Empty => {
-                let [
-                    Bound {
-                        ty: Type::Range(kind),
-                        ..
-                    },
-                ] = args.as_slice()
-                else {
+                let [arg] = args.as_slice() else {
                     return Err(invalid());
                 };
+                let element = subtype(arg.ty).ok_or_else(invalid)?;
                 (
                     if matches!(self, Lower | Upper) {
-                        kind.subtype()
+                        element
                     } else {
                         Type::Bool
                     },
@@ -137,12 +229,12 @@ impl Op {
                 )
             }
             _ => {
-                if args.len() != 2 || args.iter().any(|a| a.ty != NUMRANGE) {
+                if args.len() != 2 || args[0].ty != args[1].ty || subtype(args[0].ty).is_none() {
                     return Err(invalid());
                 }
                 (
                     if matches!(self, Union | Merge | Intersect | Minus) {
-                        NUMRANGE
+                        args[0].ty
                     } else {
                         Type::Bool
                     },
@@ -157,9 +249,9 @@ impl Op {
         })
     }
 
-    pub fn evaluate(self, args: &[Value]) -> Result<Value> {
+    pub fn evaluate(self, args: &[Value], result: Type) -> Result<Value> {
         use Op::*;
-        if self == Construct {
+        if let Construct(ty) = self {
             let (li, ui) = match args.get(2) {
                 None => (true, false),
                 Some(Value::Null) => {
@@ -177,22 +269,26 @@ impl Op {
                 }
             };
             let endpoint = |v: &Value| (v != &Value::Null).then(|| v.clone());
-            let range = Kind::Numeric.canonical(endpoint(&args[0]), endpoint(&args[1]), li, ui)?;
-            return Ok(Value::Range(Box::new(range)));
+            return construct(ty, endpoint(&args[0]), endpoint(&args[1]), li, ui);
         }
         if args.contains(&Value::Null) {
             return Ok(Value::Null);
         }
-        match args {
-            [Value::Range(r), v @ Value::Numeric(_)] | [v @ Value::Numeric(_), Value::Range(r)] => {
-                Ok(Value::Bool(r.bounds.as_ref().is_some_and(|b| {
-                    let (lo, hi, flags) = b.endpoints();
-                    lo.is_none_or(|x| x < v || x == v && flags & 2 != 0)
-                        && hi.is_none_or(|x| x > v || x == v && flags & 4 != 0)
-                })))
+        match self {
+            ContainsElement | ElementContained => {
+                let idx = usize::from(self == ContainsElement);
+                let v = &args[idx];
+                Ok(Value::Bool(bounds(&args[1 - idx])?.as_deref().is_some_and(
+                    |b| {
+                        let (lo, hi, flags) = b.endpoints();
+                        lo.is_none_or(|x| x < v || x == v && flags & 2 != 0)
+                            && hi.is_none_or(|x| x > v || x == v && flags & 4 != 0)
+                    },
+                )))
             }
-            [Value::Range(r)] => {
-                let (lo, hi, flags) = r.bounds.as_ref().map(Bounds::endpoints).unwrap_or_default();
+            Lower | Upper | LowerInc | UpperInc | LowerInf | UpperInf | Empty => {
+                let r = bounds(&args[0])?;
+                let (lo, hi, flags) = r.as_deref().map(Bounds::endpoints).unwrap_or_default();
                 Ok(match self {
                     Lower => lo.cloned().unwrap_or(Value::Null),
                     Upper => hi.cloned().unwrap_or(Value::Null),
@@ -200,32 +296,46 @@ impl Op {
                     UpperInc => Value::Bool(flags & 4 != 0),
                     LowerInf => Value::Bool(flags & 8 != 0),
                     UpperInf => Value::Bool(flags & 16 != 0),
-                    Empty => Value::Bool(r.bounds.is_none()),
+                    Empty => Value::Bool(r.is_none()),
                     _ => unreachable!(),
                 })
             }
-            [Value::Range(a), Value::Range(b)] => self.binary(&a.bounds, &b.bounds),
-            _ => Err(SqlError::new("XX000", "invalid range arguments")),
+            _ => self.binary(
+                bounds(&args[0])?.as_deref(),
+                bounds(&args[1])?.as_deref(),
+                result,
+            ),
         }
     }
 
-    fn binary(self, lhs: &Option<Bounds>, rhs: &Option<Bounds>) -> Result<Value> {
+    fn binary(self, lhs: Option<&Bounds>, rhs: Option<&Bounds>, result: Type) -> Result<Value> {
         use Op::*;
-        let range = |bounds| {
-            Value::Range(Box::new(Range {
-                kind: Kind::Numeric,
-                bounds,
-            }))
+        let range = |bounds: Option<Bounds>| {
+            let Some(bounds) = bounds else {
+                return match result {
+                    Type::Int4Range => Ok(Value::Int4Range(int4range::Int4Range::EMPTY)),
+                    Type::Range(kind) => Ok(Value::Range(Box::new(Range { kind, bounds: None }))),
+                    _ => Err(SqlError::new("XX000", "invalid range output type")),
+                };
+            };
+            let (lo, hi, flags) = bounds.endpoints();
+            construct(
+                result,
+                lo.cloned(),
+                hi.cloned(),
+                flags & 2 != 0,
+                flags & 4 != 0,
+            )
         };
         let (Some(a), Some(b)) = (lhs, rhs) else {
-            return Ok(match self {
-                Contains => Value::Bool(rhs.is_none()),
-                Contained => Value::Bool(lhs.is_none()),
-                Merge | Union => range(lhs.as_ref().or(rhs.as_ref()).cloned()),
-                Minus => range(lhs.clone()),
+            return match self {
+                Contains => Ok(Value::Bool(rhs.is_none())),
+                Contained => Ok(Value::Bool(lhs.is_none())),
+                Merge | Union => range(lhs.or(rhs).cloned()),
+                Minus => range(lhs.cloned()),
                 Intersect => range(None),
-                _ => Value::Bool(false),
-            });
+                _ => Ok(Value::Bool(false)),
+            };
         };
         let before = |a: &Bounds, b: &Bounds| match (&a.upper, &b.lower) {
             (super::Upper::Finite(x, xi), Some((y, Reverse(yi)))) => {
@@ -237,21 +347,19 @@ impl Op {
         let touches = |a: &Bounds, b: &Bounds| matches!((&a.upper, &b.lower), (super::Upper::Finite(x, xi), Some((y, Reverse(yi)))) if x == y && xi != yi);
         let overlap = !before(a, b) && !before(b, a);
         let adjacent = touches(a, b) || touches(b, a);
-        Ok(match self {
-            Contains => Value::Bool(a.lower <= b.lower && a.upper >= b.upper),
-            Contained => Value::Bool(a.lower >= b.lower && a.upper <= b.upper),
-            Before => Value::Bool(before(a, b)),
-            After => Value::Bool(before(b, a)),
-            OverLeft => Value::Bool(a.upper <= b.upper),
-            OverRight => Value::Bool(a.lower >= b.lower),
-            Overlap => Value::Bool(overlap),
-            Adjacent => Value::Bool(adjacent),
-            Union if !(overlap || adjacent) => {
-                return Err(SqlError::new(
-                    "22000",
-                    "result of range union would not be contiguous",
-                ));
-            }
+        match self {
+            Contains => Ok(Value::Bool(a.lower <= b.lower && a.upper >= b.upper)),
+            Contained => Ok(Value::Bool(a.lower >= b.lower && a.upper <= b.upper)),
+            Before => Ok(Value::Bool(before(a, b))),
+            After => Ok(Value::Bool(before(b, a))),
+            OverLeft => Ok(Value::Bool(a.upper <= b.upper)),
+            OverRight => Ok(Value::Bool(a.lower >= b.lower)),
+            Overlap => Ok(Value::Bool(overlap)),
+            Adjacent => Ok(Value::Bool(adjacent)),
+            Union if !(overlap || adjacent) => Err(SqlError::new(
+                "22000",
+                "result of range union would not be contiguous",
+            )),
             // Equal numeric bounds may have different scales. PostgreSQL takes
             // ties from the right for union/merge and the left for intersection.
             Union | Merge => range(Some(Bounds {
@@ -262,14 +370,12 @@ impl Op {
                 lower: std::cmp::max(&b.lower, &a.lower).clone(),
                 upper: std::cmp::min(&a.upper, &b.upper).clone(),
             })),
-            Minus if !overlap => range(lhs.clone()),
+            Minus if !overlap => range(lhs.cloned()),
             Minus => match (a.lower < b.lower, a.upper > b.upper) {
-                (true, true) => {
-                    return Err(SqlError::new(
-                        "22000",
-                        "result of range difference would not be contiguous",
-                    ));
-                }
+                (true, true) => Err(SqlError::new(
+                    "22000",
+                    "result of range difference would not be contiguous",
+                )),
                 (false, false) => range(None),
                 (true, false) => {
                     let (v, Reverse(inc)) = b.lower.as_ref().unwrap();
@@ -289,7 +395,7 @@ impl Op {
                 }
             },
             _ => unreachable!(),
-        })
+        }
     }
 }
 
