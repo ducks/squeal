@@ -1,0 +1,15 @@
+what = "Decode transaction-relative timestamptz inputs with explicit and session time zones."
+why = "The opening timestamptz regression probes compare relative days, absolute instants and the transaction clock."
+how = "Thread evaluation context into all text inputs. Choose the session calendar date before interpreting the local clock in the specified zone."
+backup = "Retain the finite timestamp bounds and reject ambiguous or unsupported input combinations explicitly."
+[context]
+id = "432-relative-dates"
+status = "complete"
+branch = "feat/relative-dates"
+depends_on = ["408-timestamp-input","411-session-sleep"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/datetime.c","src/backend/utils/adt/timestamp.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare the relative-date transaction script, input functions, bound parameters, time zone overrides and day boundaries."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/relative_dates.py && python3 tests/timestamp_input.py && python3 tests/sql_differential.py --current-timestamp-only","RUST_MIN_STACK=8388608 cargo test --bin squeal timestamptz::tests"]
+evidence = ["docs/RELATIVE-DATES.md"]

@@ -1,5 +1,5 @@
-//! Calendar input for timestamp without time zone. A supplied zone must
-//! resolve even though it does not shift the timestamp's wall clock.
+//! Shared calendar input. A timestamp without time zone must validate
+//! a supplied zone even though that does not shift the wall clock.
 use super::*;
 use crate::sql::{date, timestamptz, timetz, timezone};
 
@@ -39,11 +39,20 @@ fn validate_zone(zone: &str, original: &str) -> Result<()> {
     ))
 }
 
-pub(super) fn decode(original: &str, context: EvaluationContext) -> Result<i64> {
+pub(in crate::sql) fn decode(
+    original: &str,
+    context: EvaluationContext,
+    zoned: bool,
+) -> Result<i64> {
+    let typename = if zoned {
+        "timestamp with time zone"
+    } else {
+        "timestamp"
+    };
     let syntax = || {
         SqlError::new(
             "22007",
-            format!("invalid input syntax for type timestamp: \"{original}\""),
+            format!("invalid input syntax for type {typename}: \"{original}\""),
         )
     };
     let field = || {
@@ -85,7 +94,12 @@ pub(super) fn decode(original: &str, context: EvaluationContext) -> Result<i64> 
             }
         } else if word.starts_with(['-', '+'])
             || (i > 0
-                && i + 1 == tokens.len()
+                && (i + 1 == tokens.len()
+                    || zoned
+                        && clock.is_some()
+                        && tokens.get(i + 1).is_some_and(|year| {
+                            year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())
+                        }))
                 && !matches!(word, "BC" | "AD")
                 && word.starts_with(|c: char| c.is_ascii_alphabetic())
                 && (word.contains('/')
@@ -122,6 +136,14 @@ pub(super) fn decode(original: &str, context: EvaluationContext) -> Result<i64> 
     }
     validate_zone(zone, original)?;
     let mut calendar = dates.join(" ");
+    if zoned && calendar == "NOW" {
+        if clock.is_some() || meridian.is_some() || !zone.is_empty() {
+            return Err(syntax());
+        }
+        let now = context.transaction_timestamp.ok_or_else(unsupported)?;
+        timestamptz::validate_input(now)?;
+        return Ok(now);
+    }
     if calendar == "NOW" && clock.is_none() && meridian.is_none() {
         return timestamptz::to_timestamp(
             context.transaction_timestamp.ok_or_else(unsupported)?,
@@ -148,6 +170,14 @@ pub(super) fn decode(original: &str, context: EvaluationContext) -> Result<i64> 
     if matches!(date, i32::MIN | i32::MAX) {
         return Err(syntax());
     }
+    let finish = |micros| {
+        let local = combine(date, micros, range)?;
+        if zoned {
+            timestamptz::interpret(local, zone, context)
+        } else {
+            Ok(local)
+        }
+    };
     let mut time = clock.map(str::to_owned);
     if let Some(t) = time.as_mut() {
         if t.len() == 6 && t.bytes().all(|b| b.is_ascii_digit()) {
@@ -158,6 +188,12 @@ pub(super) fn decode(original: &str, context: EvaluationContext) -> Result<i64> 
             if !f.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(syntax());
             }
+            if zoned {
+                return Err(SqlError::new(
+                    "0A000",
+                    "timestamptz input supports at most six fractional digits",
+                ));
+            }
             let rounded = (format!("0.{f}").parse::<f64>().map_err(|_| syntax())? * 1e6)
                 .round_ties_even() as i64;
             t.truncate(t.len() - f.len() - 1);
@@ -166,13 +202,13 @@ pub(super) fn decode(original: &str, context: EvaluationContext) -> Result<i64> 
             if micros > DAY {
                 return Err(field());
             }
-            return combine(date, micros, range);
+            return finish(micros);
         }
     } else if meridian.is_some() {
         return Err(syntax());
     }
     let micros = adjust(parse_time(time.as_deref(), syntax, field)?, meridian, field)?;
-    combine(date, micros, range)
+    finish(micros)
 }
 
 fn combine(date: i32, micros: i64, range: impl Fn() -> SqlError) -> Result<i64> {

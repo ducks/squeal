@@ -4522,7 +4522,7 @@ fn evaluate_scalar(
                 }
                 let timestamptz = matches!(expr.ty, Type::Timestamptz(_));
                 let value = if timestamptz {
-                    super::timestamptz::input(text, context.timezone)?
+                    super::timestamptz::input_with_context(text, context)?
                 } else {
                     super::timestamp::input_with_context(text, context)?
                 };
