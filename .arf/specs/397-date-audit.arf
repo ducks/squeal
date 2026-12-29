@@ -1,0 +1,15 @@
+what = "Audit the independent date regression."
+why = "All rows and its sole user relation are created in date.sql."
+how = "Check unchanged output on an empty Squeal database and retain conservative dependencies elsewhere."
+backup = "Require the full schedule before recording a new total."
+[context]
+id = "397-date-audit"
+status = "complete"
+branch = "feat/date-audit"
+depends_on = ["394-date-extract-fields","395-date-constructors","396-date-input-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/date.sql"]
+acceptance = ["Verify the complete unchanged file against the pinned tools."]
+validation = ["cargo test --bin squeal-regress standalone"]
+evidence = ["docs/STANDALONE-AUDIT.md"]
