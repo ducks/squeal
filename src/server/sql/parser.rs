@@ -2901,9 +2901,16 @@ impl Parser<'_> {
         Ok(derived)
     }
 
+    fn query_relation(&mut self) -> Result<RelationName> {
+        let index = self.cursor;
+        let mut name = self.relation_name()?;
+        name.position = Some(self.tokens[index].position);
+        Ok(name)
+    }
+
     fn only_relation(&mut self) -> Result<RelationName> {
         let wrapped = self.eat("(");
-        let name = self.relation_name()?;
+        let name = self.query_relation()?;
         if wrapped {
             self.expect(")")?;
         }
@@ -2926,7 +2933,7 @@ impl Parser<'_> {
         if self.eat("only") {
             return Ok(Source::Only(self.only_relation()?, None));
         }
-        let name = self.relation_name()?;
+        let name = self.query_relation()?;
         self.inheritance_marker()?;
         Ok(Source::Table(name, None))
     }
@@ -2939,7 +2946,7 @@ impl Parser<'_> {
             ));
         }
         let lateral = self.eat("lateral");
-        let name = self.relation_name()?;
+        let name = self.query_relation()?;
         if self.eat("(") {
             if name.catalog_visible() {
                 let function = match name.name.as_str() {
@@ -3503,6 +3510,9 @@ impl Parser<'_> {
             if items.is_empty()
                 && (self.cursor == self.tokens.len() || self.is(";") || self.is("from"))
             {
+                if distinct {
+                    return Err(self.syntax());
+                }
                 break;
             }
             if self.is("array")
@@ -3700,16 +3710,22 @@ impl Parser<'_> {
         let mut group_by = Vec::new();
         if self.eat("group") {
             self.expect("by")?;
-            if self.is("(")
-                && self.tokens.get(self.cursor + 1).is_some_and(
-                    |token| matches!(&token.kind, TokenKind::Symbol(symbol) if symbol == ")"),
-                )
-            {
+            let saved = self.cursor;
+            let sets = self.eat("grouping") && self.eat("sets") && self.eat("(");
+            if !sets {
+                self.cursor = saved;
+            }
+            if self.eat("(") && self.eat(")") {
+                if sets {
+                    self.expect(")")?;
+                }
+                self.check_group_lock()?;
                 return Err(SqlError::new(
                     "0A000",
                     "empty grouping sets are not supported",
                 ));
             }
+            self.cursor = saved;
             loop {
                 if group_by.len() == 128 {
                     return Err(SqlError::new("54000", "group key limit exceeded"));
@@ -3783,6 +3799,30 @@ impl Parser<'_> {
         }
     }
 
+    fn check_group_lock(&mut self) -> Result<()> {
+        let saved = self.cursor;
+        if self.eat("for") {
+            let strength = if self.eat("update") {
+                Some("UPDATE")
+            } else if self.eat("share") {
+                Some("SHARE")
+            } else if self.eat("key") && self.eat("share") {
+                Some("KEY SHARE")
+            } else if self.eat("no") && self.eat("key") && self.eat("update") {
+                Some("NO KEY UPDATE")
+            } else {
+                None
+            };
+            if let Some(strength) = strength {
+                return Err(SqlError::new(
+                    "0A000",
+                    format!("FOR {strength} is not allowed with GROUP BY clause"),
+                ));
+            }
+        }
+        self.cursor = saved;
+        Ok(())
+    }
     fn select_tail(&mut self, mut query: Select) -> Result<Select> {
         while self.eat("union") {
             if query.unions.len() >= 15 {
@@ -3855,6 +3895,9 @@ impl Parser<'_> {
             } else {
                 break;
             }
+        }
+        if !query.group_by.is_empty() {
+            self.check_group_lock()?;
         }
         query.memberships = std::mem::replace(&mut self.memberships, outer).unwrap();
         query.order = order;
@@ -6514,7 +6557,7 @@ impl Parser<'_> {
         }
         if self.eat("delete") {
             self.expect("from")?;
-            let name = self.relation_name()?;
+            let name = self.query_relation()?;
             let alias = self.optional_relation_alias()?;
             if self.is("using") {
                 return Err(SqlError::new("0A000", "DELETE USING is not supported"));

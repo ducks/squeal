@@ -1,0 +1,15 @@
+what = "Report missing query targets and invalid grouped locking and DISTINCT syntax."
+why = "Clients use positions and SQLSTATE to identify bad expressions and relations."
+how = "Carry query source locations independently from catalog identity and reject incompatible query clauses."
+backup = "Keep locking and empty grouping set execution unsupported."
+[context]
+id = "385-query-errors"
+status = "complete"
+branch = "feat/query-errors"
+depends_on = ["374-inherited-scans"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/analyze.c","src/backend/parser/parse_relation.c","src/test/regress/sql/errors.sql"]
+acceptance = ["Compare SQLSTATE, messages and positions for SELECT and DELETE errors."]
+validation = ["cargo build --bin squeal && python3 tests/query_errors.py"]
+evidence = ["docs/QUERY-ERRORS.md"]

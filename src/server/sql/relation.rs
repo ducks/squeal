@@ -15,11 +15,30 @@ impl SearchPath {
 }
 
 /// Qualification is separate from identifiers, which may themselves contain dots.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelationName {
     pub schema: Option<String>,
     pub name: String,
+    #[serde(skip)]
+    pub(crate) position: Option<usize>,
+}
+
+// Locations are ephemeral and never participate in catalog identity.
+impl PartialEq for RelationName {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema == other.schema && self.name == other.name
+    }
+}
+impl PartialOrd for RelationName {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for RelationName {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (&self.schema, &self.name).cmp(&(&other.schema, &other.name))
+    }
 }
 
 pub(crate) fn unqualified(key: &str) -> &str {
@@ -30,7 +49,11 @@ pub(crate) fn unqualified(key: &str) -> &str {
 
 impl RelationName {
     pub fn new(schema: Option<String>, name: String) -> Self {
-        Self { schema, name }
+        Self {
+            schema,
+            name,
+            position: None,
+        }
     }
 
     pub fn catalog_visible(&self) -> bool {

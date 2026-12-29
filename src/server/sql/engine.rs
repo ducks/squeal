@@ -1348,7 +1348,11 @@ fn lookup_table<'a>(
     path.public_visible(name.schema.as_deref())
         .then(|| catalog.tables.get(&name.name))
         .flatten()
-        .ok_or_else(|| SqlError::new("42P01", format!("relation \"{name}\" does not exist")))
+        .ok_or_else(|| {
+            let mut error = SqlError::new("42P01", format!("relation \"{name}\" does not exist"));
+            error.position = name.position;
+            error
+        })
 }
 fn clip_identifier(value: &str, available: usize) -> &str {
     let mut end = value.len().min(available);
