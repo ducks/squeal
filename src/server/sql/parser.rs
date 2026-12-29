@@ -1,4 +1,5 @@
 mod aggregate;
+mod support_function;
 mod write_rule;
 use super::relation::RelationName;
 use super::types::*;
@@ -515,7 +516,7 @@ pub enum Statement {
     CreateSequence(RelationName, super::sequence::Options),
     CastDdl(Box<super::base::Ddl>),
     CreateEnum(RelationName, Vec<String>),
-    CreateRange(RelationName, super::ranges::Definition),
+    CreateRange(RelationName, RangeSpec),
     Mutation(
         RelationName,
         Option<Vec<(String, Expr)>>,
@@ -864,6 +865,12 @@ mod dollar_tests {
         assert!(matches!(&tokenize(&sql).unwrap()[0].kind,
             TokenKind::String(s) if s == &body));
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct RangeSpec {
+    pub definition: super::ranges::Definition,
+    pub difference: Option<RelationName>,
 }
 
 struct Parser<'a> {
@@ -7307,12 +7314,13 @@ impl Parser<'_> {
         Ok(options)
     }
 
-    fn range_definition(&mut self) -> Result<super::ranges::Definition> {
+    fn range_definition(&mut self) -> Result<RangeSpec> {
         use super::ranges::Definition;
         self.expect("(")?;
         let mut subtype = None;
         let mut diff = None;
         let mut collation = None;
+        let mut opclass = None;
         loop {
             let key = self.identifier()?;
             self.expect("=")?;
@@ -7320,7 +7328,8 @@ impl Parser<'_> {
                 "subtype" => subtype.replace(self.datatype()?).is_some(),
                 "subtype_diff" => diff.replace(self.relation_name()?).is_some(),
                 "collation" => collation.replace(self.relation_name()?).is_some(),
-                "canonical" | "subtype_opclass" | "multirange_type_name" => {
+                "subtype_opclass" => opclass.replace(self.relation_name()?).is_some(),
+                "canonical" | "multirange_type_name" => {
                     return Err(SqlError::new("0A000", "unsupported range attribute"));
                 }
                 _ => {
@@ -7338,18 +7347,30 @@ impl Parser<'_> {
             }
             self.expect(",")?;
         }
-        match subtype {
+        if let Some(class) = &opclass {
+            if !class.catalog_visible() || class.name != "text_pattern_ops" {
+                return Err(SqlError::new("0A000", "unsupported range operator class"));
+            }
+            if let Some(ty) = subtype.filter(|t| *t != Type::Text) {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        "operator class \"{class}\" does not accept data type {}",
+                        ty.display_name()
+                    ),
+                ));
+            }
+        }
+        let definition = match subtype {
             None => Err(SqlError::new(
                 "42601",
                 "type attribute \"subtype\" is required",
             )),
-            Some(Type::Domain(super::domains::Domain::UserInt4(id)))
-                if diff.is_none() && collation.is_none() =>
-            {
+            Some(Type::Domain(super::domains::Domain::UserInt4(id))) if collation.is_none() => {
                 Ok(Definition::Int4Domain(id))
             }
-            Some(Type::Int4) if diff.is_none() && collation.is_none() => Ok(Definition::Int4),
-            Some(Type::Composite(id)) if diff.is_none() && collation.is_none() => {
+            Some(Type::Int4) if collation.is_none() => Ok(Definition::Int4),
+            Some(Type::Composite(id)) if collation.is_none() => {
                 let fields = self
                     .enums
                     .and_then(|r| r.base.composites.get(&id))
@@ -7364,14 +7385,10 @@ impl Parser<'_> {
                 }
                 Ok(Definition::Int4Composite(id, fields.len() as u8))
             }
-            Some(Type::Array(super::array::Element::Int4))
-                if diff.is_none() && collation.is_none() =>
-            {
+            Some(Type::Array(super::array::Element::Int4)) if collation.is_none() => {
                 Ok(Definition::Int4Array)
             }
-            Some(Type::Varbit(_)) if diff.is_none() && collation.is_none() => {
-                Ok(Definition::Varbit)
-            }
+            Some(Type::Varbit(_)) if collation.is_none() => Ok(Definition::Varbit),
             Some(
                 Type::Int4
                 | Type::Float8
@@ -7381,35 +7398,30 @@ impl Parser<'_> {
                 "42809",
                 "range collation specified but subtype does not support collation",
             )),
-            Some(Type::Float8) if diff.is_none() => Ok(Definition::Float8),
-            Some(Type::Float8)
-                if diff
-                    .as_ref()
-                    .is_some_and(|name| name.catalog_visible() && name.name == "float8mi") =>
-            {
-                Ok(Definition::Float8Diff)
+            Some(Type::Float8) => Ok(Definition::Float8),
+            Some(Type::Text) if opclass.is_some() && collation.is_none() => {
+                Ok(Definition::TextPattern)
             }
-            Some(
-                Type::Float8
-                | Type::Text
-                | Type::Array(super::array::Element::Int4)
-                | Type::Varbit(_),
-            ) if diff.is_some() => Err(SqlError::new(
-                "42883",
-                "unsupported subtype difference function",
-            )),
             Some(Type::Text)
                 if collation
                     .as_ref()
                     .is_some_and(|name| name.catalog_visible() && name.name == "C") =>
             {
-                Ok(Definition::TextC)
+                Ok(if opclass.is_some() {
+                    Definition::TextPatternC
+                } else {
+                    Definition::TextC
+                })
             }
             _ => Err(SqlError::new(
                 "0A000",
                 "unsupported range subtype or collation",
             )),
-        }
+        }?;
+        Ok(RangeSpec {
+            definition,
+            difference: diff,
+        })
     }
     fn hash_class(&mut self) -> Result<Statement> {
         self.expect("class")?;

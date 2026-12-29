@@ -1,5 +1,5 @@
-//! Simplify containment against bound, canonical temporal range constants.
-use super::{Kind as RangeKind, Upper, calls::Op};
+//! Simplify containment against bound, canonical range constants.
+use super::{Definition, Kind as RangeKind, Upper, calls::Op};
 use crate::sql::{
     bind::{self, Bound, Kind},
     types::{Type, Value},
@@ -22,14 +22,19 @@ pub(in crate::sql) fn simplify(expr: &mut Bound) {
     let Kind::Literal(Value::Range(range)) = &range.kind else {
         return;
     };
-    // Restrict duplication and elimination to inexpensive non-null built-ins.
-    // Do not assume custom range operator classes use the default ordering.
-    if !matches!(range.kind, RangeKind::Date | RangeKind::Timestamptz)
-        || !(current_date(element)
-            || matches!(
-                element.kind,
-                Kind::TransactionTimestamp(_) | Kind::ClockTimestamp
-            ))
+    let pattern = matches!(
+        range.kind,
+        RangeKind::User(_, Definition::TextPattern | Definition::TextPatternC)
+    ) && matches!(element.kind, Kind::Column(_));
+    // Restrict duplication to inexpensive expressions. PostgreSQL folds
+    // empty and wholly unbounded constant ranges even for a nullable column.
+    if !pattern
+        && (!matches!(range.kind, RangeKind::Date | RangeKind::Timestamptz)
+            || !(current_date(element)
+                || matches!(
+                    element.kind,
+                    Kind::TransactionTimestamp(_) | Kind::ClockTimestamp
+                )))
     {
         return;
     }
@@ -41,7 +46,11 @@ pub(in crate::sql) fn simplify(expr: &mut Bound) {
         ty: Type::Bool,
         label: "?column?".into(),
         kind: Kind::Binary(
-            op.into(),
+            if pattern {
+                format!("~{op}~")
+            } else {
+                op.into()
+            },
             Box::new(element.clone()),
             Box::new(Bound {
                 kind: Kind::Literal(endpoint.clone()),

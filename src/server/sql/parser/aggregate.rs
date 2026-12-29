@@ -1,3 +1,4 @@
+use super::support_function::{resolve, signature};
 use super::*;
 use crate::sql::{SearchPath, engine::Catalog};
 
@@ -116,70 +117,6 @@ impl Parser<'_> {
         }
         Ok(Statement::AggregateDdl(Box::new(Ddl::Drop(name, args))))
     }
-}
-
-fn signature(catalog: &Catalog, name: &RelationName, args: &[Type]) -> String {
-    let types = args
-        .iter()
-        .map(|ty| {
-            catalog
-                .enum_types()
-                .definitions
-                .get(&(ty.oid() as u32))
-                .map_or_else(|| ty.display_name(), |d| d.name.as_str())
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("{name}({types})")
-}
-
-// Exact support signatures only. The extra arithmetic signatures describe
-// catalog types for DDL validation, never new executable routines.
-fn builtin_result(name: &str, args: &[Type]) -> Option<Type> {
-    use Type::*;
-    if let Some(result) = crate::sql::operator::function_result(name, args) {
-        return Some(result);
-    }
-    match (name, args) {
-        ("int2pl", [Int2, Int2]) | ("int2um", [Int2]) => Some(Int2),
-        ("int4um" | "int4inc", [Int4]) => Some(Int4),
-        ("int8pl", [Int8, Int8]) | ("int8um" | "int8inc", [Int8]) => Some(Int8),
-        ("textcat", [Text, Text]) => Some(Text),
-        _ => crate::sql::engine::builtin_signatures().iter().find_map(
-            |&(oid, _, result, types, _)| {
-                (types == args && crate::sql::functions::name_for_oid(oid) == Some(name))
-                    .then_some(result)
-            },
-        ),
-    }
-}
-
-fn resolve(
-    catalog: &Catalog,
-    path: SearchPath,
-    name: &RelationName,
-    args: &[Type],
-) -> Result<Option<Type>> {
-    if name.catalog_visible() {
-        if let Some(result) = builtin_result(&name.name, args) {
-            return Ok(Some(result));
-        }
-        if name.schema.is_some() || path == SearchPath::Empty {
-            return Ok(None);
-        }
-    }
-    let schema = catalog.function_schema(name, path)?;
-    let Some(id) = catalog.function_oid(&schema, &name.name, args) else {
-        return Ok(None);
-    };
-    let definition = &catalog.routine_registry().definitions[&id];
-    let Some(sql) = &definition.sql else {
-        return Err(unsupported());
-    };
-    if sql.setof {
-        return Err(unsupported());
-    }
-    Ok(Some(sql.result))
 }
 
 impl Ddl {

@@ -49,6 +49,14 @@ fn construct(ty: Type, lo: Option<Value>, hi: Option<Value>, li: bool, ui: bool)
     }
 }
 
+fn element_type(ty: Type) -> Type {
+    if matches!(ty, Type::Collated(_)) {
+        Type::Text
+    } else {
+        ty.base_type()
+    }
+}
+
 fn implicit(from: Type, target: Type) -> bool {
     from == Type::Unknown
         || from.base_type() == target
@@ -182,10 +190,10 @@ impl Op {
             right = bind::coerce_with_context(right, left.ty, context)?;
         }
         let op = match self {
-            Self::Contains if subtype(left.ty) == Some(right.ty.base_type()) => {
+            Self::Contains if subtype(left.ty) == Some(element_type(right.ty)) => {
                 Self::ContainsElement
             }
-            Self::Contained if subtype(right.ty) == Some(left.ty.base_type()) => {
+            Self::Contained if subtype(right.ty) == Some(element_type(left.ty)) => {
                 Self::ElementContained
             }
             _ => self,
@@ -225,7 +233,8 @@ impl Op {
             }
             ContainsElement | ElementContained => {
                 let idx = usize::from(self == ContainsElement);
-                if args.len() != 2 || subtype(args[1 - idx].ty) != Some(args[idx].ty.base_type()) {
+                if args.len() != 2 || subtype(args[1 - idx].ty) != Some(element_type(args[idx].ty))
+                {
                     return Err(invalid());
                 }
                 (Type::Bool, args)
@@ -263,7 +272,10 @@ impl Op {
         if matches!(
             self,
             Construct(Type::Range(
-                super::Kind::Numeric | super::Kind::Date | super::Kind::Timestamptz
+                super::Kind::Numeric
+                    | super::Kind::Date
+                    | super::Kind::Timestamptz
+                    | super::Kind::User(_, Definition::TextPattern | Definition::TextPatternC)
             ))
         ) {
             let literals = args

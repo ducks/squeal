@@ -1700,7 +1700,8 @@ pub(super) fn execute_from(
             catalog.create_owned_type(name, labels, None, context.role_oid)?;
             Ok(Output::command("CREATE TYPE"))
         }
-        Statement::CreateRange(name, definition) => {
+        Statement::CreateRange(name, spec) => {
+            let definition = spec.resolve(catalog, context.search_path)?;
             catalog.create_owned_type(name, vec![], Some(definition), context.role_oid)?;
             Ok(Output::command("CREATE TYPE"))
         }
@@ -4138,6 +4139,9 @@ fn prepare_select_arm<'a>(
         for projection in &mut plan.projections {
             super::ranges::plan::simplify(projection);
         }
+    }
+    if let Some(filter) = &mut plan.filter {
+        super::ranges::plan::simplify(filter);
     }
     predicate::optimize(&mut plan);
     plan_comma_join(&mut plan);

@@ -32,7 +32,14 @@ impl Catalog {
         if self.effective_role(Some(actor))?.1 {
             return Ok(());
         }
-        if let CreateRange(_, crate::sql::ranges::Definition::Int4Composite(id, _)) = statement {
+        if let CreateRange(
+            _,
+            crate::sql::parser::RangeSpec {
+                definition: crate::sql::ranges::Definition::Int4Composite(id, _),
+                ..
+            },
+        ) = statement
+        {
             let acl = &self.namespaces.acls;
             if !acl.inherits(actor, acl.owner_id(*id))
                 && acl.rights.get(id).is_some_and(|roles| {

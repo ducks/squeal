@@ -1,0 +1,15 @@
+what = "Support text_pattern_ops ranges with executable comparisons and resolve subtype difference signatures."
+why = "A custom btree class determines the comparison operators used by range containment."
+how = "Preserve the class in range metadata, fold literal constructors and derive bytewise comparisons for text column filters."
+backup = "Reject unsupported operator classes, difference functions and missing signatures. Compare nullable column behavior with PostgreSQL."
+[context]
+id = "426-range-opclass"
+status = "complete"
+branch = "feat/range-opclass"
+depends_on = ["416-range-plans","418-range-subtypes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/backend/utils/adt/rangetypes.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare containment scans and explains, operator class metadata, diagnostics and restart behavior."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/range_opclass.py && python3 tests/user_ranges.py && python3 tests/range_plans.py && python3 tests/domain_range_subtype.py && python3 tests/temp_tables.py && python3 tests/aggregate_ddl_errors.py"]
+evidence = ["docs/RANGE-OPCLASS.md"]

@@ -25,11 +25,27 @@ pub enum Definition {
     Float8,
     Float8Diff,
     TextC,
+    TextPattern,
+    TextPatternC,
     Int4Array,
     Int4Domain(u32),
     Varbit,
     // Retain the arity so catalog-independent recovery can parse the bounds.
     Int4Composite(u32, u8),
+}
+
+impl Definition {
+    pub fn subtype(self) -> Type {
+        match self {
+            Self::Int4 => Type::Int4,
+            Self::Int4Composite(id, _) => Type::Composite(id),
+            Self::Int4Domain(id) => Type::Domain(super::domains::Domain::UserInt4(id)),
+            Self::TextC | Self::TextPattern | Self::TextPatternC => Type::Text,
+            Self::Int4Array => Type::Array(super::array::Element::Int4),
+            Self::Varbit => Type::Varbit(None),
+            Self::Float8 | Self::Float8Diff => Type::Float8,
+        }
+    }
 }
 
 pub(super) fn btree(ty: Type) -> bool {
@@ -39,7 +55,11 @@ pub(super) fn btree(ty: Type) -> bool {
             Kind::Numeric
                 | Kind::User(
                     _,
-                    Definition::TextC | Definition::Int4Array | Definition::Varbit
+                    Definition::TextC
+                        | Definition::TextPattern
+                        | Definition::TextPatternC
+                        | Definition::Int4Array
+                        | Definition::Varbit
                 )
         )
     )
@@ -128,15 +148,7 @@ impl Kind {
             Self::Timestamptz => Type::Timestamptz(None),
             Self::Date => Type::Date,
             Self::Int8 => Type::Int8,
-            Self::User(_, Definition::Int4) => Type::Int4,
-            Self::User(_, Definition::Int4Domain(id)) => {
-                Type::Domain(super::domains::Domain::UserInt4(id))
-            }
-            Self::User(_, Definition::TextC) => Type::Text,
-            Self::User(_, Definition::Int4Array) => Type::Array(super::array::Element::Int4),
-            Self::User(_, Definition::Varbit) => Type::Varbit(None),
-            Self::User(_, Definition::Int4Composite(id, _)) => Type::Composite(id),
-            Self::User(_, Definition::Float8 | Definition::Float8Diff) => Type::Float8,
+            Self::User(_, definition) => definition.subtype(),
         }
     }
     pub fn input(self, text: &str, context: EvaluationContext) -> Result<Value> {
@@ -231,7 +243,11 @@ impl Kind {
             self,
             Self::User(
                 _,
-                Definition::TextC | Definition::Int4Array | Definition::Varbit
+                Definition::TextC
+                    | Definition::TextPattern
+                    | Definition::TextPatternC
+                    | Definition::Int4Array
+                    | Definition::Varbit
             )
         ) && range.output(Default::default()).len() > super::int4range::MAX_INPUT
         {

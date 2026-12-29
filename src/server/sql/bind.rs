@@ -4060,6 +4060,20 @@ fn evaluate_scalar(
                     }
                 }
                 "and" if a == Value::Bool(false) => Value::Bool(false),
+                "~<~" | "~>~" | "~<=~" | "~>=~" => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Text(a), Value::Text(b)) => Value::Bool(match op.as_str() {
+                            "~<~" => a < b,
+                            "~>~" => a > b,
+                            "~<=~" => a <= b,
+                            _ => a >= b,
+                        }),
+                        _ => {
+                            return Err(SqlError::new("42804", "pattern comparison requires text"));
+                        }
+                    }
+                }
                 "or" if a == Value::Bool(true) => Value::Bool(true),
                 "and" | "or" => {
                     let b = evaluate(b, row, parameters, context)?;

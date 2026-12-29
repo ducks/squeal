@@ -433,8 +433,10 @@ impl Session {
         working.start_temporary(&db.catalog)?;
         if let Some(shared) = shared {
             working.include_join_table(snapshot.unwrap_or(&db.catalog), shared)?;
-            let output =
-                engine::execute_from(statement, &mut working, context, &mut Vec::new(), None)?;
+            let output = working
+                .with_public_ranges(snapshot.unwrap_or(&db.catalog), |catalog| {
+                    engine::execute_from(statement, catalog, context, &mut Vec::new(), None)
+                })?;
             crate::sql::encoding::check_output(&output, encoding, context)?;
             context.check_timeout()?;
             return Ok(output);
@@ -454,19 +456,25 @@ impl Session {
             Statement::LockRows(_) => Some(None),
             _ => None,
         };
-        let output =
-            match engine::execute_from(statement, &mut working, context, &mut Vec::new(), source) {
-                Ok(output) => output,
-                Err(error) => {
-                    if command.is_some() {
-                        if let Some(base) = slot.as_mut() {
-                            base.merge_sequence_state(&working);
-                            base.restore_headers(&working, idle);
-                        }
+        let result = if matches!(statement, Statement::Select(_) | Statement::Explain(..)) {
+            working.with_public_ranges(snapshot.unwrap_or(&db.catalog), |catalog| {
+                engine::execute_from(statement, catalog, context, &mut Vec::new(), source)
+            })
+        } else {
+            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)
+        };
+        let output = match result {
+            Ok(output) => output,
+            Err(error) => {
+                if command.is_some() {
+                    if let Some(base) = slot.as_mut() {
+                        base.merge_sequence_state(&working);
+                        base.restore_headers(&working, idle);
                     }
-                    return Err(error);
                 }
-            };
+                return Err(error);
+            }
+        };
         if let Some(target) = command {
             working.temp_command(slot.as_deref(), target.as_deref())?
         }
