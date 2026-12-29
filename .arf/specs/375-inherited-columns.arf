@@ -1,0 +1,15 @@
+what = "Rename and append nullable columns throughout inherited table hierarchies."
+why = "The create_misc regression evolves populated relations with a shared descendant."
+how = "Resolve columns by name on each heap, append NULL for existing rows and merge compatible inherited definitions."
+backup = "Reject conflicting names, incompatible types, partial inheritance changes and unsupported dependencies before publishing."
+[context]
+id = "375-inherited-columns"
+status = "complete"
+branch = "feat/inherited-columns"
+depends_on = ["042-setup-inheritance","232-column-rewrite"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/backend/parser/gram.y","src/test/regress/sql/create_misc.sql"]
+acceptance = ["Compare recursive rename and add, diamond merges, failed changes, rollback and restart."]
+validation = ["cargo build --bin squeal && python3 tests/inherited_columns.py && python3 tests/inheritance.py && python3 tests/typed_tables.py && python3 tests/owned_relations.py"]
+evidence = ["docs/INHERITED-COLUMNS.md"]

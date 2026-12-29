@@ -380,6 +380,9 @@ struct Table {
     null_counts: Option<(usize, Vec<usize>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     parents: Vec<String>,
+    // Physical slots in merged parent order, omitted for a prefix layout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inherited_slots: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     foreign_keys: Vec<foreign_key::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2353,6 +2356,7 @@ pub(super) fn execute_from(
                     null_counts: None,
                     primary_key: None,
                     parents,
+                    inherited_slots: Vec::new(),
                     foreign_keys: Vec::new(),
                     triggers: Vec::new(),
                     rules: Vec::new(),

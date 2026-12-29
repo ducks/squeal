@@ -4725,7 +4725,18 @@ impl Parser<'_> {
             self.expect("table")?;
             let only = self.eat("only");
             let name = self.relation_name()?;
+            if self.eat("*") && (only || !(self.is("add") || self.is("rename"))) {
+                return Err(self.fail("unsupported recursive ALTER TABLE"));
+            }
             self.typed_alter(&name)?;
+            if self.eat("rename") {
+                self.expect("column")?;
+                let old = self.identifier()?;
+                self.expect("to")?;
+                return Ok(
+                    RoleCommand::RenameColumn(name, old, self.identifier()?, only).statement(),
+                );
+            }
             if self.eat("validate") {
                 self.expect("constraint")?;
                 return Ok(Statement::NullConstraint(name, self.identifier()?, None));
@@ -4789,7 +4800,9 @@ impl Parser<'_> {
             if self.eat("add") {
                 if self.eat("column") {
                     let column = self.identifier()?;
-                    return Ok(RoleCommand::AddColumn(name, column, self.datatype()?).statement());
+                    return Ok(
+                        RoleCommand::AddColumn(name, column, self.datatype()?, only).statement()
+                    );
                 }
                 let constraint = if self.eat("constraint") {
                     Some(self.identifier()?)

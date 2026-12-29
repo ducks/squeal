@@ -105,6 +105,9 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
     let invalid = || limit("invalid stored inheritance metadata");
     for (name, child) in &catalog.tables {
         if child.parents.is_empty() {
+            if !child.inherited_slots.is_empty() {
+                return Err(invalid());
+            }
             continue;
         }
         // INHERITS is only supported at creation. Strictly older parent OIDs
@@ -126,7 +129,12 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
             }
             for (i, column) in table.columns.iter().enumerate() {
                 let next = columns.len();
-                let index = *columns.entry(&column.name).or_insert(next);
+                let ordinal = *columns.entry(&column.name).or_insert(next);
+                let index = if child.inherited_slots.is_empty() {
+                    ordinal
+                } else {
+                    usize::from(*child.inherited_slots.get(ordinal).ok_or_else(invalid)?)
+                };
                 let target = child.columns.get(index).ok_or_else(invalid)?;
                 if column.name != target.name
                     || column.ty != target.ty
@@ -135,6 +143,9 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
                     return Err(invalid());
                 }
             }
+        }
+        if !child.inherited_slots.is_empty() && child.inherited_slots.len() != columns.len() {
+            return Err(invalid());
         }
     }
     Ok(())
@@ -271,4 +282,229 @@ fn recovery_rejects_invalid_parentage() {
     }
     catalog.tables.get_mut("child").unwrap().columns.swap(0, 1);
     assert!(catalog.validate().is_err());
+}
+
+// Administration stages the entire hierarchy in one catalog snapshot. Validate
+// ownership and dependencies for each affected relation before publishing it.
+impl Catalog {
+    fn column_target(&self, name: &str, actor: u32, typed_error: &str) -> Result<&Table> {
+        self.check_relation_owner(actor, name, "table")?;
+        let table = self
+            .tables
+            .get(name)
+            .ok_or_else(|| SqlError::new("42809", "expected a table"))?;
+        if self.enum_types().base.tables.contains_key(name) {
+            return Err(SqlError::new("42809", typed_error));
+        }
+        if self.materialized(name)
+            || self.partitioned(name)
+            || table.parents.iter().any(|p| self.partitioned(p))
+            || !table.triggers.is_empty()
+            || !table.rules.is_empty()
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported column change dependencies",
+            ));
+        }
+        self.require_no_view_dependents(name)?;
+        Ok(table)
+    }
+
+    pub(super) fn rename_column(
+        &mut self,
+        root: &str,
+        old: &str,
+        new: &str,
+        only: bool,
+        actor: u32,
+    ) -> Result<()> {
+        self.column_target(root, actor, "cannot rename column of typed table")?;
+        if system_column(old) {
+            return Err(SqlError::new(
+                "0A000",
+                format!("cannot rename system column \"{old}\""),
+            ));
+        }
+        check_name(new)?;
+        if only && self.has_children(root) {
+            return Err(SqlError::new(
+                "42P16",
+                format!("inherited column \"{old}\" must be renamed in child tables too"),
+            ));
+        }
+        let mut targets = vec![root.to_owned()];
+        targets.extend(self.descendants(root).into_iter().map(str::to_owned));
+        let affected: BTreeSet<_> = targets.iter().collect();
+        for name in &targets {
+            let table = self.column_target(name, actor, "cannot rename column of typed table")?;
+            if !table.checks.is_empty()
+                || !table.defaults.is_empty()
+                || table.index_names().next().is_some()
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "cannot rename columns with these dependencies",
+                ));
+            }
+            if !table.columns.iter().any(|c| c.name == old) {
+                return Err(SqlError::new(
+                    "42703",
+                    format!("column \"{old}\" does not exist"),
+                ));
+            }
+            if table.parents.iter().any(|p| {
+                !affected.contains(p) && self.tables[p].columns.iter().any(|c| c.name == old)
+            }) {
+                return Err(SqlError::new(
+                    "42P16",
+                    format!("cannot rename inherited column \"{old}\""),
+                ));
+            }
+            if table.columns.iter().any(|c| c.name == new) {
+                return Err(duplicate(name, new));
+            }
+        }
+        for name in targets {
+            let table = self.tables.get_mut(&name).unwrap();
+            let column = table.columns.iter_mut().find(|c| c.name == old).unwrap();
+            column.name = new.into();
+        }
+        Ok(())
+    }
+
+    pub(super) fn add_column(
+        &mut self,
+        root: &str,
+        column: &str,
+        ty: Type,
+        only: bool,
+        actor: u32,
+        notices: &mut Vec<crate::sql::Notice>,
+    ) -> Result<()> {
+        if !matches!(
+            ty,
+            Type::Text | Type::Int4 | Type::Int8 | Type::Int2 | Type::Bool
+        ) {
+            return Err(SqlError::new("0A000", "unsupported ADD COLUMN type"));
+        }
+        check_name(column)?;
+        let mut pending = vec![root.to_owned()];
+        let mut children = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if name != root {
+                children.insert(name.clone());
+            }
+            let table = self.column_target(&name, actor, "cannot add column to typed table")?;
+            if let Some(existing) = table.columns.iter().find(|c| c.name == column) {
+                if name == root {
+                    return Err(duplicate(root, column));
+                }
+                if existing.ty != ty {
+                    return Err(SqlError::new(
+                        "42804",
+                        format!(
+                            "child table \"{name}\" has different type for column \"{column}\""
+                        ),
+                    ));
+                }
+                notices.push(SqlError::new(
+                    "00000",
+                    format!("merging definition of column \"{column}\" for child \"{name}\""),
+                ));
+                // Its descendants already inherit this definition. In a
+                // diamond only the first incoming edge needs to recurse.
+                continue;
+            }
+            if table.columns.len() >= MAX_COLUMNS {
+                return Err(limit("catalog capacity exceeded"));
+            }
+            let start = pending.len();
+            pending.extend(
+                self.tables
+                    .iter()
+                    .filter(|(_, child)| child.parents.contains(&name))
+                    .map(|(n, _)| n.clone()),
+            );
+            if only && pending.len() != start {
+                return Err(SqlError::new(
+                    "42P16",
+                    "column must be added to child tables too",
+                ));
+            }
+            pending[start..].sort_by_key(|n| std::cmp::Reverse(self.relation_oids[n]));
+            let t = self.tables.get_mut(&name).unwrap();
+            t.columns.push(Column {
+                name: column.into(),
+                qualifier: Some(name.clone()),
+                ty,
+            });
+            t.rows = t
+                .rows
+                .iter()
+                .cloned()
+                .map(|mut row| {
+                    row.push(Value::Null);
+                    row
+                })
+                .collect::<Vec<_>>()
+                .into();
+            t.null_counts = None;
+        }
+        // Recompute once all incoming edges are complete. Appending after
+        // local columns can move an inherited field out of the prefix.
+        for name in children {
+            let child = &self.tables[&name];
+            let mut seen = BTreeSet::new();
+            let mut slots = Vec::new();
+            for parent in &child.parents {
+                for c in &self.tables[parent].columns {
+                    if seen.insert(&c.name) {
+                        let slot = child
+                            .columns
+                            .iter()
+                            .position(|other| other.name == c.name)
+                            .ok_or_else(|| limit("missing inherited column"))?;
+                        slots.push(
+                            u8::try_from(slot)
+                                .map_err(|_| limit("invalid inherited column position"))?,
+                        );
+                    }
+                }
+            }
+            if slots
+                .iter()
+                .enumerate()
+                .all(|(i, &slot)| i == usize::from(slot))
+            {
+                slots.clear();
+            }
+            self.tables.get_mut(&name).unwrap().inherited_slots = slots;
+        }
+        Ok(())
+    }
+}
+
+fn system_column(name: &str) -> bool {
+    matches!(
+        name,
+        "ctid" | "xmin" | "xmax" | "cmin" | "cmax" | "tableoid"
+    )
+}
+
+fn check_name(name: &str) -> Result<()> {
+    if system_column(name) {
+        return Err(SqlError::new(
+            "42701",
+            format!("column name \"{name}\" conflicts with a system column name"),
+        ));
+    }
+    Ok(())
+}
+
+fn duplicate(table: &str, column: &str) -> SqlError {
+    SqlError::new(
+        "42701",
+        format!("column \"{column}\" of relation \"{table}\" already exists"),
+    )
 }

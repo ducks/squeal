@@ -315,34 +315,14 @@ impl Catalog {
                         candidate.change_owner(&n.name, &owner, "view", actor)?;
                         "ALTER VIEW"
                     }
-                    Command::AddColumn(n, col, ty) => {
+                    Command::AddColumn(n, col, ty, only) => {
                         require_writable_with_path(&n, path, "table")?;
-                        candidate.check_relation_owner(actor, &n.name, "table")?;
-                        if candidate.enum_types().base.tables.contains_key(&n.name) {
-                            return Err(SqlError::new("42809", "cannot add column to typed table"));
-                        }
-                        let t = candidate
-                            .tables
-                            .get_mut(&n.name)
-                            .ok_or_else(|| SqlError::new("42P01", "table does not exist"))?;
-                        if !t.rows.is_empty()
-                            || !t.parents.is_empty()
-                            || !matches!(ty, Type::Text | Type::Int4 | Type::Bool)
-                        {
-                            return Err(SqlError::new("0A000", "unsupported ADD COLUMN"));
-                        }
-                        if t.columns.iter().any(|c| c.name == col) {
-                            return Err(SqlError::new(
-                                "42701",
-                                format!("column \"{col}\" of relation \"{n}\" already exists"),
-                            ));
-                        }
-                        t.columns.push(Column {
-                            name: col,
-                            qualifier: Some(n.name),
-                            ty,
-                        });
-                        t.null_counts = None;
+                        candidate.add_column(&n.name, &col, ty, only, actor, notices)?;
+                        "ALTER TABLE"
+                    }
+                    Command::RenameColumn(n, old, new, only) => {
+                        require_writable_with_path(&n, path, "table")?;
+                        candidate.rename_column(&n.name, &old, &new, only, actor)?;
                         "ALTER TABLE"
                     }
                     Command::DropOwned(roles) => {
