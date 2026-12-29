@@ -1,3 +1,4 @@
+mod calendar_input;
 use super::types::*;
 
 pub const MIN_TIMESTAMP: i64 = -211_813_488_000_000_000;
@@ -25,6 +26,17 @@ fn unsupported() -> SqlError {
         "0A000",
         "timestamp input supports numeric ISO dates and times, BC/AD, epoch and infinity only",
     )
+}
+
+pub fn input_with_context(original: &str, context: EvaluationContext) -> Result<i64> {
+    match original
+        .trim_matches(whitespace)
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "infinity" | "+infinity" | "-infinity" | "epoch" => input(original),
+        _ => calendar_input::decode(original, context),
+    }
 }
 
 pub fn input(original: &str) -> Result<i64> {

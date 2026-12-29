@@ -215,8 +215,6 @@ def observe_prepared_settings(port):
 
 
 def check_explicit_scope_gaps(reference_port, squeal_port):
-    # PostgreSQL accepts these forms; Squeal deliberately rejects them rather
-    # than claim its bounded ISO codec implements the complete date parser.
     spellings = ['January 1, 2000', '20000101', '2000/01/01',
                  '2000-01-01 00:00:00.0000005',
                  '2000-01-01 00:00:00.0000015', '2000-01-01 23:59:59.9999995']
@@ -226,5 +224,8 @@ def check_explicit_scope_gaps(reference_port, squeal_port):
         expected = observe(reference_port, sql, [], [], [], [])
         actual = observe(squeal_port, sql, [], [], [], [])
         assert not any(tag == 'E' for tag, _ in expected), (sql, expected)
-        assert [(tag, value) for tag, value in actual if tag == 'E'] == [('E', '0A000')], (sql, actual)
-    print(f'{len(queries)} explicit timestamp scope gaps asserted, no parity credit: non-ISO/zone spellings, submicrosecond input and declared precision above six.')
+        if sql == queries[-1]:
+            assert [(tag, value) for tag, value in actual if tag == 'E'] == [('E', '0A000')], (sql, actual)
+        else:
+            assert actual == expected, (sql, expected, actual)
+    print('6 calendar and fractional inputs matched. Declared precision above six still unsupported.')

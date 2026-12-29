@@ -43,6 +43,10 @@ impl Entry {
     }
 }
 
+pub(in crate::sql) fn known(name: &str) -> Result<bool> {
+    Ok(zones()?.keys().any(|zone| zone.eq_ignore_ascii_case(name)))
+}
+
 fn zones() -> Result<&'static Zones> {
     static MAP: OnceLock<Result<Zones>> = OnceLock::new();
     MAP.get_or_init(|| {
