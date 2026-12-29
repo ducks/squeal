@@ -29,6 +29,7 @@ fn validate_zone(zone: &str, original: &str) -> Result<()> {
     }
     if matches!(zone, "Z" | "ZULU" | "UTC" | "GMT")
         || timetz::fixed_offset(zone).is_some()
+        || timezone::views::dynamic_zone(zone).is_some()
         || timezone::views::known(zone)?
     {
         return Ok(());
@@ -105,6 +106,7 @@ pub(in crate::sql) fn decode(
                 && (word.contains('/')
                     || word.contains(['+', '-'])
                     || timetz::fixed_offset(word).is_some()
+                    || timezone::views::dynamic_zone(word).is_some()
                     || matches!(word, "ZULU" | "GMT" | "UTC" | "Z")))
         {
             if !zone.is_empty() {

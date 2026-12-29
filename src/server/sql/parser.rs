@@ -2159,7 +2159,8 @@ impl Parser<'_> {
                 };
                 continue;
             }
-            if minimum <= 10
+            // A postfix cast belongs to the zone operand. Chained ATs associate left.
+            if minimum <= 9
                 && self.is("at")
                 && matches!(self.tokens.get(self.cursor+1).map(|t| &t.kind),Some(TokenKind::Word(w)) if matches!(w.as_str(),"local"|"time"))
             {
@@ -2169,7 +2170,7 @@ impl Parser<'_> {
                 if !self.eat("local") {
                     self.expect("time")?;
                     self.expect("zone")?;
-                    args.push(self.expr(11)?);
+                    args.push(self.expr(10)?);
                 }
                 left = Expr {
                     position: at,

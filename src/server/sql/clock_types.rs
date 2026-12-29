@@ -705,7 +705,7 @@ pub(super) fn scaled_part(n: i128, scale: u32, float: bool, epoch: bool) -> Resu
     Ok(Value::Numeric(super::numeric::input(&number)?))
 }
 
-pub(super) fn zone_offset(text: &str) -> Result<i32> {
+pub(super) fn timestamp_zone_offset(text: &str) -> Result<i32> {
     let invalid =
         |reason: &str| SqlError::new("22023", format!("interval time zone \"{text}\" {reason}"));
     if text.ends_with("infinity") {
@@ -715,14 +715,19 @@ pub(super) fn zone_offset(text: &str) -> Result<i32> {
     if v.months != 0 || v.days != 0 {
         return Err(invalid("must not include months or days"));
     }
-    let seconds = v.micros / SECOND;
-    if seconds.abs() >= 16 * 3600 {
+    i32::try_from(v.micros / SECOND)
+        .map_err(|_| SqlError::new("0A000", "time zone displacement exceeds supported range"))
+}
+
+pub(super) fn zone_offset(text: &str) -> Result<i32> {
+    let seconds = timestamp_zone_offset(text)?;
+    if seconds.unsigned_abs() >= 16 * 3600 {
         return Err(SqlError::new(
             "0A000",
             "time zone displacement exceeds supported range",
         ));
     }
-    Ok(seconds as i32)
+    Ok(seconds)
 }
 
 pub(super) fn verbose_zone_interval(text: &str) -> Result<String> {
