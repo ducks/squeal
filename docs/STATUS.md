@@ -1,14 +1,22 @@
 # Implementation status
 
-Updated 2026-12-28 UTC.
+Updated 2026-12-29 UTC.
 
-[Full PostgreSQL 18.7 schedule](../evidence/milestones/216-upstream-relations.json)
-at 2c17bb6 qualified **76/235**. All 60 passes from the
-[previous milestone](../evidence/milestones/175-upstream-schema-enum.json) held.
-Both engines passed the 62 standalone scripts. Squeal also passed setup
-and 13 scripts that rely on it. See [reproduction steps](COMPATIBILITY-REPORTING.md).
+[Full PostgreSQL 18.7 schedule](../evidence/milestones/310-upstream-century.json)
+at 47b4733 qualified **101/235**. All 76 passes from the
+[previous milestone](../evidence/milestones/216-upstream-relations.json) held.
+Both engines passed the 81 standalone scripts. Squeal also passed setup
+and 19 scripts that rely on it. See [reproduction steps](COMPATIBILITY-REPORTING.md).
 
-The 16 gains cover geometry, tuple identifiers, role attributes and passwords,
+The new passes cover operators, covering indexes, roles, locks,
+[replica identity](REPLICA-CONSTRAINTS.md), catalog views, network types,
+floating-point math and [partitions](PARTITION-TREE.md).
+[Database DDL](DATABASE-OWNERS.md) tracks catalog entries separately from
+connectable startup databases. [XML mapping](XML-MAPPING.md) matches the
+pinned build without libxml. [Time zone views](TIMEZONE-VIEWS.md) use the
+pinned PostgreSQL time zone data.
+
+The previous 16 gains cover geometry, tuple identifiers, role attributes and passwords,
 catalog checks, prepared statements, transaction IDs, hash partitions,
 numeric expressions and parallel writes. See [spatial indexes](REGION-SPGIST.md),
 [tuple ranges](TID-RANGES.md), [parallel writes](PARALLEL-WRITES.md) and
@@ -815,11 +823,11 @@ bounded Bind-time snapshots, schema revalidation and extended-cycle transaction
 ownership remain covered by the existing driver and protocol checks.
 Portal suspension, broader catalog/schema support and constant-folding/error-phase
 differences remain separate work. See .arf/ROADMAP.md for the application gates.
-The latest verified whole-test score is 76/235.
+The latest verified whole-test score is 101/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
-- Squeal: **76/235 unchanged upstream tests passed** including `test_setup`, `boolean`, `char`, `name`, `varchar`, `text`, `int2`, `int4`, `int8`, `oid`, `float4`, `bit`, `txid`, `uuid`, `enum`, `money`, `pg_lsn`, `regproc`, `md5`, `numerology`, `point`, `lseg`, `line`, `box`, `path`, `polygon`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `misc_sanity`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `create_schema`, `create_cast`, `roleattributes`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `spgist`, `init_privs`, `security_label`, `drop_operator`, `password`, `async`, `dbsize`, `tid`, `tidscan`, `tidrangescan`, `psql_crosstab`, `psql_pipeline`, `write_parallel`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `bitmapops`, `combocid`, `advisory_lock`, `json_encoding`, `jsonpath_encoding`, `prepare`, `hash_part`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`.
+- Squeal: **101/235 unchanged upstream tests passed** including `test_setup`, `boolean`, `char`, `name`, `varchar`, `text`, `int2`, `int4`, `int8`, `oid`, `float4`, `float8`, `bit`, `txid`, `uuid`, `enum`, `money`, `pg_lsn`, `regproc`, `md5`, `numerology`, `point`, `lseg`, `line`, `box`, `path`, `polygon`, `circle`, `time`, `timetz`, `inet`, `macaddr`, `macaddr8`, `misc_sanity`, `comments`, `unicode`, `xid`, `mvcc`, `database`, `euc_kr`, `copyselect`, `copydml`, `copyencoding`, `create_function_c`, `create_operator`, `create_schema`, `index_including`, `index_including_gist`, `create_cast`, `typed_table`, `roleattributes`, `hash_func`, `infinite_recurse`, `sanity_check`, `select_into`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `namespace`, `spgist`, `init_privs`, `security_label`, `lock`, `replica_identity`, `drop_operator`, `password`, `alter_operator`, `async`, `dbsize`, `sysviews`, `tid`, `tidscan`, `tidrangescan`, `collate.utf8`, `create_role`, `psql_crosstab`, `psql_pipeline`, `write_parallel`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `portals_inflight`, `dependency`, `bitmapops`, `combocid`, `xmlmap`, `functional_deps`, `advisory_lock`, `indirect_toast`, `json_encoding`, `jsonpath_encoding`, `prepare`, `reloptions`, `hash_part`, `partition_info`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL
