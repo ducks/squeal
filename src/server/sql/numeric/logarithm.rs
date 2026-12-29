@@ -3,7 +3,7 @@
 use super::*;
 use num_bigint::{BigInt, BigUint, Sign};
 
-fn weight(x: &Number) -> i32 {
+pub(super) fn weight(x: &Number) -> i32 {
     // Near one use the decimal position of the first nonzero digit of x-1.
     if x.point == 1 && x.digits.as_str() <= "11" {
         return x
@@ -48,12 +48,12 @@ fn series(mut power: BigUint, bits: usize) -> BigUint {
 }
 
 // Round ties away from zero. The caller supplies a positive denominator.
-fn rounded(numerator: BigInt, denominator: BigUint) -> BigInt {
+pub(super) fn rounded(numerator: BigInt, denominator: BigUint) -> BigInt {
     let absolute = (numerator.magnitude() + (&denominator >> 1)) / denominator;
     BigInt::from_biguint(numerator.sign(), absolute)
 }
 
-fn ln_scaled(x: &Number, scale: i32) -> Result<BigInt> {
+pub(super) fn ln_scaled(x: &Number, scale: i32) -> Result<BigInt> {
     if x.point == 1 && x.digits == "1" {
         return Ok(BigInt::ZERO);
     }

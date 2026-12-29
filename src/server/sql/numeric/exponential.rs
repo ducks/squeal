@@ -5,7 +5,7 @@ use num_bigint::{BigInt, BigUint, Sign};
 // PostgreSQL 18.7 numeric_exp rounds log10(e) to 15 decimal places.
 // The full constant gives a different display scale at 2.302585092994045.
 #[allow(clippy::approx_constant)]
-const PG_LOG10_E: f64 = 0.434_294_481_903_252;
+pub(super) const PG_LOG10_E: f64 = 0.434_294_481_903_252;
 
 impl Numeric {
     pub(in crate::sql) fn exponential(&self) -> Result<Self> {
