@@ -1451,7 +1451,12 @@ pub fn compare_values(
     if left == &Value::Null || right == &Value::Null {
         return Ok(None);
     }
-    if left_type == right_type && matches!(left_type, super::money::TYPE | super::txid::XID8) {
+    if left_type == right_type
+        && matches!(
+            left_type,
+            super::money::TYPE | super::txid::XID8 | super::clock_types::INTERVAL
+        )
+    {
         return Ok(Some(super::order::compare(left, right)));
     }
     if let (

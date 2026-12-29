@@ -1047,6 +1047,7 @@ pub(super) fn comparison(
             ty,
             Type::Scalar(
                 super::discovery::Kind::Bpchar
+                    | super::discovery::Kind::Interval
                     | super::discovery::Kind::OidVector
                     | super::discovery::Kind::Money
             )
@@ -1395,16 +1396,18 @@ fn bind_scalar(
                 bound = coerce(bound, Type::Float8)?;
             }
             let ty = bound.ty;
-            if !matches!(
-                ty,
-                Type::Int2
-                    | Type::Int4
-                    | Type::Int8
-                    | Type::Float4
-                    | Type::Float8
-                    | Type::Numeric
-                    | Type::NumericModified { .. }
-            ) {
+            if !(negative && ty == super::clock_types::INTERVAL)
+                && !matches!(
+                    ty,
+                    Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Float4
+                        | Type::Float8
+                        | Type::Numeric
+                        | Type::NumericModified { .. }
+                )
+            {
                 return Err(SqlError::new("42883", format!("operator does not exist: {} {}", if negative { "-" } else { "+" }, ty.display_name()))
                     .at(expr.position).hint("No operator matches the given name and argument type. You might need to add an explicit type cast."));
             }
@@ -3775,6 +3778,9 @@ fn evaluate_scalar(
             Value::Float4(value) => Value::Float4(super::float4::Float4::new(-value.get())),
             Value::Float8(value) => Value::Float8(super::float8::Float8::new(-value.get())),
             Value::Numeric(value) => Value::Numeric(value.negate()),
+            Value::Scalar(super::discovery::Kind::Interval, text) => {
+                super::clock_types::negate(&text)?
+            }
             _ => return Err(SqlError::new("XX000", "invalid unary minus operand")),
         },
         Kind::NullIf(left, right) => {
