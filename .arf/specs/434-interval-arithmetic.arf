@@ -1,0 +1,15 @@
+what = "Calculate interval sums, differences, floating products and quotients."
+why = "The interval regression scales independent calendar and elapsed fields through fractional, infinite and overflow cases."
+how = "Use checked components and cascade fractional months and days into smaller units with PostgreSQL rounding."
+backup = "Leave unsupported aggregate and field restriction behavior explicit."
+[context]
+id = "434-interval-arithmetic"
+status = "complete"
+branch = "feat/interval-arithmetic"
+depends_on = ["433-interval-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare products, division, signs, overflow, sums, differences and nonfinite operands with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/interval_arithmetic.py","make lint"]
+evidence = ["docs/INTERVAL-FIELDS.md"]

@@ -895,6 +895,19 @@ pub(super) fn arithmetic(
             _ => {}
         }
     }
+    use super::clock_types::INTERVAL;
+    let factor = |ty: Type| {
+        matches!(
+            ty.numeric_base(),
+            Type::Int2
+                | Type::Int4
+                | Type::Int8
+                | Type::Numeric
+                | Type::Float4
+                | Type::Float8
+                | Type::Unknown
+        )
+    };
     let ty = match (op, a.ty, b.ty) {
         ("+" | "-" | "/" | "%", left, right)
             if super::product::result_type(left, right) == Some(Type::Numeric) =>
@@ -972,16 +985,19 @@ pub(super) fn arithmetic(
             Type::Timestamp(_) | Type::Timestamptz(_),
             Type::Timestamp(_) | Type::Timestamptz(_),
         ) => Type::Scalar(super::discovery::Kind::Interval),
-        (
-            "*",
-            interval @ Type::Scalar(super::discovery::Kind::Interval),
-            Type::Int2 | Type::Int4,
-        )
-        | (
-            "*",
-            Type::Int2 | Type::Int4,
-            interval @ Type::Scalar(super::discovery::Kind::Interval),
-        ) => interval,
+        ("+" | "-", INTERVAL, INTERVAL | Type::Unknown) | ("+" | "-", Type::Unknown, INTERVAL) => {
+            a = coerce_with_context(a, INTERVAL, context)?;
+            b = coerce_with_context(b, INTERVAL, context)?;
+            INTERVAL
+        }
+        ("*" | "/", INTERVAL, ty) if factor(ty) => {
+            b = coerce_with_context(b, Type::Float8, context)?;
+            INTERVAL
+        }
+        ("*", ty, INTERVAL) if factor(ty) => {
+            a = coerce_with_context(a, Type::Float8, context)?;
+            INTERVAL
+        }
         ("*", left, right) => {
             let ty = super::product::result_type(left, right).ok_or_else(|| {
                 SqlError::new("0A000", "unsupported multiplication operands").at(position)
@@ -3959,6 +3975,12 @@ fn evaluate_scalar(
                 }
                 "+" | "-" if types.0 == Type::PgLsn || types.1 == Type::PgLsn => {
                     super::lsn::binary(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "+" | "-" | "*" | "/"
+                    if expr.ty == super::clock_types::INTERVAL
+                        && (types.0 == expr.ty || types.1 == expr.ty) =>
+                {
+                    super::clock_types::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
