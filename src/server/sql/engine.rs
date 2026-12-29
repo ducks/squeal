@@ -27,6 +27,7 @@ mod heap;
 mod index_attribute;
 mod index_definition;
 mod join_using;
+mod lateral_values;
 mod mutation;
 mod predicate;
 pub(super) mod replica;
@@ -2604,6 +2605,7 @@ enum SourceKind<'a> {
     InputErrorInfo(Box<[Bound; 2]>),
     Series(Vec<Bound>),
     LateralSeries(Vec<Bound>),
+    LateralValues(Vec<Vec<Bound>>),
     Join(
         Box<SourcePlan<'a>>,
         Box<SourcePlan<'a>>,
@@ -2643,25 +2645,11 @@ fn bind_source<'a>(
     Ok(plan)
 }
 
-fn bind_derived<'a>(
-    query: Select,
-    alias: Option<String>,
-    mode: super::parser::DerivedMode,
+fn label_derived(
+    columns: &mut [Column],
+    alias: &Option<String>,
     labels: Vec<String>,
-    catalog: &'a Catalog,
-    qualifiers: &mut BTreeSet<String>,
-    context: BindingContext,
-) -> Result<SourcePlan<'a>> {
-    if mode == super::parser::DerivedMode::Lateral {
-        return Err(SqlError::new("0A000", "unsupported LATERAL source"));
-    }
-    let scalar = mode == super::parser::DerivedMode::Scalar;
-    if let Some(name) = &alias {
-        add_qualifier(qualifiers, name)?;
-    }
-    // Bind against the catalog alone, without any columns from siblings.
-    let mut plan = prepare_select_bound(query, catalog, &[], None, context)?;
-    let mut columns = plan.describe();
+) -> Result<()> {
     if labels.len() > columns.len() {
         return Err(SqlError::new(
             "42P10",
@@ -2676,9 +2664,35 @@ fn bind_derived<'a>(
     for (column, label) in columns.iter_mut().zip(labels) {
         column.name = label;
     }
-    for column in &mut columns {
-        column.qualifier.clone_from(&alias);
+    for column in columns {
+        column.qualifier.clone_from(alias);
     }
+    Ok(())
+}
+
+fn bind_derived<'a>(
+    query: Select,
+    alias: Option<String>,
+    mode: super::parser::DerivedMode,
+    labels: Vec<String>,
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    context: BindingContext,
+) -> Result<SourcePlan<'a>> {
+    if matches!(
+        mode,
+        super::parser::DerivedMode::Lateral | super::parser::DerivedMode::LateralValues
+    ) {
+        return Err(SqlError::new("0A000", "unsupported LATERAL source"));
+    }
+    let scalar = mode == super::parser::DerivedMode::Scalar;
+    if let Some(name) = &alias {
+        add_qualifier(qualifiers, name)?;
+    }
+    // Bind against the catalog alone, without any columns from siblings.
+    let mut plan = prepare_select_bound(query, catalog, &[], None, context)?;
+    let mut columns = plan.describe();
+    label_derived(&mut columns, &alias, labels)?;
     plan.relations = Default::default();
     Ok(SourcePlan {
         columns,
@@ -3300,6 +3314,9 @@ fn source_rows(
             parents,
             *tree,
         ),
+        SourceKind::LateralValues(_) => {
+            Err(SqlError::new("0A000", "unsupported lateral VALUES source"))
+        }
         SourceKind::LateralSeries(_) => {
             Err(SqlError::new("0A000", "series requires a preceding input"))
         }
@@ -3436,6 +3453,10 @@ fn scan_rows<'a>(
     }
     let mut rows = vec![vec![]];
     for plan in plans {
+        if let SourceKind::LateralValues(values) = &plan.kind {
+            rows = lateral_values::expand(values, rows, parameters, context)?;
+            continue;
+        }
         if let SourceKind::LateralSeries(args) = &plan.kind {
             rows = series::expand(args, rows, parameters, context)?;
             continue;
@@ -3572,6 +3593,14 @@ fn prepare_select_arm<'a>(
     let mut system = BTreeSet::new();
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = match source {
+            Source::Derived(query, alias, super::parser::DerivedMode::LateralValues, labels) => {
+                if let Some(alias) = &alias {
+                    add_qualifier(&mut qualifiers, alias)?;
+                }
+                let plan = lateral_values::plan(*query, alias, labels, &columns, binding)?;
+                let indices = (0..plan.columns.len()).collect();
+                (plan, indices)
+            }
             Source::Series(alias, args)
                 if !columns.is_empty()
                     && args
@@ -4223,6 +4252,11 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
         SourceKind::PartitionLookup(arg, ..) => super::inference::finish(arg)?,
+        SourceKind::LateralValues(rows) => {
+            for expr in rows.iter_mut().flatten() {
+                super::inference::finish(expr)?;
+            }
+        }
         SourceKind::Series(args) | SourceKind::LateralSeries(args) => {
             for arg in args {
                 super::inference::finish(arg)?;

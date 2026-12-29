@@ -1,0 +1,15 @@
+what = "Bind and evaluate LATERAL VALUES rows against preceding FROM columns."
+why = "The pinned numeric width_bucket query uses derived bounds for the largest and smallest float8 inputs."
+how = "Defer lateral row type selection to binding, coerce each column and expand rows within scan budgets."
+backup = "Reject unsupported expressions, shapes and oversize results explicitly."
+[context]
+id = "369-lateral-values"
+status = "complete"
+branch = "feat/lateral-values"
+depends_on = ["342-float-values","347-width-bucket","359-numeric-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/analyze.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare the unchanged width_bucket query, multirow lateral calculations, names, coercions and errors."]
+validation = ["cargo build --bin squeal && python3 tests/lateral_values.py && python3 tests/width_bucket.py"]
+evidence = ["docs/LATERAL-VALUES.md"]

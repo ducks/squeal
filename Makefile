@@ -346,6 +346,7 @@ test-core-release:
 test-numeric-ranges:
 	cargo build --bin squeal
 	python3 tests/width_bucket.py
+	python3 tests/lateral_values.py
 	python3 tests/numeric_infinity.py
 	python3 tests/numeric_input.py
 	python3 tests/number_format.py
