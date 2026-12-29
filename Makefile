@@ -411,6 +411,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/inline_foreign_keys.py
 	python3 tests/enum_functions.py
 	python3 tests/enum_domains.py
+	python3 tests/range_domains.py
 	python3 tests/point_regression.py
 	python3 tests/bit_regression.py
 	python3 tests/psql_policies.py

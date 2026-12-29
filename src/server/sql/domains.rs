@@ -11,6 +11,7 @@ pub enum Domain {
     UserVarchar(u32),
     UserBool(u32),
     UserDate(u32),
+    UserInt4Range(u32),
     UserIntArray(u32),
     CardinalNumber,
     CharacterData,
@@ -27,6 +28,50 @@ pub const ALL: [Domain; 5] = [
     YesOrNo,
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Comparison {
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RangeCheck {
+    pub upper: bool,
+    pub operator: Comparison,
+    pub limit: i32,
+}
+
+impl RangeCheck {
+    fn accepts(self, value: super::int4range::Int4Range) -> bool {
+        // A missing endpoint or empty range produces SQL NULL, which passes CHECK.
+        let Some(bound) = value
+            .endpoints()
+            .and_then(|(lo, hi)| if self.upper { hi } else { lo })
+        else {
+            return true;
+        };
+        match self.operator {
+            Comparison::Less => bound < self.limit,
+            Comparison::LessEqual => bound <= self.limit,
+            Comparison::Greater => bound > self.limit,
+            Comparison::GreaterEqual => bound >= self.limit,
+        }
+    }
+}
+
+fn violation(name: &str) -> SqlError {
+    let constraint = format!("{name}_check");
+    let mut error = SqlError::new(
+        "23514",
+        format!(r#"value for domain {name} violates check constraint "{constraint}""#),
+    );
+    error.constraint = Some(constraint.into());
+    error
+}
+
 impl Domain {
     pub fn oid(self) -> i32 {
         match self {
@@ -37,6 +82,7 @@ impl Domain {
             YesOrNo => 12450,
             UserEnum(oid, _)
             | UserBool(oid)
+            | UserInt4Range(oid)
             | UserDate(oid)
             | UserVarchar(oid)
             | UserText(oid)
@@ -47,6 +93,7 @@ impl Domain {
         match self {
             UserEnum(oid, _)
             | UserBool(oid)
+            | UserInt4Range(oid)
             | UserDate(oid)
             | UserVarchar(oid)
             | UserText(oid)
@@ -56,8 +103,8 @@ impl Domain {
     }
     pub fn name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserDate(_) | UserVarchar(_) | UserText(_)
-            | UserIntArray(_) => "domain",
+            UserEnum(..) | UserBool(_) | UserInt4Range(_) | UserDate(_) | UserVarchar(_)
+            | UserText(_) | UserIntArray(_) => "domain",
             CardinalNumber => "cardinal_number",
             CharacterData => "character_data",
             SqlIdentifier => "sql_identifier",
@@ -67,8 +114,8 @@ impl Domain {
     }
     pub fn array_name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserDate(_) | UserVarchar(_) | UserText(_)
-            | UserIntArray(_) => "_domain",
+            UserEnum(..) | UserBool(_) | UserInt4Range(_) | UserDate(_) | UserVarchar(_)
+            | UserText(_) | UserIntArray(_) => "_domain",
             CardinalNumber => "_cardinal_number",
             CharacterData => "_character_data",
             SqlIdentifier => "_sql_identifier",
@@ -78,8 +125,8 @@ impl Domain {
     }
     pub fn array_display_name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserDate(_) | UserVarchar(_) | UserText(_)
-            | UserIntArray(_) => "domain[]",
+            UserEnum(..) | UserBool(_) | UserInt4Range(_) | UserDate(_) | UserVarchar(_)
+            | UserText(_) | UserIntArray(_) => "domain[]",
             CardinalNumber => "information_schema.cardinal_number[]",
             CharacterData => "information_schema.character_data[]",
             SqlIdentifier => "information_schema.sql_identifier[]",
@@ -93,6 +140,7 @@ impl Domain {
             UserText(_) => Type::Text,
             UserBool(_) => Type::Bool,
             UserDate(_) => Type::Date,
+            UserInt4Range(_) => Type::Int4Range,
             UserVarchar(_) => Type::Varchar(None),
             UserIntArray(_) => Type::Array(super::array::Element::Int4),
             CardinalNumber => Type::Int4,
@@ -102,7 +150,22 @@ impl Domain {
             YesOrNo => Type::Varchar(Some(3)),
         }
     }
-    pub fn check_enum(self, value: &Value, enums: Option<&super::enums::Registry>) -> Result<()> {
+    pub fn check_registered(
+        self,
+        value: &Value,
+        enums: Option<&super::enums::Registry>,
+    ) -> Result<()> {
+        if let (UserInt4Range(id), Value::Int4Range(range)) = (self, value) {
+            let definition = enums
+                .and_then(|r| r.definitions.get(&id))
+                .ok_or_else(|| SqlError::new("42704", "missing range domain"))?;
+            if definition
+                .range_check
+                .is_some_and(|check| !check.accepts(*range))
+            {
+                return Err(violation(&definition.name));
+            }
+        }
         if let (UserEnum(id, base), Value::Enum(v)) = (self, value) {
             let missing = || SqlError::new("42704", "missing enum domain");
             let registry = enums.ok_or_else(missing)?;
@@ -115,16 +178,7 @@ impl Domain {
                 .position(|label| *label == v.label)
                 .ok_or_else(missing)?;
             if !allowed.contains(source.label_oids.get(index).ok_or_else(missing)?) {
-                let constraint = format!("{}_check", d.name);
-                let mut error = SqlError::new(
-                    "23514",
-                    format!(
-                        r#"value for domain {} violates check constraint "{constraint}""#,
-                        d.name
-                    ),
-                );
-                error.constraint = Some(constraint.into());
-                return Err(error);
+                return Err(violation(&d.name));
             }
         }
         Ok(())

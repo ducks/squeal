@@ -18,7 +18,12 @@ pub enum Administration {
     RenameRole(String, String),
     DropRole(String, bool),
     Owner(RelationName, String),
-    CreateDomain(RelationName, Type, Vec<String>),
+    CreateDomain(
+        RelationName,
+        Type,
+        Vec<String>,
+        Option<crate::sql::domains::RangeCheck>,
+    ),
     DropDomain(RelationName),
     SecurityLabel(Option<String>),
 }

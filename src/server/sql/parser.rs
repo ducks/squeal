@@ -1022,6 +1022,7 @@ impl Parser<'_> {
                 super::domains::Domain::UserEnum(..)
                 | super::domains::Domain::UserVarchar(_)
                 | super::domains::Domain::UserText(_)
+                | super::domains::Domain::UserInt4Range(_)
                 | super::domains::Domain::UserIntArray(_),
             )
             | Type::Range(super::ranges::Kind::User(..)) => {
@@ -5329,7 +5330,44 @@ impl Parser<'_> {
                 self.eat("as");
                 let base = self.datatype()?;
                 let mut labels = Vec::new();
-                if matches!(base, Type::Enum(_)) {
+                let mut range_check = None;
+                if base == Type::Int4Range {
+                    if self.eat("check") {
+                        use super::domains::{Comparison, RangeCheck};
+                        self.expect("(")?;
+                        let upper = if self.eat("upper") {
+                            true
+                        } else {
+                            self.expect("lower")?;
+                            false
+                        };
+                        self.expect("(")?;
+                        self.expect("value")?;
+                        self.expect(")")?;
+                        let operator = if self.eat("<") {
+                            Comparison::Less
+                        } else if self.eat("<=") {
+                            Comparison::LessEqual
+                        } else if self.eat(">") {
+                            Comparison::Greater
+                        } else if self.eat(">=") {
+                            Comparison::GreaterEqual
+                        } else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "unsupported range domain comparison",
+                            ));
+                        };
+                        let limit = i32::try_from(self.sequence_integer()?)
+                            .map_err(|_| SqlError::new("22003", "integer out of range"))?;
+                        self.expect(")")?;
+                        range_check = Some(RangeCheck {
+                            upper,
+                            operator,
+                            limit,
+                        });
+                    }
+                } else if matches!(base, Type::Enum(_)) {
                     self.expect("check")?;
                     self.expect("(")?;
                     self.expect("value")?;
@@ -5351,12 +5389,11 @@ impl Parser<'_> {
                         | Type::Text
                         | Type::Array(super::array::Element::Int4)
                 ) {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only unconstrained boolean, date, text, varchar and integer array domains are supported",
-                    ));
+                    return Err(SqlError::new("0A000", "unsupported domain base type"));
                 }
-                return Ok(Administration::CreateDomain(name, base, labels).statement());
+                return Ok(
+                    Administration::CreateDomain(name, base, labels, range_check).statement(),
+                );
             }
             if self.eat("operator") {
                 return if !self.is("class") {

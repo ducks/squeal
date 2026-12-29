@@ -1,0 +1,15 @@
+what = "Enforce integer range domain checks on lower and upper endpoints."
+why = "PostgreSQL evaluates domain constraints against canonical range bounds and treats unknown check results as passing."
+how = "Store the supported comparison and signed integer bound in the type catalog. Check values after base conversion and during recovery."
+backup = "Reject other constraint expressions explicitly and preserve existing enum domain checks."
+[context]
+id = "420-range-domain-checks"
+status = "complete"
+branch = "feat/range-domain-checks"
+depends_on = ["174-enum-domains","351-range-operators","419-fixed-timezone"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/rangetypes.sql","src/backend/utils/adt/domains.c"]
+acceptance = ["Compare canonical endpoint checks, containment, nulls and error codes against PostgreSQL and reopen persisted domains."]
+validation = ["cargo build --bin squeal && python3 tests/range_domains.py"]
+evidence = ["docs/RANGE-DOMAINS.md"]
