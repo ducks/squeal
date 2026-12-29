@@ -97,8 +97,9 @@ pub enum JoinType {
     Left,
     Full,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum TableFunction {
+    Routine(String),
     Unnest,
     InputErrorInfo,
 }
@@ -3049,6 +3050,16 @@ impl Parser<'_> {
                 return Ok(Source::Subscripts(
                     self.optional_relation_alias()?.unwrap_or(name.name),
                     args,
+                ));
+            }
+            if !args.is_empty() {
+                let alias = self.optional_relation_alias()?;
+                let labels = self.column_aliases(alias.is_some())?;
+                return Ok(Source::TableFunction(
+                    TableFunction::Routine(name.name.clone()),
+                    args,
+                    alias.unwrap_or(name.name),
+                    labels,
                 ));
             }
             Ok(Source::Function(name.name, args))

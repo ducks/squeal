@@ -198,6 +198,11 @@ impl Op {
         let invalid = || SqlError::new("42883", format!("unsupported function signature: {name}"));
         let (ty, args) = match self {
             Construct(ty) => {
+                if args.len() == 1 && args[0].ty == ty {
+                    let mut value = args.into_iter().next().expect("one argument");
+                    value.label = name.to_owned();
+                    return Ok(value);
+                }
                 if !(2..=3).contains(&args.len()) {
                     return Err(invalid());
                 }

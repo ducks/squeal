@@ -124,14 +124,14 @@ impl Signature {
         self.args.iter().any(|(_, ty)| polymorphic(*ty))
     }
 
-    pub(super) fn validate_result(&self) -> Result<()> {
-        let Some(group) = family(self.result) else {
+    pub(super) fn validate_result(&self, result: Type) -> Result<()> {
+        let Some(group) = family(result) else {
             return Ok(());
         };
-        let range = matches!(self.result, Type::AnyRange | Type::AnyCompatibleRange);
+        let range = matches!(result, Type::AnyRange | Type::AnyCompatibleRange);
         if self.args.iter().any(|(_, ty)| {
             if range {
-                *ty == self.result
+                *ty == result
             } else {
                 family(*ty) == Some(group)
             }
@@ -151,7 +151,7 @@ impl Signature {
         Err(
             SqlError::new("42P13", "cannot determine result data type").detail(format!(
                 "A result of type {} requires at least one input of type {choices}.",
-                self.result.name()
+                result.name()
             )),
         )
     }
@@ -170,6 +170,7 @@ impl Signature {
                 .iter_mut()
                 .map(|a| &mut a.1)
                 .chain([&mut result.result])
+                .chain(result.outputs.iter_mut().map(|o| &mut o.ty))
             {
                 if family(*target) == Some(group) {
                     *target = resolution.resolve(*target)?;

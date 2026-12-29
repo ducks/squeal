@@ -318,6 +318,14 @@ impl Catalog {
             }
             if let (Some(a), Some(b)) = (&previous.sql, &sql) {
                 if replace
+                    && (a.setof != b.setof || (a.result == Type::Record && a.outputs != b.outputs))
+                {
+                    return Err(SqlError::new(
+                        "42P13",
+                        "cannot change return type of existing function",
+                    ));
+                }
+                if replace
                     && a.args
                         .iter()
                         .zip(&b.args)
@@ -553,7 +561,7 @@ impl Catalog {
                         Value::Bool(false),
                         Value::Byte(d.sql.as_ref().map_or(b'u', |s| s.parallel)),
                         Value::Byte(b'f'),
-                        Value::Bool(false),
+                        Value::Bool(d.sql.as_ref().is_some_and(|s| s.setof)),
                         Value::Bool(d.sql.as_ref().is_some_and(|s| s.leakproof)),
                         Value::Scalar(
                             super::super::discovery::Kind::OidVector,
