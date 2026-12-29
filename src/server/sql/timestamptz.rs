@@ -246,15 +246,7 @@ pub fn output(value: i64, zone: TimeZone, postgres_style: bool) -> String {
         result.push(' ');
         result.push_str(&abbreviation);
     } else {
-        result.push(if offset < 0 { '-' } else { '+' });
-        let offset = offset.unsigned_abs();
-        result.push_str(&format!("{:02}", offset / 3600));
-        if offset % 3600 != 0 {
-            result.push_str(&format!(":{:02}", offset / 60 % 60));
-            if offset % 60 != 0 {
-                result.push_str(&format!(":{:02}", offset % 60));
-            }
-        }
+        result.push_str(&super::timezone::displacement(offset));
     }
     if bc {
         result.push_str(" BC");

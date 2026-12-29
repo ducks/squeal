@@ -59,6 +59,9 @@ fn offset(zone: TimeZone, context: EvaluationContext) -> Result<i32> {
     if zone == TimeZone::Utc {
         return Ok(0);
     }
+    if let TimeZone::Fixed(east) = zone {
+        return Ok(east);
+    }
     let instant = context
         .transaction_timestamp
         .or(context.statement_timestamp)
@@ -124,13 +127,7 @@ pub(super) fn evaluate(
                 return Ok(Value::Text(path.into()));
             }
             if key.eq_ignore_ascii_case("timezone") {
-                return Ok(Value::Text(
-                    match ctx.timezone {
-                        TimeZone::Utc => "UTC",
-                        TimeZone::LosAngeles => "America/Los_Angeles",
-                    }
-                    .into(),
-                ));
+                return Ok(Value::Text(ctx.timezone.setting()));
             }
         }
         return Err(SqlError::new(

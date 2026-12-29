@@ -10,6 +10,7 @@ pub enum TimeZone {
     #[default]
     Utc,
     LosAngeles,
+    Fixed(i32), // seconds east of UTC
 }
 
 const UNIX_EPOCH_MICROS: i64 = 946_684_800_000_000;
@@ -48,6 +49,19 @@ fn cycle(value: i64) -> i64 {
     }
 }
 
+pub(super) fn displacement(seconds: i32) -> String {
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let seconds = seconds.unsigned_abs();
+    let mut text = format!("{sign}{:02}", seconds / 3600);
+    if seconds % 3600 != 0 {
+        text.push_str(&format!(":{:02}", seconds / 60 % 60));
+        if seconds % 60 != 0 {
+            text.push_str(&format!(":{:02}", seconds % 60));
+        }
+    }
+    text
+}
+
 impl TimeZone {
     pub fn from_name(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("UTC") {
@@ -59,9 +73,40 @@ impl TimeZone {
         }
     }
 
+    pub fn from_setting(name: &str) -> Option<Self> {
+        if let Some(zone) = Self::from_name(name) {
+            return Some(zone);
+        }
+        if let Some((label, _)) = name.strip_prefix('<').and_then(|s| s.split_once('>')) {
+            let micros = super::timestamptz::numeric_offset(label).ok()?;
+            let zone = Self::Fixed((micros / 1_000_000) as i32);
+            return (zone.setting() == name).then_some(zone);
+        }
+        // Numeric GUC values count hours east, unlike POSIX zone strings.
+        let seconds = (name.parse::<f64>().ok()? * 3600.0).trunc();
+        (seconds.abs() < 16.0 * 3600.0).then_some(Self::Fixed(seconds as i32))
+    }
+
+    pub fn setting(self) -> String {
+        match self {
+            Self::Utc => "UTC".into(),
+            Self::LosAngeles => "America/Los_Angeles".into(),
+            Self::Fixed(east) => {
+                let label = displacement(east);
+                let sign = if east < 0 { '+' } else { '-' };
+                format!("<{label}>{sign}{}", &label[1..])
+            }
+        }
+    }
+
     pub fn local_to_utc(self, value: i64) -> Result<i64> {
         if self == Self::Utc {
             return Ok(value);
+        }
+        if let Self::Fixed(east) = self {
+            return value
+                .checked_sub(i64::from(east) * 1_000_000)
+                .ok_or_else(|| SqlError::new("22008", "timestamp out of range"));
         }
         let delta = cycle(value);
         let local: DateTime = jiff::tz::TimeZone::UTC.to_datetime(instant(value - delta)?);
@@ -82,6 +127,9 @@ impl TimeZone {
     pub fn offset(self, value: i64) -> Result<(i32, String)> {
         if self == Self::Utc {
             return Ok((0, "UTC".into()));
+        }
+        if let Self::Fixed(east) = self {
+            return Ok((east, displacement(east)));
         }
         let info = los_angeles().to_offset_info(instant(value - cycle(value))?);
         Ok((info.offset().seconds(), info.abbreviation().into()))
