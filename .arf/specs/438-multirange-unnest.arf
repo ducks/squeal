@@ -1,0 +1,15 @@
+what = "Expand normalized multiranges into typed range rows and expose their bounds, predicates and set operations."
+why = "The next multirangetypes queries unnest integer and text constructors and inspect numeric multirange bounds."
+how = "Use the table function planner and component codecs for unnest, and bind typed multirange constructors and accessors. Scan ordered components for predicates and differences."
+backup = "Limit projection to a sole set-returning target and preserve row budgets and explicit unsupported cases."
+[context]
+id = "438-multirange-unnest"
+status = "complete"
+branch = "feat/multirange-unnest"
+depends_on = ["431-text-multirange"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/multirangetypes.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare typed range output, empty inputs, normalization and typed multirange operators and supported overloads against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_unnest.py"]
+evidence = ["docs/MULTIRANGE-UNNEST.md"]

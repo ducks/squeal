@@ -108,6 +108,9 @@ pub enum Op {
 
 impl Op {
     pub fn named(name: &str) -> Option<Self> {
+        if let Some(op) = multirange::operations::named(name) {
+            return Some(op);
+        }
         Some(match name {
             "int4range" => Self::Construct(Type::Int4Range),
             "lower_inc" => Self::LowerInc,
@@ -129,7 +132,15 @@ impl Op {
             "range_merge" => Self::Merge,
             "range_intersect" => Self::Intersect,
             "range_minus" => Self::Minus,
-            _ => Self::Construct(Type::Range(KINDS.into_iter().find(|k| k.name() == name)?)),
+            _ => {
+                if let Some(ty) =
+                    multirange::builtin(name.strip_prefix("\0variadic.").unwrap_or(name))
+                {
+                    Self::Construct(ty)
+                } else {
+                    Self::Construct(Type::Range(KINDS.into_iter().find(|k| k.name() == name)?))
+                }
+            }
         })
     }
 
@@ -180,6 +191,9 @@ impl Op {
         mut right: Bound,
         context: BindingContext,
     ) -> Result<Bound> {
+        if matches!(left.ty, Type::MultiRange(_)) || matches!(right.ty, Type::MultiRange(_)) {
+            return multirange::operations::bind(self, None, vec![left, right], context);
+        }
         if left.ty.domain_base() == Type::Int4Range {
             left = bind::coerce_with_context(left, Type::Int4Range, context)?;
         }
@@ -207,15 +221,36 @@ impl Op {
     pub fn bind(self, name: &str, args: Vec<Bound>, context: BindingContext) -> Result<Bound> {
         use Op::*;
         let invalid = || SqlError::new("42883", format!("unsupported function signature: {name}"));
+        if multirange::operations::named(name).is_some()
+            || (self == Merge && args.iter().any(|arg| matches!(arg.ty, Type::MultiRange(_))))
+        {
+            return multirange::operations::bind(self, Some(name), args, context);
+        }
         let (ty, args) = match self {
-            Construct(ty @ Type::MultiRange(kind)) => {
-                if args.len() == 1 && matches!(args[0].ty, Type::Unknown | Type::Text) {
+            Construct(ty @ (Type::MultiRange(_) | Type::Int4MultiRange)) => {
+                let target = multirange::component_type(ty);
+                if let Some(label) = name.strip_prefix("\0variadic.") {
+                    if !matches!(args.as_slice(),[arg] if matches!(arg.ty, Type::Array(element) if element.ty()==target))
+                    {
+                        return Err(SqlError::new(
+                            "42883",
+                            format!("unsupported function signature: {label}"),
+                        ));
+                    }
+                    return Ok(Bound {
+                        ty,
+                        label: label.into(),
+                        kind: bind::Kind::RangeCall(self, args),
+                    });
+                }
+                if args.len() == 1
+                    && (matches!(args[0].ty, Type::Unknown | Type::Text) || args[0].ty == ty)
+                {
                     let mut value =
                         bind::coerce_with_context(args.into_iter().next().unwrap(), ty, context)?;
                     value.label = name.into();
                     return Ok(value);
                 }
-                let target = Type::Range(kind.range());
                 let args = args
                     .into_iter()
                     .map(|arg| {
@@ -265,7 +300,13 @@ impl Op {
                 let [arg] = args.as_slice() else {
                     return Err(invalid());
                 };
-                let element = subtype(arg.ty).ok_or_else(invalid)?;
+                let range = match arg.ty {
+                    Type::Int4MultiRange | Type::MultiRange(_) => {
+                        multirange::component_type(arg.ty)
+                    }
+                    other => other,
+                };
+                let element = subtype(range).ok_or_else(invalid)?;
                 (
                     if matches!(self, Lower | Upper) {
                         element
@@ -324,10 +365,14 @@ impl Op {
 
     pub fn evaluate(self, args: &[Value], result: Type) -> Result<Value> {
         use Op::*;
-        if let Construct(ty @ Type::MultiRange(_)) = self {
+        if let Construct(ty @ (Type::MultiRange(_) | Type::Int4MultiRange)) = self {
             if matches!(args, [Value::Null]) {
                 return Ok(Value::Null);
             }
+            let args = match args {
+                [Value::Array(array)] => array.values.as_slice(),
+                _ => args,
+            };
             if args.contains(&Value::Null) {
                 return Err(SqlError::new(
                     "22004",
@@ -359,20 +404,42 @@ impl Op {
         if args.contains(&Value::Null) {
             return Ok(Value::Null);
         }
+        if (args.len() == 2 || self == Merge)
+            && args.iter().any(|v| matches!(v, Value::MultiRange(_)))
+        {
+            return multirange::operations::evaluate(self, args, result);
+        }
         match self {
             ContainsElement | ElementContained => {
                 let idx = usize::from(self == ContainsElement);
                 let v = &args[idx];
-                Ok(Value::Bool(bounds(&args[1 - idx])?.as_deref().is_some_and(
-                    |b| {
-                        let (lo, hi, flags) = b.endpoints();
-                        lo.is_none_or(|x| x < v || x == v && flags & 2 != 0)
-                            && hi.is_none_or(|x| x > v || x == v && flags & 4 != 0)
-                    },
-                )))
+                Ok(Value::Bool(
+                    bounds(&args[1 - idx])?
+                        .as_deref()
+                        .is_some_and(|b| b.contains_element(v)),
+                ))
             }
             Lower | Upper | LowerInc | UpperInc | LowerInf | UpperInf | Empty => {
-                let r = bounds(&args[0])?;
+                // Ordered, normalized components put the outside endpoints
+                // on the first and last range respectively.
+                let integer;
+                let parts = match &args[0] {
+                    Value::MultiRange(parts) => parts.as_slice(),
+                    Value::Text(text) => {
+                        integer = int4range::multi(text)?
+                            .into_iter()
+                            .map(Value::Int4Range)
+                            .collect::<Vec<_>>();
+                        &integer
+                    }
+                    _ => args,
+                };
+                let outer = if matches!(self, Upper | UpperInc | UpperInf) {
+                    parts.last()
+                } else {
+                    parts.first()
+                };
+                let r = outer.map(bounds).transpose()?.flatten();
                 let (lo, hi, flags) = r.as_deref().map(Bounds::endpoints).unwrap_or_default();
                 Ok(match self {
                     Lower => lo.cloned().unwrap_or(Value::Null),
@@ -393,7 +460,12 @@ impl Op {
         }
     }
 
-    fn binary(self, lhs: Option<&Bounds>, rhs: Option<&Bounds>, result: Type) -> Result<Value> {
+    pub(super) fn binary(
+        self,
+        lhs: Option<&Bounds>,
+        rhs: Option<&Bounds>,
+        result: Type,
+    ) -> Result<Value> {
         use Op::*;
         let range = |bounds: Option<Bounds>| {
             let Some(bounds) = bounds else {
@@ -422,12 +494,7 @@ impl Op {
                 _ => Ok(Value::Bool(false)),
             };
         };
-        let before = |a: &Bounds, b: &Bounds| match (&a.upper, &b.lower) {
-            (super::Upper::Finite(x, xi), Some((y, Reverse(yi)))) => {
-                x < y || (x == y && !(*xi && *yi))
-            }
-            _ => false,
-        };
+        let before = Bounds::before;
         // Continuous ranges meet exactly when one side includes the shared value.
         let touches = |a: &Bounds, b: &Bounds| matches!((&a.upper, &b.lower), (super::Upper::Finite(x, xi), Some((y, Reverse(yi)))) if x == y && xi != yi);
         let overlap = !before(a, b) && !before(b, a);

@@ -1,5 +1,6 @@
 // Built-in multirange results other than int4multirange, which has an
 // existing canonical text representation used by hashing and predicates.
+pub(super) mod operations;
 use super::{calls::Op, *};
 use crate::sql::int4range;
 
@@ -81,6 +82,16 @@ pub fn output(parts: &[Value], context: EvaluationContext) -> String {
     text
 }
 
+pub(in crate::sql) fn builtin(name: &str) -> Option<Type> {
+    if name == "int4multirange" {
+        return Some(Type::Int4MultiRange);
+    }
+    MultiKind::ALL
+        .into_iter()
+        .find(|kind| kind.name() == name)
+        .map(Type::MultiRange)
+}
+
 pub fn union_type(input: Type) -> Option<Type> {
     match input {
         Type::Int4Range | Type::Int4MultiRange => Some(Type::Int4MultiRange),
@@ -93,7 +104,7 @@ pub fn union_type(input: Type) -> Option<Type> {
     }
 }
 
-fn component_type(ty: Type) -> Type {
+pub(in crate::sql) fn component_type(ty: Type) -> Type {
     match ty {
         Type::Int4MultiRange => Type::Int4Range,
         Type::MultiRange(kind) => Type::Range(kind.range()),

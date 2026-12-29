@@ -1,4 +1,4 @@
-//! Single-array unnest, input diagnostics and named SQL outputs in FROM. Functions
+//! Array and multirange unnest, input diagnostics and named SQL outputs in FROM. Functions
 //! may reference preceding sources with or without an explicit LATERAL.
 use super::*;
 use crate::sql::parser::TableFunction;
@@ -70,10 +70,19 @@ pub(super) fn plan<'a>(
         }
         (TableFunction::Unnest, [expr]) => {
             let arg = bind::bind_with_context(expr, preceding, context)?;
-            let Type::Array(element) = arg.ty else {
-                return Err(SqlError::new("42883", "unnest requires an array"));
+            let output = match arg.ty {
+                Type::Array(element) => element.ty(),
+                Type::Int4MultiRange | Type::MultiRange(_) => {
+                    crate::sql::ranges::multirange::component_type(arg.ty)
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "42883",
+                        "unnest requires an array or multirange",
+                    ));
+                }
             };
-            (vec![column(&alias, element.ty())], vec![arg])
+            (vec![column(&alias, output)], vec![arg])
         }
         (TableFunction::InputErrorInfo, [input, datatype]) => (
             ["message", "detail", "hint", "sql_error_code"]
@@ -205,16 +214,18 @@ impl Plan {
             return Ok(vec![row]);
         }
         if matches!(self.function, TableFunction::Unnest) {
-            return match bind::evaluate(&args[0], input, parameters, context)? {
-                Value::Null => Ok(Vec::new()),
-                Value::Array(array) if array.values.len() > MAX_ROWS => {
-                    Err(limit("unnest row limit exceeded"))
+            let values = match bind::evaluate(&args[0], input, parameters, context)? {
+                Value::Null => return Ok(Vec::new()),
+                Value::Array(array) => array.values,
+                value @ (Value::MultiRange(_) | Value::Text(_)) => {
+                    crate::sql::ranges::multirange::components(value)?
                 }
-                Value::Array(array) => {
-                    Ok(array.values.into_iter().map(|item| vec![item]).collect())
-                }
-                _ => Err(SqlError::new("XX000", "invalid unnest input")),
+                _ => return Err(SqlError::new("XX000", "invalid unnest input")),
             };
+            if values.len() > MAX_ROWS {
+                return Err(limit("unnest row limit exceeded"));
+            }
+            return Ok(values.into_iter().map(|item| vec![item]).collect());
         }
 
         let failure = match (

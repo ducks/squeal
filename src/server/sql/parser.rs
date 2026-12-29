@@ -2514,6 +2514,11 @@ impl Parser<'_> {
                     self.arguments()?,
                 ));
             }
+            if schema == "pg_catalog"
+                && (name == "unnest" || super::ranges::multirange::builtin(&name).is_some())
+            {
+                return self.function_call(name);
+            }
             if schema != "pg_catalog" || !super::routines::conflicts_with_public_function(&name) {
                 return Ok(ExprKind::RoutineCall(
                     RelationName::new(Some(schema), name),
@@ -2597,6 +2602,12 @@ impl Parser<'_> {
     }
 
     fn call_arguments(&mut self, name: String) -> Result<ExprKind> {
+        if self.is("variadic") && super::ranges::multirange::builtin(&name).is_some() {
+            self.cursor += 1;
+            let array = self.expr(0)?;
+            self.expect(")")?;
+            return Ok(ExprKind::Call(format!("\0variadic.{name}"), vec![array]));
+        }
         // These internal names contain NUL and cannot be SQL identifiers.
         if matches!(
             name.as_str(),
@@ -3754,8 +3765,13 @@ impl Parser<'_> {
                 ),
             ] = items.as_mut_slice()
             {
-                if name == "generate_series" {
-                    sources.push(Source::Series(name.clone(), std::mem::take(args)));
+                if matches!(name.as_str(), "generate_series" | "unnest") {
+                    let args = std::mem::take(args);
+                    sources.push(if name == "unnest" {
+                        Source::TableFunction(TableFunction::Unnest, args, name.clone(), Vec::new())
+                    } else {
+                        Source::Series(name.clone(), args)
+                    });
                     items[0] = Item::Expr(
                         Expr {
                             kind: ExprKind::Column(None, name.clone()),
