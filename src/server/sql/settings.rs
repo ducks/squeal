@@ -101,7 +101,8 @@ pub struct Settings {
     client_encoding: &'static str,
     client_min_messages: String,
     lc_numeric: &'static str,
-    standard_conforming_strings: String,
+    pub(super) standard_conforming_strings: String,
+    pub(super) escape_string_warning: bool,
     interval_style: String,
     timezone: String,
     abbreviation_set: super::timezone::Abbreviations,
@@ -140,6 +141,7 @@ impl Default for Settings {
             lock_timeout: Default::default(),
             idle_transaction_timeout: Default::default(),
             standard_conforming_strings: "on".into(),
+            escape_string_warning: true,
             interval_style: "postgres".into(),
             timezone: "UTC".into(),
             abbreviation_set: Default::default(),
@@ -271,6 +273,7 @@ impl Settings {
             key if planner::preference(key).is_some() => Ok(planner::preference(key).unwrap().0),
             "row_security" => Ok("row_security"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
+            "escape_string_warning" => Ok("escape_string_warning"),
             "intervalstyle" => Ok("IntervalStyle"),
             "timezone" => Ok("TimeZone"),
             "timezone_abbreviations" => Ok("timezone_abbreviations"),
@@ -395,6 +398,13 @@ impl Settings {
                 }
             }
             "standard_conforming_strings" => &self.standard_conforming_strings,
+            "escape_string_warning" => {
+                if self.escape_string_warning {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
             "IntervalStyle" => &self.interval_style,
             "TimeZone" => &self.timezone,
             "timezone_abbreviations" => self.abbreviation_set.name(),
@@ -569,6 +579,8 @@ impl Settings {
                     | "md5_password_warnings"
                     | "check_function_bodies"
                     | "row_security"
+                    | "standard_conforming_strings"
+                    | "escape_string_warning"
             ) || planner::preference(key).is_some() =>
             {
                 let parsed = match value.to_ascii_lowercase().as_str() {
@@ -588,6 +600,10 @@ impl Settings {
                     "md5_password_warnings" => self.md5_password_warnings = parsed,
                     "check_function_bodies" => self.check_function_bodies = parsed,
                     "row_security" => self.row_security = parsed,
+                    "standard_conforming_strings" => {
+                        self.standard_conforming_strings = if parsed { "on" } else { "off" }.into()
+                    }
+                    "escape_string_warning" => self.escape_string_warning = parsed,
                     "enable_hashagg" => self.scans.hashagg = parsed,
                     "enable_hashjoin" => self.scans.hashjoin = parsed,
                     "enable_seqscan" => self.scans.seqscan = parsed,
@@ -697,16 +713,6 @@ impl Settings {
                     lower
                 };
             }
-            "standard_conforming_strings" => match lower.as_str() {
-                "on" | "true" | "yes" | "1" => self.standard_conforming_strings = "on".into(),
-                "off" | "false" | "no" | "0" => {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "standard_conforming_strings=off is not supported",
-                    ));
-                }
-                _ => return Err(invalid()),
-            },
             "IntervalStyle" => {
                 if !["postgres", "postgres_verbose", "sql_standard", "iso_8601"]
                     .contains(&lower.as_str())
@@ -989,10 +995,10 @@ mod tests {
         );
         assert_eq!(
             current
-                .assign("standard_conforming_strings", "off")
+                .assign("standard_conforming_strings", "invalid")
                 .unwrap_err()
                 .code,
-            "0A000"
+            "22023"
         );
         assert_eq!(
             current.assign("IntervalStyle", "invalid").unwrap_err().code,

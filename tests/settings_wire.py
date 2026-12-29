@@ -52,7 +52,8 @@ class SettingsWireTest(unittest.TestCase):
         sock = self.connect()
         settings = [
             ('client_min_messages', 'notice', 'warning', 'warning'),
-            ('standard_conforming_strings', 'on', 'on', 'on'),
+            ('standard_conforming_strings', 'on', 'off', 'off'),
+            ('escape_string_warning', 'on', 'off', 'off'),
             ('IntervalStyle', 'postgres', 'iso_8601', 'iso_8601'),
             ('TimeZone', 'UTC', "'America/Los_Angeles'", 'America/Los_Angeles'),
             ('DateStyle', 'ISO, MDY', "'Postgres, MDY'", 'Postgres, MDY'),
@@ -103,6 +104,7 @@ class SettingsWireTest(unittest.TestCase):
     def test_parameter_status_reports_changes_and_reset(self):
         sock = self.connect()
         for name, assignment, changed, default in [
+            ('standard_conforming_strings', 'off', 'off', 'on'),
             ('IntervalStyle', 'postgres_verbose', 'postgres_verbose', 'postgres'),
             ('TimeZone', "'America/Los_Angeles'", 'America/Los_Angeles', 'UTC'),
             ('DateStyle', "'Postgres, MDY'", 'Postgres, MDY', 'ISO, MDY'),
@@ -232,8 +234,7 @@ class SettingsWireTest(unittest.TestCase):
 
     def test_unsupported_behavior_is_rejected_without_changing_settings(self):
         sock = self.connect()
-        for sql in ['SET standard_conforming_strings = off',
-                    "SET TimeZone = 'Europe/Paris'", 'SET search_path = another_schema, third_schema, public']:
+        for sql in ["SET TimeZone = 'Europe/Paris'", 'SET search_path = another_schema, third_schema, public']:
             with self.subTest(sql=sql):
                 self.error(self.simple(sock, sql), '0A000')
         self.show(sock, 'standard_conforming_strings', 'on')

@@ -571,6 +571,18 @@ struct Token {
 }
 
 fn tokenize(sql: &str) -> Result<Vec<Token>> {
+    tokenize_mode(sql, false, None)
+}
+
+pub(super) fn scan_legacy(sql: &str, warnings: &mut Vec<SqlError>) -> Result<()> {
+    tokenize_mode(sql, true, Some(warnings)).map(drop)
+}
+
+fn tokenize_mode(
+    sql: &str,
+    legacy: bool,
+    mut warnings: Option<&mut Vec<SqlError>>,
+) -> Result<Vec<Token>> {
     let chars: Vec<char> = sql.chars().collect();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -614,12 +626,30 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         }
         let position = i + 1;
         if escape::unicode_prefix(&chars[i..]) {
+            if legacy && chars[i + 2] == '\'' {
+                return Err(SqlError::new("0A000", "unsafe use of string constant with Unicode escapes")
+                    .detail(r#"String constants with Unicode escapes cannot be used when "standard_conforming_strings" is off."#)
+                    .at(position));
+            }
             has_unicode = true;
             i += 2;
         }
         let kind = if matches!(chars[i], 'e' | 'E') && chars.get(i + 1) == Some(&'\'') {
             i += 2;
             TokenKind::String(escape::parse(&chars, &mut i)?)
+        } else if legacy
+            && chars[i] == '\''
+            && !matches!(tokens.last(), Some(Token {
+            kind: TokenKind::Word(w), end, ..
+        }) if *end == i && matches!(w.as_str(),"b"|"x"))
+        {
+            i += 1;
+            TokenKind::String(escape::decode(
+                &chars,
+                &mut i,
+                position - 1,
+                warnings.as_deref_mut(),
+            )?)
         } else if chars[i] == '\'' || chars[i] == '"' {
             let quote = chars[i];
             i += 1;
@@ -7751,11 +7781,20 @@ fn statement_parser<'a>(
     enums: Option<&'a super::enums::Registry>,
     search_path: super::SearchPath,
 ) -> Result<Parser<'a>> {
+    statement_parser_mode(sql, enums, search_path, false)
+}
+
+fn statement_parser_mode<'a>(
+    sql: &str,
+    enums: Option<&'a super::enums::Registry>,
+    search_path: super::SearchPath,
+    legacy: bool,
+) -> Result<Parser<'a>> {
     Ok(Parser {
         enums,
         search_path,
         source: sql.chars().collect(),
-        tokens: tokenize(sql)?,
+        tokens: tokenize_mode(sql, legacy, None)?,
         cursor: 0,
         depth: 0,
         subquery_count: 0,
@@ -7789,6 +7828,7 @@ pub(super) fn copy_export(
     sql: &str,
     enums: Option<&super::enums::Registry>,
     search_path: super::SearchPath,
+    legacy: bool,
 ) -> Option<Result<Export>> {
     let prefix = sql.trim_start();
     if !prefix.starts_with("--")
@@ -7799,7 +7839,7 @@ pub(super) fn copy_export(
     {
         return None;
     }
-    let mut parser = statement_parser(sql, enums, search_path).ok()?;
+    let mut parser = statement_parser_mode(sql, enums, search_path, legacy).ok()?;
     if !parser.eat("copy") {
         return None;
     }
@@ -7920,8 +7960,13 @@ fn export_query(
 }
 
 // Token positions count characters, while Rust string slices use bytes.
-pub(super) fn simple_statements(sql: &str, path: super::SearchPath) -> Result<Vec<(usize, &str)>> {
-    if !sql.contains(';') {
+pub(super) fn simple_statements<'s>(
+    sql: &'s str,
+    path: super::SearchPath,
+    legacy: bool,
+    warnings: Option<&mut Vec<SqlError>>,
+) -> Result<Vec<(usize, &'s str)>> {
+    if !sql.contains(';') && warnings.is_none() {
         return Ok(vec![(0, sql)]);
     }
     let mut statements = Vec::new();
@@ -7929,7 +7974,7 @@ pub(super) fn simple_statements(sql: &str, path: super::SearchPath) -> Result<Ve
     let mut offset = 0;
     let mut nonempty = false;
     let mut nesting = 0usize;
-    for token in tokenize(sql)? {
+    for token in tokenize_mode(sql, legacy, warnings)? {
         if let TokenKind::Symbol(symbol) = &token.kind {
             match symbol.as_str() {
                 "(" => nesting += 1,
@@ -7962,9 +8007,9 @@ pub(super) fn simple_statements(sql: &str, path: super::SearchPath) -> Result<Ve
         // Syntax errors abort the whole message before any command executes.
         // Reparse for execution because DDL and SET can affect name resolution.
         for &(offset, text) in &statements {
-            let result = match copy_export(text, None, path) {
+            let result = match copy_export(text, None, path, legacy) {
                 Some(export) => export.map(drop),
-                None => parse_with_path(text, None, path).map(drop),
+                None => parse_mode(text, None, path, legacy).map(drop),
             };
             if let Err(error) = result {
                 if error.code == "42601" {
@@ -7981,7 +8026,16 @@ pub fn parse_with_path(
     enums: Option<&super::enums::Registry>,
     search_path: super::SearchPath,
 ) -> Result<Statement> {
-    let mut parser = statement_parser(sql, enums, search_path)?;
+    parse_mode(sql, enums, search_path, false)
+}
+
+pub(super) fn parse_mode(
+    sql: &str,
+    enums: Option<&super::enums::Registry>,
+    search_path: super::SearchPath,
+    legacy: bool,
+) -> Result<Statement> {
+    let mut parser = statement_parser_mode(sql, enums, search_path, legacy)?;
     let result = parser.statement()?;
     parser.eat(";");
     if parser.cursor != parser.tokens.len() {

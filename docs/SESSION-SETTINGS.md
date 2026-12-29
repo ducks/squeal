@@ -18,7 +18,8 @@ client_min_messages filters notices, never SQL errors.
 | Setting | Scope |
 | --- | --- |
 | client_min_messages | PostgreSQL levels, including debug and info aliases |
-| standard_conforming_strings | on only; off fails explicitly |
+| standard_conforming_strings | on by default, [legacy string escapes](LEGACY-STRINGS.md) when off |
+| escape_string_warning | on by default, controls warnings for legacy backslash escapes |
 | IntervalStyle | postgres, postgres_verbose, sql_standard, iso_8601 |
 | TimeZone | UTC, America/Los_Angeles |
 | DateStyle | ISO, MDY and Postgres, MDY |

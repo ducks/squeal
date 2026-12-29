@@ -462,6 +462,7 @@ pub struct Session {
     sequence_currvals: BTreeMap<u64, i64>,
     sequence_last: Option<u64>,
     simple_batch: bool,
+    batch_legacy: bool,
     notices: Vec<crate::sql::Notice>,
 }
 
@@ -541,8 +542,16 @@ impl Session {
         })
     }
 
-    async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
-        let mut statement = self.parse_unscoped(sql).await?;
+    pub(crate) fn legacy_strings(&self) -> bool {
+        if self.simple_batch {
+            self.batch_legacy
+        } else {
+            self.settings.legacy_strings()
+        }
+    }
+
+    async fn parse_statement(&mut self, sql: &str, legacy: bool) -> Result<Statement, SqlError> {
+        let mut statement = self.parse_unscoped(sql, legacy).await?;
         let path = self.settings.search_path();
         if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
             if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
@@ -575,9 +584,9 @@ impl Session {
         }
         Ok(statement)
     }
-    async fn parse_unscoped(&mut self, sql: &str) -> Result<Statement, SqlError> {
+    async fn parse_unscoped(&mut self, sql: &str, legacy: bool) -> Result<Statement, SqlError> {
         let path = self.evaluation_context().search_path;
-        if let Ok(statement) = parser::parse_with_path(sql, None, path) {
+        if let Ok(statement) = parser::parse_mode(sql, None, path, legacy) {
             // Resolve typed table dependencies before accepting type or column changes.
             if !matches!(
                 statement,
@@ -587,7 +596,7 @@ impl Session {
             }
         }
         let registry = self.enum_registry().await?;
-        parser::parse_with_path(sql, Some(&registry), path)
+        parser::parse_mode(sql, Some(&registry), path, legacy)
     }
     pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {
         match &self.ownership {
@@ -692,8 +701,21 @@ impl Session {
         sql: &str,
         initial_types: &[super::Type],
     ) -> Result<super::PreparedStatement, SqlError> {
+        let legacy = self.legacy_strings();
+        if legacy && self.settings.warn_escapes() && sql.contains('\\') {
+            parser::scan_legacy(sql, &mut self.notices)?;
+        }
+        self.prepare_in_mode(sql, initial_types, legacy).await
+    }
+
+    pub(crate) async fn prepare_in_mode(
+        &mut self,
+        sql: &str,
+        initial_types: &[super::Type],
+        legacy: bool,
+    ) -> Result<super::PreparedStatement, SqlError> {
         let result = async {
-            let mut statement = self.parse_statement(sql).await?;
+            let mut statement = self.parse_statement(sql, legacy).await?;
             if matches!(
                 statement,
                 Statement::Commit | Statement::Rollback | Statement::RollbackTo(_)
@@ -917,6 +939,7 @@ impl Session {
             sequence_last: None,
             held_cursors: Default::default(),
             simple_batch: false,
+            batch_legacy: false,
             notices: Vec::new(),
             endpoint: Default::default(),
         }
@@ -954,7 +977,17 @@ impl Session {
         if matches!(self.ownership, Ownership::Implicit(_)) {
             return Err(Self::unsynchronized_query());
         }
-        let statements = parser::simple_statements(sql, self.evaluation_context().search_path)?;
+        // All commands in a single Query message share its original lexical
+        // mode, even across SET, RESET or transaction boundaries.
+        self.batch_legacy = self.settings.legacy_strings();
+        let path = self.evaluation_context().search_path;
+        let warn = self.batch_legacy && self.settings.warn_escapes() && sql.contains('\\');
+        let statements = parser::simple_statements(
+            sql,
+            path,
+            self.batch_legacy,
+            warn.then_some(&mut self.notices),
+        )?;
         self.simple_batch = statements.len() > 1;
         Ok(statements)
     }
@@ -1203,7 +1236,7 @@ impl Session {
         sql: &str,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         let result = async {
-            let statement = self.parse_statement(sql).await?;
+            let statement = self.parse_statement(sql, self.legacy_strings()).await?;
             // Failed blocks still permit transaction-exit commands.
             if !matches!(statement, Statement::Commit | Statement::Rollback) {
                 self.start_extended_command().await?;
@@ -1240,7 +1273,7 @@ impl Session {
         let result = if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
             Err(Self::unsynchronized_query())
         } else {
-            match self.parse_statement(sql).await {
+            match self.parse_statement(sql, self.legacy_strings()).await {
                 Ok(Statement::Prepared(cmd)) => Box::pin(self.sql_prepared(*cmd, sql)).await,
                 Ok(Statement::Do(body)) => {
                     self.execute_block(&body).await.map(|output| (output, None))
@@ -1371,7 +1404,12 @@ impl Session {
         &mut self,
         sql: &str,
     ) -> Result<Option<super::copy_input::CopyInput>, SqlError> {
-        let Ok(Statement::CopyFrom(name, columns, path, csv, encoding)) = parser::parse(sql) else {
+        let Ok(Statement::CopyFrom(name, columns, path, csv, encoding)) = parser::parse_mode(
+            sql,
+            None,
+            self.evaluation_context().search_path,
+            self.legacy_strings(),
+        ) else {
             return Ok(None);
         };
         if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {

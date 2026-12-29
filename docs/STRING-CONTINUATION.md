@@ -35,7 +35,7 @@ Strict lint and all four scanner unit tests passed. Running the resulting unit b
 with `RUST_MIN_STACK=8388608 target/debug/deps/squeal-63e713cb98c24772` also
 passed 474 tests with six ignored. The executable suffix depends on the build.
 
-This is differential and unit evidence only. The engine still explicitly rejects
-`standard_conforming_strings=off`. Legacy backslash interpretation, identifier
-truncation notices, and the rest of the upstream script are outside this check.
+This is differential and unit evidence only. [Legacy string mode](LEGACY-STRINGS.md)
+is covered separately. Identifier truncation notices and the rest of the upstream
+script are outside this check.
 No change to the full upstream pass count is claimed.
