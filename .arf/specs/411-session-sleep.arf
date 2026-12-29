@@ -1,0 +1,15 @@
+what = "Execute standalone pg_sleep calls on the asynchronous session timer."
+why = "The timestamp regression compares transaction clocks across actual elapsed waits."
+how = "Resolve seconds as double precision, await a timer and respect the statement deadline."
+backup = "Keep unsupported compound expressions explicit."
+[context]
+id = "411-session-sleep"
+status = "complete"
+branch = "feat/session-sleep"
+depends_on = ["046-async-notify"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/misc.c","src/test/regress/sql/timestamp.sql"]
+acceptance = ["Compare void and null frames, actual elapsed waits, stable transaction time and statement cancellation."]
+validation = ["cargo build --bin squeal && python3 tests/session_sleep.py"]
+evidence = ["docs/SESSION-SLEEP.md"]

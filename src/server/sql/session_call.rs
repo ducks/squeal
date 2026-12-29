@@ -11,6 +11,7 @@ enum Argument {
 pub(super) enum Kind {
     SetConfig,
     Notify,
+    Sleep,
     Usage,
 }
 
@@ -50,6 +51,7 @@ impl Call {
         };
         let (kind, targets): (Kind, &[Type]) = match name.as_str() {
             "set_config" => (Kind::SetConfig, &[Type::Text, Type::Text, Type::Bool]),
+            "pg_sleep" => (Kind::Sleep, &[Type::Float8]),
             "pg_notify" => (Kind::Notify, &[Type::Text, Type::Text]),
             "pg_notification_queue_usage" => (Kind::Usage, &[]),
             _ => return Ok(None),
@@ -82,6 +84,17 @@ impl Call {
         for (expr, &target) in args.iter().zip(targets) {
             match &expr.kind {
                 ExprKind::Literal(value, source) => {
+                    if target == Type::Float8
+                        && matches!(source, Type::Int4 | Type::Int8 | Type::Numeric)
+                    {
+                        let seconds = super::float8::input(
+                            &value
+                                .wire_with_context(Default::default())
+                                .ok_or_else(|| unsupported(name))?,
+                        )?;
+                        arguments.push(Argument::Literal(Value::Float8(seconds)));
+                        continue;
+                    }
                     if *source != Type::Unknown && *source != target {
                         return Err(SqlError::new(
                             "42883",
@@ -140,10 +153,32 @@ impl Call {
             name: self.label.clone(),
             ty: match self.kind {
                 Kind::SetConfig => Type::Text,
-                Kind::Notify => Type::Void,
+                Kind::Notify | Kind::Sleep => Type::Void,
                 Kind::Usage => Type::Float8,
             },
         }]
+    }
+
+    pub async fn sleep(
+        &self,
+        values: &[Value],
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Value, SqlError> {
+        let seconds = match self.resolve(values)?[0] {
+            Value::Null => return Ok(Value::Null),
+            Value::Float8(v) => v.get().max(0.0),
+            _ => return Err(unsupported("pg_sleep")),
+        };
+        let duration = std::time::Duration::try_from_secs_f64(seconds)
+            .map_err(|_| SqlError::new("22003", "pg_sleep duration out of range"))?;
+        let end = tokio::time::Instant::now()
+            .checked_add(duration)
+            .ok_or_else(|| SqlError::new("22003", "pg_sleep duration out of range"))?;
+        if !duration.is_zero() {
+            tokio::time::sleep_until(deadline.map_or(end, |d| d.min(end))).await;
+        }
+        super::types::check_deadline(deadline)?;
+        Ok(Value::Text(String::new()))
     }
 
     pub fn notify(&self, values: &[Value]) -> Result<super::notify::Command, SqlError> {

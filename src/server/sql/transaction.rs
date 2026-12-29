@@ -729,7 +729,7 @@ impl Session {
         self.execute_bound(statement, values, None).await
     }
 
-    fn execute_session_call(
+    async fn execute_session_call(
         &mut self,
         call: &super::session_call::Call,
         values: &[super::Value],
@@ -742,6 +742,7 @@ impl Session {
         tx.executed = true;
         let value = match call.kind {
             Kind::SetConfig => return self.settings.set_config(call, values),
+            Kind::Sleep => call.sleep(values, self.statement_deadline).await?,
             Kind::Notify => {
                 call.notify(values)?.stage(&mut tx.notifications)?;
                 Value::Text(String::new())
@@ -831,6 +832,7 @@ impl Session {
                 super::prepared::Plan::SessionCall(call) => {
                     self.start_extended_command().await?;
                     self.execute_session_call(call, values)
+                        .await
                         .map(|output| (output, None))
                 }
                 super::prepared::Plan::SequenceCall(call) => {
@@ -1765,7 +1767,7 @@ impl Session {
             if let Some(call) = super::session_call::Call::prepare(select, None)? {
                 let idle = matches!(self.ownership, Ownership::Idle);
                 self.start_extended_command().await?;
-                let output = self.execute_session_call(&call, &[])?;
+                let output = self.execute_session_call(&call, &[]).await?;
                 if idle {
                     self.sync().await?;
                 }
