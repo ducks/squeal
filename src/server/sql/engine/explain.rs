@@ -139,6 +139,9 @@ fn typed_expression(
             };
             format!("'{}'::int4range", r.output())
         }
+        Kind::Literal(Value::Range(r)) if r.kind == crate::sql::ranges::Kind::Numeric => {
+            format!("'{}'::numrange", r.output(Default::default()))
+        }
         Kind::Literal(Value::Int4Range(r)) => format!("'{}'::int4range", r.output()),
         Kind::Literal(Value::Text(s)) if expr.ty == Type::Int4MultiRange => {
             format!("'{s}'::int4multirange")

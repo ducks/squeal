@@ -23,6 +23,7 @@ enum Scalar<'a> {
     Enum(&'a crate::sql::enums::EnumValue),
     Uuid(&'a crate::sql::uuid::Uuid),
     Inet(crate::sql::inet::Inet),
+    NumRange(&'a crate::sql::ranges::Range),
     Hash(&'a Value),
     Null,
 }
@@ -68,6 +69,7 @@ fn scalar(value: &Value) -> Scalar<'_> {
     match value {
         Value::Integer(n) => Scalar::Integer(*n),
         Value::Enum(e) => Scalar::Enum(e),
+        Value::Range(v) => Scalar::NumRange(v),
         Value::Uuid(v) => Scalar::Uuid(v),
         Value::Inet(ip) => Scalar::Inet(*ip),
         Value::Null => Scalar::Null,
@@ -91,7 +93,10 @@ fn range<'a>(expr: &'a Bound, index: &Index<'_>) -> Option<(Endpoint<'a>, Endpoi
         }
         return Some(((Scalar::Hash(value), false), (Scalar::Hash(value), true)));
     }
-    if !matches!(value, Value::Integer(_) | Value::Enum(_) | Value::Uuid(_)) {
+    if !matches!(
+        value,
+        Value::Integer(_) | Value::Enum(_) | Value::Uuid(_) | Value::Range(_)
+    ) {
         return None;
     }
     let n = scalar(value);
@@ -155,7 +160,10 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
                 table.columns[index.column].ty,
                 Type::Int2 | Type::Int4 | Type::Int8
             ) || (matches!(index.access, Access::Ordinary(_))
-                && matches!(table.columns[index.column].ty, Type::Uuid | Type::Inet))
+                && matches!(
+                    table.columns[index.column].ty,
+                    Type::Uuid | Type::Inet | Type::Range(crate::sql::ranges::Kind::Numeric)
+                ))
         })
         .chain(enums)
         .chain(hashes)
@@ -423,8 +431,17 @@ impl<'a> Plan<'a> {
             }
         }
         if let Some(index) = &plan.index {
+            let unordered_numrange = order.is_none()
+                && matches!(index.access, Access::Ordinary(_))
+                && table.columns[index.column].ty == Type::Range(crate::sql::ranges::Kind::Numeric);
+            // Inequalities without statistics can touch much of the heap.
+            // Avoid a random heap fetch for every match on small relations.
+            if unordered_numrange && scans.seqscan && table.rows.len() < 128 && best == 2 {
+                plan.index = None;
+                return Some(plan);
+            }
             plan.disabled = false;
-            plan.bitmap = !scans.indexscan;
+            plan.bitmap = !scans.indexscan || unordered_numrange && scans.bitmapscan;
             plan.direction = order
                 .filter(|_| !plan.bitmap && !matches!(index.access, Access::Hash(_)))
                 .filter(|(slot, _)| *slot == index.column)

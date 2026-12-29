@@ -1,0 +1,15 @@
+what = "Use B-tree and hash indexes for numeric ranges."
+why = "The rangetypes regression indexes overlapping and duplicate exact numeric ranges."
+how = "Store typed range keys and derive consistent hash postings for equal endpoints."
+backup = "Reject unsupported index definitions and retain exact predicate rechecks."
+[context]
+id = "364-numrange-indexes"
+status = "complete"
+branch = "feat/numrange-indexes"
+depends_on = ["348-numrange","141-hash-index","363-numeric-range-tests"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes.c","src/include/catalog/pg_opclass.dat","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare ordered and equality scans, metadata, duplicate keys, changes and restart."]
+validation = ["cargo build --bin squeal && python3 tests/numrange_indexes.py","make test-numeric-ranges && python3 tests/hash_indexes.py && python3 tests/hash_opclasses.py"]
+evidence = ["docs/NUMRANGE-INDEXES.md"]

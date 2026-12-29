@@ -242,6 +242,24 @@ impl Op {
                 )
             }
         };
+        // A literal numrange constructor is an immutable index search key.
+        // Leave failures for execution so an unvisited branch cannot raise.
+        if matches!(self, Construct(Type::Range(super::Kind::Numeric))) {
+            let literals = args
+                .iter()
+                .map(|arg| match &arg.kind {
+                    bind::Kind::Literal(v) => Some(v.clone()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(value) = literals.and_then(|v| self.evaluate(&v, ty).ok()) {
+                return Ok(Bound {
+                    ty,
+                    label: name.into(),
+                    kind: bind::Kind::Literal(value),
+                });
+            }
+        }
         Ok(Bound {
             ty,
             label: name.into(),

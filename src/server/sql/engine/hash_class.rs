@@ -211,7 +211,7 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
         ],
         _ => unreachable!(),
     };
-    let mut rows = catalog
+    let mut rows: Vec<_> = catalog
         .hash_classes
         .iter()
         .filter_map(|class| {
@@ -257,6 +257,25 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
             })
         })
         .collect();
+    match name {
+        "pg_opclass" => rows.push(vec![
+            oid(10077),
+            oid(HASH_AM),
+            Value::Text("range_ops".into()),
+            oid(11),
+            oid(3903),
+            oid(3831),
+            Value::Bool(true),
+            oid(0),
+        ]),
+        "pg_opfamily" => rows.push(vec![
+            oid(3903),
+            oid(HASH_AM),
+            Value::Text("range_ops".into()),
+            oid(11),
+        ]),
+        _ => {}
+    }
     btree_class::append(name, &mut rows);
     column_catalogs::relation(name, fields, rows)
 }

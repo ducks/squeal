@@ -536,6 +536,22 @@ impl Numeric {
         }
         Ok(value)
     }
+    // Numeric equality ignores display scale. Preserve the normalized digits
+    // and point exactly, even beyond floating-point precision.
+    pub(super) fn equality_key(&self) -> Vec<u8> {
+        match &self.0 {
+            NegativeInfinity => vec![0],
+            Infinity => vec![1],
+            NaN => vec![2],
+            Finite(n) if n.digits.is_empty() => vec![3],
+            Finite(n) => {
+                let mut key = vec![if n.negative { 4 } else { 5 }];
+                key.extend_from_slice(&n.point.to_le_bytes());
+                key.extend_from_slice(n.digits.as_bytes());
+                key
+            }
+        }
+    }
     pub fn binary(&self) -> Vec<u8> {
         let Finite(n) = &self.0 else {
             let sign = match self.0 {
