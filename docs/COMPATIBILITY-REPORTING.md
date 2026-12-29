@@ -2,8 +2,8 @@
 
 ## In-memory SQL compatibility
 
-At eba65931, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
-files in memory. The [previous 108 files](../evidence/milestones/427-upstream-ranges.json)
+At f6458f72, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
+files in memory. The [previous 108 files](../evidence/milestones/435-upstream-inputs.json)
 all still pass. The four direct failures improved without adding any
 whole-file passes. Reaching 202 requires 94 more files.
 
@@ -14,7 +14,7 @@ and select_distinct_on depends on a failed create_index. Both remain excluded.
 After prerequisite checks, strings, timestamptz, interval and multirangetypes
 failed directly and 123 files were blocked.
 
-The [recorded evidence](../evidence/milestones/435-upstream-inputs.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/443-upstream-operators.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,47 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Progress on direct failures (443)
+
+The in-memory release run retained every qualified file from milestone
+435. The changes reduced the four output diffs by different amounts.
+Each count combines added and removed lines and excludes diff headers.
+An early error can affect many later queries, so these numbers do not
+measure statements passed.
+
+| File | Lines at 435 | Lines at 443 | First remaining difference |
+| --- | ---: | ---: | --- |
+| [strings](STRING-ENDS.md) | 2069 | 1859 | SUBSTRING with SIMILAR and ESCAPE |
+| [interval](INTERVAL-AGGREGATES.md) | 971 | 857 | Field qualifier after an interval literal |
+| [timestamptz](TIMESTAMP-AT-ZONE.md) | 2594 | 2030 | Helsinki conversion in year 205000 |
+| [multirangetypes](MULTIRANGE-UNNEST.md) | 3075 | 1537 | Storing nummultirange in a table |
+
+The same diff command shown for milestone 435 below applies here. The
+[interval btree checks](INTERVAL-BTREE.md) also cover restart on two
+storage layouts. The [legacy string checks](LEGACY-STRINGS.md) cover
+statement batches and prepared statements. The zone comparisons document
+a remaining difference in when column metadata is sent for some errors.
+
+Run the focused checks in the Nix shell with the pinned reference build.
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+cargo build --bin squeal
+for t in interval_fields interval_operators interval_arithmetic interval_btree \
+    interval_aggregates interval_justify timestamp_at_zone relative_dates \
+    multirange_unnest text_multirange legacy_strings string_continuation \
+    string_ends settings_wire timetz; do
+    python3 "tests/$t.py" || exit 1
+done
+make test-sql
+make test-storage
+```
+
+Strict lint passed with Rust 1.86 and 1.99.1. The integrated build passed
+486 Rust tests (six ignored), 26 Python tests, the focused suites above,
+2,102 SQL comparisons and 205 storage tests.
 
 ## Progress on direct failures (435)
 
