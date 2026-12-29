@@ -105,6 +105,7 @@ pub(super) fn bind(
         | (Function::Concat, 1..=100)
         | (Function::ConcatWs, 2..=100) => Type::Text,
         (Function::ToDate, 2) => Type::Date,
+        (Function::ToNumber, 2) => Type::Numeric,
         (Function::ParseIdent, 1 | 2) => Type::Array(Element::Text),
         (Function::DescribeObject, 3)
         | (Function::ToChar, 2)
@@ -114,7 +115,14 @@ pub(super) fn bind(
     };
     for (i, arg) in args.iter_mut().enumerate() {
         let target = match (function, i) {
-            (Function::ToChar, 0) if matches!(arg.ty, Type::Date | Type::Int8) => arg.ty,
+            (Function::ToChar, 0)
+                if matches!(
+                    arg.ty.numeric_base(),
+                    Type::Date | Type::Int8 | Type::Numeric | Type::Float4 | Type::Float8
+                ) =>
+            {
+                arg.ty
+            }
             (Function::UserById, 0)
                 if matches!(
                     arg.ty,
@@ -139,7 +147,7 @@ pub(super) fn bind(
             (Function::ArrayToString, _) => Type::Text,
             (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
             (Function::ToChar, 0) => return Err(invalid()),
-            (Function::ToChar | Function::ToDate, 1) => Type::Text,
+            (Function::ToChar | Function::ToDate | Function::ToNumber, 1) => Type::Text,
             (Function::Concat | Function::QuoteLiteral, 0) if arg.ty != Type::Unknown => continue,
             (Function::TextRight, 1) => Type::Int4,
             (Function::DescribeObject, 0 | 1) => Type::Oid,
@@ -313,8 +321,11 @@ pub(super) fn evaluate(
         (Function::ToChar, [Value::Date(d), Value::Text(mask)]) => {
             super::date::month_name(*d, mask)
         }
-        (Function::ToChar, [Value::Integer(n), Value::Text(mask)]) => {
-            super::integer_format::format(*n, mask, input_type == Some(Type::Int8)).map(Value::Text)
+        (Function::ToNumber, [Value::Text(input), Value::Text(mask)]) => {
+            super::number_format::parse(input, mask)
+        }
+        (Function::ToChar, [n, Value::Text(mask)]) => {
+            super::number_format::format(n, mask, input_type == Some(Type::Int8)).map(Value::Text)
         }
         (Function::Repeat, [Value::Text(text), Value::Integer(count)]) => {
             let count = (*count).max(0) as usize;

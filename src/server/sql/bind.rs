@@ -2760,6 +2760,7 @@ fn bind_scalar(
                 | Function::QuoteLiteral
                 | Function::TextRight
                 | Function::ToDate
+                | Function::ToNumber
                 | Function::ToChar),
             ) = named(name.strip_prefix("\0variadic.").unwrap_or(name))
             {

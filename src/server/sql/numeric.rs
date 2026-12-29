@@ -142,7 +142,7 @@ pub fn packed_modifier(typmod: i32) -> Result<Type> {
 }
 
 impl Numeric {
-    fn round_scale(&mut self, scale: i16) {
+    pub(super) fn round_scale(&mut self, scale: i16) {
         let Some(number) = &mut self.0 else { return };
         let keep = number.point + i32::from(scale);
         if keep < number.digits.len() as i32 {

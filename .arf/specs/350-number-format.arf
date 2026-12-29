@@ -1,0 +1,15 @@
+what = "Read and write numeric values with SQL number format templates."
+why = "The numeric regression cannot display decimal values or parse formatted numbers."
+how = "Share integer picture tokens and rendering, preserve exact decimal rounding and parse Roman and decimal text."
+backup = "Reject unsupported masks and bound precision and template size."
+[context]
+id = "350-number-format"
+status = "complete"
+branch = "feat/numeric-format"
+depends_on = ["347-width-bucket"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/formatting.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare numeric pictures and Roman input, including failures, with PostgreSQL."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","cargo build --bin squeal && python3 tests/number_format.py"]
+evidence = ["docs/NUMBER-FORMAT.md"]
