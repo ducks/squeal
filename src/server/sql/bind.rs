@@ -1333,7 +1333,7 @@ fn bind_scalar(
             let input = child(inner)?;
             if matches!(
                 input.ty.string_cast_type(),
-                Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+                Type::Date | Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
             ) {
                 let unit = Bound {
                     kind: Kind::Literal(Value::Text("epoch".into())),

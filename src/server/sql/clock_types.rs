@@ -468,6 +468,13 @@ pub(super) fn time_part(
     let (field, micros, offset) = match (unit, input) {
         (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
         (Value::Text(field), Value::Timestamptz(v)) => {
+            // Only calendar fields can be computed from the local date alone.
+            if !matches!(
+                field.to_ascii_lowercase().as_str(),
+                "year" | "years" | "month" | "months" | "day" | "days" | "quarter"
+            ) {
+                return Err(SqlError::new("0A000", "unsupported date field"));
+            }
             let local = super::timestamptz::to_timestamp(v, zone)?;
             return super::date::part(&field, super::date::from_timestamp(local), float);
         }
