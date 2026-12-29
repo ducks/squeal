@@ -1732,9 +1732,9 @@ fn bind_scalar(
                 return operation.bind(a, b).map_err(|e| e.at(expr.position));
             }
             if let Some(operation) = super::ranges::calls::Op::operator(op).filter(|_| {
-                [a.ty, b.ty]
-                    .into_iter()
-                    .any(|ty| super::ranges::calls::subtype(ty).is_some())
+                [a.ty, b.ty].into_iter().any(|ty| {
+                    matches!(ty, Type::MultiRange(_)) || super::ranges::calls::subtype(ty).is_some()
+                })
             }) {
                 return operation
                     .bind_operator(a, b, context)
@@ -3256,8 +3256,10 @@ fn bind_scalar(
                     return Err(invalid());
                 };
                 let input = child(arg)?;
-                if matches!(input.ty.domain_base(), Type::Range(_) | Type::Int4Range)
-                    && matches!(function, Function::Lower | Function::Upper)
+                if matches!(
+                    input.ty.domain_base(),
+                    Type::Range(_) | Type::Int4Range | Type::MultiRange(_) | Type::Int4MultiRange
+                ) && matches!(function, Function::Lower | Function::Upper)
                 {
                     use super::ranges::calls::Op;
                     let op = if function == Function::Lower {

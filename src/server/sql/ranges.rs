@@ -293,6 +293,19 @@ impl Kind {
 }
 
 impl Bounds {
+    fn contains_element(&self, v: &Value) -> bool {
+        let (lo, hi, flags) = self.endpoints();
+        lo.is_none_or(|x| x < v || x == v && flags & 2 != 0)
+            && hi.is_none_or(|x| x > v || x == v && flags & 4 != 0)
+    }
+
+    fn before(&self, b: &Bounds) -> bool {
+        match (&self.upper, &b.lower) {
+            (Upper::Finite(x, xi), Some((y, Reverse(yi)))) => x < y || (x == y && !(*xi && *yi)),
+            _ => false,
+        }
+    }
+
     fn endpoints(&self) -> (Option<&Value>, Option<&Value>, u8) {
         let (lower, lf) = match &self.lower {
             None => (None, 8),
