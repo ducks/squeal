@@ -24,6 +24,7 @@ pub enum Kind {
     RandomUuid(super::functions::Function),
     UuidFunction(super::functions::Function, Vec<Bound>),
     Random,
+    ClockTimestamp,
     Nextval(u64),
     InferredParameter(super::inference::Parameter),
     Parameter(usize),
@@ -316,6 +317,7 @@ pub(super) fn validate_enum_references(
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random
+        | Kind::ClockTimestamp
         | Kind::RandomUuid(_)
         | Kind::ColumnFunction(super::functions::Function::CurrTid, _)
         | Kind::UuidFunction(super::functions::Function::UuidV7, _)
@@ -2634,6 +2636,17 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if matches!(
+                name.as_str(),
+                "clock_timestamp" | "pg_catalog.clock_timestamp"
+            ) && args.is_empty()
+            {
+                return Ok(Bound {
+                    kind: Kind::ClockTimestamp,
+                    ty: Type::Timestamptz(None),
+                    label: "clock_timestamp".into(),
+                });
+            }
             if super::functions::named(name) == Some(super::functions::Function::Now) {
                 if !args.is_empty() {
                     return Err(
@@ -3541,6 +3554,7 @@ fn evaluate_scalar(
 ) -> Result<Value> {
     let result = match &expr.kind {
         Kind::Random => super::functions::random()?,
+        Kind::ClockTimestamp => Value::Timestamptz(super::clock::MessageTime::now()?.micros()),
         Kind::RandomUuid(f @ super::functions::Function::UuidV7) => {
             super::uuid::evaluate(*f, None, context)?
         }

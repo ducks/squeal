@@ -1,0 +1,15 @@
+what = "Plan source-free temporal range membership and display the executable projection in verbose EXPLAIN."
+why = "The range support probes require genuine comparison rewrites and safe handling of volatile clocks."
+how = "Fold literal constructors, derive comparisons from canonical endpoints, and retain the original containment call when a two-sided rewrite would evaluate a volatile expression twice."
+backup = "Keep unsupported verbose plans explicit and do not optimize unknown, nullable, expensive or user-defined element expressions."
+[context]
+id = "416-range-plans"
+status = "complete"
+branch = "feat/range-plans"
+depends_on = ["351-range-operators", "415-rust-lint"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes.c", "src/backend/utils/adt/timestamp.c", "src/backend/commands/explain.c", "src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare verbose source-free plans and query results with PostgreSQL including stable and volatile timestamps and canonical date bounds."]
+validation = ["make lint", "cargo build --bin squeal && python3 tests/range_plans.py && python3 tests/range_operators.py"]
+evidence = ["docs/RANGE-PLANS.md"]

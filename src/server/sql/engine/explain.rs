@@ -1,10 +1,85 @@
 use super::*;
 use crate::sql::{order::Key, regclass::quote};
 
+impl PreparedSelect<'_> {
+    pub(super) fn scalar_result(&self) -> bool {
+        self.plans.is_empty()
+            && self.filter.is_none()
+            && self.aggregates.is_empty()
+            && self.group_by.is_empty()
+            && self.having.is_none()
+            && self.window.is_none()
+            && self.union.is_none()
+            && self.memberships.is_empty()
+            && self.order.is_empty()
+            && self.offset.is_none()
+            && self.count.is_none()
+            && !self.distinct
+            && self.distinct_on.is_none()
+            && self.xip.is_none()
+    }
+}
+
+fn result_expression(expr: &Bound, context: EvaluationContext) -> Result<String> {
+    use crate::sql::ranges::{calls::Op, plan};
+    let render = |expr| result_expression(expr, context);
+    Ok(match &expr.kind {
+        Kind::Literal(Value::Bool(value)) => value.to_string(),
+        Kind::Literal(value @ (Value::Date(_) | Value::Timestamptz(_) | Value::Range(_))) => {
+            let value = value.wire_with_context(context).ok_or_else(unsupported)?;
+            format!(
+                "'{}'::{}",
+                value.replace('\'', "''"),
+                expr.ty.display_name()
+            )
+        }
+        Kind::ClockTimestamp => "clock_timestamp()".into(),
+        Kind::TransactionTimestamp(None) if expr.label == "now" => "now()".into(),
+        Kind::TransactionTimestamp(None) if expr.label == "current_timestamp" => {
+            "CURRENT_TIMESTAMP".into()
+        }
+        Kind::TransactionTimestamp(Some(p)) => format!("CURRENT_TIMESTAMP({p})"),
+        Kind::Cast(..) if plan::current_date(expr) => "CURRENT_DATE".into(),
+        Kind::Binary(op, left, right) if matches!(op.as_str(), "and" | ">=" | ">" | "<=" | "<") => {
+            format!(
+                "({} {} {})",
+                render(left)?,
+                op.to_ascii_uppercase(),
+                render(right)?
+            )
+        }
+        Kind::RangeCall(op @ (Op::ContainsElement | Op::ElementContained), args) => {
+            let symbol = if *op == Op::ContainsElement {
+                "@>"
+            } else {
+                "<@"
+            };
+            format!("({} {symbol} {})", render(&args[0])?, render(&args[1])?)
+        }
+        _ => return Err(unsupported()),
+    })
+}
+
 pub(super) fn plan(
     query: &PreparedSelect<'_>,
-    scans: crate::sql::settings::ScanSettings,
+    context: EvaluationContext,
+    verbose: bool,
 ) -> Result<Output> {
+    if verbose {
+        if !query.scalar_result() {
+            return Err(unsupported());
+        }
+        let expressions = query
+            .projections
+            .iter()
+            .map(|expr| result_expression(expr, context))
+            .collect::<Result<Vec<_>>>()?;
+        let mut lines = Vec::new();
+        node(&mut lines, 0, "Result");
+        detail(&mut lines, 0, "Output", &expressions.join(", "));
+        return Ok(output(lines));
+    }
+    let scans = context.scans;
     if let Some(workers) = parallel_group::workers(query, scans) {
         return parallel_group::explain(query, workers);
     }
