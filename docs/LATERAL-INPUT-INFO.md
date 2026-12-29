@@ -82,3 +82,17 @@ cover skipped and required errors, both sides of a filter, ordering,
 offsets and aggregation. The volatile view suite matched nine row checks,
 eight SQLSTATEs, 20 reuse checks and 12 prepared executions. No
 whole-script compatibility credit is claimed.
+
+The guard refactor uses pattern matching supported on Rust 1.86. The schema
+and temporary table guards preserve the public-heap checks. In the Nix shell,
+the following passed 33 table-function comparisons, schema shadowing checks
+and 70 rename comparisons in each WAL layout.
+
+```sh
+cargo build --bin squeal && python3 tests/lateral_input_info.py && python3 tests/scoped_alter_target.py && python3 tests/relation_rename.py
+TMPDIR=/tmp nix-shell -I nixpkgs=/nix/store/4jnnysmn3mpb7ndi3i71zlc0qj73srkc-nixos-25.05/nixos --run 'CARGO_TARGET_DIR=target/previous make lint'
+```
+
+The current Nix shell's Rust 1.99 `make lint` still fails. The diagnostic
+multiset grouped by source path and message matches the earlier baseline
+of 202 Clippy and compiler errors for the test target. Warnings remain enabled.

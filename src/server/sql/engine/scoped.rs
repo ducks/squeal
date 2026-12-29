@@ -22,10 +22,12 @@ impl Catalog {
         kind: &str,
     ) -> Result<()> {
         let unsupported = || SqlError::new("0A000", "ALTER TABLE requires a public heap");
-        if let Some(schema) = name.schema.as_deref() {
-            if custom(schema) && self.namespaces.oid(schema).is_some() {
-                return Err(unsupported());
-            }
+        if name
+            .schema
+            .as_deref()
+            .is_some_and(|schema| custom(schema) && self.namespaces.oid(schema).is_some())
+        {
+            return Err(unsupported());
         }
         require_writable_with_path(name, context.search_path, kind)?;
         if name.schema.is_some() {

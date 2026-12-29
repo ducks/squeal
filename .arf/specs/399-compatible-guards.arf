@@ -1,0 +1,15 @@
+what = "Use guarded matches for schema and correlated scan decisions on both Rust toolchains."
+why = "The newer Clippy recommends let chains that the earlier compiler cannot parse."
+how = "Use pattern guards and optional schema predicates, preserving error propagation and filter order."
+backup = "Keep warnings enabled and rerun the SQL comparisons."
+[context]
+id = "399-compatible-guards"
+status = "complete"
+branch = "feat/compatible-guards"
+depends_on = ["390-scoped-alter-target","392-lateral-demand","398-date-compatibility"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeFunctionscan.c","src/backend/catalog/namespace.c"]
+acceptance = ["Compare updated diagnostics with the pre-change lint baseline and run focused SQL tests."]
+validation = ["cargo build --bin squeal && python3 tests/lateral_input_info.py && python3 tests/scoped_alter_target.py && python3 tests/relation_rename.py"]
+evidence = ["docs/LATERAL-INPUT-INFO.md"]
