@@ -71,21 +71,22 @@ impl Definition {
         {
             return Err(SqlError::new("0A000", "unsupported GiST exclusion key"));
         }
-        if let Some(i) = self.overlap {
-            if !self.exclusion
-                || first != Some(Type::Int4Range)
-                || i == self.column
-                || !self.include.is_empty()
-                || !matches!(
-                    table.columns.get(i).map(|c| c.ty),
-                    Some(Type::Int4Range | Type::Range(_))
-                )
-            {
-                return Err(SqlError::new(
-                    "0A000",
-                    "unsupported compound GiST exclusion keys",
-                ));
-            }
+        let Some(i) = self.overlap else {
+            return Ok(());
+        };
+        if !self.exclusion
+            || first != Some(Type::Int4Range)
+            || i == self.column
+            || !self.include.is_empty()
+            || !matches!(
+                table.columns.get(i).map(|c| c.ty),
+                Some(Type::Int4Range | Type::Range(_))
+            )
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported compound GiST exclusion keys",
+            ));
         }
         Ok(())
     }
