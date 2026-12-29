@@ -454,6 +454,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/inheritance.py
 	python3 tests/inherited_scans.py
 	python3 tests/inherited_columns.py
+	python3 tests/relation_rename.py
 	python3 tests/table_like.py
 	python3 tests/drop_tables.py
 	python3 tests/analyze.py

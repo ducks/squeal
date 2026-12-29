@@ -22,6 +22,70 @@ pub(super) fn entry_bytes(name: &str) -> usize {
 }
 
 impl Catalog {
+    // Called on the administration command's staged catalog. Views,
+    // constraints, ACLs, comments and regclass values follow the original
+    // OID. Parent links, sequence owners and column qualifiers store names.
+    pub(super) fn rename_table(&mut self, old: &str, new: String, actor: u32) -> Result<()> {
+        self.check_relation_owner(actor, old, "table")?;
+        if !self
+            .namespaces
+            .acls
+            .schema_create(actor, "public", &self.namespaces)
+        {
+            return Err(SqlError::new(
+                "42501",
+                "permission denied for schema public",
+            ));
+        }
+        require_writable(&RelationName::new(None, new.clone()))?;
+        if self.relation_oids.contains_key(&new) {
+            return Err(SqlError::new(
+                "42P07",
+                format!("relation \"{new}\" already exists"),
+            ));
+        }
+        let types = self.enum_types();
+        if types.vector.owns_name(&new)
+            || (new == "hstore" && types.hstore.is_some())
+            || types.resolve(Some("public"), &new).is_some()
+        {
+            return Err(SqlError::new(
+                "42710",
+                format!("type \"{new}\" already exists"),
+            ));
+        }
+        if self.materialized(old)
+            || self.partitioned(old)
+            || types.base.tables.contains_key(old)
+            || self
+                .tables
+                .get(old)
+                .is_none_or(|table| table.parents.iter().any(|p| self.partitioned(p)))
+        {
+            return Err(SqlError::new("0A000", "renaming requires an ordinary heap"));
+        }
+        let mut table = self.tables.remove(old).unwrap();
+        for column in &mut table.columns {
+            column.qualifier = Some(new.clone());
+        }
+        for child in self.tables.values_mut() {
+            for parent in &mut child.parents {
+                if parent == old {
+                    parent.clone_from(&new);
+                }
+            }
+        }
+        for owner in self.sequence_owners.values_mut() {
+            if owner.table == old {
+                owner.table.clone_from(&new);
+            }
+        }
+        let oid = self.relation_oids.remove(old).unwrap();
+        self.relation_oids.insert(new.clone(), oid);
+        self.tables.insert(new, table);
+        Ok(())
+    }
+
     pub(super) fn sizes(&self) -> std::sync::Arc<BTreeMap<u32, usize>> {
         if let Some(sizes) = &self.column_catalogs.snapshot_sizes {
             return sizes.clone();

@@ -1,0 +1,15 @@
+what = "Rename ordinary heaps by stable identity and diagnose relation DDL failures."
+why = "The errors regression checks source lookup, destination collisions and inherited column conflicts."
+how = "Validate a staged catalog, preserve relation OIDs and update name-based inheritance and sequence links."
+backup = "Reject unsupported relation kinds, temporary shadowing and partition dependencies."
+[context]
+id = "383-relation-rename-errors"
+status = "complete"
+branch = "feat/relation-rename-errors"
+depends_on = ["375-inherited-columns","011b84-durable-views"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/errors.sql"]
+acceptance = ["Compare lookup and conflict diagnostics, OID stability, rollback, view references, inheritance and recovery."]
+validation = ["cargo build --bin squeal && python3 tests/relation_rename.py && python3 tests/inherited_columns.py"]
+evidence = ["docs/RELATION-RENAME.md"]

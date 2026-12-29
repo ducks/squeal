@@ -333,8 +333,14 @@ impl Catalog {
                 format!("inherited column \"{old}\" must be renamed in child tables too"),
             ));
         }
-        let mut targets = vec![root.to_owned()];
-        targets.extend(self.descendants(root).into_iter().map(str::to_owned));
+        // PostgreSQL validates descendants in inheritance order before
+        // processing the root, which determines the first reported conflict.
+        let mut targets: Vec<_> = self
+            .descendants(root)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        targets.push(root.to_owned());
         let affected: BTreeSet<_> = targets.iter().collect();
         for name in &targets {
             let table = self.column_target(name, actor, "cannot rename column of typed table")?;

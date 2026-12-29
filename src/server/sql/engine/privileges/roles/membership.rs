@@ -241,6 +241,7 @@ impl Privileges {
             | RoleCommand::SchemaOwner(..)
             | RoleCommand::AddColumn(..)
             | RoleCommand::RenameColumn(..)
+            | RoleCommand::RenameTable(..)
             | RoleCommand::ViewOwner(..)
             | RoleCommand::DefaultGrant(..)
             | RoleCommand::DropOwned(_)
