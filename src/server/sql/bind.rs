@@ -91,6 +91,7 @@ pub enum Kind {
     ArrayInput(Vec<Bound>),
     ArrayConstructor(super::array::Element, Vec<Bound>, bool),
     MultiRange(super::int4range::multirange::Op, Vec<Bound>),
+    NumericCall(super::numeric::rounding::Op, Vec<Bound>),
     RangeCall(super::ranges::calls::Op, Vec<Bound>),
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
@@ -265,6 +266,7 @@ pub(super) fn validate_enum_references(
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::MultiRange(_, args)
+        | Kind::NumericCall(_, args)
         | Kind::RangeCall(_, args)
         | Kind::RangeInput(args, _)
         | Kind::EnumFunction(_, args)
@@ -391,6 +393,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::MultiRange(_, args)
+        | Kind::NumericCall(_, args)
         | Kind::RangeCall(_, args)
         | Kind::RangeInput(args, _)
         | Kind::EnumFunction(_, args)
@@ -885,7 +888,7 @@ pub(super) fn arithmetic(
         }
     }
     let ty = match (op, a.ty, b.ty) {
-        ("+" | "-", left, right)
+        ("+" | "-" | "/" | "%", left, right)
             if super::product::result_type(left, right) == Some(Type::Numeric) =>
         {
             a = coerce_with_context(a, Type::Numeric, context)?;
@@ -979,7 +982,6 @@ pub(super) fn arithmetic(
         ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
             Type::Timestamp(None)
         }
-        ("/", ty, Type::Int2 | Type::Int4 | Type::Int8) if ty.is_numeric() => Type::Numeric,
         _ => {
             return Err(SqlError::new("0A000", "unsupported arithmetic operands").at(position));
         }
@@ -1209,6 +1211,9 @@ fn array_eq(
     Ok(result)
 }
 fn floor(input: Bound, position: usize) -> Result<Bound> {
+    if input.ty.is_numeric() {
+        return super::numeric::rounding::Op::Floor.bind("floor", vec![input]);
+    }
     if !matches!(input.ty, Type::Float8 | Type::Float4 | Type::Unknown) {
         return Err(SqlError::new("0A000", "floor supports double precision").at(position));
     }
@@ -2218,6 +2223,11 @@ fn bind_scalar(
                 )
                 .map_err(|e| e.at(expr.position));
             }
+            if let Some(op) = super::numeric::rounding::Op::named(name, args.len()) {
+                return op
+                    .bind(name, args.iter().map(child).collect::<Result<_>>()?)
+                    .map_err(|e| e.at(expr.position));
+            }
             if let Some(op) = super::float_math::named(name) {
                 return super::float_math::bind_call(
                     name,
@@ -2667,6 +2677,9 @@ fn bind_scalar(
                     return Err(SqlError::new("42883", "expected a MAC address").at(expr.position));
                 };
                 let input = child(arg)?;
+                if function == Function::MacTrunc && input.ty.is_numeric() {
+                    return super::numeric::rounding::Op::Trunc.bind(name, vec![input]);
+                }
                 if function == Function::MacTrunc && matches!(input.ty, Type::Float4 | Type::Float8)
                 {
                     return super::float_math::bind_call(
@@ -3835,8 +3848,14 @@ fn evaluate_scalar(
                             .ok_or_else(|| SqlError::new("22003", "bigint out of range"))?;
                         cast_context(Value::Integer(quotient), Type::Int8, expr.ty, true, context)?
                     }
-                    (Value::Numeric(n), Value::Integer(divisor)) => {
-                        Value::Numeric(n.divide_integer(divisor)?)
+                    (Value::Numeric(n), Value::Numeric(divisor)) => {
+                        use super::numeric::Division;
+                        let mode = if op == "%" {
+                            Division::Remainder
+                        } else {
+                            Division::Decimal
+                        };
+                        Value::Numeric(n.divide(&divisor, mode)?)
                     }
                     _ => return Err(SqlError::new("XX000", "invalid division operands")),
                 },
@@ -3999,6 +4018,13 @@ fn evaluate_scalar(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             op.evaluate(&values)?
+        }
+        Kind::NumericCall(op, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            op.evaluate(values)?
         }
         Kind::RangeCall(op, args) => {
             let values = args

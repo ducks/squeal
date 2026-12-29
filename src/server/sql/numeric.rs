@@ -4,6 +4,10 @@ use std::cmp::Ordering;
 // Keep input and expanded decimal storage bounded independently of wire limits.
 const MAX_DECIMAL: usize = 4096;
 
+mod division;
+pub(super) use division::Division;
+pub(super) mod rounding;
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Numeric(Repr);
@@ -153,10 +157,15 @@ pub fn packed_modifier(typmod: i32) -> Result<Type> {
 
 impl Numeric {
     pub(super) fn round_scale(&mut self, scale: i16) {
+        self.rescale(scale, true);
+    }
+
+    fn rescale(&mut self, scale: i16, round: bool) {
         let Finite(number) = &mut self.0 else { return };
         let keep = number.point + i32::from(scale);
         if keep < number.digits.len() as i32 {
-            let round = keep >= 0
+            let round = round
+                && keep >= 0
                 && number
                     .digits
                     .as_bytes()
@@ -415,78 +424,6 @@ impl Numeric {
             return Err(limit());
         }
         Ok(product)
-    }
-
-    pub(super) fn divide_integer(&self, divisor: i64) -> Result<Self> {
-        let Finite(n) = &self.0 else {
-            return self.divide_at_scale(divisor, 0);
-        };
-        if divisor == 0 {
-            return Err(SqlError::new("22012", "division by zero"));
-        }
-        // Match numeric.c select_div_scale using the first base-10000 digit.
-        fn leading(n: &Number) -> (i32, u16) {
-            if n.digits.is_empty() {
-                return (0, 0);
-            }
-            let weight = (n.point - 1).div_euclid(4);
-            let width = (n.point - weight * 4) as usize;
-            let first = n
-                .digits
-                .bytes()
-                .chain(std::iter::repeat(b'0'))
-                .take(width)
-                .fold(0u16, |v, d| v * 10 + u16::from(d - b'0'));
-            (weight, first)
-        }
-        let (wa, a) = leading(n);
-        let (wb, b) = leading(&Number::input(&divisor.to_string())?);
-        let weight = wa - wb - i32::from(a <= b);
-        let scale = (16 - 4 * weight).max(i32::from(n.scale)).min(1000);
-        self.divide_at_scale(divisor, scale)
-    }
-
-    pub(super) fn divide_rounded(&self, divisor: i64) -> Result<Self> {
-        self.divide_at_scale(divisor, 0)
-    }
-
-    fn divide_at_scale(&self, divisor: i64, scale: i32) -> Result<Self> {
-        if self.is_nan() {
-            return Ok(Self(NaN));
-        }
-        if divisor == 0 {
-            return Err(SqlError::new("22012", "division by zero"));
-        }
-        let Finite(n) = &self.0 else {
-            return Ok(Self::infinity(self.negative() != (divisor < 0)));
-        };
-        let divisor_abs = u128::from(divisor.unsigned_abs());
-        let mut remainder = 0u128;
-        let mut digits = String::new();
-        // One guard digit suffices for numeric rounding away from zero at ties.
-        for d in n
-            .digits
-            .bytes()
-            .chain(std::iter::repeat(b'0'))
-            .take((n.point + scale + 1).max(0) as usize)
-        {
-            remainder = remainder * 10 + u128::from(d - b'0');
-            digits.push(char::from(b'0' + (remainder / divisor_abs) as u8));
-            remainder %= divisor_abs;
-        }
-        let significant = digits.trim_start_matches('0');
-        let point = n.point - (digits.len() - significant.len()) as i32;
-        let mut quotient = Numeric(Finite(Number {
-            digits: significant.trim_end_matches('0').to_owned(),
-            point,
-            negative: n.negative != (divisor < 0),
-            scale: 0,
-        }));
-        quotient.round_scale(scale as i16);
-        if !quotient.valid() {
-            return Err(SqlError::new("54000", "numeric result limit exceeded"));
-        }
-        Ok(quotient)
     }
 
     pub fn apply(mut self, target: Type) -> Result<Self> {
