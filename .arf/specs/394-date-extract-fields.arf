@@ -1,0 +1,15 @@
+what = "Complete date field extraction for finite and infinite dates."
+why = "Date extraction lacks epoch, ISO weeks, historical year groupings and unit diagnostics."
+how = "Decode units, compute integer fields from Julian days and distinguish numeric EXTRACT from timestamp-based date_part."
+backup = "Reject unknown and unsupported units explicitly and preserve existing timestamp and interval behavior."
+[context]
+id = "394-date-extract-fields"
+status = "complete"
+branch = "feat/date-extract-fields"
+depends_on = ["011b11-date"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c", "src/backend/utils/adt/datetime.c", "src/backend/utils/adt/timestamp.c", "src/backend/catalog/system_functions.sql", "src/test/regress/sql/date.sql"]
+acceptance = ["Compare extraction rows, wire types and error diagnostics including BC and ISO year boundaries, infinities and the finite date limits."]
+validation = ["cargo build --bin squeal && python3 tests/date_extract.py && python3 tests/time_extract.py && python3 tests/timetz.py && cargo fmt --check", "make test-sql"]
+evidence = ["docs/DATE-EXTRACT.md"]

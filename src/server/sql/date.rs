@@ -171,29 +171,145 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     ))
 }
 
-pub(super) fn part(field: &str, date: i32, float: bool) -> Result<Value> {
-    if matches!(date, i32::MAX | i32::MIN) {
-        return Err(SqlError::new(
+enum DateField {
+    Year,
+    Month,
+    Day,
+    Quarter,
+    Decade,
+    Century,
+    Millennium,
+    IsoYear,
+    Week,
+    Dow,
+    IsoDow,
+    Doy,
+    Julian,
+    Epoch,
+    Midnight,
+}
+
+fn date_field(field: &str, float: bool, infinite: bool) -> Result<DateField> {
+    use DateField::*;
+    // PostgreSQL folds unit names like identifiers and compares up to TOKMAXLEN bytes.
+    let field = field[..field.floor_char_boundary(63)].to_ascii_lowercase();
+    let ty = if float {
+        "timestamp without time zone"
+    } else {
+        "date"
+    };
+    let unsupported = || {
+        SqlError::new(
             "0A000",
-            "extracting fields from infinite dates is unsupported",
-        ));
+            format!("unit \"{field}\" not supported for type {ty}"),
+        )
+    };
+    Ok(match field.get(..10).unwrap_or(&field) {
+        "year" | "years" | "y" | "yr" | "yrs" => Year,
+        "month" | "months" | "mon" | "mons" => Month,
+        "day" | "days" | "d" => Day,
+        "quarter" | "qtr" => Quarter,
+        "decade" | "decades" | "dec" | "decs" => Decade,
+        "century" | "centuries" | "cent" | "c" => Century,
+        "millennium" | "millennia" | "mil" | "mils" => Millennium,
+        "isoyear" => IsoYear,
+        "week" | "weeks" | "w" => Week,
+        "dow" => Dow,
+        "isodow" => IsoDow,
+        "doy" => Doy,
+        "j" | "jd" | "julian" => Julian,
+        "epoch" => Epoch,
+        "microsecon" | "us" | "usec" | "usecs" | "usecond" | "useconds" | "millisecon" | "ms"
+        | "msec" | "msecs" | "msecond" | "mseconds" | "second" | "seconds" | "s" | "sec"
+        | "secs" | "minute" | "minutes" | "m" | "mm" | "min" | "mins" | "hour" | "hours" | "h"
+        | "hr" | "hrs" => {
+            if !float {
+                return Err(unsupported());
+            }
+            Midnight
+        }
+        "timezone" | "timezone_m" | "timezone_h" if float && infinite => Midnight,
+        "timezone" | "timezone_m" | "timezone_h" | "now" | "today" | "tomorrow" | "yesterday"
+        | "allballs" | "infinity" | "+infinity" | "-infinity" => return Err(unsupported()),
+        _ => {
+            return Err(SqlError::new(
+                "22023",
+                format!("unit \"{field}\" not recognized for type {ty}"),
+            ));
+        }
+    })
+}
+
+pub(super) fn part(field: &str, date: i32, float: bool) -> Result<Value> {
+    use super::float8::Float8;
+    use super::timestamp::{date_to_julian, julian_to_date};
+    use DateField::*;
+
+    // date_part(text, date) casts to a midnight timestamp before extraction.
+    if float {
+        to_timestamp(date)?;
     }
-    let (year, month, day) = super::timestamp::julian_to_date(i64::from(date) + EPOCH);
-    let n = match field.to_ascii_lowercase().as_str() {
-        "year" | "years" => {
-            if year <= 0 {
-                year - 1
+    let infinite = matches!(date, i32::MAX | i32::MIN);
+    let unit = date_field(field, float, infinite)?;
+    if infinite {
+        return match unit {
+            Day | Month | Quarter | Week | Dow | IsoDow | Doy | Midnight => Ok(Value::Null),
+            Year | Decade | Century | Millennium | Julian | IsoYear | Epoch => {
+                let negative = date == i32::MIN;
+                if float {
+                    Ok(Value::Float8(Float8::new(if negative {
+                        f64::NEG_INFINITY
+                    } else {
+                        f64::INFINITY
+                    })))
+                } else {
+                    Ok(Value::Numeric(super::numeric::input(if negative {
+                        "-Infinity"
+                    } else {
+                        "Infinity"
+                    })?))
+                }
+            }
+        };
+    }
+    let julian = i64::from(date) + EPOCH;
+    let (year, month, day) = julian_to_date(julian);
+    // Astronomical year zero is 1 BC. Centuries and millennia also omit zero.
+    let historical = |year: i64| if year <= 0 { year - 1 } else { year };
+    let period = |size: i64| {
+        if year > 0 {
+            (year - 1) / size + 1
+        } else {
+            year / size - 1
+        }
+    };
+    let n = match unit {
+        Year => historical(year),
+        Month => month,
+        Day => day,
+        Quarter => (month - 1) / 3 + 1,
+        Decade => year.div_euclid(10),
+        Century => period(100),
+        Millennium => period(1000),
+        IsoYear | Week => {
+            // Each ISO week belongs to the year containing its Thursday.
+            let thursday = julian + 3 - julian % 7;
+            let iso_year = julian_to_date(thursday).0;
+            if matches!(unit, IsoYear) {
+                historical(iso_year)
             } else {
-                year
+                (thursday - date_to_julian(iso_year, 1, 1)) / 7 + 1
             }
         }
-        "month" | "months" => month,
-        "day" | "days" => day,
-        "quarter" => (month - 1) / 3 + 1,
-        _ => return Err(SqlError::new("0A000", "unsupported date field")),
+        Dow => (julian + 1) % 7,
+        IsoDow => julian % 7 + 1,
+        Doy => julian - date_to_julian(year, 1, 1) + 1,
+        Julian => julian,
+        Epoch => (julian - date_to_julian(1970, 1, 1)) * 86_400,
+        Midnight => 0,
     };
     if float {
-        Ok(Value::Float8(super::float8::Float8::new(n as f64)))
+        Ok(Value::Float8(Float8::new(n as f64)))
     } else {
         Ok(Value::Numeric(super::numeric::input(&n.to_string())?))
     }
