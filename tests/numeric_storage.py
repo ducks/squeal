@@ -35,6 +35,18 @@ class NumericStorageTest(unittest.TestCase):
                     self.assertEqual(self.ok(server,'SELECT n::text FROM decimals WHERE id=3'),'1.000\n')
                     server.kill()
 
+    def test_infinite_values_recover_with_existing_numeric_representations(self):
+        for checkpoint in [1, 1000]:
+            root = self.path / f"infinity-{checkpoint}"
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, "CREATE TABLE magnitudes (n numeric)")
+            self.ok(server, "INSERT INTO magnitudes VALUES ('NaN'), ('inf'), (-2.500), ('-inf')")
+            server.kill()
+            server = self.start(root)
+            self.assertEqual(self.ok(server, "SELECT n FROM magnitudes ORDER BY n"),
+                             "-Infinity\n-2.500\nInfinity\nNaN\n")
+            server.kill()
+
     def test_corrupt_numeric_default_payload_fails_recovery(self):
         for checkpoint in [1,1000]:
             root=self.path/f'source-{checkpoint}'

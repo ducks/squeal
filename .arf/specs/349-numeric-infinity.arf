@@ -1,0 +1,15 @@
+what = "Represent numeric infinities across SQL operations, casts and storage."
+why = "PostgreSQL allows signed infinity in unconstrained numeric columns."
+how = "Use explicit nonfinite variants and keep the string storage representation."
+backup = "Reject infinite values for precision-constrained numerics."
+[context]
+id = "349-numeric-infinity"
+status = "complete"
+branch = "feat/numeric-infinity"
+depends_on = ["347-width-bucket"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/numeric.sql","src/backend/utils/adt/numeric.c"]
+acceptance = ["Compare nonfinite input, ordering, arithmetic, binary results, casts and errors against the pinned reference."]
+validation = ["RUST_MIN_STACK=8388608 make test","cargo build --bin squeal && python3 tests/numeric_infinity.py","make lint"]
+evidence = ["docs/NUMERIC-INFINITY.md"]

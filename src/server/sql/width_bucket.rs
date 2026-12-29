@@ -77,6 +77,9 @@ pub(super) fn evaluate(
             if x.is_nan() || a.is_nan() || b.is_nan() {
                 return Err(nan());
             }
+            if a.is_infinite() || b.is_infinite() {
+                return Err(invalid("lower and upper bounds must be finite"));
+            }
             bucket(x, a, b, count, decimal)?
         }
         (Value::Float8(x), Value::Float8(a), Value::Float8(b)) => {
