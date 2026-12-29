@@ -1,0 +1,15 @@
+what = "Compute decimal ln, log and log10 at PostgreSQL display scales."
+why = "Converting precise input to double loses significant digits near one."
+how = "Use a bounded fixed-point logarithm series with range reduction."
+backup = "Reject excessive working precision and invalid domains explicitly."
+[context]
+id = "355-numeric-logarithms"
+status = "complete"
+branch = "feat/numeric-logs"
+depends_on = ["349-numeric-infinity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/numeric.sql","src/backend/utils/adt/numeric.c","src/backend/utils/adt/float.c"]
+acceptance = ["Compare logarithms, arbitrary bases, precision, large exponents, domain errors and special values with PostgreSQL."]
+validation = ["RUST_MIN_STACK=8388608 make test","cargo build --bin squeal && python3 tests/numeric_logarithms.py","make lint"]
+evidence = ["docs/NUMERIC-LOGARITHMS.md"]

@@ -23,6 +23,7 @@ pub enum Op {
     Trunc,
     Exp,
     Ln,
+    Log,
     Sinh,
     Cosh,
     Tanh,
@@ -54,6 +55,7 @@ pub(super) fn named(name: &str) -> Option<Op> {
         "cbrt" | "||/" => Cbrt,
         "exp" => Exp,
         "ln" => Ln,
+        "log" | "log10" => Log,
         "sinh" => Sinh,
         "cosh" => Cosh,
         "tanh" => Tanh,
@@ -78,6 +80,31 @@ pub(super) fn named(name: &str) -> Option<Op> {
 }
 
 pub(super) fn bind_call(name: &str, op: Op, args: Vec<Bound>) -> Result<Bound> {
+    if matches!(op, Ln | Log) {
+        let invalid = || SqlError::new("42883", format!("unsupported function signature: {name}"));
+        if !(args.len() == 1 || (name == "log" && args.len() == 2)) {
+            return Err(invalid());
+        }
+        // For one argument, an integer or unknown literal prefers float8.
+        // The two-argument signature exists only for numeric.
+        let decimal = args.len() == 2 || args[0].ty.is_numeric();
+        let ty = if decimal { Type::Numeric } else { Type::Float8 };
+        let args = args
+            .into_iter()
+            .map(|a| match a.ty.numeric_base() {
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric | Type::Unknown => {
+                    bind::coerce(a, ty)
+                }
+                Type::Float4 | Type::Float8 if !decimal => bind::coerce(a, ty),
+                _ => Err(invalid()),
+            })
+            .collect::<Result<_>>()?;
+        return Ok(Bound {
+            kind: Kind::FloatMath(op, args),
+            ty,
+            label: name.into(),
+        });
+    }
     if op == Power
         && args.len() == 2
         && super::product::result_type(args[0].ty, args[1].ty) == Some(Type::Numeric)
@@ -95,7 +122,7 @@ pub(super) fn bind_call(name: &str, op: Op, args: Vec<Bound>) -> Result<Bound> {
     }
     let arity = if matches!(op, Power | Atan2D) { 2 } else { 1 };
     if args.len() != arity
-        || matches!(op, Power | Round | Ceil | Sign | Sqrt | Exp | Ln)
+        || matches!(op, Power | Round | Ceil | Sign | Sqrt | Exp)
             && args.iter().any(|a| a.ty == Type::Numeric)
             && !args
                 .iter()
@@ -172,6 +199,27 @@ pub(super) fn evaluate(
     params: &[Value],
     ctx: EvaluationContext,
 ) -> Result<Value> {
+    if matches!(op, Ln | Log) && args[0].ty.is_numeric() {
+        let values = args
+            .iter()
+            .map(|a| bind::evaluate(a, row, params, ctx))
+            .collect::<Result<Vec<_>>>()?;
+        if values.contains(&Value::Null) {
+            return Ok(Value::Null);
+        }
+        let result = match values.as_slice() {
+            [Value::Numeric(x)] if op == Ln => x.logarithm(None)?,
+            [Value::Numeric(x)] => x.logarithm(Some(&super::numeric::input("10")?))?,
+            [Value::Numeric(base), Value::Numeric(x)] => x.logarithm(Some(base))?,
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "invalid numeric logarithm arguments",
+                ));
+            }
+        };
+        return Ok(Value::Numeric(result));
+    }
     let mut v = [0.; 2];
     for (slot, arg) in v.iter_mut().zip(args) {
         match bind::evaluate(arg, row, params, ctx)? {
@@ -204,14 +252,15 @@ pub(super) fn evaluate(
         Sqrt => x.sqrt(),
         Cbrt => x.cbrt(),
         Trunc => x.trunc(),
-        Ln if x == 0. => return Err(SqlError::new("2201E", "cannot take logarithm of zero")),
-        Ln if x < 0. => {
+        Ln | Log if x == 0. => return Err(SqlError::new("2201E", "cannot take logarithm of zero")),
+        Ln | Log if x < 0. => {
             return Err(SqlError::new(
                 "2201E",
                 "cannot take logarithm of a negative number",
             ));
         }
         Ln => x.ln(),
+        Log => x.log10(),
         Exp => x.exp(),
         Sinh => x.sinh(),
         Cosh => x.cosh(),
