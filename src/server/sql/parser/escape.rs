@@ -165,10 +165,53 @@ fn byte_escape(chars: &[char], i: &mut usize, radix: u32, width: usize) -> u8 {
 }
 
 pub(super) fn parse(chars: &[char], i: &mut usize) -> Result<String> {
-    let start = *i - 2;
+    decode(chars, i, *i - 2, None)
+}
+
+fn warning(escaped: char, start: usize) -> SqlError {
+    let (message, hint) = match escaped {
+        '\'' => (
+            r"nonstandard use of \' in a string literal",
+            "Use '' to write quotes in strings, or use the escape string syntax (E'...').",
+        ),
+        '\\' => (
+            r"nonstandard use of \\ in a string literal",
+            r"Use the escape string syntax for backslashes, e.g., E'\\'.",
+        ),
+        _ => (
+            "nonstandard use of escape in a string literal",
+            r"Use the escape string syntax for escapes, e.g., E'\r\n'.",
+        ),
+    };
+    SqlError::new("22P06", message).hint(hint).at(start + 1)
+}
+
+pub(super) fn decode(
+    chars: &[char],
+    i: &mut usize,
+    start: usize,
+    mut warnings: Option<&mut Vec<SqlError>>,
+) -> Result<String> {
     let unterminated = || syntax("unterminated quoted string", &chars[start..], start);
     let mut bytes = Vec::new();
     loop {
+        if let ['\\', escaped, ..] = &chars[*i..] {
+            if let Some(warnings) = warnings.take() {
+                // Malformed Unicode escape syntax takes precedence over a
+                // warning. A complete escape still warns for invalid scalars.
+                let digits = match escaped {
+                    'u' => 4,
+                    'U' => 8,
+                    _ => 0,
+                };
+                if chars
+                    .get(*i + 2..*i + 2 + digits)
+                    .is_some_and(|s| s.iter().all(char::is_ascii_hexdigit))
+                {
+                    warnings.push(warning(*escaped, start));
+                }
+            }
+        }
         let c = match &chars[*i..] {
             [] | ['\\'] => return Err(unterminated()),
             ['\'', '\'', ..] => {

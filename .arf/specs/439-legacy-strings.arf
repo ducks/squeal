@@ -1,0 +1,15 @@
+what = "Implement standard_conforming_strings=off and escape_string_warning in the client SQL scanner."
+why = "PostgreSQL assigns backslash escapes to ordinary literals in legacy mode, rejects U& strings, and warns once per affected literal."
+how = "Capture the mode for a query message and prepared parse. Reuse escape decoding and preserve raw character positions, transactional settings and warning thresholds."
+backup = "Keep standard mode as default and explicit E strings independent. Do not change quoted identifiers, bit strings, dollar quotes or protocol parameters."
+[context]
+id = "439-legacy-strings"
+status = "complete"
+branch = "feat/legacy-strings"
+depends_on = ["430-string-continuation"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/scan.l","src/test/regress/sql/strings.sql","src/backend/utils/misc/guc_tables.c"]
+acceptance = ["Compare both upstream setting sections, warnings, GUC scope, extended Parse and query batches against PostgreSQL."]
+validation = ["make lint","RUST_MIN_STACK=8388608 cargo test --bin squeal settings","cargo build --bin squeal && python3 tests/legacy_strings.py && python3 tests/settings_wire.py"]
+evidence = ["docs/LEGACY-STRINGS.md"]

@@ -19,7 +19,7 @@ pub struct Export {
 impl Session {
     pub async fn copy_export(&mut self, sql: &str) -> Option<Result<Export, SqlError>> {
         let path = self.evaluation_context().search_path;
-        let parsed = parser::copy_export(sql, None, path)?;
+        let parsed = parser::copy_export(sql, None, path, self.legacy_strings())?;
         if self.switched_role().is_some() {
             self.fail();
             return Some(Err(super::temporary::outside_role_scope()));
@@ -41,8 +41,13 @@ impl Session {
             Ok(export) => export,
             Err(error) => {
                 let registry = self.enum_registry().await?;
-                parser::copy_export(sql, Some(&registry), self.evaluation_context().search_path)
-                    .ok_or(error)??
+                parser::copy_export(
+                    sql,
+                    Some(&registry),
+                    self.evaluation_context().search_path,
+                    self.legacy_strings(),
+                )
+                .ok_or(error)??
             }
         };
         let encoding = crate::sql::Settings::encoding_name(

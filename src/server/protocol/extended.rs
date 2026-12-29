@@ -659,6 +659,7 @@ struct StoredStatement {
     columns: Arc<[Column]>,
     source_bytes: usize,
     source: Arc<str>,
+    legacy_strings: bool,
     search_path: sql::SearchPath,
 }
 
@@ -750,7 +751,7 @@ impl State {
             return Ok(old);
         }
         let plan = session
-            .prepare_statement(&old.source, old.plan.parameter_types())
+            .prepare_in_mode(&old.source, old.plan.parameter_types(), old.legacy_strings)
             .await?;
         let columns = plan.describe();
         if plan.parameter_types() != old.plan.parameter_types()
@@ -783,6 +784,7 @@ impl State {
             columns: columns.into(),
             source_bytes: old.source_bytes,
             source: old.source.clone(),
+            legacy_strings: old.legacy_strings,
             search_path,
         });
         self.statements.insert(name.to_owned(), replacement.clone());
@@ -881,6 +883,7 @@ impl State {
                         columns,
                         source_bytes,
                         source: Arc::from(query),
+                        legacy_strings: session.legacy_strings(),
                         search_path: session.evaluation_context().search_path,
                     }),
                 );

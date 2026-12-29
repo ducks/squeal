@@ -305,7 +305,7 @@ async fn send_notices(stream: &mut TcpStream, notices: Vec<sql::Notice>, name: &
     {
         let severity = if info {
             "INFO"
-        } else if code.starts_with("01") {
+        } else if code.starts_with("01") || code == "22P06" {
             "WARNING"
         } else {
             "NOTICE"
@@ -433,11 +433,12 @@ async fn query(
     } else {
         encoding::convert(raw, name).map(std::borrow::Cow::Owned)
     };
-    let statements = match input
+    let statements = input
         .as_ref()
         .map_err(Clone::clone)
-        .and_then(|text| session.simple_statements(text))
-    {
+        .and_then(|text| session.simple_statements(text));
+    send_notices(stream, session.take_notices(), name).await?;
+    let statements = match statements {
         Ok(statements) => statements,
         Err(failure) => {
             session.fail();
@@ -783,6 +784,9 @@ pub async fn session(
                         send_reply(&mut stream, reply, context, name, &mut session, false).await?
                     }
                     Err(failure) => {
+                        if tag == b'P' {
+                            send_notices(&mut stream, session.take_notices(), name).await?;
+                        }
                         extended.fail(&mut session);
                         sql_error(&mut stream, failure, session.client_encoding()).await?;
                     }

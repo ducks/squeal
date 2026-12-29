@@ -16,6 +16,13 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn legacy_strings(&self) -> bool {
+        self.current.standard_conforming_strings == "off"
+    }
+    pub fn warn_escapes(&self) -> bool {
+        self.current.escape_string_warning && self.current.allows_notice("WARNING")
+    }
+
     pub(super) fn search_path(&self) -> &str {
         &self.current.search_path
     }
