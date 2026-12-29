@@ -1,0 +1,15 @@
+what = "Preserve PL/pgSQL anyenum calls, bind scalar SQL output aliases and resolve domain inputs to anyrange."
+why = "A one-column table row and a scalar FROM function alias have different SQL types. A range domain must keep its constraint while resolving the base range family."
+how = "Track scalar routine sources during binding and normalize the observed domain for range signatures."
+backup = "Keep ordinary one-column tables as records. Exercise valid and invalid domain values against the reference."
+[context]
+id = "428-range-call-binding"
+status = "complete"
+branch = "feat/range-call-binding"
+depends_on = ["420-range-domain-checks","421-range-output-parameters","426-range-opclass"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_func.c","src/backend/parser/parse_coerce.c"]
+acceptance = ["Match scalar alias and domain-range calls including return metadata and constraint failures."]
+validation = ["cargo build --bin squeal && python3 tests/range_outputs.py && python3 tests/enum_functions.py"]
+evidence = ["docs/RANGE-OUTPUTS.md"]

@@ -163,6 +163,7 @@ pub struct BindingContext<'a> {
     pub transaction_timestamp: Option<i64>,
     pub abbreviation_set: super::timezone::Abbreviations,
     pub verbose_interval: bool,
+    pub(super) scalar_sources: &'a [usize],
     pub(super) visible_columns: Option<&'a [usize]>,
     pub(super) working_columns: &'a [super::bind::Column],
     pub(super) membership_types: &'a [Vec<Type>],
@@ -178,6 +179,7 @@ impl<'a> BindingContext<'a> {
         'a: 'b,
     {
         BindingContext {
+            scalar_sources: self.scalar_sources,
             visible_columns: self.visible_columns,
             database: self.database,
             working_columns: self.working_columns,
@@ -202,6 +204,7 @@ impl<'a> BindingContext<'a> {
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
             routines: None,
+            scalar_sources: &[],
             visible_columns: None,
             database: None,
             working_columns: &[],
@@ -228,6 +231,7 @@ impl<'a> BindingContext<'a> {
 impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
     fn from(context: EvaluationContext<'a>) -> Self {
         Self {
+            scalar_sources: &[],
             visible_columns: None,
             database: None,
             working_columns: &[],

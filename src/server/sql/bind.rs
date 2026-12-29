@@ -1496,6 +1496,22 @@ fn bind_scalar(
                             kind: Kind::Column(index),
                         })
                         .collect();
+                    if let [
+                        Bound {
+                            kind: Kind::Column(i),
+                            ty,
+                            ..
+                        },
+                    ] = fields.as_slice()
+                    {
+                        if context.scalar_sources.contains(i) {
+                            return Ok(Bound {
+                                ty: *ty,
+                                label: name.clone(),
+                                kind: Kind::Column(*i),
+                            });
+                        }
+                    }
                     if !fields.is_empty() {
                         super::record::check_width(fields.len())?;
                         return Ok(Bound {
