@@ -141,6 +141,7 @@ impl Namespaces {
             checks: Default::default(),
             not_null: Default::default(),
             constraint_oids: Default::default(),
+            replica: None,
             not_null_format: Some(1),
             not_null_names: Some(Default::default()),
             defaults: Default::default(),

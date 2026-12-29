@@ -111,7 +111,7 @@ pub(super) fn add(
             context,
         )?;
         if let Some(oid) = adopted {
-            staged.relation_oids.insert(label, oid);
+            staged.relation_oids.insert(label.clone(), oid);
         }
         staged
             .tables
@@ -159,6 +159,16 @@ pub(super) fn add(
         });
     }
     staged.refresh_constraints(owner)?;
+    if spec.deferrable {
+        staged
+            .tables
+            .get_mut(owner)
+            .unwrap()
+            .constraint_oids
+            .get_mut(&label)
+            .ok_or_else(|| limit("missing constraint identity"))?
+            .deferrable = true;
+    }
     staged.validate()?;
     *catalog = staged;
     Ok(Output::command("ALTER TABLE"))

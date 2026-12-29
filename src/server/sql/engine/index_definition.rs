@@ -157,9 +157,37 @@ impl Catalog {
                     if unique { "UNIQUE " } else { "" },
                     quote(index)
                 );
-                let public_offset = (!suffix.contains(" WHERE ")
+                let predicate = suffix.split_once(" WHERE ").and_then(|(head, sql)| {
+                    let mut expr = stored_expression(sql).ok()?;
+                    let ExprKind::Binary(op, left, right) = &mut expr.kind else {
+                        return None;
+                    };
+                    let ExprKind::Column(None, key) = &left.kind else {
+                        return None;
+                    };
+                    if !table
+                        .columns
+                        .iter()
+                        .any(|c| &c.name == key && c.ty == Type::Text)
+                        || !matches!(right.kind, ExprKind::Literal(Value::Text(_), Type::Unknown))
+                    {
+                        return None;
+                    }
+                    if op == "!=" {
+                        *op = "<>".into()
+                    }
+                    Some((
+                        format!("{head} WHERE {}", render(&expr, false)?),
+                        format!("{head} WHERE {}", render(&expr, true)?),
+                    ))
+                });
+                let public_offset = ((!suffix.contains(" WHERE ") || predicate.is_some())
                     && columns.iter().all(|k| k.pretty.is_none()))
                 .then_some(prefix.len());
+                let pretty_suffix = predicate
+                    .as_ref()
+                    .map(|(plain, s)| (plain.len(), s.clone()));
+                let suffix = predicate.map_or(suffix, |(s, _)| s);
                 let sql = format!(
                     "{prefix}public.{} USING {method} ({}){suffix}",
                     quote(name),
@@ -167,6 +195,7 @@ impl Catalog {
                 );
                 result.bytes += 128
                     + sql.len()
+                    + pretty_suffix.as_ref().map_or(0, |(_, s)| s.len())
                     + columns
                         .iter()
                         .map(|s| {
@@ -181,6 +210,7 @@ impl Catalog {
                         sql,
                         columns,
                         public_offset,
+                        pretty_suffix,
                     },
                 );
             };
@@ -215,6 +245,9 @@ impl Catalog {
                             .find(|(pos, _)| *pos == i)
                         {
                             match key {
+                                crate::sql::parser::NumericKey::Constant(n) => {
+                                    format!("({n})").into()
+                                }
                                 crate::sql::parser::NumericKey::Abs => {
                                     format!("abs({})", column(c)).into()
                                 }

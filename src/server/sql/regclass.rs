@@ -153,6 +153,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) partition_keys: BTreeMap<u32, String>,
     pub(crate) partition_roots: BTreeMap<u32, u32>,
     pub(crate) hash_keys: BTreeMap<u32, Vec<(super::Type, Option<u32>)>>,
     pub(crate) publishable: std::sync::Arc<std::collections::BTreeSet<u32>>,
@@ -179,6 +180,7 @@ pub(crate) struct IndexDefinitions {
 #[derive(Debug)]
 pub(crate) struct IndexDefinition {
     pub public_offset: Option<usize>,
+    pub pretty_suffix: Option<(usize, String)>,
     pub sql: String,
     pub columns: Vec<IndexKey>,
 }
@@ -220,6 +222,7 @@ impl IndexDefinitions {
                             (
                                 p.index,
                                 IndexDefinition {
+                                    pretty_suffix: None,
                                     public_offset: None,
                                     sql,
                                     columns: cols
@@ -270,6 +273,11 @@ impl RelationNames {
                 .map(|s| s.len() + 80)
                 .sum::<usize>()
             + self.partition_roots.len() * 32
+            + self
+                .partition_keys
+                .values()
+                .map(|v| v.len() + 64)
+                .sum::<usize>()
             + self.publishable.len() * 32
             + self.sizes.len() * 64
             + self.indexes.bytes
@@ -559,7 +567,10 @@ fn resolve_expr_collect(
         ExprKind::Call(name, args)
             if matches!(
                 name.as_str(),
-                "pg_relation_size" | "pg_relation_is_publishable" | "pg_partition_root"
+                "pg_relation_size"
+                    | "pg_relation_is_publishable"
+                    | "pg_partition_root"
+                    | "pg_get_partkeydef"
             ) && args.len() == 1 =>
         {
             let arg = &mut args[0];

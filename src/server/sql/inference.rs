@@ -297,6 +297,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::PartitionRoot(e)
+        | Kind::PartitionKeyDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)

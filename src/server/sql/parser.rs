@@ -173,6 +173,7 @@ pub struct IndexClass {
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NumericKey {
+    Constant(i32),
     Abs,
     Add(i32),
 }
@@ -296,6 +297,7 @@ pub struct Reference {
 
 #[derive(Clone, Debug)]
 pub struct TableKey {
+    pub deferrable: bool,
     pub name: Option<String>,
     pub primary: bool,
     pub exclusion: bool,
@@ -401,6 +403,7 @@ pub enum Statement {
     ReindexTable(RelationName, bool),
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
+    AttachList(RelationName, RelationName, i64),
     AttachIndex(RelationName, RelationName),
     IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName, &'static str, bool),
@@ -456,10 +459,12 @@ pub enum Statement {
         Ctas,
         Vec<(Type, Value)>,
     ),
+    NullConstraint(RelationName, String, Option<String>),
+    ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
-    AddPrimaryKey(RelationName, Option<String>, Vec<String>),
+    AddPrimaryKey(RelationName, Option<String>, Vec<String>, bool),
     AddKey(RelationName, Box<TableKey>),
     AddForeignKey(
         RelationName,
@@ -1478,8 +1483,55 @@ impl Parser<'_> {
         )
     }
 
+    fn array_prefix(&mut self) -> Result<Option<ExprKind>> {
+        let start = self.cursor;
+        if let Some(Token {
+            kind: TokenKind::String(prefix),
+            position,
+        }) = self.tokens.get(start).cloned()
+        {
+            self.cursor += 1;
+            if self.eat("||") && self.at_identifier() {
+                let column = self.identifier()?;
+                if self.eat("from") {
+                    if self.eat("pg_catalog") {
+                        self.expect(".")?;
+                    }
+                    if self.eat("unnest") {
+                        self.expect("(")?;
+                        let array = self.expr(0)?;
+                        self.expect(")")?;
+                        self.eat("as");
+                        let alias = self.identifier()?;
+                        if column != alias {
+                            return Err(SqlError::new(
+                                "42703",
+                                format!("column \"{column}\" does not exist"),
+                            ));
+                        }
+                        self.expect(")")?;
+                        return Ok(Some(ExprKind::Binary(
+                            "unnest_prefix".into(),
+                            Box::new(Expr {
+                                kind: ExprKind::Literal(Value::Text(prefix), Type::Text),
+                                position,
+                            }),
+                            Box::new(array),
+                        )));
+                    }
+                }
+            }
+            self.cursor = start;
+        }
+        Ok(None)
+    }
+
     fn nested_array_probe(&mut self) -> Result<ExprKind> {
         self.expect("select")?;
+
+        if let Some(projection) = self.array_prefix()? {
+            return Ok(projection);
+        }
         let query = self.nested_select()?;
         self.expect(")")?;
         self.array_probe(query)
@@ -3265,26 +3317,33 @@ impl Parser<'_> {
                 let position = self.tokens[self.cursor].position;
                 self.cursor += 2;
                 self.expect("select")?;
-                let query = self.nested_select()?;
-                self.expect(")")?;
-                let alias = self.optional_relation_alias()?;
-                if matches!(
-                    query.filter.as_ref().map(|e| &e.kind),
-                    Some(ExprKind::ScalarArray(..))
-                ) {
+                if let Some(kind) = self.array_prefix()? {
                     items.push(Item::Expr(
-                        Expr {
-                            kind: self.array_probe(query)?,
-                            position,
-                        },
-                        alias,
+                        Expr { kind, position },
+                        self.optional_relation_alias()?,
                     ));
-                } else if matches!(query.sources.as_slice(), [Source::Subscripts(..)]) {
-                    items.push(Item::Subscripts(Box::new(query), alias, position));
                 } else {
-                    let plans = self.memberships.as_mut().unwrap();
-                    items.push(Item::ArraySelect(plans.len(), alias, position));
-                    plans.push(query);
+                    let query = self.nested_select()?;
+                    self.expect(")")?;
+                    let alias = self.optional_relation_alias()?;
+                    if matches!(
+                        query.filter.as_ref().map(|e| &e.kind),
+                        Some(ExprKind::ScalarArray(..))
+                    ) {
+                        items.push(Item::Expr(
+                            Expr {
+                                kind: self.array_probe(query)?,
+                                position,
+                            },
+                            alias,
+                        ));
+                    } else if matches!(query.sources.as_slice(), [Source::Subscripts(..)]) {
+                        items.push(Item::Subscripts(Box::new(query), alias, position));
+                    } else {
+                        let plans = self.memberships.as_mut().unwrap();
+                        items.push(Item::ArraySelect(plans.len(), alias, position));
+                        plans.push(query);
+                    }
                 }
             } else if self.eat("*") {
                 items.push(Item::Star(None));
@@ -4530,6 +4589,37 @@ impl Parser<'_> {
             let only = self.eat("only");
             let name = self.relation_name()?;
             self.typed_alter(&name)?;
+            if self.eat("validate") {
+                self.expect("constraint")?;
+                return Ok(Statement::NullConstraint(name, self.identifier()?, None));
+            }
+            if self.eat("attach") {
+                self.expect("partition")?;
+                let child = self.relation_name()?;
+                self.expect("for")?;
+                self.expect("values")?;
+                self.expect("in")?;
+                self.expect("(")?;
+                let value = self.sequence_integer()?;
+                self.expect(")")?;
+                return Ok(Statement::AttachList(name, child, value));
+            }
+            if self.eat("replica") {
+                use super::engine::replica::Identity;
+                self.expect("identity")?;
+                let identity = if self.eat("full") {
+                    Identity::Full
+                } else if self.eat("nothing") {
+                    Identity::Nothing
+                } else if self.eat("default") {
+                    Identity::Default
+                } else {
+                    self.expect("using")?;
+                    self.expect("index")?;
+                    Identity::Index(self.identifier()?)
+                };
+                return Ok(Statement::ReplicaIdentity(name, identity));
+            }
             if self.is("reset")
                 || (self.is("set")
                     && matches!(self.tokens.get(self.cursor+1).map(|t| &t.kind),Some(TokenKind::Symbol(s)) if s=="("))
@@ -4569,6 +4659,19 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                if self.eat("not") {
+                    self.expect("null")?;
+                    let column = self.identifier()?;
+                    self.expect("not")?;
+                    self.expect("valid")?;
+                    return Ok(Statement::NullConstraint(
+                        name,
+                        constraint.ok_or_else(|| {
+                            SqlError::new("0A000", "expected a named NOT NULL constraint")
+                        })?,
+                        Some(column),
+                    ));
+                }
                 if self.eat("check") {
                     let constraint = constraint.ok_or_else(|| {
                         SqlError::new("0A000", "unnamed CHECK constraints are not supported")
@@ -4583,8 +4686,17 @@ impl Parser<'_> {
                     return self.foreign_key(name, constraint);
                 }
                 let spec = self.table_key(constraint, true)?;
-                if spec.primary && spec.using_index.is_none() && spec.include.is_empty() {
-                    return Ok(Statement::AddPrimaryKey(name, spec.name, spec.columns));
+                if spec.primary
+                    && !spec.deferrable
+                    && spec.using_index.is_none()
+                    && spec.include.is_empty()
+                {
+                    return Ok(Statement::AddPrimaryKey(
+                        name,
+                        spec.name,
+                        spec.columns,
+                        only,
+                    ));
                 }
                 return Ok(Statement::AddKey(name, Box::new(spec)));
             }
@@ -5096,33 +5208,42 @@ impl Parser<'_> {
                     } else if unique && self.eat("(") {
                         let key = self.expr(0)?;
                         self.expect(")")?;
-                        let inner = match key.kind {
-                            ExprKind::Cast(inner, Type::Date, ..) => {
-                                date_keys.push(columns.len());
-                                inner
-                            }
-                            ExprKind::Binary(op, inner, offset) if op == "+" => {
-                                let ExprKind::Literal(Value::Integer(n), Type::Int4) = offset.kind
-                                else {
+                        if let ExprKind::Literal(Value::Integer(n), Type::Int4) = key.kind {
+                            numeric_keys.push((columns.len(), NumericKey::Constant(n as i32)));
+                            columns.push("expr".to_owned());
+                        } else {
+                            let inner = match key.kind {
+                                ExprKind::Cast(inner, Type::Date, ..) => {
+                                    date_keys.push(columns.len());
+                                    inner
+                                }
+                                ExprKind::Binary(op, inner, offset) if op == "+" => {
+                                    let ExprKind::Literal(Value::Integer(n), Type::Int4) =
+                                        offset.kind
+                                    else {
+                                        return Err(SqlError::new(
+                                            "0A000",
+                                            "expected an integer constant offset",
+                                        ));
+                                    };
+                                    numeric_keys.push((columns.len(), NumericKey::Add(n as i32)));
+                                    inner
+                                }
+                                _ => {
                                     return Err(SqlError::new(
                                         "0A000",
-                                        "expected an integer constant offset",
+                                        "unsupported unique index expression",
                                     ));
-                                };
-                                numeric_keys.push((columns.len(), NumericKey::Add(n as i32)));
-                                inner
-                            }
-                            _ => {
+                                }
+                            };
+                            let ExprKind::Column(None, column) = inner.kind else {
                                 return Err(SqlError::new(
                                     "0A000",
-                                    "unsupported unique index expression",
+                                    "expected a unique index column",
                                 ));
-                            }
-                        };
-                        let ExprKind::Column(None, column) = inner.kind else {
-                            return Err(SqlError::new("0A000", "expected a unique index column"));
-                        };
-                        columns.push(column);
+                            };
+                            columns.push(column);
+                        }
                     } else {
                         let name = self.identifier()?;
                         if unique
@@ -5940,6 +6061,7 @@ impl Parser<'_> {
                             return Err(SqlError::new("54000", "too many table constraints"));
                         }
                         options.keys.push(TableKey {
+                            deferrable: self.eat("deferrable"),
                             name: explicit,
                             primary,
                             exclusion: false,
@@ -6488,6 +6610,7 @@ impl Parser<'_> {
             false
         };
         let mut spec = TableKey {
+            deferrable: false,
             name,
             primary,
             exclusion,
@@ -6522,6 +6645,7 @@ impl Parser<'_> {
                 self.expect(",")?;
             }
         }
+        spec.deferrable = !exclusion && self.eat("deferrable");
         if spec.include.len() + spec.columns.len() > 32 {
             return Err(SqlError::new(
                 "54011",
@@ -7417,6 +7541,8 @@ pub(super) fn validate_enum_references(
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
+        | Statement::NullConstraint(..)
+        | Statement::ReplicaIdentity(..)
         | Statement::AlterNotNull(..)
         | Statement::AlterDefault(_, _, None)
         | Statement::AddCheck(..)
@@ -7459,6 +7585,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::AttachList(..)
         | Statement::AttachIndex(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)

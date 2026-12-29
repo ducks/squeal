@@ -25,7 +25,17 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
         .iter()
         .enumerate()
         .map(|(k, n)| {
-            let mut col = if *n == 0 {
+            let mut col = if *n == 0
+                && t.unique_indexes
+                    .iter()
+                    .any(|i| i.name == name && i.constant_at(k).is_some())
+            {
+                Column {
+                    qualifier: None,
+                    name: "expr".into(),
+                    ty: Type::Int4,
+                }
+            } else if *n == 0 {
                 let i = t.ordered_indexes.iter().find(|i| i.name.as_ref() == name)?;
                 let slot = i.columns[k];
                 if slot < t.columns.len() {
@@ -120,7 +130,15 @@ pub(super) fn bootstrap(rel: u32, key: &[usize]) -> Value {
 // Default operator classes from PostgreSQL 18.7 pg_opclass.
 pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
     vector(attrs.iter().enumerate().map(|(k, n)| {
-        let ty = t.columns.get(n.checked_sub(1)?)?.ty;
+        let ty = if *n == 0
+            && t.unique_indexes
+                .iter()
+                .any(|i| i.name == index && i.constant_at(k).is_some())
+        {
+            Type::Int4
+        } else {
+            t.columns.get(n.checked_sub(1)?)?.ty
+        };
         let oid = if matches!(ty, Type::Array(_)) {
             2277
         } else {

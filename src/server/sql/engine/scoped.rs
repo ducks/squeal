@@ -205,6 +205,8 @@ impl Scope<'_> {
             | Statement::Mutation(n, ..)
             | Statement::DropView(n, ..)
             | Statement::ChangeColumn(n, ..)
+            | Statement::NullConstraint(n, ..)
+            | Statement::ReplicaIdentity(n, ..)
             | Statement::AlterNotNull(n, ..)
             | Statement::AlterDefault(n, ..)
             | Statement::LockTable(n, ..)
@@ -215,7 +217,7 @@ impl Scope<'_> {
             | Statement::DropIndex(n) => {
                 self.relation(n, false)?;
             }
-            Statement::AttachIndex(parent, child) => {
+            Statement::AttachList(parent, child, _) | Statement::AttachIndex(parent, child) => {
                 self.relation(parent, false)?;
                 self.relation(child, false)?;
             }

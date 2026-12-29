@@ -453,7 +453,7 @@ impl Mutation {
         let mut keys = self
             .assignments
             .as_ref()
-            .map(|_| write::UniqueKeys::new(target))
+            .map(|_| write::UniqueKeys::new(target, true))
             .transpose()?;
         for (position, old) in target.rows.iter().enumerate() {
             let mut projected_old = Cow::Borrowed(old.as_slice());

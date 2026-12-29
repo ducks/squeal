@@ -160,3 +160,45 @@ impl Catalog {
         Ok(())
     }
 }
+
+impl Catalog {
+    pub(super) fn attach_list(
+        &mut self,
+        parent: RelationName,
+        child: RelationName,
+        value: i64,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        require_writable_with_path(&parent, context.search_path, "table")?;
+        require_writable_with_path(&child, context.search_path, "table")?;
+        let root = table_with_path(self, &parent, context.search_path)?;
+        let leaf = table_with_path(self, &child, context.search_path)?;
+        if child.name == parent.name
+            || self.partitioned(&child.name)
+            || !leaf.parents.is_empty()
+            || self.has_children(&child.name)
+            || root.index_names().next().is_some()
+            || !root.checks.is_empty()
+            || !root.not_null.is_subset(&leaf.not_null)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "expected a compatible standalone leaf and an unindexed parent",
+            ));
+        }
+        let upper = value
+            .checked_add(1)
+            .ok_or_else(|| SqlError::new("22003", "list bound exceeds supported range"))?;
+        let mut staged = self.clone();
+        let parents = vec![parent.name];
+        staged.tables.get_mut(&child.name).unwrap().parents = parents.clone();
+        staged.add_range_child(&child.name, &parents, (value, upper), true)?;
+        staged
+            .validate_range_child(&child.name, &parents[0], value, upper)
+            .map_err(|_| SqlError::new("23514", "partition constraint is violated by some row"))?;
+        staged.column_catalogs = Default::default();
+        staged.validate()?;
+        *self = staged;
+        Ok(Output::command("ALTER TABLE"))
+    }
+}

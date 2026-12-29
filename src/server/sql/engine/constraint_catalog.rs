@@ -11,6 +11,10 @@ pub(super) struct Identity {
     oid: u32,
     pub(super) local: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) deferrable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) unvalidated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) no_inherit: bool,
 }
 
@@ -57,6 +61,13 @@ impl Table {
     }
 }
 
+impl Table {
+    pub(super) fn deferrable(&self, name: &str) -> bool {
+        self.constraint_oids
+            .get(name)
+            .is_some_and(|id| id.deferrable)
+    }
+}
 impl Catalog {
     pub(super) fn refresh_constraints(&mut self, name: &str) -> Result<()> {
         let t = &self.tables[name];
@@ -71,6 +82,8 @@ impl Catalog {
                 entry.insert(Identity {
                     oid: self.reserve_relation_oid()?,
                     local: true,
+                    deferrable: false,
+                    unvalidated: false,
                     no_inherit: false,
                 });
             }
@@ -111,8 +124,17 @@ impl Catalog {
                 continue;
             }
             if t.constraint_oids.len() != t.constraints().count()
-                || t.constraints()
-                    .any(|(name, _)| !t.constraint_oids.contains_key(name))
+                || t.constraints().any(|(name, k)| {
+                    t.constraint_oids.get(name).is_none_or(|id| {
+                        id.unvalidated && !matches!(k, Constraint::Required(_))
+                            || id.deferrable
+                                && !matches!(
+                                    k,
+                                    Constraint::Unique(_, table_key::Kind::Unique)
+                                        | Constraint::Primary(_)
+                                )
+                    })
+                })
                 || t.constraint_oids.values().any(|id| {
                     let oid = id.oid;
                     !(relation_identity::FIRST_USER_OID..next).contains(&u64::from(oid))
@@ -224,6 +246,8 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 oid,
                 local,
                 no_inherit,
+                unvalidated,
+                deferrable,
             } = t
                 .constraint_oids
                 .get(label)
@@ -290,10 +314,10 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     Value::Text(label.into()),
                     I(2200),
                     C(code),
-                    B(deferred),
+                    B(deferred || deferrable),
                     B(deferred),
                     B(true),
-                    B(true),
+                    B(!unvalidated),
                     I(relid.into()),
                     I(0),
                     I(index.into()),
@@ -434,7 +458,12 @@ pub(super) fn definitions(catalog: &Catalog, out: &mut IndexDefinitions) {
     for t in catalog.tables.values() {
         for (label, kind) in t.constraints() {
             if let Some(&Identity { oid, .. }) = t.constraint_oids.get(label) {
-                let key = definition(catalog, t, kind);
+                let mut key = definition(catalog, t, kind);
+                if t.deferrable(label) {
+                    if let Ok(key) = &mut key {
+                        key.sql.push_str(" DEFERRABLE");
+                    }
+                }
                 out.bytes += 192
                     + key.as_ref().map_or(0, |k| {
                         k.sql.len() + k.pretty.as_ref().map_or(0, String::len)

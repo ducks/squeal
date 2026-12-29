@@ -96,6 +96,9 @@ pub(super) fn create(
         .iter()
         .enumerate()
         .map(|(position, name)| {
+            if matches!(&kind,IndexKind::Unique{numeric_keys,..} if numeric_keys.iter().any(|(pos,key)|*pos==position && matches!(key,crate::sql::parser::NumericKey::Constant(_)))) {
+                return Ok(target.columns.len());
+            }
             if let IndexKind::Ordinary { expressions, .. } = &kind {
                 if let Some(slot) = expressions.iter().position(|(key, _)| *key == position) {
                     return Ok(target.columns.len() + slot);
@@ -194,7 +197,9 @@ pub(super) fn create(
         } => {
             for class in classes {
                 let position = class.position;
-                let ty = if lower_keys.contains(&position) || md5_keys.contains(&position) {
+                let ty = if columns[position] == target.columns.len() {
+                    Type::Int4
+                } else if lower_keys.contains(&position) || md5_keys.contains(&position) {
                     Type::Text
                 } else if date_keys.contains(&position) {
                     Type::Date
@@ -340,6 +345,7 @@ pub(super) fn drop(
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
+    table.forget_replica_index(&name.name);
     table.gist_indexes.retain(|index| index.name != name.name);
     table.brin_indexes.retain(|index| index.name != name.name);
     table.gin_indexes.retain(|index| index.name != name.name);
@@ -411,6 +417,15 @@ pub(super) fn build_error(mut e: SqlError, name: &str) -> SqlError {
 }
 
 impl Definition {
+    pub(super) fn constant_at(&self, position: usize) -> Option<i32> {
+        self.numeric_keys
+            .as_deref()?
+            .iter()
+            .find_map(|&(pos, key)| match key {
+                crate::sql::parser::NumericKey::Constant(n) if pos == position => Some(n),
+                _ => None,
+            })
+    }
     pub(super) fn attributes(&self) -> Vec<usize> {
         let mut attributes: Vec<_> = self.columns.iter().map(|c| c + 1).collect();
         for keys in [&self.lower_keys, &self.md5_keys, &self.date_keys]
@@ -486,11 +501,15 @@ impl Definition {
         {
             return Err(limit("invalid unique INCLUDE columns"));
         }
-        let mut keys = primary_key::Keys::unique(
-            self.columns.clone(),
-            table.columns.len(),
-            self.nulls_not_distinct,
-        )?;
+        // Integer literals occupy a virtual slot immediately after the heap columns.
+        let width = table.columns.len();
+        for (i, &column) in self.columns.iter().enumerate() {
+            if (column == width) != self.constant_at(i).is_some() {
+                return Err(limit("invalid constant key slot"));
+            }
+        }
+        let mut keys =
+            primary_key::Keys::unique(self.columns.clone(), width + 1, self.nulls_not_distinct)?;
         if let Some(positions) = &self.lower_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
         }
@@ -525,6 +544,9 @@ impl Definition {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Md5)?;
         }
         for column in &self.columns {
+            if *column == width {
+                continue;
+            }
             super::super::array_cast::require_concrete(table.columns[*column].ty)?;
             if table.columns[*column].ty == Type::Json {
                 return Err(limit("unsupported stored unique index key type"));

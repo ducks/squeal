@@ -82,6 +82,25 @@ impl Catalog {
             schema_grants,
             comments: self.relation_comments.clone(),
             enums: self.enum_types().clone(),
+            partition_keys: self
+                .range_keys
+                .iter()
+                .filter_map(|(name, keys)| {
+                    let method = if self.partitions.roots.contains_key(name) {
+                        "HASH"
+                    } else if self.partitions.lists.contains(name) {
+                        "LIST"
+                    } else {
+                        "RANGE"
+                    };
+                    let keys = keys
+                        .iter()
+                        .map(|key| crate::sql::regclass::quote(key))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    Some((*self.relation_oids.get(name)?, format!("{method} ({keys})")))
+                })
+                .collect(),
             partition_roots: self.partition_roots(),
             hash_keys: self.hash_keys(),
             routines: self.routines.clone(),

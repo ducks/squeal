@@ -195,6 +195,7 @@ pub enum Function {
     InputErrorInfo = 6211,
     PartitionTree = 3423,
     PartitionRoot = 3424,
+    PartitionKeyDef = 3352,
     PartitionAncestors = 3425,
 }
 
@@ -401,6 +402,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_input_error_info", Function::InputErrorInfo),
     ("pg_partition_tree", Function::PartitionTree),
     ("pg_partition_root", Function::PartitionRoot),
+    ("pg_get_partkeydef", Function::PartitionKeyDef),
     ("pg_partition_ancestors", Function::PartitionAncestors),
 ];
 

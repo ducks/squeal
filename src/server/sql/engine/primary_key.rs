@@ -107,6 +107,11 @@ pub(super) fn drop(
         .get_mut(&name.name)
         .expect("resolved table")
         .primary_key = None;
+    proposed
+        .tables
+        .get_mut(&name.name)
+        .expect("resolved table")
+        .forget_replica_index(&constraint);
     if let Some(oid) = proposed.relation_oids.remove(&constraint) {
         proposed.relation_comments.remove(&oid);
     }
@@ -409,7 +414,17 @@ impl Keys {
             if !matches!(current, Expression::Column) {
                 return Err(limit("overlapping index expressions"));
             }
-            match (expression, schema[*index].ty) {
+            if matches!(expression, Expression::Numeric(NumericKey::Constant(_)))
+                && *index == schema.len()
+            {
+                *current = expression;
+                continue;
+            }
+            let ty = schema
+                .get(*index)
+                .ok_or_else(|| limit("invalid expression slot"))?
+                .ty;
+            match (expression, ty) {
                 (Expression::Numeric(NumericKey::Abs), Type::Float8)
                 | (Expression::Numeric(NumericKey::Add(_)), Type::Int4) => (),
                 (Expression::Numeric(_), _) => {
@@ -472,6 +487,10 @@ impl Keys {
         let mut bytes = 64usize;
         let mut has_null = false;
         for (index, expression) in &self.columns {
+            if matches!(expression, Expression::Numeric(NumericKey::Constant(_))) {
+                bytes += Value::Integer(0).bytes();
+                continue;
+            }
             let value = row
                 .get(*index)
                 .ok_or_else(|| limit("invalid primary key row width"))?;
@@ -512,24 +531,31 @@ impl Keys {
         let key = self
             .columns
             .iter()
-            .map(|(index, expression)| match (expression, &row[*index]) {
-                (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
-                    Value::Integer(n + i64::from(*delta))
+            .map(|(index, expression)| {
+                if let Expression::Numeric(NumericKey::Constant(n)) = expression {
+                    return Value::Integer(i64::from(*n));
                 }
-                (Expression::Numeric(NumericKey::Abs), Value::Float8(n)) => {
-                    Value::Float8(crate::sql::float8::Float8::new(n.get().abs()))
+                match (expression, &row[*index]) {
+                    (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
+                        Value::Integer(n + i64::from(*delta))
+                    }
+                    (Expression::Numeric(NumericKey::Abs), Value::Float8(n)) => {
+                        Value::Float8(crate::sql::float8::Float8::new(n.get().abs()))
+                    }
+                    (Expression::Coalesce(fallback), Value::Null) => {
+                        Value::Integer(i64::from(*fallback))
+                    }
+                    (Expression::Date, Value::Timestamp(t)) => {
+                        Value::Date(crate::sql::date::from_timestamp(*t))
+                    }
+                    (Expression::Lower, Value::Text(text)) => {
+                        Value::Text(text.to_ascii_lowercase())
+                    }
+                    (Expression::Md5, Value::Text(text)) => {
+                        Value::Text(super::super::functions::md5_hex(text.as_bytes()))
+                    }
+                    (_, value) => value.clone(),
                 }
-                (Expression::Coalesce(fallback), Value::Null) => {
-                    Value::Integer(i64::from(*fallback))
-                }
-                (Expression::Date, Value::Timestamp(t)) => {
-                    Value::Date(crate::sql::date::from_timestamp(*t))
-                }
-                (Expression::Lower, Value::Text(text)) => Value::Text(text.to_ascii_lowercase()),
-                (Expression::Md5, Value::Text(text)) => {
-                    Value::Text(super::super::functions::md5_hex(text.as_bytes()))
-                }
-                (_, value) => value.clone(),
             })
             .collect::<Vec<_>>();
         if !inserting {

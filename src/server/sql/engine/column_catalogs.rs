@@ -304,6 +304,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -513,6 +514,9 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             )?;
         }
     }
+    for row in &mut rows {
+        row.push(Value::Byte(0));
+    }
     Ok(relation(
         "pg_attribute",
         &[
@@ -532,6 +536,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attacl", Type::AclArray),
             ("attstorage", Type::Char),
             ("attstattarget", Type::Int2),
+            ("attcompression", Type::Char),
         ],
         rows,
     ))
@@ -693,7 +698,10 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(unique),
                     Value::Bool(nulls_not_distinct),
                     Value::Bool(primary),
-                    Value::Bool(!primary || !primary_key.is_some_and(|key| key.deferred)),
+                    Value::Bool(
+                        !table.deferrable(index)
+                            && (!primary || !primary_key.is_some_and(|key| key.deferred)),
+                    ),
                     Value::Bool(catalog.partition_index_valid(name, index)),
                     Value::Bool(true),
                     Value::Bool(true),
@@ -708,7 +716,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     ),
                     Value::Scalar(Int2Vector, vector),
                     B(false),
-                    B(false),
+                    B(table.replica_index() == Some(index)),
                     index_attribute::predicate(table, index),
                     index_attribute::classes(table, index, &attributes[..keys]),
                 ],

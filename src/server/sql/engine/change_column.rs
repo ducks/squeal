@@ -31,6 +31,11 @@ pub(super) fn execute(
             .iter()
             .filter(|i| i.constraint.is_some())
             .count()
+            + if target.is_some() {
+                table.not_null.len()
+            } else {
+                0
+            }
         || table
             .unique_indexes
             .iter()

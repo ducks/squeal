@@ -76,7 +76,7 @@ pub(in super::super) fn expand(
     }
     if let Some(column) = primary {
         execute(
-            Statement::AddPrimaryKey(name.clone(), None, vec![column]),
+            Statement::AddPrimaryKey(name.clone(), None, vec![column], false),
             &mut staged,
         )?;
         if deferred {
