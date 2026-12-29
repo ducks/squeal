@@ -90,7 +90,7 @@ impl<'a> Cursor<'a> {
             | SourceKind::LateralValues(_)
             | SourceKind::LateralSeries(_)
             | SourceKind::PartitionLookup(..)
-            | SourceKind::InputErrorInfo(_)
+            | SourceKind::TableFunction(_)
             | SourceKind::Working
             | SourceKind::Recursive(_)
             | SourceKind::Derived(..) => Self::Function {

@@ -663,7 +663,10 @@ pub(super) fn source(
                 resolve_expr_collect(arg, relations, targets, path)?;
             }
         }
-        Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
+        Source::TableFunction(_, args, ..)
+        | Source::Function(_, args)
+        | Source::Series(_, args)
+        | Source::Subscripts(_, args) => {
             for arg in args {
                 resolve_expr_collect(arg, relations, targets, path)?;
             }

@@ -35,6 +35,7 @@ mod series;
 mod series_plan;
 mod server_views;
 pub(super) mod subscripts;
+mod table_function;
 mod table_key;
 mod table_plan;
 mod tid_join;
@@ -475,7 +476,10 @@ pub(super) fn collect_query_sources<'a>(
                 names.insert(&partition_lookup::CLASS);
                 names.insert(&partition_lookup::INHERITS);
             }
-            Source::Function(..) | Source::Series(..) | Source::Subscripts(..) => {}
+            Source::TableFunction(..)
+            | Source::Function(..)
+            | Source::Series(..)
+            | Source::Subscripts(..) => {}
             Source::Join(left, right, _, _) | Source::Using(left, right, ..) => {
                 sources(left, names, depth + 1)?;
                 sources(right, names, depth + 1)?;
@@ -1393,25 +1397,6 @@ fn require_writable_with_path(
         ));
     }
     require_writable(name)
-}
-
-fn bind_text_argument(expr: &Expr, context: BindingContext) -> Result<Bound> {
-    let bound = bind::bind_with_context(expr, &[], context)?;
-    if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&bound.ty.string_cast_type()) {
-        return Err(SqlError::new("42883", "function requires text arguments"));
-    }
-    bind::coerce(bound, Type::Text)
-}
-fn text_argument(
-    bound: &Bound,
-    parameters: &[Value],
-    context: EvaluationContext,
-) -> Result<Option<String>> {
-    match bind::evaluate(bound, &[], parameters, context)? {
-        Value::Text(text) => Ok(Some(text)),
-        Value::Null => Ok(None),
-        _ => unreachable!("text argument bound above"),
-    }
 }
 
 #[cfg(test)]
@@ -2602,7 +2587,7 @@ enum SourceKind<'a> {
     Working,
     NumaAllocations,
     PartitionLookup(Box<Bound>, &'a Table, &'a Table, bool),
-    InputErrorInfo(Box<[Bound; 2]>),
+    TableFunction(table_function::Plan),
     Series(Vec<Bound>),
     LateralSeries(Vec<Bound>),
     LateralValues(Vec<Vec<Bound>>),
@@ -2810,31 +2795,14 @@ fn bind_source_columns<'a>(
             add_qualifier(qualifiers, &name)?;
             partition_lookup::plan(name, args, catalog, context)
         }
-        Source::Function(name, args) => {
-            if super::functions::named(&name) != Some(super::functions::Function::InputErrorInfo)
-                || args.len() != 2
-            {
-                return Err(SqlError::new(
-                    "42883",
-                    format!("unsupported table function: {name}"),
-                ));
-            }
-            add_qualifier(qualifiers, &name)?;
-            Ok(SourcePlan {
-                columns: ["message", "detail", "hint", "sql_error_code"]
-                    .into_iter()
-                    .map(|column| Column {
-                        qualifier: Some(name.clone()),
-                        name: column.into(),
-                        ty: Type::Text,
-                    })
-                    .collect(),
-                kind: SourceKind::InputErrorInfo(Box::new([
-                    bind_text_argument(&args[0], context)?,
-                    bind_text_argument(&args[1], context)?,
-                ])),
-            })
+        Source::TableFunction(function, args, alias, labels) => {
+            add_qualifier(qualifiers, &alias)?;
+            table_function::plan(function, args, alias, labels, &[], context)
         }
+        Source::Function(name, _) => Err(SqlError::new(
+            "42883",
+            format!("unsupported table function: {name}"),
+        )),
         Source::Join(..) | Source::Using(..) => {
             return bind_join_columns(
                 source, catalog, qualifiers, aliases, originals, depth, context,
@@ -3321,48 +3289,7 @@ fn source_rows(
             Err(SqlError::new("0A000", "series requires a preceding input"))
         }
         SourceKind::Series(args) => series::rows(args, parameters, context),
-        SourceKind::InputErrorInfo(args) => {
-            let failure = match (
-                text_argument(&args[0], parameters, context)?,
-                text_argument(&args[1], parameters, context)?,
-            ) {
-                (Some(input), Some(datatype)) => {
-                    let ty = super::parser::parse_type_name_with_path(
-                        &datatype,
-                        context
-                            .enums
-                            .unwrap_or_else(|| super::enums::empty_registry()),
-                        context.search_path,
-                    )?;
-                    let result =
-                        cast_context(Value::Text(input), Type::Unknown, ty, false, context);
-                    // pgvector input raises hard errors instead of using ErrorSaveContext.
-                    if matches!(ty, Type::Halfvec(_) | Type::Vector(_))
-                        || ty == Type::Regtype
-                            && result
-                                .as_ref()
-                                .is_err_and(|e| matches!(e.code, "42601" | "22023"))
-                    {
-                        result?;
-                        None
-                    } else {
-                        result.err()
-                    }
-                }
-                _ => None,
-            };
-            let row = match failure {
-                Some(error) if matches!(error.code, "0A000" | "54001") => return Err(error),
-                Some(error) => vec![
-                    Value::Text(error.message),
-                    error.detail.map_or(Value::Null, |s| Value::Text(s.into())),
-                    error.hint.map_or(Value::Null, |s| Value::Text(s.into())),
-                    Value::Text(error.code.into()),
-                ],
-                None => vec![Value::Null; 4],
-            };
-            Ok(vec![row])
-        }
+        SourceKind::TableFunction(function) => function.rows(&[], parameters, context),
         SourceKind::Join(left, right, on, join_type) => {
             if matches!(join_type, super::parser::JoinType::Full) {
                 return predicate::full_join(left, right, on, parameters, context);
@@ -3453,6 +3380,12 @@ fn scan_rows<'a>(
     }
     let mut rows = vec![vec![]];
     for plan in plans {
+        if let SourceKind::TableFunction(function) = &plan.kind {
+            if function.lateral {
+                rows = function.expand(rows, parameters, context)?;
+                continue;
+            }
+        }
         if let SourceKind::LateralValues(values) = &plan.kind {
             rows = lateral_values::expand(values, rows, parameters, context)?;
             continue;
@@ -3593,6 +3526,12 @@ fn prepare_select_arm<'a>(
     let mut system = BTreeSet::new();
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = match source {
+            Source::TableFunction(function, args, alias, labels) => {
+                add_qualifier(&mut qualifiers, &alias)?;
+                let plan = table_function::plan(function, args, alias, labels, &columns, binding)?;
+                let indices = (0..plan.columns.len()).collect();
+                (plan, indices)
+            }
             Source::Derived(query, alias, super::parser::DerivedMode::LateralValues, labels) => {
                 if let Some(alias) = &alias {
                     add_qualifier(&mut qualifiers, alias)?;
@@ -4262,8 +4201,8 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
                 super::inference::finish(arg)?;
             }
         }
-        SourceKind::InputErrorInfo(args) => {
-            for arg in args.iter_mut() {
+        SourceKind::TableFunction(function) => {
+            for arg in &mut function.args {
                 super::inference::finish(arg)?;
             }
         }

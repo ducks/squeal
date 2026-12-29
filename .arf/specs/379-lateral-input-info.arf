@@ -1,0 +1,15 @@
+what = "Expand typed arrays and evaluate pg_input_error_info against each preceding FROM row."
+why = "The jsonpath regression asks for validation results and diagnostic fields across several inputs."
+how = "Bind unnest and input diagnostics as table functions with aliases and evaluate correlated arguments against the current source row."
+backup = "Enforce row and byte limits, preserve hard conversion errors and reject unsupported lateral shapes."
+[context]
+id = "379-lateral-input-info"
+status = "complete"
+branch = "feat/lateral-input-info"
+depends_on = ["369-lateral-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/arrayfuncs.c","src/backend/utils/adt/misc.c","src/test/regress/sql/jsonpath.sql"]
+acceptance = ["Compare arrays, aliases, correlated input and type arguments, diagnostics, NULL and invalid calls on both servers."]
+validation = ["cargo build --bin squeal && python3 tests/lateral_input_info.py && python3 tests/jsonpath_encoding.py"]
+evidence = ["docs/LATERAL-INPUT-INFO.md"]
