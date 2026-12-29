@@ -1,0 +1,15 @@
+what = "Read explicit descendant scans with table* and the ISNULL and NOTNULL predicates."
+why = "The pinned create_misc regression uses legacy relation and null-test syntax across a diamond inheritance graph."
+how = "Parse the star as the normal descendant-inclusive source and lower postfix null tests to existing IS NULL semantics."
+backup = "Keep ONLY distinct, reject conflicting scan markers and use the existing bounded inheritance executor."
+[context]
+id = "374-inherited-scans"
+status = "complete"
+branch = "feat/inherited-scans"
+depends_on = ["042-setup-inheritance"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/test/regress/sql/create_misc.sql"]
+acceptance = ["Compare unmodified setup and inherited scans, aliasing, filtering, null checks, sums, shared descendants and syntax errors."]
+validation = ["cargo build --bin squeal && python3 tests/inherited_scans.py && python3 tests/inheritance.py"]
+evidence = ["docs/INHERITED-SCANS.md"]
