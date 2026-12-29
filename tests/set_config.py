@@ -49,7 +49,13 @@ def qualify():
                 "SELECT set_config('TimeZone', NULL, false)",
                 "SELECT set_config('search_path', 'public', false)",
                 'SHOW search_path',
+                "SELECT set_config('search_path', 'another_schema', false)",
+                'SHOW search_path',
                 "SELECT set_config('search_path', NULL, false)",
+                "SELECT set_config('lc_numeric', 'POSIX', false)",
+                'SHOW lc_numeric',
+                "SELECT set_config('lc_numeric', NULL, false)",
+                'SHOW lc_numeric',
                 "SELECT set_config('client_encoding', 'UNICODE', true)",
                 'SHOW client_encoding',
                 'BEGIN',
@@ -131,7 +137,7 @@ def qualify():
             compare("SHOW lock_timeout")
             compare("RESET lock_timeout")
             for sql in [
-                "SELECT set_config('search_path', 'another_schema', false)",
+                "SELECT set_config('search_path', 'one,two,three', false)",
                 "SELECT set_config('client_encoding', 'LATIN2', false)",
                 "SELECT set_config('lock_timeout', '0', false) WHERE false",
                 "SELECT set_config('lock_timeout', '0', false), 1",
