@@ -1,5 +1,5 @@
 use super::*;
-use crate::sql::routines::{Body, MAX_ARGS, Signature};
+use crate::sql::routines::{Body, MAX_ARGS, Output, Signature};
 
 fn unique<T>(slot: &mut Option<T>, value: T) -> Result<()> {
     if slot.replace(value).is_some() {
@@ -18,26 +18,41 @@ impl Parser<'_> {
 
     fn parse_arguments(
         &mut self,
-        output: Option<&mut Option<(String, Type)>>,
+        mut outputs: Option<&mut Vec<Output>>,
     ) -> Result<Vec<(Option<String>, Type)>> {
-        let named = output.is_some();
+        let named = outputs.is_some();
         self.expect("(")?;
         let mut args = Vec::new();
         if !self.eat(")") {
             loop {
-                if args.len() == MAX_ARGS {
+                if args.len()
+                    + outputs
+                        .as_ref()
+                        .map_or(0, |o| o.iter().filter(|x| x.input.is_none()).count())
+                    >= MAX_ARGS
+                {
                     return Err(SqlError::new("54000", "too many function arguments"));
                 }
-                if named && self.eat("out") {
-                    let name = self.identifier()?;
-                    *output.expect("named declaration") = Some((name, self.datatype()?));
-                    if !self.eat(")") {
-                        return Err(SqlError::new(
-                            "0A000",
-                            "only one trailing OUT argument is supported",
-                        ));
+                if let Some(out) = outputs.as_deref_mut() {
+                    let inout = self.eat("inout");
+                    if inout || self.eat("out") {
+                        let name = self.identifier()?;
+                        let ty = self.datatype()?;
+                        out.push(Output {
+                            name: name.clone(),
+                            ty,
+                            input: inout.then_some(args.len()),
+                        });
+                        if inout {
+                            args.push((Some(name), ty));
+                        }
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                        continue;
                     }
-                    break;
+                    self.eat("in");
                 }
                 let has_name = named
                     && matches!(
@@ -71,16 +86,45 @@ impl Parser<'_> {
     pub(super) fn create_function(&mut self, replace: bool) -> Result<Statement> {
         let name = self.relation_name()?;
         let argpos = self.tokens.get(self.cursor + 1).map_or(1, |t| t.position);
-        let mut output = None;
-        let args = self.parse_arguments(Some(&mut output))?;
-        let explicit = output.is_none() || self.is("returns");
-        if explicit {
-            self.expect("returns")?;
+        let mut outputs = Vec::new();
+        let args = self.parse_arguments(Some(&mut outputs))?;
+        let explicit = self.eat("returns");
+        if outputs.is_empty() && !explicit {
+            return Err(self.fail("expected RETURNS"));
         }
-        let setof = explicit && self.eat("setof");
-        let event = explicit && self.eat("event_trigger");
-        let result = if !explicit {
-            output.as_ref().map(|(_, ty)| *ty)
+        let table = explicit && self.eat("table");
+        if table {
+            if !outputs.is_empty() {
+                return Err(SqlError::new(
+                    "42601",
+                    "OUT and INOUT arguments aren't allowed in TABLE functions",
+                ));
+            }
+            self.expect("(")?;
+            loop {
+                if outputs.len() == MAX_ARGS {
+                    return Err(SqlError::new("54000", "too many function outputs"));
+                }
+                outputs.push(Output {
+                    name: self.identifier()?,
+                    ty: self.datatype()?,
+                    input: None,
+                });
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        let derived = match outputs.as_slice() {
+            [] => None,
+            [one] => Some(one.ty),
+            _ => Some(Type::Record),
+        };
+        let setof = table || explicit && self.eat("setof");
+        let event = !table && explicit && self.eat("event_trigger");
+        let result = if !explicit || table {
+            derived
         } else if self.eat("record") {
             Some(Type::Record)
         } else if self.eat("void") {
@@ -90,7 +134,7 @@ impl Parser<'_> {
         } else {
             Some(self.datatype()?)
         };
-        if output.as_ref().is_some_and(|(_, ty)| Some(*ty) != result) {
+        if derived.is_some() && derived != result {
             return Err(SqlError::new(
                 "42P13",
                 "function result type must match OUT parameters",
@@ -194,6 +238,7 @@ impl Parser<'_> {
             None
         };
         if setof
+            && !table
             && (!matches!(result, Some(Type::Composite(_)))
                 || language.as_deref() != Some("sql")
                 || !args.is_empty())
@@ -205,7 +250,8 @@ impl Parser<'_> {
         }
         let sql = match (language.as_deref(), result) {
             (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
-                output_name: output.map(|(name, _)| name),
+                output_name: None,
+                outputs,
                 setof,
                 internal: language.as_deref() == Some("internal"),
                 plpgsql: language.as_deref() == Some("plpgsql"),

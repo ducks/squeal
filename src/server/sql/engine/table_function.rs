@@ -1,4 +1,4 @@
-//! Single-array unnest and input diagnostics in FROM. PostgreSQL functions
+//! Single-array unnest, input diagnostics and named SQL outputs in FROM. Functions
 //! may reference preceding sources with or without an explicit LATERAL.
 use super::*;
 use crate::sql::parser::TableFunction;
@@ -6,6 +6,8 @@ use crate::sql::parser::TableFunction;
 pub(super) struct Plan {
     function: TableFunction,
     pub(super) args: Vec<Bound>,
+    width: usize,
+    setof: bool,
     pub(super) lateral: bool,
 }
 
@@ -25,7 +27,18 @@ pub(super) fn plan<'a>(
         name: name.into(),
         ty,
     };
-    let (mut columns, args) = match (function, args.as_slice()) {
+    let mut setof = false;
+    let (mut columns, args) = match (&function, args.as_slice()) {
+        (TableFunction::Routine(name), exprs) => {
+            let args = exprs
+                .iter()
+                .map(|arg| bind::bind_with_context(arg, preceding, context))
+                .collect::<Result<_>>()?;
+            let (call, columns, returns_set) =
+                crate::sql::routines::bind_from(name, args, context)?;
+            setof = returns_set;
+            (columns, vec![call])
+        }
         (TableFunction::Unnest, [expr]) => {
             let arg = bind::bind_with_context(expr, preceding, context)?;
             let Type::Array(element) = arg.ty else {
@@ -57,10 +70,13 @@ pub(super) fn plan<'a>(
         }
     };
     label_derived(&mut columns, &Some(alias), labels)?;
+    let width = columns.len();
     Ok(SourcePlan {
         columns,
         kind: SourceKind::TableFunction(Plan {
             function,
+            width,
+            setof,
             args,
             lateral,
         }),
@@ -141,6 +157,24 @@ impl Plan {
         context: EvaluationContext,
     ) -> Result<Vec<Vec<Value>>> {
         let args = &self.args;
+        if matches!(self.function, TableFunction::Routine(_)) {
+            let value = bind::evaluate(&args[0], input, parameters, context)?;
+            let row = match value {
+                Value::Null if self.setof => return Ok(Vec::new()),
+                Value::Null => vec![Value::Null; self.width],
+                value if self.width == 1 && !self.setof => vec![value],
+                Value::Record(record) if record.len() == self.width => (1..=self.width)
+                    .map(|i| record.field(i).expect("checked record width").1.clone())
+                    .collect(),
+                _ => {
+                    return Err(SqlError::new(
+                        "42804",
+                        "SQL function returned an invalid row",
+                    ));
+                }
+            };
+            return Ok(vec![row]);
+        }
         if matches!(self.function, TableFunction::Unnest) {
             return match bind::evaluate(&args[0], input, parameters, context)? {
                 Value::Null => Ok(Vec::new()),

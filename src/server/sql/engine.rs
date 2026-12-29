@@ -2705,7 +2705,17 @@ fn expand_set_source(source: Source, catalog: &Catalog, context: BindingContext)
     if let Source::Function(name, args) = &source {
         if args.is_empty() && context.search_path.public_visible(None) {
             for (_, d) in catalog.routines.named("public", name) {
-                if let Some(sql) = d.sql.as_ref().filter(|s| s.setof) {
+                if d.sql.as_ref().is_some_and(|s| {
+                    s.args.is_empty() && (!s.outputs.is_empty() || s.output_name.is_some())
+                }) {
+                    return Ok(Source::TableFunction(
+                        crate::sql::parser::TableFunction::Routine(name.clone()),
+                        Vec::new(),
+                        name.clone(),
+                        Vec::new(),
+                    ));
+                }
+                if let Some(sql) = d.sql.as_ref().filter(|s| s.setof && s.outputs.is_empty()) {
                     let table = sql.set_source(&d.body, catalog.enum_types())?;
                     return Ok(Source::Table(table, Some(name.clone())));
                 }

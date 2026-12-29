@@ -1,3 +1,4 @@
+mod outputs;
 mod polymorphic;
 use super::{
     bind::{self, Bound, Column, Kind},
@@ -97,7 +98,10 @@ impl Registry {
                 .definitions
                 .values()
                 .map(|d| {
-                    2048 + d.sql.as_ref().map_or(0, |s| s.args.len() * 512)
+                    2048 + d
+                        .sql
+                        .as_ref()
+                        .map_or(0, |s| (s.args.len() + s.outputs.len()) * 512)
                         + 4 * (d.schema.len() + d.name.len() + d.body.len())
                 })
                 .sum::<usize>()
@@ -195,7 +199,13 @@ impl Registry {
                         "function enum type no longer exists",
                     ));
                 }
-                for ty in sql.args.iter().map(|arg| arg.1).chain([sql.result]) {
+                for ty in sql
+                    .args
+                    .iter()
+                    .map(|arg| arg.1)
+                    .chain([sql.result])
+                    .chain(sql.outputs.iter().map(|o| o.ty))
+                {
                     use super::array::Element;
                     match ty {
                         Type::Range(kind) | Type::Array(Element::Range(kind))
@@ -217,7 +227,8 @@ impl Registry {
                         _ => {}
                     }
                 }
-                sql.validate_result()?;
+                sql.validate_result(sql.result)?;
+                sql.validate_outputs(enums)?;
                 if let Some(name) = &sql.output_name {
                     if name.is_empty()
                         || name.len() > 63
@@ -250,7 +261,7 @@ impl Registry {
                 {
                     return Err(SqlError::new("0A000", "unsupported internal argument"));
                 }
-                if sql.setof {
+                if sql.setof && sql.outputs.is_empty() {
                     sql.set_source(&definition.body, enums)?;
                 } else if sql.internal {
                     if !super::operator::support(definition) {
@@ -355,7 +366,17 @@ pub struct Body {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Output {
+    pub name: String,
+    pub ty: Type,
+    pub input: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Signature {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<Output>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub setof: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -559,7 +580,11 @@ impl Signature {
         else {
             return Err(unsupported());
         };
-        if !matches!(select.items.as_slice(), [Item::Expr(_, _)])
+        if select.items.len() != self.outputs.len().max(1)
+            || !select
+                .items
+                .iter()
+                .all(|item| matches!(item, Item::Expr(_, _)))
             || select.distinct
             || !select.unions.is_empty()
             || !select.memberships.is_empty()
@@ -572,6 +597,28 @@ impl Signature {
             || select.offset.is_some()
         {
             return Err(unsupported());
+        }
+        if self.outputs.len() > 1 || self.setof {
+            let fields = select
+                .items
+                .into_iter()
+                .map(|item| {
+                    let Item::Expr(expr, _) = item else {
+                        return Err(unsupported());
+                    };
+                    Ok(expr)
+                })
+                .collect::<Result<_>>()?;
+            return Ok((
+                columns,
+                parser::function::ScalarBody {
+                    value: parser::Expr {
+                        position: 1,
+                        kind: parser::ExprKind::Row(fields),
+                    },
+                    notice: None,
+                },
+            ));
         }
         let Some(Item::Expr(expr, _)) = select.items.pop() else {
             return Err(unsupported());
@@ -674,6 +721,9 @@ impl Signature {
                 ..Default::default()
             },
         )?;
+        if self.outputs.len() > 1 || self.setof {
+            return self.compile_outputs(bound);
+        }
         if !scalar(&bound) {
             return Err(unsupported());
         }
@@ -715,6 +765,29 @@ pub(super) fn bind_call<'a>(
     args: Vec<Bound>,
     context: BindingContext,
 ) -> Result<Bound> {
+    bind_resolved(name, candidates, args, context, false).map(|(call, _, _)| call)
+}
+
+pub(super) fn bind_from(
+    name: &str,
+    args: Vec<Bound>,
+    context: BindingContext,
+) -> Result<(Bound, Vec<Column>, bool)> {
+    let unsupported = || SqlError::new("42883", format!("unsupported table function: {name}"));
+    let registry = context
+        .routines
+        .filter(|_| context.search_path.public_visible(None))
+        .ok_or_else(unsupported)?;
+    bind_resolved(name, registry.named("public", name), args, context, true)
+}
+
+fn bind_resolved<'a>(
+    name: &str,
+    candidates: impl Iterator<Item = (u32, &'a Definition)>,
+    args: Vec<Bound>,
+    context: BindingContext,
+    from: bool,
+) -> Result<(Bound, Vec<Column>, bool)> {
     let missing = || {
         let types = args
             .iter()
@@ -810,7 +883,7 @@ pub(super) fn bind_call<'a>(
             "trigger functions can only be called as triggers",
         ));
     };
-    if sql.setof {
+    if sql.setof && !from {
         return Err(SqlError::new(
             "0A000",
             "set-returning function requires a FROM source",
@@ -838,11 +911,21 @@ pub(super) fn bind_call<'a>(
         arg_types,
         volatile: sql.volatility == b'v',
     };
-    Ok(Bound {
-        kind: Kind::SqlCall(Box::new(call), values),
-        ty: sql.result,
-        label: definition.name.clone(),
-    })
+    let columns = if from {
+        sql.output_columns()?
+    } else {
+        Vec::new()
+    };
+    Ok((
+        Bound {
+            kind: Kind::SqlCall(Box::new(call), values),
+            // A table SELECT always produces a row, even for a single NULL field.
+            ty: if sql.setof { Type::Record } else { sql.result },
+            label: definition.name.clone(),
+        },
+        columns,
+        sql.setof,
+    ))
 }
 
 pub(super) fn domain_equality(

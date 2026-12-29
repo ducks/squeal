@@ -1,0 +1,15 @@
+what = "Infer named OUT, INOUT and TABLE columns of one-row SQL functions from polymorphic inputs."
+why = "The range regression requires relation-shaped outputs and independent validation for every result."
+how = "Store named output types, bind a typed row expression and expose it through the bounded FROM executor."
+backup = "Reject unsupported set queries and unresolved polymorphic outputs before execution."
+[context]
+id = "421-range-output-parameters"
+status = "complete"
+branch = "feat/range-output-parameters"
+depends_on = ["417-range-polymorphism"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_coerce.c","src/backend/commands/functioncmds.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare one-row scalar SQL outputs including INOUT input numbering, return types and error detail."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/range_outputs.py && python3 tests/range_polymorphism.py && python3 tests/routine_integration.py"]
+evidence = ["docs/RANGE-OUTPUTS.md"]
