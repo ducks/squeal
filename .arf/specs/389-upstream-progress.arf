@@ -1,0 +1,15 @@
+what = "Record verified progress from the 101-file baseline toward 202 passing PostgreSQL files."
+why = "Only complete unchanged scripts with qualified prerequisites count toward the target."
+how = "Compare qualified names across the full pinned schedule, isolated setup, and both independent batches."
+backup = "Count neither raw skipped matches nor tests blocked by failed prerequisites. Keep SQL evidence independent from storage."
+[context]
+id = "389-upstream-progress"
+status = "complete"
+branch = "feat/upstream-progress"
+depends_on = ["310-upstream-century","369-lateral-values","370-boolean-aggregates","371-parallel-workers-option","372-numeric-join-order","373-memory-regression","380-standalone-audit","388-errors-audit","390-scoped-alter-target","391-rename-precedence","392-lateral-demand","393-jsonpath-tokens","397-date-audit","398-date-compatibility","399-compatible-guards"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule"]
+acceptance = ["Record exact qualified names, regressions, hashes and unresolved count in a clean run."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/389-upstream-progress.json"]

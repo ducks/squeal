@@ -47,6 +47,7 @@ unsupported grammar explicitly. Existing checks pass: 116 Rust, 15 Python,
 tests. Recovery covers the full date range, infinities and NULL through both
 WAL and checkpoints.
 
-See [recorded evidence](../evidence/milestones/011b11-date.json). The whole
-upstream suite was not rerun; its score remains 2/235. This implements the type
-used by 28 captured Discourse columns, not a qualified full import or boot.
+See the [initial date evidence](../evidence/milestones/011b11-date.json).
+The [full schedule](../evidence/milestones/389-upstream-progress.json)
+now includes date.sql among the qualified passes. Application imports
+and startup remain separate checks.

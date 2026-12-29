@@ -1,6 +1,35 @@
 # Prerequisite-aware regression reports
 
-## Reproducing the schedule
+## In-memory SQL compatibility
+
+At d91bc319, Squeal passed 106 of 235 unchanged PostgreSQL 18.7
+files. The five additions since the [101-file baseline](../evidence/milestones/310-upstream-century.json)
+are numeric, create_misc, jsonpath, date and errors. All previous passes remain. Reaching 202 requires 96 additional files.
+The standalone schedule passed 84 of 84 on each engine independently.
+The Squeal setup-only run passed. Numeric uses the initial setup stage.
+[Create_misc, jsonpath and date](STANDALONE-AUDIT.md) are independent.
+[Errors](ERRORS-AUDIT.md) needs the original inheritance fixtures.
+
+The full run completed with pg_regress exit 1 and 127 output differences.
+Of 108 raw matches, collate.icu.utf8 skipped its checks and select_distinct_on
+depends on the failed create_index script. Both remain excluded. After
+prerequisite checks rangetypes failed directly and 128 were blocked.
+The [recorded evidence](../evidence/milestones/389-upstream-progress.json) includes the commands, complete pass lists,
+source pin, revision and checksums. In-memory runs establish no crash recovery,
+durability, isolation or operational readiness.
+
+Run these commands from the repository root in the Nix shell after preparing
+the pinned reference build. The last command returns nonzero for a partial pass.
+
+```sh
+cargo build --release --locked --bin squeal --bin squeal-regress
+target/release/squeal-regress run --engine reference --reference-build .cache/core-reference --profile standalone --timeout-secs 900
+target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile standalone --timeout-secs 900
+target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
+target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
+```
+
+## Reproducing the earlier durable schedule
 
 Use a clean pinned reference build. The runner verifies the exact manifest.
 For a cache containing additional extension installs, use a separate clean
