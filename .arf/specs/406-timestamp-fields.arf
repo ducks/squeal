@@ -1,0 +1,15 @@
+what = "Evaluate EXTRACT and date_part on timestamps without time zone."
+why = "Timestamp fields need full microsecond precision, including negative instants and epoch values beyond signed 64-bit microseconds."
+how = "Share date calendar fields and clock formatting, compute fractional Julian days and retain PostgreSQL's distinct decimal and floating-point epoch paths."
+backup = "Reject unsupported units and keep timestamp-with-zone extraction separate."
+[context]
+id = "406-timestamp-fields"
+status = "complete"
+branch = "feat/timestamp-fields"
+depends_on = ["394-date-extract-fields", "011b5-timestamp"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c", "src/backend/utils/adt/datetime.c", "src/test/regress/sql/timestamp.sql"]
+acceptance = ["Compare extracted rows, types, Julian rounding, extremes, infinities and errors against the pinned server."]
+validation = ["cargo build --bin squeal && python3 tests/timestamp_fields.py && python3 tests/date_extract.py && python3 tests/time_extract.py && python3 tests/timetz.py && cargo fmt --check"]
+evidence = ["docs/TIMESTAMP-FIELDS.md"]

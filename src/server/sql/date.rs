@@ -174,7 +174,7 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     ))
 }
 
-enum DateField {
+pub(super) enum DateField {
     Year,
     Month,
     Day,
@@ -189,10 +189,15 @@ enum DateField {
     Doy,
     Julian,
     Epoch,
-    Midnight,
+    Hour,
+    Minute,
+    Second,
+    Millisecond,
+    Microsecond,
+    Timezone,
 }
 
-fn date_field(field: &str, float: bool, infinite: bool) -> Result<DateField> {
+pub(super) fn date_field(field: &str, timestamp: bool, infinite: bool) -> Result<DateField> {
     use DateField::*;
     // PostgreSQL folds unit names like identifiers and compares up to TOKMAXLEN bytes.
     let mut end = field.len().min(63);
@@ -200,7 +205,7 @@ fn date_field(field: &str, float: bool, infinite: bool) -> Result<DateField> {
         end -= 1;
     }
     let field = field[..end].to_ascii_lowercase();
-    let ty = if float {
+    let ty = if timestamp {
         "timestamp without time zone"
     } else {
         "date"
@@ -211,7 +216,7 @@ fn date_field(field: &str, float: bool, infinite: bool) -> Result<DateField> {
             format!("unit \"{field}\" not supported for type {ty}"),
         )
     };
-    Ok(match field.get(..10).unwrap_or(&field) {
+    let unit = match field.get(..10).unwrap_or(&field) {
         "year" | "years" | "y" | "yr" | "yrs" => Year,
         "month" | "months" | "mon" | "mons" => Month,
         "day" | "days" | "d" => Day,
@@ -226,16 +231,12 @@ fn date_field(field: &str, float: bool, infinite: bool) -> Result<DateField> {
         "doy" => Doy,
         "j" | "jd" | "julian" => Julian,
         "epoch" => Epoch,
-        "microsecon" | "us" | "usec" | "usecs" | "usecond" | "useconds" | "millisecon" | "ms"
-        | "msec" | "msecs" | "msecond" | "mseconds" | "second" | "seconds" | "s" | "sec"
-        | "secs" | "minute" | "minutes" | "m" | "mm" | "min" | "mins" | "hour" | "hours" | "h"
-        | "hr" | "hrs" => {
-            if !float {
-                return Err(unsupported());
-            }
-            Midnight
-        }
-        "timezone" | "timezone_m" | "timezone_h" if float && infinite => Midnight,
+        "microsecon" | "us" | "usec" | "usecs" | "usecond" | "useconds" => Microsecond,
+        "millisecon" | "ms" | "msec" | "msecs" | "msecond" | "mseconds" => Millisecond,
+        "second" | "seconds" | "s" | "sec" | "secs" => Second,
+        "minute" | "minutes" | "m" | "mm" | "min" | "mins" => Minute,
+        "hour" | "hours" | "h" | "hr" | "hrs" => Hour,
+        "timezone" | "timezone_m" | "timezone_h" if timestamp && infinite => Timezone,
         "timezone" | "timezone_m" | "timezone_h" | "now" | "today" | "tomorrow" | "yesterday"
         | "allballs" | "infinity" | "+infinity" | "-infinity" => return Err(unsupported()),
         _ => {
@@ -244,23 +245,35 @@ fn date_field(field: &str, float: bool, infinite: bool) -> Result<DateField> {
                 format!("unit \"{field}\" not recognized for type {ty}"),
             ));
         }
-    })
+    };
+    if !timestamp && matches!(unit, Hour | Minute | Second | Millisecond | Microsecond) {
+        return Err(unsupported());
+    }
+    Ok(unit)
 }
 
 pub(super) fn part(field: &str, date: i32, float: bool) -> Result<Value> {
+    // date_part(text, date) casts to a midnight timestamp before extraction.
+    if float {
+        return super::timestamp_fields::part(field, to_timestamp(date)?, true);
+    }
+    calendar_part(
+        date_field(field, false, matches!(date, i32::MAX | i32::MIN))?,
+        date,
+        false,
+    )
+}
+
+pub(super) fn calendar_part(unit: DateField, date: i32, float: bool) -> Result<Value> {
     use super::float8::Float8;
     use super::timestamp::{date_to_julian, julian_to_date};
     use DateField::*;
 
-    // date_part(text, date) casts to a midnight timestamp before extraction.
-    if float {
-        to_timestamp(date)?;
-    }
     let infinite = matches!(date, i32::MAX | i32::MIN);
-    let unit = date_field(field, float, infinite)?;
     if infinite {
         return match unit {
-            Day | Month | Quarter | Week | Dow | IsoDow | Doy | Midnight => Ok(Value::Null),
+            Day | Month | Quarter | Week | Dow | IsoDow | Doy | Hour | Minute | Second
+            | Millisecond | Microsecond | Timezone => Ok(Value::Null),
             Year | Decade | Century | Millennium | Julian | IsoYear | Epoch => {
                 let negative = date == i32::MIN;
                 if float {
@@ -313,7 +326,12 @@ pub(super) fn part(field: &str, date: i32, float: bool) -> Result<Value> {
         Doy => julian - date_to_julian(year, 1, 1) + 1,
         Julian => julian,
         Epoch => (julian - date_to_julian(1970, 1, 1)) * 86_400,
-        Midnight => 0,
+        Hour | Minute | Second | Millisecond | Microsecond | Timezone => {
+            return Err(SqlError::new(
+                "XX000",
+                "unexpected clock field in date extraction",
+            ));
+        }
     };
     if float {
         Ok(Value::Float8(Float8::new(n as f64)))

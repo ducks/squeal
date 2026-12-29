@@ -478,6 +478,9 @@ pub(super) fn time_part(
             let local = super::timestamptz::to_timestamp(v, zone)?;
             return super::date::part(&field, super::date::from_timestamp(local), float);
         }
+        (Value::Text(field), Value::Timestamp(v)) => {
+            return super::timestamp_fields::part(&field, v, float);
+        }
         (Value::Text(field), Value::Date(v)) => return super::date::part(&field, v, float),
         (Value::Text(field), Value::Scalar(Kind::Time, text)) => {
             (field, clock(&text, false)?, None)
@@ -519,9 +522,13 @@ pub(super) fn time_part(
             ));
         }
     };
+    scaled_part(n, scale, float, field.eq_ignore_ascii_case("epoch"))
+}
+
+pub(super) fn scaled_part(n: i128, scale: u32, float: bool, epoch: bool) -> Result<Value> {
     let factor = 10_i128.pow(scale);
     if float {
-        let value = if scale == 0 || field.eq_ignore_ascii_case("epoch") {
+        let value = if scale == 0 || epoch {
             n as f64 / factor as f64
         } else {
             (n / SECOND * (SECOND / factor)) as f64 + (n % SECOND) as f64 / factor as f64
