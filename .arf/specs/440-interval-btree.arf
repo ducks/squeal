@@ -1,0 +1,15 @@
+what = "Support ordered interval keys and covering scans."
+why = "The interval script orders extreme values using a btree index."
+how = "Compare wide interval totals and carry original field values in a rebuildable index directory for index-only projections."
+backup = "Limit index-only scans to simple keys with no residual filters. Check both recovery layouts."
+[context]
+id = "440-interval-btree"
+status = "complete"
+branch = "feat/interval-btree"
+depends_on = ["434-interval-arithmetic","246-btree-charge"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Check ordered plans, equal spans, infinities, wide keys, mutations and restart."]
+validation = ["cargo build --bin squeal && python3 tests/interval_btree.py","make lint"]
+evidence = ["docs/INTERVAL-BTREE.md"]

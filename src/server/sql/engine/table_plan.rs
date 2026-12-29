@@ -20,6 +20,7 @@ enum Access<'a> {
 enum Scalar<'a> {
     Min,
     Integer(i64),
+    Interval(i128),
     Enum(&'a crate::sql::enums::EnumValue),
     Uuid(&'a crate::sql::uuid::Uuid),
     Inet(crate::sql::inet::Inet),
@@ -65,9 +66,14 @@ fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
     terms.push(expr);
 }
 
+fn interval_key(text: &str) -> Scalar<'static> {
+    Scalar::Interval(crate::sql::clock_types::comparison_micros(text).expect("validated interval"))
+}
+
 fn scalar(value: &Value) -> Scalar<'_> {
     match value {
         Value::Integer(n) => Scalar::Integer(*n),
+        Value::Scalar(crate::sql::discovery::Kind::Interval, text) => interval_key(text),
         Value::Enum(e) => Scalar::Enum(e),
         Value::Range(v) => Scalar::Range(v),
         Value::Uuid(v) => Scalar::Uuid(v),
@@ -95,7 +101,11 @@ fn range<'a>(expr: &'a Bound, index: &Index<'_>) -> Option<(Endpoint<'a>, Endpoi
     }
     if !matches!(
         value,
-        Value::Integer(_) | Value::Enum(_) | Value::Uuid(_) | Value::Range(_)
+        Value::Integer(_)
+            | Value::Enum(_)
+            | Value::Uuid(_)
+            | Value::Range(_)
+            | Value::Scalar(crate::sql::discovery::Kind::Interval, _)
     ) {
         return None;
     }
@@ -160,8 +170,10 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
                 table.columns[index.column].ty,
                 Type::Int2 | Type::Int4 | Type::Int8
             ) || (matches!(index.access, Access::Ordinary(_))
-                && (matches!(table.columns[index.column].ty, Type::Uuid | Type::Inet)
-                    || crate::sql::ranges::btree(table.columns[index.column].ty)))
+                && (matches!(
+                    table.columns[index.column].ty,
+                    Type::Uuid | Type::Inet | crate::sql::clock_types::INTERVAL
+                ) || crate::sql::ranges::btree(table.columns[index.column].ty)))
         })
         .chain(enums)
         .chain(hashes)
@@ -464,7 +476,8 @@ impl<'a> Plan<'a> {
             });
             plan.covering = !plan.bitmap
                 && scans.indexonlyscan
-                && matches!(index.access, Access::Primary)
+                && (matches!(index.access, Access::Primary)
+                    || matches!(index.access, Access::Ordinary(def) if def.intervals().is_some()))
                 && plan.filters.is_empty()
                 && (query.order.is_empty() || plan.direction.is_some())
                 && query
@@ -632,6 +645,21 @@ impl<'a> Plan<'a> {
         } else {
             Vec::new()
         };
+        if self.covering {
+            if let Access::Ordinary(def) = index.access {
+                let keys = def.intervals().expect("covering interval index");
+                return self.walk(
+                    keys,
+                    |key| key.as_deref().map_or(Scalar::Null, interval_key),
+                    |key| {
+                        key_row[index.column] = key.as_deref().map_or(Value::Null, |s| {
+                            Value::Scalar(crate::sql::discovery::Kind::Interval, s.into())
+                        });
+                        emit(&key_row)
+                    },
+                );
+            }
+        }
         self.positions(index, |pos, key| {
             if self.covering {
                 key_row[index.column] = Value::Integer(key.expect("primary key"));

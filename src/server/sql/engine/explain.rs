@@ -200,7 +200,8 @@ fn typed_expression(
         Kind::Literal(Value::Scalar(
             crate::sql::discovery::Kind::Point
             | crate::sql::discovery::Kind::Box
-            | crate::sql::discovery::Kind::Polygon,
+            | crate::sql::discovery::Kind::Polygon
+            | crate::sql::discovery::Kind::Interval,
             value,
         )) => {
             format!("'{value}'::{}", expr.ty.name())

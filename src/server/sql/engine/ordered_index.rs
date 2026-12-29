@@ -1,8 +1,23 @@
 use super::super::parser::{IndexOrder, TextOrder};
 use super::*;
+use crate::sql::clock_types::INTERVAL;
 use std::cmp::Ordering;
 use std::sync::{Arc, OnceLock};
-type Directory = Arc<Vec<(i64, usize)>>;
+
+#[derive(Clone)]
+enum Directory {
+    Integers(Vec<(i64, usize)>),
+    // Preserve the stored fields, even when different representations compare equal.
+    Intervals(Box<[Option<Box<str>>]>),
+}
+
+fn interval_bytes(v: &Value) -> usize {
+    std::mem::size_of::<Option<Box<str>>>()
+        + match v {
+            Value::Scalar(_, text) => text.len(),
+            _ => 0,
+        }
+}
 
 pub(super) struct Build {
     pub(super) name: String,
@@ -38,7 +53,7 @@ pub(super) struct Definition {
     // One key and starting position per distinct integer. Reconstruct from
     // validated positions on recovery rather than duplicating keys in WAL.
     #[serde(skip)]
-    directory: OnceLock<Directory>,
+    directory: OnceLock<Arc<Directory>>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -158,18 +173,38 @@ impl Included {
 }
 
 impl Definition {
-    fn index_keys(&self, rows: &[Vec<Value>], reserved: usize) -> Directory {
-        let mut groups = Vec::new();
-        if self.predicate.is_none()
+    fn simple_key(&self) -> bool {
+        self.predicate.is_none()
             && self.expressions.is_none()
             && self.order.is_none()
             && self.columns.len() == 1
-        {
+    }
+
+    fn index_keys(
+        &self,
+        rows: &[Vec<Value>],
+        columns: &[Column],
+        reserved: usize,
+    ) -> Arc<Directory> {
+        let mut groups = Vec::new();
+        if self.simple_key() {
             let column = self.columns[0];
+            if columns[column].ty == INTERVAL {
+                let keys = self
+                    .positions
+                    .iter()
+                    .map(|&pos| match &rows[pos][column] {
+                        Value::Scalar(_, text) => Some(text.as_str().into()),
+                        Value::Null => None,
+                        _ => unreachable!("validated interval key"),
+                    })
+                    .collect();
+                return Arc::new(Directory::Intervals(keys));
+            }
             let mut key = None;
             for (slot, &pos) in self.positions.iter().enumerate() {
                 let Value::Integer(n) = rows[pos][column] else {
-                    return Arc::new(Vec::new());
+                    return Arc::new(Directory::Integers(Vec::new()));
                 };
                 if key != Some(n) {
                     groups.push((n, slot));
@@ -181,20 +216,32 @@ impl Definition {
                 groups.reserve_exact(reserved - groups.len());
             }
         }
-        Arc::new(groups)
+        Arc::new(Directory::Integers(groups))
     }
 
     pub(super) fn groups(&self) -> Option<&[(i64, usize)]> {
-        self.directory
-            .get()
-            .filter(|g| !g.is_empty())
-            .map(|g| g.as_slice())
+        match self.directory.get()?.as_ref() {
+            Directory::Integers(g) if !g.is_empty() => Some(g),
+            _ => None,
+        }
+    }
+
+    pub(super) fn intervals(&self) -> Option<&[Option<Box<str>>]> {
+        match self.directory.get()?.as_ref() {
+            Directory::Intervals(keys) => Some(keys),
+            _ => None,
+        }
     }
 
     fn directory_bytes(&self) -> usize {
-        self.directory
-            .get()
-            .map_or(0, |g| g.capacity() * std::mem::size_of::<(i64, usize)>())
+        match self.directory.get().map(Arc::as_ref) {
+            Some(Directory::Integers(g)) => g.capacity() * std::mem::size_of::<(i64, usize)>(),
+            Some(Directory::Intervals(keys)) => {
+                std::mem::size_of_val(keys.as_ref())
+                    + keys.iter().flatten().map(|s| s.len()).sum::<usize>()
+            }
+            None => 0,
+        }
     }
 
     pub(super) fn allocation(&self) -> usize {
@@ -206,8 +253,10 @@ impl Definition {
     pub(super) fn compact(&mut self) {
         self.positions.shrink_to_fit();
         if let Some(directory) = self.directory.get_mut() {
-            if directory.capacity() != directory.len() {
-                Arc::make_mut(directory).shrink_to_fit();
+            if matches!(directory.as_ref(), Directory::Integers(g) if g.capacity()!=g.len()) {
+                if let Directory::Integers(g) = Arc::make_mut(directory) {
+                    g.shrink_to_fit();
+                }
             }
         }
     }
@@ -309,8 +358,11 @@ impl Definition {
             positions.reserve_exact(slots - positions.len());
         }
         self.positions = positions;
-        let reserved = self.directory.take().map_or(0, |g| g.capacity());
-        self.directory = OnceLock::from(self.index_keys(&table.rows, reserved));
+        let reserved = self.directory.take().map_or(0, |dir| match dir.as_ref() {
+            Directory::Integers(g) => g.capacity(),
+            Directory::Intervals(_) => 0,
+        });
+        self.directory = OnceLock::from(self.index_keys(&table.rows, &table.columns, reserved));
         self.refresh_payloads(&table.rows);
         Ok(())
     }
@@ -418,6 +470,7 @@ impl Definition {
                         | Type::Text
                         | Type::Name
                         | Type::Varchar(_)
+                        | INTERVAL
                         | Type::Date
                         | Type::Timestamp(_)
                         | Type::Timestamptz(_)
@@ -609,10 +662,10 @@ impl Definition {
             || rows.iter().any(|row| row.len() != table.columns.len())
             || self.positions.iter().any(|&i| i >= rows.len())
             || self.columns.iter().any(|&c| {
-                table.columns.get(c).is_some_and(|col| col.ty == Type::Inet)
-                    && rows
-                        .iter()
-                        .any(|row| !stored_value_valid(&row[c], Type::Inet))
+                table.columns.get(c).is_some_and(|col| {
+                    matches!(col.ty, Type::Inet | INTERVAL)
+                        && rows.iter().any(|row| !stored_value_valid(&row[c], col.ty))
+                })
             })
         {
             return Err(limit("invalid btree index positions"));
@@ -658,7 +711,8 @@ impl Definition {
         } else if self.positions.len() != rows.len() {
             return Err(limit("incomplete btree index"));
         }
-        self.directory.get_or_init(|| self.index_keys(rows, 0));
+        self.directory
+            .get_or_init(|| self.index_keys(&table.rows, &table.columns, 0));
         Ok(())
     }
 }
@@ -673,10 +727,15 @@ pub(super) fn stage(
         .iter()
         .map(|index| {
             let positions = index.matching_rows(&table.columns, rows, table.rows.len())?;
-            if index.columns.len() == 1
-                && index.predicate.is_none()
-                && index.expressions.is_none()
-                && index.order.is_none()
+            if index.simple_key() && table.columns[index.columns[0]].ty == INTERVAL {
+                for &pos in &positions {
+                    let bytes = interval_bytes(&rows[pos - table.rows.len()][index.columns[0]]);
+                    *available = available
+                        .checked_sub(bytes)
+                        .ok_or_else(|| limit("btree key directory budget exceeded"))?;
+                }
+            }
+            if index.simple_key()
                 && matches!(
                     table.columns[index.columns[0]].ty,
                     Type::Int2 | Type::Int4 | Type::Int8
@@ -704,7 +763,7 @@ pub(super) fn stage(
 pub(super) fn publish(table: &mut Table, additions: Vec<Vec<usize>>) {
     for (index, positions) in table.ordered_indexes.iter_mut().zip(additions) {
         index.positions = positions;
-        index.directory = OnceLock::from(index.index_keys(&table.rows, 0));
+        index.directory = OnceLock::from(index.index_keys(&table.rows, &table.columns, 0));
         index.refresh_payloads(&table.rows);
     }
 }
