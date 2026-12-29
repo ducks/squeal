@@ -1,0 +1,15 @@
+what = "Construct int4multiranges and compare them to ranges and multiranges."
+why = "The range scan predicates need disjoint sets and their outer bounds."
+how = "Share component normalization with text input and scan sorted canonical intervals."
+backup = "Reject unsupported mixed types and null members of variadic calls."
+[context]
+id = "352-int4multirange"
+status = "complete"
+branch = "feat/int4multirange"
+depends_on = ["348-numrange"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/multirangetypes.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Compare empty, disjoint, adjacent and unbounded components against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/int4multirange.py","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/INT4MULTIRANGE.md"]

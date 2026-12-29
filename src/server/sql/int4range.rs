@@ -1,3 +1,4 @@
+pub(super) mod multirange;
 use super::types::*;
 use std::cmp::Ordering;
 
@@ -391,9 +392,7 @@ fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
             rest.find(',').unwrap_or(rest.len())
         };
         let range = input(&rest[..len])?;
-        if range.0.is_some() {
-            parts.push(range)
-        }
+        parts.push(range);
         rest = rest[len..].trim_start();
         if !rest.is_empty() {
             rest = rest.strip_prefix(',').ok_or_else(invalid)?.trim_start();
@@ -402,6 +401,11 @@ fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
             }
         }
     }
+    Ok(normalize(parts))
+}
+
+fn normalize(mut parts: Vec<Int4Range>) -> Vec<Int4Range> {
+    parts.retain(|r| r.0.is_some());
     parts.sort_unstable();
     let mut merged = Vec::<Int4Range>::new();
     for part in parts {
@@ -417,7 +421,7 @@ fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
         }
         merged.push(part);
     }
-    Ok(merged)
+    merged
 }
 pub(super) fn multi_hash(text: &str, seed: u64) -> Result<u64> {
     Ok(multi(text)?
@@ -425,14 +429,22 @@ pub(super) fn multi_hash(text: &str, seed: u64) -> Result<u64> {
         .fold(1u64, |h, r| h.wrapping_mul(31).wrapping_add(r.hash(seed))))
 }
 pub(super) fn multi_output(text: &str) -> Result<String> {
-    Ok(format!(
+    render(&multi(text)?)
+}
+
+fn render(parts: &[Int4Range]) -> Result<String> {
+    let text = format!(
         "{{{}}}",
-        multi(text)?
+        parts
             .iter()
             .map(Int4Range::output)
             .collect::<Vec<_>>()
             .join(",")
-    ))
+    );
+    if text.len() > MAX_INPUT {
+        return Err(SqlError::new("54000", "multirange output too long"));
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
