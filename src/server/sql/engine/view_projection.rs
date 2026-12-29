@@ -27,7 +27,19 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
             _ => false,
         }
     }
-    if !plan.plans.iter().any(contains_view) {
+    let has_view = plan.plans.iter().any(contains_view);
+    if has_view
+        && plan
+            .plans
+            .iter()
+            .any(|source| matches!(source.kind, SourceKind::LateralValues(_)))
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "lateral VALUES with view sources are unsupported",
+        ));
+    }
+    if !has_view {
         // A join key cast may only be defined on input rows that pass the
         // pattern predicate. Apply those restrictions before evaluating ON.
         fn has_pattern(filter: &Bound) -> bool {
@@ -154,6 +166,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::NumaAllocations
             | SourceKind::Working
             | SourceKind::Recursive(_)
+            | SourceKind::LateralValues(_)
             | SourceKind::Derived(..) => true,
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)

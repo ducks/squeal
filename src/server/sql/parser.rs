@@ -119,6 +119,8 @@ pub enum DerivedMode {
     Table,
     Scalar,
     Lateral,
+    #[serde(skip)]
+    LateralValues,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2644,7 +2646,7 @@ impl Parser<'_> {
     }
 
     // Reuse the bounded UNION ALL executor for constant VALUES tables.
-    fn values_query(&mut self) -> Result<Select> {
+    fn values_query(&mut self, lateral: bool) -> Result<Select> {
         let mut rows = Vec::new();
         let mut types = Vec::new();
         loop {
@@ -2662,6 +2664,11 @@ impl Parser<'_> {
                 let mut inner = &arg;
                 let mut cast = None;
                 let ty = loop {
+                    // A lateral row can reference preceding FROM columns.
+                    // Its types and coercions are resolved together at bind time.
+                    if lateral {
+                        break &Type::Unknown;
+                    }
                     match &inner.kind {
                         ExprKind::Cast(expr, ty, ..) => {
                             cast.get_or_insert(ty);
@@ -2805,7 +2812,7 @@ impl Parser<'_> {
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
             if self.is("values") || self.is("table") || self.is("select") {
-                return self.subquery_source();
+                return self.subquery_source(false);
             }
             let source = self.joined_source(nesting + 1)?;
             self.expect(")")?;
@@ -2823,9 +2830,15 @@ impl Parser<'_> {
         self.named_source()
     }
 
-    fn subquery_source(&mut self) -> Result<Source> {
-        let query = if self.eat("values") {
-            self.values_query()?
+    fn subquery_source(&mut self, lateral: bool) -> Result<Source> {
+        let values = self.eat("values");
+        let query = if values && lateral {
+            let outer = self.memberships.take();
+            let rows = self.values_query(true)?;
+            self.memberships = outer;
+            rows
+        } else if values {
+            self.values_query(false)?
         } else if self.eat("table") {
             Self::all_columns(Source::Table(self.relation_name()?, None))
         } else {
@@ -2834,7 +2847,18 @@ impl Parser<'_> {
         };
         self.expect(")")?;
         let alias = self.optional_relation_alias()?;
-        self.derived_source(query, alias)
+        let mut derived = self.derived_source(query, alias)?;
+        if lateral {
+            let Source::Derived(_, _, mode, _) = &mut derived else {
+                unreachable!()
+            };
+            *mode = if values {
+                DerivedMode::LateralValues
+            } else {
+                DerivedMode::Lateral
+            };
+        }
+        Ok(derived)
     }
 
     fn named_source(&mut self) -> Result<Source> {
@@ -3094,7 +3118,7 @@ impl Parser<'_> {
                 self.expect("as")?;
                 self.expect("(")?;
                 self.expect("values")?;
-                let values = self.values_query()?;
+                let values = self.values_query(false)?;
                 self.expect(")")?;
                 self.expect("select")?;
                 let mut outer = self.select()?;
@@ -3533,12 +3557,7 @@ impl Parser<'_> {
                         .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(s) if s=="("))
                 {
                     self.cursor += 2;
-                    let mut derived = self.subquery_source()?;
-                    let Source::Derived(_, _, mode, _) = &mut derived else {
-                        unreachable!()
-                    };
-                    *mode = DerivedMode::Lateral;
-                    sources.push(derived);
+                    sources.push(self.subquery_source(true)?);
                 } else {
                     sources.push(self.joined_source(0)?);
                 }
@@ -3681,7 +3700,7 @@ impl Parser<'_> {
                 self.eat("distinct");
             }
             let arm = if self.eat("values") {
-                let values = self.values_query()?;
+                let values = self.values_query(false)?;
                 if values.unions.is_empty() {
                     values
                 } else {
@@ -5908,7 +5927,7 @@ impl Parser<'_> {
                 }
                 let wrapped = self.eat("(");
                 let query = if self.eat("values") {
-                    let values = self.values_query()?;
+                    let values = self.values_query(false)?;
                     self.select_tail(values)?
                 } else {
                     self.expect("select")?;
