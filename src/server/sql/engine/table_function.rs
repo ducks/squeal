@@ -11,6 +11,35 @@ pub(super) struct Plan {
     pub(super) lateral: bool,
 }
 
+// Whole-source references to scalar FROM functions return their value.
+// An ordinary one-column table still yields a composite row.
+pub(super) fn scalar_sources<'a>(
+    plans: impl IntoIterator<Item = &'a SourcePlan<'a>>,
+) -> Vec<usize> {
+    fn collect(plan: &SourcePlan, start: usize, result: &mut Vec<usize>) {
+        match &plan.kind {
+            SourceKind::TableFunction(f)
+                if f.width == 1
+                    && !matches!(plan.columns[0].ty, Type::Record | Type::Composite(_)) =>
+            {
+                result.push(start)
+            }
+            SourceKind::Join(left, right, ..) => {
+                collect(left, start, result);
+                collect(right, start + left.columns.len(), result);
+            }
+            _ => {}
+        }
+    }
+    let mut result = Vec::new();
+    let mut start = 0;
+    for plan in plans {
+        collect(plan, start, &mut result);
+        start += plan.columns.len();
+    }
+    result
+}
+
 pub(super) fn plan<'a>(
     function: TableFunction,
     args: Vec<Expr>,

@@ -2909,6 +2909,7 @@ fn bind_join_columns<'a>(
             &inaccessible,
             aliases,
             BindingContext {
+                scalar_sources: &table_function::scalar_sources([&left, &right]),
                 visible_columns: Some(&visible),
                 ..context
             },
@@ -3730,6 +3731,7 @@ fn prepare_select_arm<'a>(
         ..binding
     };
     let binding = BindingContext {
+        scalar_sources: &table_function::scalar_sources(&plans),
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
         ..binding
     };

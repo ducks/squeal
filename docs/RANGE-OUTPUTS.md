@@ -34,3 +34,20 @@ messages, hints, details and positions. The earlier 47 scalar polymorphism
 checks and routine integration checks also passed. These focused results
 do not count as a whole regression file pass.
 Strict lint passed.
+
+## Range call binding (428)
+
+From the Nix shell with the pinned reference build, run
+
+```sh
+cargo build --bin squeal && python3 tests/enum_functions.py && python3 tests/range_outputs.py
+make lint
+```
+
+All 51 range output observations and 23 enum function observations matched
+PostgreSQL. A scalar FROM routine alias returns its value even when its OUT
+column has a different name. A one-column table still yields a record.
+Range domains resolve through their base range for anyrange calls and
+invalid inputs still fail the domain check. The enum checks cover overload
+selection with untyped literals. PL/pgSQL retains its existing anyenum
+support. Other polymorphic PL/pgSQL signatures remain unsupported.

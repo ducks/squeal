@@ -53,6 +53,10 @@ impl Resolution {
         if actual == Type::Unknown {
             return Ok(());
         }
+        let actual = match target {
+            Type::AnyRange | Type::AnyCompatibleRange => actual.domain_base(),
+            _ => actual,
+        };
         let element = match (target, actual.base_type()) {
             (Type::AnyArray | Type::AnyCompatibleArray, Type::Array(e)) => {
                 self.array = Some(e);

@@ -250,7 +250,14 @@ impl Registry {
                         ));
                     }
                 }
-                if sql.plpgsql && (sql.module.is_some() || sql.return_body || sql.polymorphic()) {
+                if sql.plpgsql
+                    && (sql.module.is_some()
+                        || sql.return_body
+                        || sql
+                            .args
+                            .iter()
+                            .any(|(_, ty)| *ty != Type::AnyEnum && polymorphic(*ty)))
+                {
                     return Err(SqlError::new(
                         "0A000",
                         "unsupported scalar PL/pgSQL signature",
@@ -822,6 +829,10 @@ fn bind_resolved<'a>(
     for (oid, d) in candidates {
         let types = d.types();
         if args.len() != types.len()
+            || (types.contains(&Type::AnyEnum)
+                && !args.iter().zip(&types).any(|(arg, t)| {
+                    matches!(t, Type::AnyEnum | Type::AnyElement) && matches!(arg.ty, Type::Enum(_))
+                }))
             || d.sql.as_ref().is_some_and(|sig| {
                 sig.polymorphic()
                     && sig

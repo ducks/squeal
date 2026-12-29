@@ -37,6 +37,19 @@ def statements():
     yield "SELECT * FROM single_table(numrange(2,8))"
     yield "SELECT x,l,u FROM generate_series(1,3) g(x), table_succeed(int4range(x,x+2)) ORDER BY x"
     yield "DROP FUNCTION mixed_out(integer,integer)"
+    yield "CREATE FUNCTION trange(x int, OUT y int) LANGUAGE SQL AS $$SELECT $1$$"
+    yield "SELECT f FROM trange(1) AS f"
+    yield "SELECT f, f.y FROM trange(5) f WHERE f = 5"
+    yield "SELECT f FROM trange(5) AS f(z)"
+    yield "SELECT f FROM single_out(int4range(3,9)) AS f"
+    yield "CREATE TABLE single_column (i int)"
+    yield "INSERT INTO single_column VALUES (1)"
+    yield "SELECT a::text FROM single_column a"
+    yield "CREATE DOMAIN small_range AS int4range CHECK (upper(value)<5)"
+    yield "CREATE FUNCTION uf(a anyrange) RETURNS anyelement LANGUAGE SQL AS $$SELECT upper(a)$$"
+    yield "SELECT uf('[1,3)'::small_range)"
+    yield "SELECT uf('[1,6)'::small_range)"
+    yield "SELECT uf(NULL::small_range)"
 
 
 if __name__ == '__main__':
