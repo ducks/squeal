@@ -553,6 +553,8 @@ enum TokenKind {
 struct Token {
     kind: TokenKind,
     position: usize,
+    // Exclusive character offset in the original SQL, before normalization.
+    end: usize,
 }
 
 fn tokenize(sql: &str) -> Result<Vec<Token>> {
@@ -766,7 +768,11 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             }
             TokenKind::Symbol(symbol)
         };
-        tokens.push(Token { kind, position });
+        tokens.push(Token {
+            kind,
+            position,
+            end: i,
+        });
         if tokens.len() > 10000 {
             return Err(SqlError::new("54000", "too many SQL tokens"));
         }
@@ -877,11 +883,22 @@ impl Parser<'_> {
     fn fail(&self, message: &str) -> SqlError {
         SqlError::new("42601", message).at(self.tokens.get(self.cursor).map_or(1, |t| t.position))
     }
+    fn syntax_at(&self, index: usize) -> SqlError {
+        let Some(token) = self.tokens.get(index) else {
+            return SqlError::new("42601", "syntax error at end of input")
+                .at(self.source.len() + 1);
+        };
+        let text: String = self.source[token.position - 1..token.end].iter().collect();
+        SqlError::new("42601", format!(r#"syntax error at or near "{text}""#)).at(token.position)
+    }
+    fn syntax(&self) -> SqlError {
+        self.syntax_at(self.cursor)
+    }
     fn expect(&mut self, value: &str) -> Result<()> {
         if self.eat(value) {
             Ok(())
         } else {
-            Err(self.fail(&format!("expected {value}")))
+            Err(self.syntax())
         }
     }
     fn string_literal(&mut self) -> Result<String> {
@@ -911,7 +928,7 @@ impl Parser<'_> {
                 self.cursor += 1;
                 Ok(value)
             }
-            _ => Err(self.fail("expected identifier")),
+            _ => Err(self.syntax()),
         }
     }
     fn datatype(&mut self) -> Result<Type> {
@@ -1509,6 +1526,7 @@ impl Parser<'_> {
         if let Some(Token {
             kind: TokenKind::String(prefix),
             position,
+            ..
         }) = self.tokens.get(start).cloned()
         {
             self.cursor += 1;
@@ -6624,6 +6642,31 @@ impl Parser<'_> {
                     break;
                 }
             }
+            // VALUES may still be followed by SELECT clauses that this
+            // executor does not support. Other bare words and literals
+            // cannot follow the final row.
+            if self
+                .tokens
+                .get(self.cursor)
+                .is_some_and(|token| match &token.kind {
+                    TokenKind::Word(word) => !matches!(
+                        word.as_str(),
+                        "on" | "returning"
+                            | "order"
+                            | "limit"
+                            | "offset"
+                            | "fetch"
+                            | "for"
+                            | "union"
+                            | "intersect"
+                            | "except"
+                    ),
+                    TokenKind::Symbol(_) => false,
+                    _ => true,
+                })
+            {
+                return Err(self.syntax());
+            }
             let conflict = self.conflict()?;
             if conflict.is_some() && rows.len() != 1 {
                 return Err(SqlError::new(
@@ -6806,7 +6849,18 @@ impl Parser<'_> {
             }
             return Ok(Statement::Drop(names));
         }
-        Err(SqlError::new("0A000", "statement is not supported"))
+        // Some valid SQL commands have no statement parser yet. Keep those
+        // distinct from spellings that cannot begin an SQL statement.
+        if matches!(self.tokens.get(self.cursor).map(|t| &t.kind),
+            Some(TokenKind::Word(word)) if matches!(word.as_str(),
+                "analyse" | "analyze" | "call" | "close" | "commit" | "discard" |
+                "fetch" | "import" | "merge" | "move" | "rollback" | "values"))
+            || self.is("(")
+        {
+            Err(SqlError::new("0A000", "statement is not supported"))
+        } else {
+            Err(self.syntax())
+        }
     }
 
     fn table_key(&mut self, name: Option<String>, alter: bool) -> Result<TableKey> {

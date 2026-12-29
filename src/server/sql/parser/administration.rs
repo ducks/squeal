@@ -52,6 +52,7 @@ impl Parser<'_> {
         while let Some(Token {
             kind: TokenKind::Symbol(s),
             position,
+            ..
         }) = self.tokens.get(self.cursor)
         {
             if next.is_some_and(|n| n != *position)
