@@ -450,6 +450,7 @@ impl Catalog {
                 .collect::<Vec<_>>()
                 .into();
             t.null_counts = None;
+            self.ensure_toast(&name)?;
         }
         // Recompute once all incoming edges are complete. Appending after
         // local columns can move an inherited field out of the prefix.

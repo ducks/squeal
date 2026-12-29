@@ -65,6 +65,7 @@ impl Database {
         let not_null_migrated = catalog.migrate_not_null_names()?;
         let defaults_migrated = catalog.migrate_default_oids()?;
         let constraints_migrated = catalog.migrate_constraint_oids()?;
+        let toast_migrated = catalog.migrate_toast()?;
         let mut database = Self {
             catalog: recovered,
             store: Some(store),
@@ -79,6 +80,7 @@ impl Database {
             || not_null_migrated
             || defaults_migrated
             || constraints_migrated
+            || toast_migrated
         {
             database.publish(catalog)?;
         }
@@ -227,6 +229,11 @@ impl Database {
                 | Statement::AddPrimaryKey(..)
                 | Statement::AddCheck(..)
                 | Statement::AddForeignKey(..)
+                | Statement::ChangeColumn(..)
+        ) || matches!(
+            &statement,
+            Statement::Administration(super::parser::Administration::RoleCommand(cmd), _)
+                if matches!(cmd.as_ref(), super::parser::RoleCommand::AddColumn(..))
         );
         if reserve_ids {
             working.merge_relation_allocator(&self.catalog);

@@ -141,12 +141,9 @@ pub(super) fn apply(
             list.push(format!("{key}={v}"));
         }
     }
-    if !opts.toast.is_empty() && opts.toast_oid.is_none() {
-        if t.columns.iter().any(|c| c.ty.size() == -1) {
-            opts.toast_oid = Some(catalog.reserve_relation_oid()?);
-        } else {
-            opts.toast.clear();
-        }
+    // Storage options cannot create an overflow relation on an ineligible heap.
+    if opts.toast_oid.is_none() {
+        opts.toast.clear();
     }
     let t = catalog.tables.get_mut(name).unwrap();
     t.autovacuum_disabled = false;
