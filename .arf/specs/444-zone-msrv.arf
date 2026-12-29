@@ -1,0 +1,15 @@
+what = "Keep timestamp zone binding compatible with Rust 1.86."
+why = "The zone argument guard used a let chain that is unstable on the minimum supported compiler."
+how = "Reuse zone coercion for the timestamp and timetz forms and retain all strict lint checks."
+backup = "Keep the compiler floor unchanged and verify timezone calls against the reference."
+[context]
+id = "444-zone-msrv"
+status = "complete"
+branch = "feat/zone-msrv"
+depends_on = ["437-timestamp-at-zone","415-rust-lint"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c"]
+acceptance = ["Run both strict lint checks and timestamp and timetz comparisons."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/timestamp_at_zone.py && python3 tests/timetz.py"]
+evidence = ["docs/TIMESTAMP-AT-ZONE.md"]
