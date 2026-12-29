@@ -88,3 +88,15 @@ functions, aggregates, cursor behavior, savepoints, isolation/read-only settings
 prepared statements, chaining, and multi-statement query messages. Missing
 prerequisite tables also affect later sections. The supported transaction state
 machine is a milestone, not a pass of PostgreSQL's transaction regression file.
+
+## Unsupported BEGIN isolation levels
+
+BEGIN recognizes the READ COMMITTED, READ UNCOMMITTED and REPEATABLE READ
+level names and rejects them with 0A000 before entering a transaction.
+Malformed level names raise 42601. These diagnostics leave the session idle
+and add no isolation modes.
+
+In the Nix shell, `make test-transactions && python3 tests/predicate_locks.py`
+passed nine transaction tests and matched 16 predicate-lock observations.
+These checks include the existing SERIALIZABLE path. They do not establish
+general concurrent isolation equivalence.

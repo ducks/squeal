@@ -1,0 +1,15 @@
+what = "Distinguish unsupported BEGIN isolation levels from malformed level names."
+why = "The transaction suite expects a feature error for READ COMMITTED while the serializable parser demanded a single keyword."
+how = "Parse valid unsupported level names and reject them with SQLSTATE 0A000 before opening a transaction."
+backup = "Keep malformed syntax at 42601 and leave actual isolation semantics unchanged."
+[context]
+id = "400-isolation-errors"
+status = "complete"
+branch = "feat/isolation-errors"
+depends_on = ["003-transactions","382-syntax-diagnostics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/test/regress/sql/transactions.sql"]
+acceptance = ["Check unsupported and malformed forms leave the session idle, and serializable behavior still works."]
+validation = ["make test-transactions && python3 tests/predicate_locks.py"]
+evidence = ["docs/TRANSACTIONS.md"]
