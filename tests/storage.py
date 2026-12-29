@@ -2206,7 +2206,8 @@ class StorageTest(unittest.TestCase):
             self.ok(server, 'CREATE TABLE nn_metadata (a int NOT NULL, b text CONSTRAINT original_name NOT NULL, c text)')
             self.ok(server, "INSERT INTO nn_metadata VALUES (1, 'seed', NULL)")
             server.kill()
-            cases = ['missing-format', 'missing-names', 'version', 'missing-index', 'nullable-index', 'out-of-range', 'duplicate', 'empty', 'nul', 'long']
+            cases = ['missing-format', 'missing-names', 'version', 'missing-index', 'nullable-index',
+                     'out-of-range', 'duplicate', 'empty', 'nul', 'long', 'orphaned-oids']
             for case in cases:
                 with self.subTest(checkpoint=checkpoint, case=case):
                     root = self.path / f'named-not-null-corrupt-{checkpoint}-{case}'
@@ -2216,7 +2217,10 @@ class StorageTest(unittest.TestCase):
                         if not table:
                             return
                         names = table['not_null_names']
-                        if case == 'missing-format':
+                        if case == 'orphaned-oids':
+                            table.pop('not_null_format')
+                            table.pop('not_null_names')
+                        elif case == 'missing-format':
                             table.pop('not_null_format')
                         elif case == 'missing-names':
                             table.pop('not_null_names')
@@ -2231,21 +2235,35 @@ class StorageTest(unittest.TestCase):
                         else:
                             names['0'] = {'empty': '', 'nul': 'bad\0name', 'long': 'x' * 64}[case]
                     self.rewrite_catalog_records(root, filename, corrupt)
-                    self.fails_startup(root, 'invalid stored NOT NULL')
+                    error = ('invalid stored constraint identities' if case == 'orphaned-oids'
+                             else 'invalid stored NOT NULL')
+                    self.fails_startup(root, error)
+
+            # Legacy tables stored required column numbers only. Name-keyed
+            # constraint identities were introduced after NOT NULL names.
             def legacy(catalog):
                 for table in catalog['tables'].values():
                     table.pop('not_null_format', None)
                     table.pop('not_null_names', None)
+                    table.pop('constraint_oids', None)
             self.rewrite_catalog_records(base, filename, legacy)
             server = self.start(base, checkpoint=checkpoint)
-            self.assertNotEqual(server.query('INSERT INTO nn_metadata VALUES (2, NULL, NULL)').returncode, 0)
+            failed = server.query('INSERT INTO nn_metadata VALUES (2, NULL, NULL)')
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn('null value in column "b" of relation "nn_metadata" violates not-null constraint', failed.stderr)
             server.kill()
             names = {'0': 'nn_metadata_a_not_null', '1': 'nn_metadata_b_not_null'}
             stored = self.latest_catalog(base, filename)['tables']['nn_metadata']
             self.assertEqual(stored['not_null_names'], names)
             self.assertEqual(stored['not_null_format'], 1)
+            ids = stored['constraint_oids']
+            self.assertEqual(set(ids), set(names.values()))
+            self.assertEqual(len({identity['oid'] for identity in ids.values()}), 2)
             server = self.start(base, checkpoint=checkpoint)
             self.assertEqual(self.ok(server, 'SELECT a, b FROM nn_metadata'), '1|seed\n')
+            query = "SELECT conname, oid FROM pg_constraint WHERE conrelid='nn_metadata'::regclass ORDER BY 1"
+            self.assertEqual(self.ok(server, query), ''.join(
+                f"{name}|{ids[name]['oid']}\n" for name in sorted(ids)))
 
     def test_not_null_constraints_and_failed_inserts_survive_recovery(self):
         for checkpoint in [1, 1000]:
