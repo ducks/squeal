@@ -7,8 +7,8 @@ an instant, not the original input zone or offset.
 
 ## Supported boundary
 
-- Finite instants from 0001-01-01 00:00:00 UTC through
-  9998-12-31 23:59:59.999999 UTC, plus positive and negative infinity.
+- Finite instants from 4713-01-01 BC 00:00:00 UTC through
+  11198-12-31 23:59:59.999999 UTC, plus positive and negative infinity.
 - Numeric ISO dates and times, at most six fractional digits, optional numeric
   offsets, `Z`, `UTC`, `America/Los_Angeles`, and the `epoch` literal.
 - Precision 0 through 6, comparisons, ordering, DISTINCT, conditional expressions,

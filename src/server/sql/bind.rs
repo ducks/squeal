@@ -2434,7 +2434,10 @@ fn bind_scalar(
             if name == "array_eq" && args.len() == 2 {
                 return array_eq(args, expr.position, context, child);
             }
-            if matches!(name.as_str(), "timezone" | "current_setting") {
+            if matches!(
+                name.as_str(),
+                "timezone" | "current_setting" | "make_date" | "make_time" | "date_trunc"
+            ) {
                 return super::zone_call::bind(
                     name,
                     args.iter().map(child).collect::<Result<_>>()?,

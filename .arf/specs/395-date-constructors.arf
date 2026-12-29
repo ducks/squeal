@@ -1,0 +1,15 @@
+what = "Construct calendar dates and wall clocks and truncate dates and timestamps to the periods tested in date.sql."
+why = "The date regression includes BC dates, local mean time, leap years, overflow and microsecond rounding."
+how = "Use checked calendar arithmetic, canonical clock scalars and session-zone conversion at local January boundaries."
+backup = "Reject unsupported truncation units and out-of-range local or UTC instants explicitly."
+[context]
+id = "395-date-constructors"
+status = "complete"
+branch = "feat/date-constructors"
+depends_on = ["011b11-date","011b27-timestamptz","097-time-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c","src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/date.sql"]
+acceptance = ["Compare constructors and decade, century and millennium truncation on timestamps and dates including BC in UTC and Los Angeles."]
+validation = ["cargo build --bin squeal && python3 tests/date_constructors.py && python3 tests/sql_differential.py --timestamptz-only && python3 tests/storage.py -k test_timestamptz"]
+evidence = ["docs/DATE-CONSTRUCTORS.md"]
