@@ -1,0 +1,15 @@
+what = "Resolve NATURAL inner and left joins from visible source column names."
+why = "The unchanged range script joins two numeric range tables using their common column."
+how = "Infer ordered keys at binding and reuse the JOIN USING comparison and projection rules."
+backup = "Reject unsupported full joins and mismatched key types, and preserve SQL null behavior."
+[context]
+id = "424-natural-joins"
+status = "complete"
+branch = "feat/natural-joins"
+depends_on = ["087-join-using","420-range-domain-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c","src/test/regress/sql/rangetypes.sql"]
+acceptance = ["Match columns and values for common names, nulls, no keys, duplicate names and numeric ranges."]
+validation = ["cargo build --bin squeal && python3 tests/join_using.py"]
+evidence = ["docs/NATURAL-JOINS.md"]

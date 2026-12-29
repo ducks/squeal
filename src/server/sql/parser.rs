@@ -121,7 +121,8 @@ pub enum Source {
     TableFunction(TableFunction, Vec<Expr>, String, Vec<String>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
     #[serde(skip)]
-    Using(Box<Source>, Box<Source>, Vec<String>, JoinType),
+    // NATURAL defers the key list until both source descriptors are known.
+    Using(Box<Source>, Box<Source>, Option<Vec<String>>, JoinType),
 }
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum DerivedMode {
@@ -3068,7 +3069,13 @@ impl Parser<'_> {
         }
         let mut source = self.source_atom(nesting)?;
         let mut depth = join_depth(&source);
-        while self.is("join") || self.is("inner") || self.is("left") || self.is("full") {
+        while self.is("join")
+            || self.is("natural")
+            || self.is("inner")
+            || self.is("left")
+            || self.is("full")
+        {
+            let natural = self.eat("natural");
             let join_type = if self.eat("full") {
                 self.eat("outer");
                 JoinType::Full
@@ -3085,16 +3092,21 @@ impl Parser<'_> {
             if depth > 64 {
                 return Err(SqlError::new("54000", "join nesting limit exceeded"));
             }
-            source = if self.eat("using") {
+            source = if natural || self.eat("using") {
                 if matches!(join_type, JoinType::Full) {
                     return Err(SqlError::new("0A000", "FULL JOIN USING is unsupported"));
                 }
-                self.expect("(")?;
-                let mut keys = vec![self.identifier()?];
-                while self.eat(",") {
-                    keys.push(self.identifier()?);
-                }
-                self.expect(")")?;
+                let keys = if natural {
+                    None
+                } else {
+                    self.expect("(")?;
+                    let mut keys = vec![self.identifier()?];
+                    while self.eat(",") {
+                        keys.push(self.identifier()?);
+                    }
+                    self.expect(")")?;
+                    Some(keys)
+                };
                 Source::Using(Box::new(source), Box::new(right), keys, join_type)
             } else {
                 self.expect("on")?;
