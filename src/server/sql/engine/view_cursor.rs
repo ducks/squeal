@@ -87,6 +87,7 @@ impl<'a> Cursor<'a> {
             | SourceKind::Inherited(..)
             | SourceKind::NumaAllocations
             | SourceKind::Series(_)
+            | SourceKind::LateralSeries(_)
             | SourceKind::PartitionLookup(..)
             | SourceKind::InputErrorInfo(_)
             | SourceKind::Working

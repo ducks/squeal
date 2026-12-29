@@ -2600,6 +2600,7 @@ enum SourceKind<'a> {
     PartitionLookup(Box<Bound>, &'a Table, &'a Table, bool),
     InputErrorInfo(Box<[Bound; 2]>),
     Series(Vec<Bound>),
+    LateralSeries(Vec<Bound>),
     Join(
         Box<SourcePlan<'a>>,
         Box<SourcePlan<'a>>,
@@ -2777,7 +2778,7 @@ fn bind_source_columns<'a>(
         }
         Source::Series(alias, args) => {
             add_qualifier(qualifiers, &alias)?;
-            series::plan(alias, args, context)
+            series::plan(alias, args, &[], context)
         }
         Source::Subscripts(..) => Err(SqlError::new(
             "0A000",
@@ -3296,6 +3297,9 @@ fn source_rows(
             parents,
             *tree,
         ),
+        SourceKind::LateralSeries(_) => {
+            Err(SqlError::new("0A000", "series requires a preceding input"))
+        }
         SourceKind::Series(args) => series::rows(args, parameters, context),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
@@ -3429,6 +3433,10 @@ fn scan_rows<'a>(
     }
     let mut rows = vec![vec![]];
     for plan in plans {
+        if let SourceKind::LateralSeries(args) = &plan.kind {
+            rows = series::expand(args, rows, parameters, context)?;
+            continue;
+        }
         rows = join_rows(
             rows,
             &source_rows(plan, 0, parameters, context)?,
@@ -3560,15 +3568,26 @@ fn prepare_select_arm<'a>(
     let need_tid = count.is_some() || select.sources.len() == 1 && heap::needed(&mut select)?;
     let mut system = BTreeSet::new();
     for source in std::mem::take(&mut select.sources) {
-        let (mut plan, mut indices) = bind_source_columns(
-            source,
-            catalog,
-            &mut qualifiers,
-            &mut aliases,
-            &mut originals,
-            0,
-            binding,
-        )?;
+        let (mut plan, mut indices) = match source {
+            Source::Series(alias, args)
+                if !columns.is_empty()
+                    && args
+                        .iter()
+                        .any(|expr| bind::variable_position(expr).is_some()) =>
+            {
+                add_qualifier(&mut qualifiers, &alias)?;
+                (series::plan(alias, args, &columns, binding)?, vec![0])
+            }
+            source => bind_source_columns(
+                source,
+                catalog,
+                &mut qualifiers,
+                &mut aliases,
+                &mut originals,
+                0,
+                binding,
+            )?,
+        };
         if let SourceKind::Join(a, b, ..) = &plan.kind {
             for (base, child) in [(columns.len(), a), (columns.len() + a.columns.len(), b)] {
                 if let SourceKind::Heap(table, ..) = child.kind {
@@ -4201,7 +4220,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
         SourceKind::PartitionLookup(arg, ..) => super::inference::finish(arg)?,
-        SourceKind::Series(args) => {
+        SourceKind::Series(args) | SourceKind::LateralSeries(args) => {
             for arg in args {
                 super::inference::finish(arg)?;
             }
