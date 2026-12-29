@@ -457,6 +457,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                         ("rngsubtype", Type::Oid),
                         ("rngcollation", Type::Oid),
                         ("rngsubdiff", Type::Regproc),
+                        ("rngsubopc", Type::Oid),
                     ],
                 ),
                 rows: std::iter::once((3904, 23))
@@ -759,11 +760,26 @@ fn type_catalog() -> Table {
 }
 
 fn range_row(oid: u32, subtype: i32, collation: u32, diff: u32) -> Vec<Value> {
+    // Default btree class OIDs from the pinned PostgreSQL bootstrap catalog.
+    let class = match subtype {
+        23 => 1978,
+        20 => 3124,
+        1082 => 3122,
+        1114 => 3128,
+        1184 => 3127,
+        1700 => 3125,
+        _ => unreachable!("built-in range subtype"),
+    };
+    range_metadata(oid, subtype, collation, diff, class)
+}
+
+fn range_metadata(oid: u32, subtype: i32, collation: u32, diff: u32, class: i64) -> Vec<Value> {
     vec![
         Value::Integer(oid.into()),
         Value::Integer(subtype.into()),
         Value::Integer(collation.into()),
         Value::Procedure(diff),
+        Value::Integer(class),
     ]
 }
 
@@ -773,20 +789,23 @@ pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
     let mut rows = ranges.rows.to_vec();
     for (&oid, definition) in &registry.definitions {
         if let Some(range) = definition.range {
-            let (subtype, collation, diff) = match range {
-                Definition::Int4 => (Type::Int4, 0, 0),
-                Definition::Int4Domain(id) => (
-                    Type::Domain(crate::sql::domains::Domain::UserInt4(id)),
-                    0,
-                    0,
-                ),
-                Definition::Int4Array => (Type::Array(crate::sql::array::Element::Int4), 0, 0),
-                Definition::Varbit => (Type::Varbit(None), 0, 0),
-                Definition::Float8 => (Type::Float8, 0, 0),
-                Definition::Float8Diff => (Type::Float8, 0, 219),
-                Definition::TextC => (Type::Text, C_COLLATION, 0),
+            let (class, collation, diff) = match range {
+                Definition::Int4 | Definition::Int4Domain(_) => (1978, 0, 0),
+                Definition::Int4Array => (10000, 0, 0),
+                Definition::Varbit => (10043, 0, 0),
+                Definition::Float8 => (3123, 0, 0),
+                Definition::Float8Diff => (3123, 0, 219),
+                Definition::TextC => (3126, C_COLLATION, 0),
+                Definition::TextPatternC => (4217, C_COLLATION, 0),
+                Definition::TextPattern => (4217, DEFAULT_COLLATION, 0),
             };
-            rows.push(range_row(oid, subtype.oid(), collation, diff));
+            rows.push(range_metadata(
+                oid,
+                range.subtype().oid(),
+                collation,
+                diff,
+                class,
+            ));
         }
     }
     ranges.rows = rows.into();

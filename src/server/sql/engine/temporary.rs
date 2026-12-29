@@ -11,6 +11,37 @@ pub(super) struct Temporary {
 }
 
 impl Catalog {
+    // Make range constructors visible to a temporary-table read for the
+    // duration of one statement. Never retain the public definitions in
+    // session state after rollback or DROP TYPE.
+    pub(in crate::sql) fn with_public_ranges<T>(
+        &mut self,
+        public: &Catalog,
+        read: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let mut added = Vec::new();
+        let local = self.enums.as_mut().expect("initialized type registry");
+        for (&oid, definition) in &public.enum_types().definitions {
+            if definition.range.is_some()
+                && !local.definitions.contains_key(&oid)
+                && local.resolve(None, &definition.name).is_none()
+            {
+                local.definitions.insert(oid, definition.clone());
+                added.push(oid);
+            }
+        }
+        let result = read(self);
+        if !added.is_empty() {
+            let local = self.enums.as_mut().expect("initialized type registry");
+            for oid in added {
+                local.definitions.remove(&oid);
+            }
+            self.range_catalog.take();
+            self.enum_type_catalog.take();
+        }
+        result
+    }
+
     pub(in crate::sql) fn include_join_table(
         &mut self,
         public: &Catalog,
