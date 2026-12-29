@@ -130,7 +130,9 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
   identities, prepared parameters, defaults and COPY.
 
 - [Integer ranges](docs/INT4RANGE.md): canonical bounds, comparison, binary codecs,
-  defaults, COPY and durable storage.
+  defaults, COPY and durable storage. The unchanged upstream
+  [rangetypes script](docs/COMPATIBILITY-REPORTING.md#range-verification)
+  also covers user-defined ranges and polymorphic functions.
 
 - [Typed UUID values](docs/UUID.md): canonical input/output, binary parameters
   and results, comparison, defaults and durable storage, including
@@ -199,10 +201,10 @@ deliberate compatibility baseline, not a claim to target the latest release.
 
 | Check | Recorded result |
 | --- | --- |
-| Complete, unchanged upstream regression files | [**107/235**](evidence/milestones/414-upstream-timestamp.json) in memory. `test_setup`, `boolean`, `char`, `name`, `varchar`, `text`, `int2`, `int4`, `int8`, `oid`, `float4`, `float8`, `bit`, `numeric`, `txid`, `uuid`, `enum`, `money`, `pg_lsn`, `regproc`, `md5`, `numerology`, `point`, `lseg`, `line`, `box`, `path`, `polygon`, `circle`, `date`, `time`, `timetz`, `timestamp`, `inet`, `macaddr`, `macaddr8`, `misc_sanity`, `comments`, `unicode`, `xid`, `mvcc`, `database`, `euc_kr`, `copyselect`, `copydml`, `copyencoding`, `create_function_c`, `create_misc`, `create_operator`, `create_schema`, `index_including`, `index_including_gist`, `create_cast`, `typed_table`, `roleattributes`, `hash_func`, `errors`, `infinite_recurse`, `sanity_check`, `select_into`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `namespace`, `spgist`, `init_privs`, `security_label`, `lock`, `replica_identity`, `drop_operator`, `password`, `alter_operator`, `async`, `dbsize`, `sysviews`, `tid`, `tidscan`, `tidrangescan`, `collate.utf8`, `create_role`, `psql_crosstab`, `psql_pipeline`, `write_parallel`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `portals_inflight`, `dependency`, `bitmapops`, `combocid`, `xmlmap`, `functional_deps`, `advisory_lock`, `indirect_toast`, `json_encoding`, `jsonpath`, `jsonpath_encoding`, `prepare`, `reloptions`, `hash_part`, `partition_info`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login` |
+| Complete, unchanged upstream regression files | [**108/235**](evidence/milestones/427-upstream-ranges.json) in memory. `test_setup`, `boolean`, `char`, `name`, `varchar`, `text`, `int2`, `int4`, `int8`, `oid`, `float4`, `float8`, `bit`, `numeric`, `txid`, `uuid`, `enum`, `money`, `rangetypes`, `pg_lsn`, `regproc`, `md5`, `numerology`, `point`, `lseg`, `line`, `box`, `path`, `polygon`, `circle`, `date`, `time`, `timetz`, `timestamp`, `inet`, `macaddr`, `macaddr8`, `misc_sanity`, `comments`, `unicode`, `xid`, `mvcc`, `database`, `euc_kr`, `copyselect`, `copydml`, `copyencoding`, `create_function_c`, `create_misc`, `create_operator`, `create_schema`, `index_including`, `index_including_gist`, `create_cast`, `typed_table`, `roleattributes`, `hash_func`, `errors`, `infinite_recurse`, `sanity_check`, `select_into`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `namespace`, `spgist`, `init_privs`, `security_label`, `lock`, `replica_identity`, `drop_operator`, `password`, `alter_operator`, `async`, `dbsize`, `sysviews`, `tid`, `tidscan`, `tidrangescan`, `collate.utf8`, `create_role`, `psql_crosstab`, `psql_pipeline`, `write_parallel`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `portals_inflight`, `dependency`, `bitmapops`, `combocid`, `xmlmap`, `functional_deps`, `advisory_lock`, `indirect_toast`, `json_encoding`, `jsonpath`, `jsonpath_encoding`, `prepare`, `reloptions`, `hash_part`, `partition_info`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,102 statements matched PostgreSQL |
-| Rust / Python unit tests | 481 / 26 passed |
+| Rust / Python unit tests | 482 / 26 passed |
 | Storage and crash-recovery tests | 205 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
