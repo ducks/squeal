@@ -96,7 +96,7 @@ impl Numeric {
         Self::from_coefficient(magnitude, false, scale)
     }
 
-    fn from_coefficient(magnitude: BigUint, negative: bool, scale: u16) -> Result<Self> {
+    pub(super) fn from_coefficient(magnitude: BigUint, negative: bool, scale: u16) -> Result<Self> {
         let digits = magnitude.to_str_radix(10);
         let zero = digits == "0";
         let result = Self(Finite(Number {

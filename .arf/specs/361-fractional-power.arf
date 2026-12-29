@@ -1,0 +1,15 @@
+what = "Evaluate decimal powers with fractional, negative and large exponents."
+why = "Numeric powers need more precision than a float8 conversion can retain."
+how = "Use scaled integer squaring and reciprocals for integer exponents and decimal logarithms and exponentials for other powers."
+backup = "Reject complex results, zero to negative powers and excessive intermediate precision."
+[context]
+id = "361-fractional-power"
+status = "complete"
+branch = "feat/fractional-power"
+depends_on = ["358-numeric-exp","355-numeric-logarithms","349-numeric-infinity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Check POWER and ^ output, scale, nonfinite values and domain errors against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/numeric_powers.py","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/FRACTIONAL-POWER.md"]

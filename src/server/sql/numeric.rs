@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 const MAX_DECIMAL: usize = 4096;
 
 mod division;
+mod power;
 pub(super) use division::Division;
 pub(super) mod rounding;
 
@@ -334,49 +335,6 @@ impl Numeric {
         let odd = y.point == y.digits.len() as i32
             && y.digits.as_bytes().last().is_some_and(|d| d & 1 != 0);
         Ok(Self::infinity(self.negative() && odd))
-    }
-
-    pub(super) fn power(&self, exponent: &Self) -> Result<Self> {
-        let (Finite(x), Finite(y)) = (&self.0, &exponent.0) else {
-            return self.special_power(exponent);
-        };
-        let mut result = input("1")?;
-        if !y.digits.is_empty() {
-            if x.digits.is_empty() {
-                if y.negative {
-                    return Err(SqlError::new(
-                        "2201F",
-                        "zero raised to a negative power is undefined",
-                    ));
-                }
-                result = input("0")?;
-            } else if *self != result {
-                let mut n = exponent.integer(Type::Int4)?;
-                if !(0..=4096).contains(&n) || input(&n.to_string())? != *exponent {
-                    return Err(SqlError::new("0A000", "unsupported numeric exponent"));
-                }
-                let mut factor = self.clone();
-                while n > 0 {
-                    if n & 1 != 0 {
-                        result = result.multiply(&factor)?;
-                    }
-                    n >>= 1;
-                    if n > 0 {
-                        factor = factor.multiply(&factor)?;
-                    }
-                }
-            }
-        }
-        let Finite(v) = &result.0 else {
-            return Ok(result);
-        };
-        let digits = v.point.saturating_sub(1).max(0);
-        let scale = (16 - digits).max(i32::from(x.scale.max(y.scale)));
-        result.round_scale(scale as i16);
-        if !result.valid() {
-            return Err(SqlError::new("54000", "expanded numeric limit exceeded"));
-        }
-        Ok(result)
     }
 
     pub(super) fn multiply(&self, other: &Self) -> Result<Self> {
