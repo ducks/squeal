@@ -25,6 +25,35 @@ pub(super) fn array(values: &[String]) -> Value {
 fn invalid(msg: String) -> SqlError {
     SqlError::new("22023", msg)
 }
+
+// PostgreSQL integer options accept decimal fractions rounded to nearest
+// even, plus base-prefixed integers. Keep the original spelling in pg_class.
+fn integer_option(value: &str) -> Option<i32> {
+    let value = value.trim_ascii();
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let sign = if value.starts_with('-') { -1 } else { 1 };
+    let integer = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        i64::from_str_radix(hex, 16).ok()?.checked_mul(sign)?
+    } else if digits.starts_with('0') && !digits.contains(['.', 'e', 'E']) {
+        i64::from_str_radix(digits, 8).ok()?.checked_mul(sign)?
+    } else {
+        let n = value.parse::<f64>().ok()?;
+        let mantissa = digits.split(['e', 'E']).next()?;
+        let underflows = n == 0.0 && mantissa.bytes().any(|b| matches!(b, b'1'..=b'9'));
+        if !n.is_finite() || n.is_subnormal() || underflows {
+            return None;
+        }
+        n.round_ties_even() as i64
+    };
+    i32::try_from(integer).ok()
+}
+
 fn check(key: &str, value: &str, toast: bool) -> Result<()> {
     let error = |kind: &str| {
         invalid(format!(
@@ -44,13 +73,15 @@ fn check(key: &str, value: &str, toast: bool) -> Result<()> {
                 return Err(error("boolean"));
             }
         }
-        "fillfactor" if !toast => {
-            let n = value
-                .parse::<f64>()
-                .map_err(|_| error("integer"))?
-                .round_ties_even();
-            if !(10.0..=100.0).contains(&n) {
-                return Err(outside("10", "100"));
+        "fillfactor" | "parallel_workers" if !toast => {
+            let n = integer_option(value).ok_or_else(|| error("integer"))?;
+            let (min, max) = if key == "parallel_workers" {
+                (0, 1024)
+            } else {
+                (10, 100)
+            };
+            if !(min..=max).contains(&n) {
+                return Err(outside(&min.to_string(), &max.to_string()));
             }
         }
         "autovacuum_vacuum_cost_delay" | "autovacuum_analyze_scale_factor"
@@ -77,6 +108,13 @@ pub(super) fn apply(
     changes: Vec<(String, String)>,
     reset: bool,
 ) -> Result<()> {
+    if !reset && catalog.partitioned(name) {
+        return Err(SqlError::new(
+            "42809",
+            "cannot specify storage parameters for a partitioned table",
+        )
+        .hint("Specify storage parameters for its leaf partitions instead."));
+    }
     let t = catalog
         .tables
         .get(name)

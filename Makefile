@@ -357,6 +357,7 @@ test-numeric-ranges:
 	python3 tests/large_decimals.py
 	python3 tests/numeric_series.py
 	python3 tests/numeric_aggregates.py
+	python3 tests/parallel_workers_option.py
 	python3 tests/range_operators.py
 	python3 tests/int4multirange.py
 	python3 tests/range_aggregates.py
