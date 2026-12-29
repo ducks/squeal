@@ -1,0 +1,15 @@
+what = "Recheck the 106-file milestone after transaction diagnostics and verify recovery separately."
+why = "A stable qualified pass list matters more than the raw count alone."
+how = "Compare identities and artifact hashes from the pinned schedule, run unit and differential validation, and exercise both WAL layouts."
+backup = "Keep unsupported SQL, unverified isolation properties and remaining lint issues visible."
+[context]
+id = "404-compatibility-recheck"
+status = "complete"
+branch = "feat/compatibility-recheck"
+depends_on = ["389-upstream-progress","400-isolation-errors","401-relation-legacy-storage","402-not-null-legacy-storage","403-view-cycle-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule"]
+acceptance = ["Verify the full 235-file schedule and compare the qualified file list with the previous milestone."]
+validation = ["RUST_MIN_STACK=8388608 make test && make test-sql","make test-storage","make test-transactions && python3 tests/predicate_locks.py","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/404-compatibility-recheck.json"]

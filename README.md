@@ -203,7 +203,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,102 statements matched PostgreSQL |
 | Rust / Python unit tests | 481 / 26 passed |
-| Storage and crash-recovery tests | 203 passed |
+| Storage and crash-recovery tests | 205 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test

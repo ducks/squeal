@@ -29,6 +29,29 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
 
+## Repeat verification
+
+After the transaction diagnostics change, c3f5a334 reproduced every
+qualified file and every raw match in all four profiles. The
+[repeat verification](../evidence/milestones/404-compatibility-recheck.json)
+records the commands and artifact hashes. The source pin and runner
+manifest were unchanged. The remaining gap is 96 files, including work on
+range types, index creation, query planning and stored routines.
+
+The server sources at feab8a03 are identical to c3f5a334. The intervening
+changes record the milestone and correct local historical storage fixtures.
+Run these independent checks from the Nix shell.
+
+```sh
+RUST_MIN_STACK=8388608 make test && make test-sql
+make test-storage
+make test-transactions && python3 tests/predicate_locks.py
+```
+
+The SQL differential suite reports known differences in planning phases and
+parameter behavior separately. For the two compiler environments and lint
+results, see [the validation notes](LATERAL-INPUT-INFO.md).
+
 ## Reproducing the earlier durable schedule
 
 Use a clean pinned reference build. The runner verifies the exact manifest.
