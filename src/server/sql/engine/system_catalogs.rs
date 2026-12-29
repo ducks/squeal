@@ -1208,7 +1208,9 @@ mod tests {
                 range_row(3926, 20, 0, 3923)
             ]
         );
-        assert_eq!(ranges.columns.len(), 4);
+        assert_eq!(ranges.columns.len(), 5);
+        assert_eq!(ranges.columns[4].name, "rngsubopc");
+        assert_eq!(ranges.columns[4].ty, Type::Oid);
         assert!(
             ranges.columns[..3]
                 .iter()

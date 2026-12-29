@@ -36,3 +36,8 @@ restart. Existing suites also passed 41 user range comparisons per layout,
 39 temporary table observations and 22 aggregate DDL errors. These
 focused comparisons carry no whole regression file credit.
 Strict lint passed.
+
+The integrated catalog tests verify the fifth projected field rngsubopc,
+its OID type and the six built-in operator class OIDs from the pinned
+postgres.bki. `RUST_MIN_STACK=8388608 cargo test --bin squeal catalog`
+passed all 48 selected tests.
