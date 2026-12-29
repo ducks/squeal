@@ -695,7 +695,7 @@ fn unsupported_alter_forms_leave_metadata_unchanged() {
 }
 
 #[test]
-fn empty_table_add_column_keeps_existing_default() {
+fn add_column_keeps_existing_default() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE altered (id int DEFAULT 1)", &mut catalog).unwrap();
     run("ALTER TABLE altered ADD COLUMN extra int", &mut catalog).unwrap();
@@ -703,6 +703,21 @@ fn empty_table_add_column_keeps_existing_default() {
     assert_eq!(
         run("SELECT * FROM altered", &mut catalog).unwrap().rows,
         vec![vec![Value::Integer(1), Value::Integer(4)]]
+    );
+    run("ALTER TABLE altered ADD COLUMN another int", &mut catalog).unwrap();
+    run(
+        "INSERT INTO altered (extra, another) VALUES (5, 6)",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        run("SELECT * FROM altered ORDER BY extra", &mut catalog)
+            .unwrap()
+            .rows,
+        vec![
+            vec![Value::Integer(1), Value::Integer(4), Value::Null],
+            vec![Value::Integer(1), Value::Integer(5), Value::Integer(6)],
+        ]
     );
     let original = serde_json::to_value(&catalog).unwrap();
     assert!(run("ALTER TABLE altered ADD COLUMN another int", &mut catalog).is_err());

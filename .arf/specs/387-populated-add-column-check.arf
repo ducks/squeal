@@ -1,0 +1,15 @@
+what = "Check ADD COLUMN on populated heaps and preserve duplicate failure atomicity."
+why = "The previous empty-table-only restriction was lifted by recursive inheritance support."
+how = "Check existing rows, retained defaults and an unsuccessful duplicate change."
+backup = "Leave all upstream expected results untouched."
+[context]
+id = "387-populated-add-column-check"
+status = "complete"
+branch = "feat/populated-add-column-check"
+depends_on = ["375-inherited-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c"]
+acceptance = ["Confirm NULL for existing rows and default retention for new rows."]
+validation = ["RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/INHERITED-COLUMNS.md"]
