@@ -39,6 +39,7 @@ mod table_key;
 mod table_plan;
 mod tid_join;
 mod tid_plan;
+mod toast;
 mod truncate;
 mod unlogged;
 mod update;
@@ -2339,7 +2340,7 @@ pub(super) fn execute_from(
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
-            let oid = catalog.reserve_relation_oid()?;
+            let (oid, options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
             catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
                 name.clone(),
@@ -2348,7 +2349,7 @@ pub(super) fn execute_from(
                     heap: None,
                     unlogged,
                     autovacuum_disabled: false,
-                    options: None,
+                    options,
                     estimated_rows: None,
                     null_counts: None,
                     primary_key: None,

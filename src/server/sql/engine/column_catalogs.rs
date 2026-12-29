@@ -500,13 +500,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(false),
                     Value::Integer(system_catalogs::collation(ty).into()),
                     catalog.namespaces.acls.column(oid, number),
-                    Value::Byte(if ty.size() != -1 {
-                        b'p'
-                    } else if matches!(ty, Type::Numeric) {
-                        b'm'
-                    } else {
-                        b'x'
-                    }),
+                    Value::Byte(super::toast::storage(ty)),
                     stats
                         .and_then(|s| s.get(&i))
                         .map_or(Value::Null, |v| Value::Integer((*v).into())),

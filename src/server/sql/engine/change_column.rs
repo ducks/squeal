@@ -131,6 +131,7 @@ pub(super) fn execute(
     t.heap = None;
     t.null_counts = None;
     t.rebuild_indexes()?;
+    staged.ensure_toast(key)?;
     staged.refresh_constraints(key)?;
     staged.description_catalog.take();
     staged.validate()?;

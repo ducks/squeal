@@ -1,0 +1,15 @@
+what = "Allocate persistent TOAST catalog identities for eligible heap schemas."
+why = "The create_misc regression checks pg_class after inherited text columns are added."
+how = "Compute the maximum aligned heap tuple width and reuse relation storage metadata and the durable OID allocator."
+backup = "Skip partitioned parents, virtual columns and non-toastable layouts. Keep native row storage and enforce existing identity and memory limits."
+[context]
+id = "376-toast-catalog"
+status = "complete"
+branch = "feat/toast-catalog"
+depends_on = ["242-heap-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/heap/heapam_handler.c","src/backend/utils/adt/format_type.c","src/backend/utils/adt/numeric.c","src/include/access/heaptoast.h","src/include/catalog/pg_type.dat","src/test/regress/sql/create_misc.sql"]
+acceptance = ["Compare schema eligibility and catalog links and check OID stability across rollback and restart."]
+validation = ["cargo build --bin squeal && python3 tests/toast_catalog.py && python3 tests/heap_options.py && python3 tests/relation_details.py","RUST_MIN_STACK=8388608 cargo test --bin squeal engine::toast"]
+evidence = ["docs/TOAST-CATALOG.md"]
