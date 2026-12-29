@@ -1,0 +1,15 @@
+what = "Store the parallel_workers advisory parameter on ordinary tables."
+why = "The numeric regression changes relation and session settings around variance queries."
+how = "Validate the worker count and use the heap options catalog and transaction lifecycle."
+backup = "The planner stays serial and rejects worker counts outside the supported range."
+[context]
+id = "371-parallel-workers-option"
+status = "complete"
+branch = "feat/parallel-workers-option"
+depends_on = ["242-heap-options","366-numeric-aggregates"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/common/reloptions.c","src/backend/utils/misc/guc.c","src/test/regress/sql/numeric.sql"]
+acceptance = ["Compare numeric variance transactions, catalog visibility, validation errors, rollback and restart."]
+validation = ["cargo build --bin squeal && python3 tests/parallel_workers_option.py && python3 tests/heap_options.py"]
+evidence = ["docs/PARALLEL-WORKERS-OPTION.md"]
