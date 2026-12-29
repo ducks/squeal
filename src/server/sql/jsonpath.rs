@@ -156,9 +156,7 @@ fn string(text: &mut &str, out: &mut String) -> Result<()> {
     Ok(())
 }
 
-fn unsupported() -> SqlError {
-    SqlError::new("0A000", "unsupported jsonpath expression")
-}
+mod grammar;
 
 pub(super) fn parse(original: &str) -> Result<String> {
     let mut text = original.trim_matches(space);
@@ -177,45 +175,6 @@ pub(super) fn parse(original: &str) -> Result<String> {
             text = tail.trim_start_matches(space);
         }
     }
-    if eat(&mut text, "$") {
-        out.push('$');
-        if text.starts_with('"') || text.starts_with(|c| !special(c)) {
-            string(&mut text, &mut out)?;
-        }
-    } else if text.starts_with('"') {
-        string(&mut text, &mut out)?;
-    } else if matches!(text, "null" | "true" | "false") {
-        out.push_str(text);
-        return Ok(out);
-    } else if text.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.')) {
-        let digits = text.trim_start_matches(['+', '-']);
-        if digits.starts_with('0') && digits.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
-            return Err(syntax("trailing junk after numeric literal", &digits[..2]));
-        }
-        let numeric = super::numeric::input(text)
-            .map_err(|e| if e.code == "22P02" { unsupported() } else { e })?;
-        out.push_str(&numeric.output());
-        return Ok(out);
-    } else if !text.contains(special) {
-        return Err(syntax("syntax error", ""));
-    } else {
-        return Err(unsupported());
-    }
-    while !text.is_empty() {
-        text = text.trim_start_matches(space);
-        if !eat(&mut text, ".") {
-            return Err(unsupported());
-        }
-        text = text.trim_start_matches(space);
-        out.push('.');
-        if eat(&mut text, "*") {
-            out.push('*');
-        } else if text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-            let length = text.bytes().take_while(u8::is_ascii_digit).count();
-            return Err(syntax("syntax error", &format!(".{}", &text[..length])));
-        } else {
-            string(&mut text, &mut out)?;
-        }
-    }
+    out.push_str(&grammar::parse(text)?);
     Ok(out)
 }
