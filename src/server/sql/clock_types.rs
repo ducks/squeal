@@ -1,3 +1,5 @@
+mod arithmetic;
+pub(super) use arithmetic::{binary, negate};
 pub(super) mod time;
 use super::discovery::Kind;
 use super::types::*;
@@ -129,30 +131,6 @@ fn comparison_micros(text: &str) -> Result<i128> {
 pub(super) fn compare(a: &str, b: &str) -> std::cmp::Ordering {
     let key = |text| comparison_micros(text).expect("canonical interval");
     key(a).cmp(&key(b))
-}
-
-pub(super) fn negate(text: &str) -> Result<Value> {
-    let result = match text {
-        "infinity" => "-infinity".into(),
-        "-infinity" => "infinity".into(),
-        _ => {
-            let (months, days, micros) = interval_parts(text)?;
-            let overflow = || SqlError::new("22008", "interval out of range");
-            let months = months.checked_neg().ok_or_else(overflow)?;
-            let days = days.checked_neg().ok_or_else(overflow)?;
-            let micros = micros.checked_neg().ok_or_else(overflow)?;
-            if (months, days, micros) == (i32::MAX, i32::MAX, i64::MAX) {
-                return Err(overflow());
-            }
-            Interval {
-                months: months.into(),
-                days: days.into(),
-                micros: micros.into(),
-            }
-            .postgres()
-        }
-    };
-    Ok(Value::Scalar(Kind::Interval, result))
 }
 
 pub(super) fn interval_key(text: &str) -> Result<String> {
@@ -452,28 +430,6 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
             Ok(v.postgres())
         }
         _ => unreachable!(),
-    }
-}
-
-pub(super) fn scale(left: Value, right: Value) -> Result<Value> {
-    match (left, right) {
-        (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
-        (Value::Scalar(Kind::Interval, text), Value::Integer(n))
-        | (Value::Integer(n), Value::Scalar(Kind::Interval, text)) => {
-            if text.ends_with("infinity") {
-                return Err(unsupported());
-            }
-            let mut v = Interval::read(&text)?;
-            let factor = i128::from(n);
-            v.months *= factor;
-            v.days *= factor;
-            v.micros *= factor;
-            i32::try_from(v.months).map_err(|_| overflow())?;
-            i32::try_from(v.days).map_err(|_| overflow())?;
-            i64::try_from(v.micros).map_err(|_| overflow())?;
-            Ok(Value::Scalar(Kind::Interval, v.postgres()))
-        }
-        _ => Err(unsupported()),
     }
 }
 

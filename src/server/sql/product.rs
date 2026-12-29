@@ -30,7 +30,7 @@ pub(super) fn evaluate(left: Value, right: Value) -> Result<Value> {
             check(x, y, result)?;
             Ok(Value::Float8(Float8::new(result)))
         }
-        (a, b) => super::clock_types::scale(a, b),
+        _ => Err(SqlError::new("XX000", "invalid multiplication operands")),
     }
 }
 

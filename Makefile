@@ -521,6 +521,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/timestamp_age.py
 	python3 tests/interval_fields.py
 	python3 tests/interval_operators.py
+	python3 tests/interval_arithmetic.py
 	python3 tests/lateral_input_info.py
 	python3 tests/dbsize.py
 	python3 tests/copy_encoding_conversion.py

@@ -39,3 +39,19 @@ swaps infinities and rejects both component overflow and a finite result
 that would collide with the infinity sentinel. The first remaining upstream
 mismatch was floating-point multiplication. Interval btree support and
 the full interval script remain open.
+
+## Arithmetic (434)
+
+```sh
+cargo build --bin squeal && python3 tests/interval_arithmetic.py
+python3 tests/interval_operators.py && python3 tests/interval_fields.py && make lint
+```
+
+The 80 arithmetic observations, both earlier suites and strict lint passed.
+Products and quotients carry fractional months into days and fractional
+days into time. Subtraction uses wide intermediates so equal minimum values
+cancel without negating an unrepresentable field. Tests include signed
+infinities, zero, NaN, overflow and the upstream multiplication input rows.
+
+The first remaining difference in the unchanged script is the interval
+btree index. Aggregate and restricted field support remain incomplete.
