@@ -1,5 +1,6 @@
 pub(super) mod calls;
 pub(crate) mod multirange;
+pub(super) mod plan;
 use super::types::*;
 use std::cmp::Reverse;
 

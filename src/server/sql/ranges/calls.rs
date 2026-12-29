@@ -248,9 +248,14 @@ impl Op {
                 )
             }
         };
-        // A literal numrange constructor is an immutable index search key.
+        // Once all endpoints are bound literals, construction is immutable.
         // Leave failures for execution so an unvisited branch cannot raise.
-        if matches!(self, Construct(Type::Range(super::Kind::Numeric))) {
+        if matches!(
+            self,
+            Construct(Type::Range(
+                super::Kind::Numeric | super::Kind::Date | super::Kind::Timestamptz
+            ))
+        ) {
             let literals = args
                 .iter()
                 .map(|arg| match &arg.kind {

@@ -648,6 +648,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         Kind::Nextval(_)
         | Kind::TransactionTimestamp(_)
         | Kind::Random
+        | Kind::ClockTimestamp
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
@@ -803,6 +804,7 @@ fn rewrite(
         Kind::Nextval(_)
         | Kind::TransactionTimestamp(_)
         | Kind::Random
+        | Kind::ClockTimestamp
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)

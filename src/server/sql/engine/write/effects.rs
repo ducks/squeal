@@ -18,6 +18,7 @@ fn supported(expr: &Bound) -> bool {
         Kind::Nextval(_)
         | Kind::TransactionTimestamp(_)
         | Kind::Random
+        | Kind::ClockTimestamp
         | Kind::RandomUuid(_)
         | Kind::Literal(_)
         | Kind::Parameter(_) => true,

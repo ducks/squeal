@@ -244,7 +244,7 @@ impl Session {
                 sources.table(self, name)
             }
             LockRows(query) => sources.select(self, query),
-            Explain(query) | Select(query) => sources.select(self, query),
+            Explain(query, _) | Select(query) => sources.select(self, query),
             InsertSelect(name, _, query, ..) => {
                 sources.table(self, name);
                 sources.select(self, query);

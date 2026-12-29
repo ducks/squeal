@@ -2544,10 +2544,10 @@ pub(super) fn execute_from(
                 .with_conflict(conflict)
                 .execute_with_context(catalog, &[], context)
         }
-        Statement::Explain(select) => {
+        Statement::Explain(select, verbose) => {
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
-            explain::plan(&query, context.scans)
+            explain::plan(&query, context, verbose)
         }
         Statement::LockRows(select) => {
             prepare_select_with_parameters_with_context(*select, catalog, &[], context.into())?
@@ -4124,6 +4124,11 @@ fn prepare_select_arm<'a>(
         count,
         distinct: select.distinct,
     })?;
+    if plan.scalar_result() {
+        for projection in &mut plan.projections {
+            super::ranges::plan::simplify(projection);
+        }
+    }
     predicate::optimize(&mut plan);
     plan_comma_join(&mut plan);
     view_execution::inherit_parameters(&mut plan);
