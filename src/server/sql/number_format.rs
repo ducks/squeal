@@ -245,7 +245,7 @@ fn fixed(value: &Value, bigint: bool, power: usize, precision: usize) -> Result<
     Ok((digits, precision))
 }
 
-fn ordinal(n: u64, upper: bool) -> String {
+pub(super) fn ordinal(n: u64, upper: bool) -> String {
     let suffix = match (n % 100, n % 10) {
         (11..=13, _) => "th",
         (_, 1) => "st",
