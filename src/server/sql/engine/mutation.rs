@@ -396,6 +396,7 @@ impl Mutation {
         }
         parameters::validate(&self.parameter_types, values)?;
         let relations = catalog.relation_names();
+        let exclusion_context = context;
         let context = context.with_relations(&relations);
         let mut plans = Vec::new();
         for (query, ty) in &self.queries {
@@ -505,6 +506,9 @@ impl Mutation {
                     if let Some(keys) = &mut keys {
                         keys.replace(old, &new)?;
                     }
+                    for index in target.gist_indexes.iter().filter(|i| i.exclusion) {
+                        index.check_update(target, position, &new, context)?;
+                    }
                     replacement = Some(new);
                 }
             }
@@ -591,6 +595,9 @@ impl Mutation {
             table.heap = Some(Box::new(layout));
             table.rows = rows.into();
             table.rebuild_indexes()?;
+            for index in table.gist_indexes.iter().filter(|i| i.exclusion) {
+                index.recheck(table, exclusion_context)?;
+            }
             candidate.validate()?;
             *catalog = candidate;
         }

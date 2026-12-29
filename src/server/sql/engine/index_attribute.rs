@@ -14,6 +14,7 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
         i.attributes(t.columns.len()).1
     } else if let Some(i) = t.gist_indexes.iter().find(|i| i.name == name) {
         std::iter::once(&i.column)
+            .chain(&i.overlap)
             .chain(&i.include)
             .map(|x| x + 1)
             .collect()
@@ -147,6 +148,7 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
         if let Some(i) = t.gist_indexes.iter().find(|i| i.name == index) {
             return match (i.partitioned, oid) {
                 (false, 3904) => Some(10078),
+                (false, _) if matches!(ty, Type::Range(_)) => Some(10078),
                 (true, 3904) => Some(10079),
                 (true, 25 | 1043) => Some(10086),
                 (true, 603) => Some(10083),

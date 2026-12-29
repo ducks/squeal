@@ -1,0 +1,15 @@
+what = "Enforce immediate GiST exclusion on integer ranges and grouped intervals."
+why = "Reservations can share a room or speaker only when their times do not overlap."
+how = "Resolve range keys at CREATE TABLE, search integer range GiST candidates, then recheck equality and overlap."
+backup = "Reject unsupported operator combinations and validate constraints on recovery."
+[context]
+id = "360-range-exclusion"
+status = "complete"
+branch = "feat/range-exclusion"
+depends_on = ["234-gist-exclusion","357-gist-ranges"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/rangetypes.sql","src/backend/executor/execIndexing.c","src/backend/utils/adt/rangetypes_gist.c"]
+acceptance = ["Compare creation, definitions, immediate conflicts, rollback, COPY and mutation behavior, then verify restart."]
+validation = ["cargo build --bin squeal && python3 tests/range_exclusion.py && python3 tests/gist_exclusion.py","RUST_MIN_STACK=8388608 make test","CARGO_TARGET_DIR=target/previous make lint"]
+evidence = ["docs/RANGE-EXCLUSION.md"]

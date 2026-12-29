@@ -306,10 +306,18 @@ pub struct TableKey {
     pub using_index: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct GistExclusion {
+    pub name: Option<String>,
+    pub column: String,
+    pub overlap: Option<String>,
+    pub include: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub keys: Vec<TableKey>,
-    pub exclusion: Option<Vec<String>>,
+    pub exclusions: Vec<GistExclusion>,
     pub hash_ops: Vec<Option<String>>,
     pub range_bound: Option<(i64, i64)>,
     pub list_key: bool,
@@ -5910,25 +5918,46 @@ impl Parser<'_> {
                     self.expect(",")?;
                     continue;
                 }
-                if self.eat("exclude") {
-                    if options.exclusion.is_some() || options.if_not_exists {
+                if self.is("exclude") || self.is("constraint") && upcoming(2, "exclude") {
+                    if options.exclusions.len() >= 32 || options.if_not_exists {
                         return Err(SqlError::new(
                             "0A000",
                             "unsupported exclusion constraint options",
                         ));
                     }
+                    let name = if self.eat("constraint") {
+                        Some(self.identifier()?)
+                    } else {
+                        None
+                    };
+                    self.expect("exclude")?;
                     self.expect("using")?;
                     self.expect("gist")?;
                     self.expect("(")?;
-                    let mut keys = vec![self.identifier()?];
+                    let column = self.identifier()?;
                     self.expect("with")?;
+                    let overlap = if self.eat("=") {
+                        self.expect(",")?;
+                        let column = self.identifier()?;
+                        self.expect("with")?;
+                        Some(column)
+                    } else {
+                        None
+                    };
                     self.expect("&&")?;
                     self.expect(")")?;
+                    let mut include = Vec::new();
                     if self.eat("include") {
+                        if overlap.is_some() {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "INCLUDE on compound GiST exclusions is unsupported",
+                            ));
+                        }
                         self.expect("(")?;
                         loop {
-                            keys.push(self.identifier()?);
-                            if keys.len() > 32 {
+                            include.push(self.identifier()?);
+                            if include.len() >= 32 {
                                 return Err(SqlError::new(
                                     "54011",
                                     "cannot use more than 32 columns in an index",
@@ -5940,7 +5969,12 @@ impl Parser<'_> {
                             self.expect(",")?;
                         }
                     }
-                    options.exclusion = Some(keys);
+                    options.exclusions.push(GistExclusion {
+                        name,
+                        column,
+                        overlap,
+                        include,
+                    });
                     if self.eat(")") {
                         break;
                     }

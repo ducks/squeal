@@ -556,6 +556,7 @@ test-upstream-sql:
 	python3 tests/column_rewrite.py
 	python3 tests/comma_joins.py
 	python3 tests/gist_exclusion.py
+	python3 tests/range_exclusion.py
 	python3 tests/operator_ddl.py
 	python3 tests/create_operator.py
 	python3 tests/unique_include.py

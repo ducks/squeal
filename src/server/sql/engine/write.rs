@@ -840,6 +840,7 @@ impl PreparedInsert {
         allocate: &mut effects::Allocator<'_>,
     ) -> Result<Output> {
         let relations = catalog.relation_names();
+        let exclusion_context = context;
         let context = context.with_relations(&relations);
         for value in values {
             if matches!(value,Value::Enum(v) if !super::super::enums::valid_value(v,&relations.enums))
@@ -1098,7 +1099,7 @@ impl PreparedInsert {
             if idx.exclusion {
                 let mut candidate = table.clone();
                 candidate.rows.extend(staged.clone());
-                idx.check_append(&candidate)?;
+                idx.check_append(&candidate, table.rows.len(), exclusion_context)?;
             }
         }
         if table.heap.is_some() {
