@@ -7,6 +7,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
@@ -1545,32 +1546,46 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual(self.latest_catalog(root, filename)['relation_oids'], recreated['relation_oids'])
 
     def test_relation_oid_legacy_migration_and_corruption(self):
+        # Real pre-registry stores from 917671f9. Stripping only the registry
+        # from modern data leaves TOAST and other OIDs in the old namespace.
+        archives = {
+            1: '2dd1dbe2a187bd961c3d9e583fbd06b71139742a00e673beb06c2134e274f8bb',
+            1000: 'fdd253987adafc4d17d5d24929f34721fc3252d9634320aa83b9ed608d2a6d99',
+        }
         cases = ['missing-format', 'missing-next', 'missing-map', 'bad-format',
                  'duplicate', 'missing-relation', 'dangling-relation', 'reserved-oid',
-                 'beyond-u32', 'low-next', 'invalid-next']
-        for checkpoint in [1, 1000]:
+                 'beyond-u32', 'low-next', 'invalid-next', 'duplicate-toast']
+        for checkpoint, digest in archives.items():
             filename = 'checkpoint' if checkpoint == 1 else 'wal'
-            base = self.copy(f'relation-legacy-{checkpoint}')
+            base = self.path / f'relation-legacy-{checkpoint}'
+            base.mkdir(mode=0o700)
+            archive = ROOT / 'tests/fixtures/legacy-relations' / f'append-{checkpoint}.tar.gz'
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
+            with tarfile.open(archive, 'r:gz') as store:
+                store.extractall(base, filter='data')
+            self.file(base, filename).parent.chmod(0o700)
+            legacy = self.latest_catalog(base, filename)
+            self.assertNotIn('relation_format', legacy)
+            self.assertNotIn('options', legacy['tables']['ledger'])
             server = self.start(base, checkpoint=checkpoint)
-            self.ok(server, 'CREATE TABLE identity_owner (id int)')
-            self.ok(server, 'CREATE SEQUENCE identity_ids START 10')
-            self.ok(server, 'ALTER SEQUENCE identity_ids OWNED BY identity_owner.id')
-            self.ok(server, "ALTER TABLE identity_owner ALTER id SET DEFAULT nextval('identity_ids')")
-            self.ok(server, 'INSERT INTO identity_owner DEFAULT VALUES')
-            server.kill()
-
-            def legacy(catalog):
-                for key in ['relation_format', 'next_relation_oid', 'relation_oids']:
-                    catalog.pop(key, None)
-
-            self.rewrite_catalog_records(base, filename, legacy)
-            server = self.start(base, checkpoint=checkpoint)
-            self.ok(server, 'INSERT INTO identity_owner DEFAULT VALUES')
-            self.assertEqual(self.ok(server, 'SELECT * FROM identity_owner ORDER BY id'), '10\n11\n')
+            self.assertEqual(self.ok(server, 'SELECT * FROM ledger'), '1|seed\n')
+            # The migration must be durable even before the next user write.
             migrated = self.latest_catalog(base, filename)
             self.assertEqual(migrated['relation_format'], 1)
             self.assertEqual(set(migrated['relation_oids']), set(migrated['tables']) | set(migrated['sequences']))
+            self.assertEqual(migrated['sequence_owners'], legacy['sequence_owners'])
+            toast = migrated['tables']['ledger']['options']['toast_oid']
+            self.assertNotIn(toast, migrated['relation_oids'].values())
+            self.assertLess(toast, migrated['next_relation_oid'])
             server.kill()
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'INSERT INTO identity_owner DEFAULT VALUES')
+            self.assertEqual(self.ok(server, 'SELECT * FROM identity_owner ORDER BY id'), '10\n11\n')
+            server.kill()
+            restored = self.latest_catalog(base, filename)
+            self.assertEqual(restored['relation_oids'], migrated['relation_oids'])
+            self.assertEqual(restored['tables']['ledger']['options']['toast_oid'], toast)
+            self.assertEqual(restored['next_relation_oid'], migrated['next_relation_oid'])
             for case in cases:
                 with self.subTest(checkpoint=checkpoint, case=case):
                     root = self.path / f'relation-corrupt-{checkpoint}-{case}'
@@ -1585,6 +1600,7 @@ class StorageTest(unittest.TestCase):
                             catalog.pop(field)
                         elif case == 'bad-format': catalog['relation_format'] = 99
                         elif case == 'duplicate': mapping['identity_owner'] = mapping['identity_ids']
+                        elif case == 'duplicate-toast': mapping['identity_owner'] = toast
                         elif case == 'missing-relation': mapping.pop('identity_owner')
                         elif case == 'dangling-relation': mapping['absent'] = catalog['next_relation_oid'] - 1
                         elif case == 'reserved-oid': mapping['identity_owner'] = 1247
@@ -1593,7 +1609,9 @@ class StorageTest(unittest.TestCase):
                         elif case == 'invalid-next': catalog['next_relation_oid'] = 4294967297
 
                     self.rewrite_catalog_records(root, filename, corrupt)
-                    self.fails_startup(root, 'invalid value' if case == 'beyond-u32' else 'relation')
+                    expected = {'beyond-u32': 'invalid value',
+                                'duplicate-toast': 'invalid stored relation options'}
+                    self.fails_startup(root, expected.get(case, 'relation'))
 
     def test_relation_oid_exhaustion_preserves_existing_data(self):
         root = self.copy('relation-exhaustion')

@@ -1,0 +1,15 @@
+what = "Recover genuine pre-registry checkpoint and WAL data in relation OID migration tests."
+why = "Removing the registry from a modern catalog leaves an incompatible TOAST identity behind."
+how = "Use frozen stores produced at revision 917671f9, validate migrated OIDs and repeat recovery before corruption probes."
+backup = "Retain every existing corruption case, add a TOAST collision and keep runtime migration and validation unchanged."
+[context]
+id = "401-relation-legacy-storage"
+status = "complete"
+branch = "feat/relation-legacy-storage"
+depends_on = ["011b23-relation-identities","376-toast-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/catalog.c","src/include/access/transam.h"]
+acceptance = ["Migrate real pre-registry WAL and checkpoint stores, preserve sequence ownership and existing rows, reject malformed metadata after migration."]
+validation = ["cargo build --bin squeal && python3 tests/storage.py -k test_relation_oid && python3 tests/toast_catalog.py"]
+evidence = ["tests/fixtures/legacy-relations/README.md"]
