@@ -687,13 +687,15 @@ pub(super) enum Reply {
         columns: Vec<Column>,
         formats: Vec<i16>,
     },
-    Executed {
-        output: sql::Output,
-        formats: Vec<i16>,
-        notice: Option<SqlError>,
-        failure: Option<SqlError>,
-    },
+    Executed(Box<Execution>),
     Nothing,
+}
+
+pub(super) struct Execution {
+    pub output: sql::Output,
+    pub formats: Vec<i16>,
+    pub notice: Option<SqlError>,
+    pub failure: Option<SqlError>,
 }
 
 impl State {
@@ -1109,7 +1111,7 @@ impl State {
                     if !tag.is_empty() && !tag.starts_with("SELECT ") {
                         return Err(SqlError::new("55000", "portal cannot be run"));
                     }
-                    return Ok(Reply::Executed {
+                    return Ok(Reply::Executed(Box::new(Execution {
                         output: sql::Output {
                             is_query: true,
                             relations: Default::default(),
@@ -1120,7 +1122,7 @@ impl State {
                         formats: vec![],
                         notice: None,
                         failure: None,
-                    });
+                    })));
                 }
                 let (output, notice, failure) = session
                     .execute_bound_partial(
@@ -1190,7 +1192,7 @@ impl State {
                 } else {
                     output.tag.clone()
                 });
-                Ok(Reply::Executed {
+                Ok(Reply::Executed(Box::new(Execution {
                     output,
                     formats: portal.formats.clone(),
                     notice,
@@ -1200,7 +1202,7 @@ impl State {
                         }
                         failure
                     },
-                })
+                })))
             }
             b'C' => {
                 let kind = reader.byte()?;

@@ -113,10 +113,15 @@ fn v7(shift: Option<&str>, context: EvaluationContext) -> Result<Uuid> {
         .ok_or_else(range)?;
     // Advance by at least one microsecond when the wall clock repeats or goes backwards.
     let next = |last: u64| now.max(last.saturating_add(1));
-    let prior = LAST
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(next(n)))
-        .unwrap();
-    let mut us = i64::try_from(next(prior)).map_err(|_| range())? - UNIX_OFFSET;
+    let mut prior = LAST.load(Ordering::Relaxed);
+    let timestamp = loop {
+        let candidate = next(prior);
+        match LAST.compare_exchange_weak(prior, candidate, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break candidate,
+            Err(observed) => prior = observed,
+        }
+    };
+    let mut us = i64::try_from(timestamp).map_err(|_| range())? - UNIX_OFFSET;
     if let Some(shift) = shift {
         if shift.ends_with("infinity") {
             return Err(

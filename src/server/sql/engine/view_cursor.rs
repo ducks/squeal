@@ -31,7 +31,7 @@ enum Cursor<'a> {
     Function {
         plan: &'a SourcePlan<'a>,
         parameters: &'a [Value],
-        context: EvaluationContext<'a>,
+        context: Box<EvaluationContext<'a>>,
         rows: Option<Result<Vec<Vec<Value>>>>,
         position: usize,
     },
@@ -96,7 +96,7 @@ impl<'a> Cursor<'a> {
             | SourceKind::Derived(..) => Self::Function {
                 plan,
                 parameters,
-                context,
+                context: Box::new(context),
                 rows: None,
                 position: 0,
             },
@@ -114,7 +114,7 @@ impl<'a> Cursor<'a> {
             SourceKind::Join(_, _, _, super::super::parser::JoinType::Full) => Self::Function {
                 plan,
                 parameters,
-                context,
+                context: Box::new(context),
                 rows: None,
                 position: 0,
             },
@@ -147,7 +147,7 @@ impl<'a> Cursor<'a> {
                 rows,
                 position,
             } => {
-                let rows = rows.get_or_insert_with(|| source_rows(plan, 0, parameters, *context));
+                let rows = rows.get_or_insert_with(|| source_rows(plan, 0, parameters, **context));
                 let row = rows.as_ref().map_err(Clone::clone)?.get(*position).cloned();
                 *position += usize::from(row.is_some());
                 Ok(row)
@@ -271,12 +271,12 @@ impl ViewCursor<'_> {
 }
 
 enum Selection<'a> {
-    Buffered(materialized_select::Rows<'a>),
+    Buffered(Box<materialized_select::Rows<'a>>),
     Streaming {
         plan: &'a PreparedSelect<'a>,
         input: Option<Box<Cursor<'a>>>,
         parameters: &'a [Value],
-        context: EvaluationContext<'a>,
+        context: Box<EvaluationContext<'a>>,
         offset: u64,
         count: Option<u64>,
         seen: u64,
@@ -297,7 +297,9 @@ impl<'a> Selection<'a> {
             || !plan.group_by.is_empty()
             || !plan.order.is_empty()
         {
-            return Ok(Self::Buffered(plan.materialized_rows(parameters, context)?));
+            return Ok(Self::Buffered(Box::new(
+                plan.materialized_rows(parameters, context)?,
+            )));
         }
         let relations = context.relations.unwrap_or(&plan.relations);
         let context = context.with_relations(relations);
@@ -310,7 +312,7 @@ impl<'a> Selection<'a> {
             plan,
             input: None,
             parameters,
-            context,
+            context: Box::new(context),
             offset,
             count,
             seen: 0,
@@ -337,7 +339,7 @@ impl<'a> Selection<'a> {
                     return Ok(None);
                 }
                 if input.is_none() {
-                    *input = Some(Box::new(Cursor::plans(&plan.plans, parameters, *context)?));
+                    *input = Some(Box::new(Cursor::plans(&plan.plans, parameters, **context)?));
                 }
                 loop {
                     let Some(row) = input.as_mut().unwrap().next()? else {
@@ -345,7 +347,7 @@ impl<'a> Selection<'a> {
                         return Ok(None);
                     };
                     if let Some(filter) = &plan.filter {
-                        if bind::evaluate(filter, &row, parameters, *context)? != Value::Bool(true)
+                        if bind::evaluate(filter, &row, parameters, **context)? != Value::Bool(true)
                         {
                             continue;
                         }

@@ -20,7 +20,7 @@ pub(in crate::sql) enum Program {
     Execute {
         condition: Bound,
         exists: Option<Box<Select>>,
-        command: Bound,
+        command: Box<Bound>,
         result: Bound,
     },
 }
@@ -194,7 +194,7 @@ pub(in crate::sql) fn compile(body: &str, sig: &Signature) -> Result<Option<Prog
     Ok(Some(Program::Execute {
         condition: bind::boolean_expr(bind_arg(&condition)?)?,
         exists,
-        command: bind::coerce(bind_arg(&command)?, Type::Text)?,
+        command: Box::new(bind::coerce(bind_arg(&command)?, Type::Text)?),
         result: bind::coerce(bind_arg(&result)?, sig.result)?,
     }))
 }

@@ -2,6 +2,7 @@
 name = "squeal-regress"
 version = "20261227.0.0"
 edition = "2024"
+rust-version = "1.86"
 license = "Apache-2.0"
 publish = false
 default-run = "squeal-regress"

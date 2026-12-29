@@ -1,0 +1,15 @@
+what = "Keep strict lint clean on both the release compiler and the current Nix shell."
+why = "The current compiler recommends newer language features incompatible with the Rust 1.86 release toolchain and identifies several large enum variants."
+how = "Declare the tested minimum in Cargo, reduce enum sizes and update the remaining diagnostics without lint exemptions."
+backup = "Verify both toolchains and exercise protocol, cursor, storage and UUID behavior."
+[context]
+id = "415-rust-lint"
+status = "complete"
+branch = "feat/rust-lint"
+depends_on = ["414-upstream-timestamp"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule"]
+acceptance = ["Run the existing strict lint target on both compiler versions and check regression tests."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/RUST-LINT.md"]

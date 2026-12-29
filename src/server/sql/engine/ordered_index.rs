@@ -283,7 +283,9 @@ impl Definition {
                 .iter()
                 .filter(|p| rows.projected[**p].first() == Some(&Value::Null))
                 .count();
-            self.routine.as_mut().unwrap().null_counts = Some((self.positions.len(), nulls));
+            if let Some(routine) = &mut self.routine {
+                routine.null_counts = Some((self.positions.len(), nulls));
+            }
         }
         Ok(())
     }

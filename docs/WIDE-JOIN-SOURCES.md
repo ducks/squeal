@@ -1,14 +1,14 @@
 # Wider bounded join sources
 
-Joined source descriptors now allow 512 columns. This is independent of the
-existing 128-column limits for stored tables and SELECT output. A query may
-therefore join several wide tables and project a small result without being
-rejected solely because the intermediate source has more than 128 columns.
+Joined source descriptors and SELECT output each allow 512 columns.
+Stored tables keep their separate 128-column limit. Commit 31b661e1 raised
+the SELECT output limit after the original wide-source checks.
 
-The same cap applies to explicit join trees and comma-separated sources. A
-513-column source fails during binding, including when its input is empty or
-LIMIT 0 would suppress row execution. SELECT * still cannot exceed the existing
-output-width limit.
+The same cap applies to explicit join trees and comma-separated sources.
+A 513-column source fails during binding, even with an empty input or LIMIT 0.
+Across four 128-column tables, SELECT * returns 512 values and projecting
+one additional expression exceeds the output limit. Both checks run in
+`make test-view-queries`.
 
 This changes no table/storage format, join algorithm or other resource limit.
 Candidate Cartesian products remain limited to 10,000 rows, value payloads to

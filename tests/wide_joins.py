@@ -34,7 +34,13 @@ def qualify(kernel_fixture=None, stored_view=False):
             for sources in ['wide a,wide b,wide c,wide d', 'wide a JOIN wide b ON true JOIN wide c ON true JOIN wide d ON true']:
                 compare(f'SELECT coalesce(a.c0,NULL),coalesce(d.c127,NULL) FROM {sources}')
                 compare(f'SELECT coalesce(a.c0,NULL),coalesce(d.c127,NULL) FROM {sources} LIMIT 0')
-                for sql in [f'SELECT * FROM {sources}', f'SELECT 1 FROM {sources},extra e LIMIT 0']:
+                # Origin OIDs differ between databases. Compare all projected values.
+                sql = f'SELECT * FROM {sources}'
+                events = [query(c, sql) for c in clients]
+                assert all(error_code(e) is None for e in events), sql
+                assert rows(events[0]) == rows(events[1]) == [[str(i) for i in range(128)] * 4], sql
+                report['comparisons'] += 1
+                for sql in [f'SELECT *,1 FROM {sources}', f'SELECT 1 FROM {sources},extra e LIMIT 0']:
                     assert error_code(query(clients[1], sql)) == '54000', sql
                     report['native_boundary_checks'] += 1
             for c in clients:

@@ -241,8 +241,8 @@ New stores retain initialized capacity; existing stores keep their legacy format
 
 ## Try it locally
 
-Linux is the current development target. The Nix shell supplies the Rust toolchain
-and build/test dependencies.
+Linux is the current development target. Squeal requires [Rust 1.86 or later](docs/RUST-LINT.md).
+The Nix shell supplies the compiler and build dependencies.
 
 ```sh
 nix-shell
