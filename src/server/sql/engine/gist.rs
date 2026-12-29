@@ -23,6 +23,9 @@ pub(super) struct Definition {
     pub(super) include: Vec<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) exclusion: bool,
+    // An equality search on column is followed by an overlap recheck on this key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) overlap: Option<usize>,
     #[serde(skip)]
     tree: OnceLock<Arc<Tree>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -196,6 +199,7 @@ impl Definition {
             column,
             include: include.to_vec(),
             exclusion: false,
+            overlap: None,
             tree: OnceLock::new(),
             partitioned,
             fillfactor,
@@ -217,15 +221,7 @@ impl Definition {
         {
             return Err(limit("invalid SP-GiST fillfactor"));
         }
-        if self.exclusion
-            && (self.partitioned
-                || table.columns.get(self.column).map(|c| c.ty) != Some(Type::Scalar(BoxType)))
-        {
-            return Err(SqlError::new(
-                "0A000",
-                "overlap exclusion requires a GiST box key",
-            ));
-        }
+        self.validate_exclusion(table)?;
         if !self.include.is_empty()
             && (self.include.len() >= 32
                 || table.columns.get(self.column).map(|c| c.ty) != Some(Type::Scalar(BoxType))
@@ -322,12 +318,16 @@ impl Definition {
     }
 
     fn tree(&self, table: &Table) -> Result<&Tree> {
+        self.tree_with_context(table, EvaluationContext::default())
+    }
+
+    fn tree_with_context(&self, table: &Table, context: EvaluationContext) -> Result<&Tree> {
         if let Some(tree) = self.tree.get() {
             return Ok(tree);
         }
         let tree = Arc::new(Tree::build(table, self.column, &self.include)?);
         if self.exclusion {
-            self.check_exclusion(table, &tree)?;
+            self.check_exclusion(table, &tree, 0, context)?;
         }
         Ok(self.tree.get_or_init(|| tree))
     }

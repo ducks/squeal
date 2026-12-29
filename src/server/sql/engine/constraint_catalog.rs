@@ -289,7 +289,14 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 }
                 Constraint::Exclusion(idx) => {
                     index = catalog.relation_oids[label];
-                    (b'x', keys(&[idx.column]))
+                    (
+                        b'x',
+                        if let Some(j) = idx.overlap {
+                            keys(&[idx.column, j])
+                        } else {
+                            keys(&[idx.column])
+                        },
+                    )
                 }
                 Constraint::Primary(pk) => {
                     index = catalog.relation_oids[label];
@@ -393,7 +400,15 @@ fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey
         }
         Constraint::Required(i) => format!("NOT NULL {}", column(i)).into(),
         Constraint::Exclusion(idx) => {
-            let mut sql = format!("EXCLUDE USING gist ({} WITH &&)", column(idx.column));
+            let mut sql = if let Some(j) = idx.overlap {
+                format!(
+                    "EXCLUDE USING gist ({} WITH =, {} WITH &&)",
+                    column(idx.column),
+                    column(j)
+                )
+            } else {
+                format!("EXCLUDE USING gist ({} WITH &&)", column(idx.column))
+            };
             if !idx.include.is_empty() {
                 let names = idx
                     .include

@@ -355,6 +355,11 @@ impl Catalog {
                     key.push_str(" inet_ops");
                 }
                 let mut columns = vec![key.into()];
+                let mut keys = vec![column(idx.column)];
+                if let Some(j) = idx.overlap {
+                    keys.push(column(j));
+                    columns.push(column(j).into());
+                }
                 let mut suffix = String::new();
                 if !idx.include.is_empty() {
                     let extra: Vec<_> = idx.include.iter().copied().map(column).collect();
@@ -368,7 +373,7 @@ impl Catalog {
                     &idx.name,
                     if idx.partitioned { "spgist" } else { "gist" },
                     false,
-                    vec![column(idx.column)],
+                    keys,
                     columns,
                     suffix,
                 );

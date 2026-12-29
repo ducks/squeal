@@ -1483,11 +1483,14 @@ pub(super) fn execute_from(
             *catalog = candidate;
             return Ok(output);
         }
-        if let Some(columns) = options.exclusion.take() {
+        if !options.exclusions.is_empty() {
+            let specs = std::mem::take(&mut options.exclusions);
             let table = table.clone();
             let mut candidate = catalog.clone();
             let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
-            gist::exclude(&mut candidate, table, columns, context)?;
+            for spec in specs {
+                gist::exclude(&mut candidate, table.clone(), spec, context)?;
+            }
             *catalog = candidate;
             return Ok(output);
         }

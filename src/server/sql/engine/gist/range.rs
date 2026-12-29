@@ -18,7 +18,7 @@ pub(super) fn point(range: Int4Range) -> Rect {
     [coordinates(range); 2]
 }
 
-fn window(op: &str, key: &Value) -> Result<Option<Rect>> {
+pub(super) fn window(op: &str, key: &Value) -> Result<Option<Rect>> {
     let [lo, hi] = match key {
         Value::Null => return Ok(None),
         Value::Int4Range(r) => coordinates(*r),
