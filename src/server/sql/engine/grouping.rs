@@ -179,9 +179,29 @@ pub(super) fn scan(
         );
     }
     let mut scanned = 0;
-    view_execution::scan(&plan.plans, parameters, context, &mut |row| {
+    // A single ungrouped numeric reduction need not retain the source series.
+    let streamed = match plan.plans.as_slice() {
+        [
+            SourcePlan {
+                kind: SourceKind::Series(args),
+                ..
+            },
+        ] if plan.group_by.is_empty()
+            && !plan.aggregates.is_empty()
+            && plan.aggregates.iter().all(aggregate::Plan::decimal) =>
+        {
+            Some(args)
+        }
+        _ => None,
+    };
+    let max = if streamed.is_some() {
+        MAX_TABLE_ROWS
+    } else {
+        MAX_ROWS
+    };
+    let mut accumulate = |row: &[Value]| {
         scanned += 1;
-        if scanned > MAX_ROWS {
+        if scanned > max {
             return Err(limit("group input row limit exceeded"));
         }
         if let Some(filter) = &plan.filter {
@@ -209,9 +229,17 @@ pub(super) fn scan(
         };
         let previous = totals.bytes();
         totals.accumulate(&plan.aggregates, row, parameters, context)?;
-        bytes = charge(bytes, totals.bytes() - previous)?;
+        // Numeric cancellation can reduce the storage retained by a group.
+        bytes = charge(bytes - previous, totals.bytes())?;
         Ok(true)
-    })?;
+    };
+    if let Some(args) = streamed {
+        series::visit(args, &[], parameters, context, max, |n| {
+            accumulate(&[n]).map(|_| ())
+        })?;
+    } else {
+        view_execution::scan(&plan.plans, parameters, context, &mut accumulate)?;
+    }
     for (mut row, totals) in groups.into_values() {
         totals.append(&plan.aggregates, &mut row)?;
         if !visit(&row)? {

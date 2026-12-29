@@ -353,6 +353,7 @@ test-numeric-ranges:
 	python3 tests/numeric_exp.py
 	python3 tests/numeric_powers.py
 	python3 tests/numeric_series.py
+	python3 tests/numeric_aggregates.py
 	python3 tests/range_operators.py
 	python3 tests/int4multirange.py
 	python3 tests/range_aggregates.py

@@ -2178,7 +2178,19 @@ fn bind_scalar(
         ExprKind::Call(name, _)
             if matches!(
                 name.as_str(),
-                "sum" | "count" | "min" | "max" | "bool_or" | "json_agg"
+                "sum"
+                    | "count"
+                    | "min"
+                    | "max"
+                    | "bool_or"
+                    | "json_agg"
+                    | "avg"
+                    | "variance"
+                    | "var_samp"
+                    | "var_pop"
+                    | "stddev"
+                    | "stddev_samp"
+                    | "stddev_pop"
             ) =>
         {
             return Err(SqlError::new(

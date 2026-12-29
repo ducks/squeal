@@ -4,8 +4,9 @@ MAX accepts smallint, integer and bigint expressions and preserves the
 input width. It skips NULLs and returns NULL when no values contribute.
 The first non-NULL input initializes the maximum, including for groups
 with only negative values. MAX shares the [COUNT](COUNT.md) and SUM
-grouping and ordering rules. Noninteger inputs, wrapped aggregates,
-aggregate views and window functions remain unsupported.
+grouping and ordering rules. [Numeric aggregates](NUMERIC-AGGREGATES.md)
+add decimal support. At the time of this slice, noninteger inputs, wrapped aggregates,
+aggregate views and window functions were unsupported.
 
 Run in the project Nix shell with Rust 1.86 and PostgreSQL 18.7.
 
