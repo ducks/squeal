@@ -75,6 +75,7 @@ impl Table {
                         .sum::<usize>()
             })
             + inheritance::bytes(&self.parents)
+            + self.inherited_slots.len()
             + self
                 .null_counts
                 .as_ref()

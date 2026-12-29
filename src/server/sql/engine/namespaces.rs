@@ -112,6 +112,7 @@ impl Namespaces {
             null_counts: None,
             primary_key: None,
             parents: Vec::new(),
+            inherited_slots: Vec::new(),
             foreign_keys: Vec::new(),
             triggers: Vec::new(),
             rules: Vec::new(),
