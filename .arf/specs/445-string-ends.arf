@@ -1,0 +1,15 @@
+what = "Reverse binary strings and trim character or byte sets at either end."
+why = "The next strings regression differences are reverse(bytea) and standard SQL TRIM syntax."
+how = "Parse direction and optional FROM arguments into trim functions. Resolve bytea overloads independently of Unicode text."
+backup = "Keep strict null semantics. Unsupported types and malformed syntax must fail."
+[context]
+id = "445-string-ends"
+status = "complete"
+branch = "feat/string-ends"
+depends_on = ["439-legacy-strings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/backend/utils/adt/varlena.c","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare standard trim forms, Unicode and byte sets, empty values, nulls, and binary reversal."]
+validation = ["cargo build --bin squeal && python3 tests/string_ends.py","make lint"]
+evidence = ["docs/STRING-ENDS.md"]

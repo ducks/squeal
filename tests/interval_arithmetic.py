@@ -1,5 +1,5 @@
 """Check fractional scaling, calendar arithmetic and exceptional values."""
-from interval_fields import compare
+from query_comparison import compare
 from storage import ROOT
 
 

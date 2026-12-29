@@ -2019,6 +2019,31 @@ impl Parser<'_> {
         }
         Ok(match s.as_str() {
             "substring" | "overlay" => return self.slice_call(s),
+            "trim" => {
+                let function = if self.eat("leading") {
+                    "ltrim"
+                } else if self.eat("trailing") {
+                    "rtrim"
+                } else {
+                    self.eat("both");
+                    "btrim"
+                };
+                let args = if self.eat("from") {
+                    self.arguments()?
+                } else {
+                    let first = self.expr(0)?;
+                    let args = if self.eat("from") {
+                        vec![self.expr(0)?, first]
+                    } else if self.eat(",") {
+                        vec![first, self.expr(0)?]
+                    } else {
+                        vec![first]
+                    };
+                    self.expect(")")?;
+                    args
+                };
+                ExprKind::Call(function.into(), args)
+            }
             "normalize" => {
                 let value = self.expr(0)?;
                 let explicit = self.eat(",");
