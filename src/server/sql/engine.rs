@@ -1913,12 +1913,10 @@ pub(super) fn execute_from(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
-                        if definitions.iter().any(|d| {
-                            matches!(
-                                d.1,
-                                Type::Composite(_) | Type::Int4MultiRange | Type::AclItem
-                            )
-                        }) {
+                        if definitions
+                            .iter()
+                            .any(|d| matches!(d.1, Type::Composite(_) | Type::AclItem))
+                        {
                             return Err(SqlError::new("0A000", "unsupported complex table column"));
                         }
                         hash_ops = options.hash_ops;
@@ -2033,6 +2031,15 @@ pub(super) fn execute_from(
                 };
             require_writable(&name)?;
             let name = name.name;
+            if definitions
+                .iter()
+                .any(|d| matches!(d.1, Type::MultiRange(_) | Type::Int4MultiRange))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "multirange table columns are unsupported",
+                ));
+            }
             if name.is_empty() || definitions.iter().any(|(n, _, _, _)| n.is_empty()) {
                 return Err(SqlError::new(
                     "42602",

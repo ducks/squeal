@@ -274,6 +274,7 @@ pub enum Type {
     AclItem,
     RefCursor,
     Int4MultiRange,
+    MultiRange(super::ranges::multirange::MultiKind),
     RegtypeArray,
     Record,
     Array(super::array::Element),
@@ -350,6 +351,12 @@ impl Type {
             .find(|kind| kind.name() == name)
         {
             return Ok(Self::Range(kind));
+        }
+        if let Some(kind) = super::ranges::multirange::MultiKind::ALL
+            .into_iter()
+            .find(|k| k.name() == name)
+        {
+            return Ok(Self::MultiRange(kind));
         }
         if name.starts_with('_') {
             if let Some(element) = super::array::Element::ALL
@@ -428,6 +435,7 @@ impl Type {
             Self::AclItem => "aclitem",
             Self::RefCursor => "refcursor",
             Self::Int4MultiRange => "int4multirange",
+            Self::MultiRange(kind) => kind.name(),
             Self::Range(kind) => kind.name(),
             Self::Halfvec(_) => "halfvec",
             Self::Vector(_) => "vector",
@@ -492,6 +500,7 @@ impl Type {
             Self::AclItem => "aclitem",
             Self::RefCursor => "refcursor",
             Self::Int4MultiRange => "int4multirange",
+            Self::MultiRange(kind) => kind.name(),
             Self::Range(kind) => kind.name(),
             Self::Halfvec(_) => "halfvec",
             Self::Vector(_) => "vector",
@@ -556,6 +565,7 @@ impl Type {
             Self::AclItem => 1033,
             Self::RefCursor => 1790,
             Self::Int4MultiRange => 4451,
+            Self::MultiRange(kind) => kind.oid(),
             Self::Range(kind) => kind.oid(),
             // Native extension-compatible type, not a PostgreSQL-wide identity.
             Self::Halfvec(identity) => identity.oid as i32,
@@ -762,6 +772,8 @@ pub enum Value {
     Hstore(u32, super::hstore::Hstore),
     Int4Range(super::int4range::Int4Range),
     Range(Box<super::ranges::Range>),
+    #[serde(skip)]
+    MultiRange(Vec<Value>),
     Bytes(Vec<u8>),
     Date(i32),
     Inet(super::inet::Inet),
@@ -798,6 +810,7 @@ impl Value {
             Self::Hstore(_, v) => Some(v.output()),
             Self::Int4Range(v) => Some(v.output()),
             Self::Range(v) => Some(v.output(context)),
+            Self::MultiRange(parts) => Some(super::ranges::multirange::output(parts, context)),
             Self::Float4(v) => Some(super::float4::render(*v, context.extra_float_digits)),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Scalar(super::discovery::Kind::Interval, v) if context.iso_interval => {
@@ -831,6 +844,10 @@ impl Value {
             Self::Record(value) => value.bytes(),
             Self::Array(value) => super::array::bytes(value),
             Self::Range(v) => v.bytes(),
+            Self::MultiRange(parts) => {
+                parts.capacity() * std::mem::size_of::<Value>()
+                    + parts.iter().map(Value::bytes).sum::<usize>()
+            }
             Self::Jsonb(value) => super::jsonb::bytes(value),
             // Charge the worst-case escape representation as well as retained bytes.
             Self::Bytes(v) => v.len() * 4 + 24,
@@ -1055,9 +1072,13 @@ pub fn cast_context(
     if matches!(source, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
         return cast_timestamptz(value, source, target, explicit, context);
     }
-    if matches!(source, Type::Int4Range | Type::Range(_) | Type::AnyRange)
-        || matches!(target, Type::Int4Range | Type::Range(_) | Type::AnyRange)
-    {
+    if matches!(
+        source,
+        Type::Int4Range | Type::Range(_) | Type::MultiRange(_) | Type::AnyRange
+    ) || matches!(
+        target,
+        Type::Int4Range | Type::Range(_) | Type::MultiRange(_) | Type::AnyRange
+    ) {
         return super::int4range::cast(value, source, target, explicit, context);
     }
     if matches!(source, Type::Base(_)) || matches!(target, Type::Base(_)) {
@@ -1256,6 +1277,7 @@ pub fn cast_context(
                 Value::Hstore(_, value) => value.output(),
                 Value::Int4Range(value) => value.output(),
                 Value::Range(v) => v.output(context),
+                Value::MultiRange(parts) => super::ranges::multirange::output(&parts, context),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output_with_context(value, context),
                 Value::Registered(k, v) => k.output(v, context),
