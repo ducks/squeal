@@ -301,6 +301,7 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "timetz" => {
             "standalone: creates its own table and a transaction-local view with explicit zone conversions"
         }
+        "date" => "standalone: creates DATE_TBL and checks calendar values using session settings",
         "time" => "standalone: creates TIME_TBL and uses built-in clock values and time zones",
         "dbsize" => "standalone: size formatting and parsing over literal input and VALUES",
         "create_misc" => {
@@ -1127,7 +1128,7 @@ mod tests {
     #[test]
     fn standalone_paths_and_inheritance_require_no_prior_stage() {
         let prior = vec!["test_setup".to_owned(), "create_table".to_owned()];
-        for name in ["create_misc", "jsonpath"] {
+        for name in ["create_misc", "jsonpath", "date"] {
             assert!(dependencies(name, &prior).1.is_empty());
         }
         assert_eq!(dependencies("select_distinct_on", &prior).1, prior);
