@@ -2,19 +2,17 @@
 
 ## In-memory SQL compatibility
 
-At d91bc319, Squeal passed 106 of 235 unchanged PostgreSQL 18.7
-files. The five additions since the [101-file baseline](../evidence/milestones/310-upstream-century.json)
-are numeric, create_misc, jsonpath, date and errors. All previous passes remain. Reaching 202 requires 96 additional files.
-The standalone schedule passed 84 of 84 on each engine independently.
-The Squeal setup-only run passed. Numeric uses the initial setup stage.
-[Create_misc, jsonpath and date](STANDALONE-AUDIT.md) are independent.
-[Errors](ERRORS-AUDIT.md) needs the original inheritance fixtures.
+At 8b3ff790, Squeal passed 107 of 235 unchanged PostgreSQL 18.7
+files. [Timestamp](TIMESTAMP-PROFILE.md) joins all 106 files in the
+[previous result](../evidence/milestones/389-upstream-progress.json).
+Reaching 202 requires 95 additional files. The standalone schedule passed
+85 of 85 on each engine independently. The Squeal setup-only run passed.
 
-The full run completed with pg_regress exit 1 and 127 output differences.
-Of 108 raw matches, collate.icu.utf8 skipped its checks and select_distinct_on
+The full run completed with pg_regress exit 1 and 126 output differences.
+Of 109 raw matches, collate.icu.utf8 skipped its checks and select_distinct_on
 depends on the failed create_index script. Both remain excluded. After
-prerequisite checks rangetypes failed directly and 128 were blocked.
-The [recorded evidence](../evidence/milestones/389-upstream-progress.json) includes the commands, complete pass lists,
+prerequisite checks rangetypes failed directly and 127 were blocked.
+The [recorded evidence](../evidence/milestones/414-upstream-timestamp.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -29,13 +27,37 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
 
-## Repeat verification
+## Timestamp verification
+
+Both 3030f65a and 8b3ff790 produced the same raw matches and qualified
+file lists for each profile. The latter includes the scan dispatch cleanup.
+The milestone JSON records both sets of checksums. The isolated timestamp
+script passed on a fresh Squeal database. Run the focused comparisons from
+the Nix shell with the pinned reference build installed.
+
+```sh
+cargo build --bin squeal --bin squeal-regress
+target/debug/squeal-regress run --engine squeal --server target/debug/squeal --in-memory --reference-build .cache/core-reference --profile timestamp
+for t in input age bins series format fields; do python3 tests/timestamp_$t.py || exit 1; done
+python3 tests/session_sleep.py
+RUST_MIN_STACK=8388608 make test && make test-sql
+make test-transactions && python3 tests/current_timestamp_storage.py
+```
+
+The focused comparisons passed 536 checks, including the elapsed wait
+and statement timeout. The wider checks passed 481 Rust tests (six ignored),
+26 Python unit tests, 2,102 SQL differential statements and associated
+protocol cases, nine transaction tests and two clock storage tests.
+[Compiler checks](TIMESTAMP-SERIES.md#scan-dispatch-recheck) still show
+202 pre-existing diagnostics with Rust 1.99.
+
+## Earlier verification
 
 After the transaction diagnostics change, c3f5a334 reproduced every
 qualified file and every raw match in all four profiles. The
 [repeat verification](../evidence/milestones/404-compatibility-recheck.json)
 records the commands and artifact hashes. The source pin and runner
-manifest were unchanged. The remaining gap is 96 files, including work on
+manifest were unchanged. The gap at that revision was 96 files, including work on
 range types, index creation, query planning and stored routines.
 
 The server sources at feab8a03 are identical to c3f5a334. The intervening

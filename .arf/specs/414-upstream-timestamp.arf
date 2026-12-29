@@ -1,0 +1,15 @@
+what = "Record timestamp.sql and compare the full pinned schedule against the 106-file milestone."
+why = "Counting unchanged files with satisfied prerequisites protects the existing pass list."
+how = "Run both standalone profiles, Squeal setup and the full in-memory schedule on a clean release build."
+backup = "Retain failures and blocked dependencies, excluding reference runs from the score."
+[context]
+id = "414-upstream-timestamp"
+status = "complete"
+branch = "feat/upstream-timestamp"
+depends_on = ["404-compatibility-recheck","405-timestamp-bins","406-timestamp-fields","407-timestamp-format","408-timestamp-input","409-timestamp-series","410-timestamp-age","411-session-sleep","412-timestamp-profile","413-series-scan-dispatch"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/timestamp.sql"]
+acceptance = ["Compare all 235 results with the previous release run and document exact pass identities and exclusions."]
+validation = ["RUST_MIN_STACK=8388608 make test && make test-sql","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/414-upstream-timestamp.json"]

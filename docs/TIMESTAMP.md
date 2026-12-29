@@ -8,7 +8,7 @@ Discourse schema contains 817 timestamp columns.
 Supported input includes numeric ISO dates and times, BC/AD suffixes, epoch,
 and positive/negative infinity. Calendar validation uses the proleptic Gregorian
 calendar. Finite input covers PostgreSQL's range, including BC dates. Fractional
-input currently accepts up to six digits. Precision rounding follows PostgreSQL's
+input rounds to microseconds. Precision rounding follows PostgreSQL's
 signed epoch-relative behavior, including values before 2000 and day rollover.
 
 PostgreSQL can round its last finite timestamp to the exclusive input endpoint.
@@ -27,18 +27,16 @@ column typmods use the actual timestamp type.
 
 ## Scope
 
-The ISO clock accepts a whitespace-separated UTC suffix, ignoring case.
-It preserves the wall clock for timestamp without time zone. Named months,
-relative dates, compact dates, slash dates, other time zone suffixes and
-submicrosecond inputs remain
-unsupported. Valid forms outside the implemented grammar fail explicitly with
-0A000. Declared precision above six is also unsupported because PostgreSQL's
-warning-and-clamp behavior is not implemented. Timestamp with time zone, date,
-interval, datetime arithmetic and current-time expressions are separate work.
+[Calendar input](TIMESTAMP-INPUT.md) supports named months, relative days,
+compact and slash dates, zone-bearing wall clocks and fractional seconds.
+Declared precision above six remains unsupported because PostgreSQL's
+warning-and-clamp behavior is not implemented.
 
-Unsupported-form guards are recorded separately from exact PostgreSQL parity.
-The upstream whole-file score remains 2/235; this does not qualify the Discourse
-import or boot gate.
+The [standalone audit](TIMESTAMP-PROFILE.md) covers the upstream timestamp file.
+The calendar checks include [binning](TIMESTAMP-BINS.md),
+[extraction](TIMESTAMP-FIELDS.md), [formatting](TIMESTAMP-FORMAT.md),
+[age and subtraction](TIMESTAMP-AGE.md), and [series](TIMESTAMP-SERIES.md).
+See the [compatibility report](COMPATIBILITY-REPORTING.md) for the schedule score.
 
 ## Validation
 
