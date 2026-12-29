@@ -45,6 +45,7 @@ pub enum Kind {
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
     ExtractEpoch(Box<Bound>),
+    TimestampAge(Box<Bound>, Box<Bound>),
     CharLength(Box<Bound>, bool),
     PathFunction(super::functions::Function, Box<Bound>),
     GeometryProperty(super::geometry::Property, Box<Bound>),
@@ -230,6 +231,7 @@ pub(super) fn validate_enum_references(
         | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
+        | Kind::TimestampAge(a, b)
         | Kind::NullIf(a, b) => {
             child(a)?;
             child(b)?;
@@ -361,6 +363,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
+        | Kind::TimestampAge(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::Txid(_, args)
         | Kind::ArrayConstructor(_, args, _)
@@ -2496,6 +2499,45 @@ fn bind_scalar(
                     label: local.into(),
                 });
             }
+            if matches!(name.as_str(), "age" | "pg_catalog.age") && matches!(args.len(), 1 | 2) {
+                let mut inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                if inputs
+                    .iter()
+                    .any(|arg| matches!(arg.ty, Type::Timestamp(_)))
+                    && inputs
+                        .iter()
+                        .all(|arg| matches!(arg.ty, Type::Timestamp(_) | Type::Unknown))
+                {
+                    let timestamp = |arg: Bound| {
+                        if arg.ty == Type::Unknown {
+                            coerce_with_context(arg, Type::Timestamp(None), context)
+                        } else {
+                            Ok(arg)
+                        }
+                    };
+                    let right = timestamp(inputs.pop().expect("age argument"))?;
+                    let left = if let Some(arg) = inputs.pop() {
+                        timestamp(arg)?
+                    } else {
+                        // The one-argument overload uses midnight of CURRENT_DATE.
+                        let now = Bound {
+                            kind: Kind::TransactionTimestamp(None),
+                            ty: Type::Timestamptz(None),
+                            label: "current_timestamp".into(),
+                        };
+                        coerce_mode(
+                            coerce_mode(now, Type::Date, true)?,
+                            Type::Timestamp(None),
+                            true,
+                        )?
+                    };
+                    return Ok(Bound {
+                        kind: Kind::TimestampAge(Box::new(left), Box::new(right)),
+                        ty: Type::Scalar(super::discovery::Kind::Interval),
+                        label: "age".into(),
+                    });
+                }
+            }
             if local == "isfinite" && args.len() == 1 {
                 let input = child(&args[0])?;
                 if matches!(
@@ -4236,6 +4278,10 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?,
         )?,
         Kind::Zone(op, args) => super::zone_call::evaluate(*op, args, row, parameters, context)?,
+        Kind::TimestampAge(a, b) => super::clock_types::age(
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
+        )?,
         Kind::TimePart(args, float) => super::clock_types::time_part(
             evaluate(&args[0], row, parameters, context)?,
             evaluate(&args[1], row, parameters, context)?,

@@ -709,6 +709,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
+        | Kind::TimestampAge(a, b)
         | Kind::NullIf(a, b) => {
             referenced_columns(a, used);
             referenced_columns(b, used);
@@ -866,6 +867,7 @@ fn rewrite(
         | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
+        | Kind::TimestampAge(a, b)
         | Kind::NullIf(a, b) => {
             child(a)?;
             child(b)?;

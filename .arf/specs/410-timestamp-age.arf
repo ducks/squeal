@@ -1,0 +1,15 @@
+what = "Implement symbolic timestamp age and verbose interval output for timestamp subtraction."
+why = "Timestamp subtraction already computes exact elapsed microseconds, but verbose output drops back to canonical text for day-bearing intervals and age is missing."
+how = "Reuse arithmetic infinity handling, borrow from the earlier calendar month for age and format all interval components relative to the leading sign."
+backup = "Keep the checked signed elapsed-time subtraction and reject unsupported overloads."
+[context]
+id = "410-timestamp-age"
+status = "complete"
+branch = "feat/timestamp-age"
+depends_on = ["406-timestamp-fields", "011b138-interval-epoch"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c", "src/backend/utils/adt/datetime.c", "src/backend/catalog/system_functions.sql", "src/test/regress/sql/timestamp.sql"]
+acceptance = ["Compare calendar and elapsed differences, month-end cases, signed infinities, overflow, verbose output and transaction-local current date with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/timestamp_age.py && python3 tests/epoch_interval.py && python3 tests/time_zones.py && python3 tests/timestamp_fields.py && cargo fmt --check"]
+evidence = ["docs/TIMESTAMP-AGE.md"]

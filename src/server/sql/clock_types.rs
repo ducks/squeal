@@ -453,22 +453,70 @@ pub(super) fn subtract(left: Value, right: Value, context: EvaluationContext) ->
         }
         _ => return Err(SqlError::new("XX000", "invalid timestamp operands")),
     };
-    let out_of_range = || SqlError::new("22008", "interval out of range");
-    let text = if matches!(a, i64::MIN | i64::MAX) || matches!(b, i64::MIN | i64::MAX) {
-        if a == b {
-            return Err(out_of_range());
-        }
-        if a < b { "-infinity" } else { "infinity" }.to_owned()
-    } else {
-        let delta = i128::from(a.checked_sub(b).ok_or_else(out_of_range)?);
+    if let Some(result) = infinite_difference(a, b) {
+        return result;
+    }
+    let delta = i128::from(
+        a.checked_sub(b)
+            .ok_or_else(|| SqlError::new("22008", "interval out of range"))?,
+    );
+    Ok(Value::Scalar(
+        Kind::Interval,
         Interval {
             months: 0,
             days: delta / DAY,
             micros: delta % DAY,
         }
-        .postgres()
+        .postgres(),
+    ))
+}
+
+fn infinite_difference(a: i64, b: i64) -> Option<Result<Value>> {
+    if !matches!(a, i64::MIN | i64::MAX) && !matches!(b, i64::MIN | i64::MAX) {
+        return None;
+    }
+    if a == b {
+        return Some(Err(SqlError::new("22008", "interval out of range")));
+    }
+    let text = if a < b { "-infinity" } else { "infinity" };
+    Some(Ok(Value::Scalar(Kind::Interval, text.into())))
+}
+
+pub(super) fn age(left: Value, right: Value) -> Result<Value> {
+    use super::timestamp::{date_to_julian, julian_to_date};
+    let (a, b) = match (left, right) {
+        (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Timestamp(a), Value::Timestamp(b)) => (a, b),
+        _ => return Err(SqlError::new("XX000", "invalid timestamp age operands")),
     };
-    Ok(Value::Scalar(Kind::Interval, text))
+    if let Some(result) = infinite_difference(a, b) {
+        return result;
+    }
+    let (early, late, sign) = if a < b { (a, b, -1_i128) } else { (b, a, 1) };
+    let calendar = |value| {
+        julian_to_date(i64::from(super::date::from_timestamp(value)) + date_to_julian(2000, 1, 1))
+    };
+    let (y1, m1, d1) = calendar(early);
+    let (y2, m2, d2) = calendar(late);
+    let time = i128::from(late).rem_euclid(DAY) - i128::from(early).rem_euclid(DAY);
+    let mut days = d2 - d1 - i64::from(time < 0);
+    let mut months = (y2 - y1) * 12 + m2 - m1;
+    if days < 0 {
+        // Borrow the length of the earlier month, even across leap years.
+        let next = if m1 == 12 {
+            date_to_julian(y1 + 1, 1, 1)
+        } else {
+            date_to_julian(y1, m1 + 1, 1)
+        };
+        days += next - date_to_julian(y1, m1, 1);
+        months -= 1;
+    }
+    let age = Interval {
+        months: sign * i128::from(months),
+        days: sign * i128::from(days),
+        micros: sign * time.rem_euclid(DAY),
+    };
+    Ok(Value::Scalar(Kind::Interval, age.postgres()))
 }
 
 pub(super) fn epoch(input: Value) -> Result<Value> {
@@ -604,29 +652,42 @@ pub(super) fn zone_offset(text: &str) -> Result<i32> {
 }
 
 pub(super) fn verbose_zone_interval(text: &str) -> Result<String> {
-    let value = Interval::read(text)?;
-    if value.days != 0 || value.months != 0 {
-        return Err(unsupported());
+    if text.ends_with("infinity") {
+        return Ok(text.to_owned());
     }
-    let us = value.micros.abs();
+    let value = Interval::read(text)?;
+    // The first nonzero component determines the sign of the entire display.
+    let ago = [value.months, value.days, value.micros]
+        .into_iter()
+        .find(|n| *n != 0)
+        .is_some_and(|n| n < 0);
+    let sign = if ago { -1 } else { 1 };
+    let us = sign * value.micros;
     let mut fields = Vec::new();
-    for (n, unit) in [(us / HOUR, "hour"), (us / MINUTE % 60, "min")] {
+    for (n, unit) in [
+        (sign * value.months / 12, "year"),
+        (sign * value.months % 12, "mon"),
+        (sign * value.days, "day"),
+        (us / HOUR, "hour"),
+        (us / MINUTE % 60, "min"),
+    ] {
         if n != 0 {
             fields.push(format!("{n} {unit}{}", if n == 1 { "" } else { "s" }));
         }
     }
     if us % MINUTE != 0 {
         fields.push(format!(
-            "{}{} sec{}",
-            us / SECOND % 60,
+            "{}{}{} sec{}",
+            if us < 0 { "-" } else { "" },
+            us.abs() / SECOND % 60,
             fraction(us),
-            if us % MINUTE == SECOND { "" } else { "s" }
+            if us.abs() % MINUTE == SECOND { "" } else { "s" }
         ));
     }
     if fields.is_empty() {
         fields.push("0".into());
     }
-    if value.micros < 0 {
+    if ago {
         fields.push("ago".into());
     }
     Ok(format!("@ {}", fields.join(" ")))
