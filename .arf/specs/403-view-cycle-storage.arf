@@ -1,0 +1,15 @@
+what = "Distinguish a corrupted recursive view binding from a legal recursive rule at restart."
+why = "Redirecting the first integer column to a compatible recursive descriptor leaves a recoverable definition."
+how = "Redirect a second-column reference to a one-column view, verify the rewritten record checksums and identity, and require the missing attribute diagnostic."
+backup = "Retain valid recursion across restart and verify SQLSTATE 42P17 when selecting from it."
+[context]
+id = "403-view-cycle-storage"
+status = "complete"
+branch = "feat/view-cycle-storage"
+depends_on = ["256-recursive-view-locks", "011b84-durable-views"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/view.c", "src/backend/rewrite/rewriteHandler.c"]
+acceptance = ["Recover valid recursive views and reject an invalid self-reference in checkpoint and WAL records with verified checksums."]
+validation = ["python3 tests/storage.py StorageTest.test_view_corruption_rejected_with_valid_checksums StorageTest.test_view_definitions_and_reads_survive_recovery", "python3 tests/recursive_view_locks.py"]
+evidence = ["docs/RECURSIVE-VIEW-LOCKS.md"]
