@@ -2450,14 +2450,15 @@ class StorageTest(unittest.TestCase):
                     (1,'2000-01-01 04:00:00.123456-08'),
                     (2,'2026-03-08 02:30:00 America/Los_Angeles'),
                     (3,'2026-11-01 01:30:00 America/Los_Angeles'),
-                    (4,'infinity'),(5,'-infinity'),(6,NULL)""")
+                    (4,'infinity'),(5,'-infinity'),(6,NULL),(7,'4713-01-01 BC')""")
                 server.kill()
                 restored = self.start(root, checkpoint=checkpoint)
                 self.assertEqual(self.ok(restored, 'SELECT id, occurred FROM zoned_instants ORDER BY id'),
                                  '1|2000-01-01 12:00:00.123+00\n'
                                  '2|2026-03-08 10:30:00+00\n'
                                  '3|2026-11-01 09:30:00+00\n'
-                                 '4|infinity\n5|-infinity\n6|\n')
+                                 '4|infinity\n5|-infinity\n6|\n'
+                                 '7|4713-01-01 00:00:00+00 BC\n')
                 with restored.client() as sock:
                     sock.sendall(packet(b'Q', b"SET TimeZone='America/Los_Angeles'\0"))
                     messages = until_ready(sock)
@@ -2469,7 +2470,8 @@ class StorageTest(unittest.TestCase):
                                      [b'2000-01-01 04:00:00.123-08',
                                       b'2026-03-08 03:30:00-07',
                                       b'2026-11-01 01:30:00-08',
-                                      b'infinity', b'-infinity', None])
+                                      b'infinity', b'-infinity', None,
+                                      b'4714-12-31 16:07:02-07:52:58 BC'])
                     sock.sendall(packet(b'Q', b"SET TimeZone='UTC'\0"))
                     messages = until_ready(sock)
                     self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
@@ -2487,7 +2489,7 @@ class StorageTest(unittest.TestCase):
             self.ok(server, "INSERT INTO zoned_instants VALUES ('2000-01-01 00:00:00Z')")
             server.kill()
             for label, precision, value, error in [
-                ('below-bound', 0, -63_082_281_600_000_001, 'stored value does not match column type'),
+                ('below-bound', 0, -211_810_204_801_000_000, 'stored value does not match column type'),
                 ('above-bound', 0, 290_292_422_400_000_000, 'stored value does not match column type'),
                 ('rounding', 0, 1, 'stored value does not match column type'),
                 ('precision', 7, None, 'invalid stored column'),

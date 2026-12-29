@@ -1,3 +1,4 @@
+mod calendar;
 use super::{
     bind::{self, Bound, Kind},
     discovery::Kind as Scalar,
@@ -9,9 +10,13 @@ use super::{
 pub enum Operation {
     Setting,
     Convert,
+    Calendar(calendar::Function),
 }
 
 pub(super) fn bind(name: &str, mut args: Vec<Bound>, position: usize) -> Result<Bound> {
+    if matches!(name, "make_date" | "make_time" | "date_trunc") {
+        return calendar::bind(name, args, position);
+    }
     let invalid =
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
     let text = |arg: &mut Bound| -> Result<()> {
@@ -100,6 +105,9 @@ pub(super) fn evaluate(
         .collect::<Result<Vec<_>>>()?;
     if values.contains(&Value::Null) {
         return Ok(Value::Null);
+    }
+    if let Operation::Calendar(function) = op {
+        return calendar::evaluate(function, &values, ctx.timezone);
     }
     if matches!(op, Operation::Setting) {
         if let [Value::Text(key)] = values.as_slice() {

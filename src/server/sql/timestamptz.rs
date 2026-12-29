@@ -3,7 +3,7 @@ use super::{timestamp, timezone::TimeZone, types::*};
 // A deliberately narrower finite domain than PostgreSQL's timestamp range.
 // The upper bound includes every representable UUIDv7 timestamp and uses
 // equivalent Gregorian cycles for future timezone offsets.
-pub const MIN: i64 = -63_082_281_600_000_000; // 0001-01-01 UTC
+pub const MIN: i64 = timestamp::MIN_TIMESTAMP + 38 * 86_400_000_000; // 4713-01-01 BC UTC
 pub const END: i64 = 290_292_422_400_000_000; // 11199-01-01 UTC, exclusive
 
 pub fn valid(value: i64) -> bool {
@@ -17,7 +17,7 @@ pub fn validate_input(value: i64) -> Result<()> {
     if !valid(value) {
         return Err(SqlError::new(
             "0A000",
-            "finite timestamptz values currently support UTC years 0001 through 11198",
+            "finite timestamptz values currently support UTC years 4713 BC through 11198 AD",
         ));
     }
     Ok(())
@@ -169,6 +169,18 @@ pub fn input(original: &str, session_zone: TimeZone) -> Result<i64> {
     if text.contains(',') {
         return long_date(text);
     }
+    // ISO output places BC after the UTC offset. Keep the era with the
+    // local calendar fields while parsing the zone independently.
+    let era = text
+        .rsplit_once(char::is_whitespace)
+        .and_then(|(prefix, suffix)| {
+            if suffix.eq_ignore_ascii_case("bc") || suffix.eq_ignore_ascii_case("ad") {
+                text = prefix.trim_end();
+                Some(suffix)
+            } else {
+                None
+            }
+        });
     let mut zone = session_zone;
     let mut offset = None;
     let mut explicit_zone = false;
@@ -202,7 +214,11 @@ pub fn input(original: &str, session_zone: TimeZone) -> Result<i64> {
             text = text[..at].trim_end();
         }
     }
-    let local = timestamp::input(text)?;
+    let local = if let Some(era) = era {
+        timestamp::input(&format!("{text} {era}"))?
+    } else {
+        timestamp::input(text)?
+    };
     if let Some(offset) = offset {
         let value = local
             .checked_sub(offset)
@@ -252,7 +268,7 @@ mod tests {
 
     #[test]
     fn supported_bounds_are_calendar_bounds() {
-        assert_eq!(timestamp::input("0001-01-01").unwrap(), MIN);
+        assert_eq!(timestamp::input("4713-01-01 BC").unwrap(), MIN);
         assert_eq!(timestamp::input("11199-01-01").unwrap(), END);
         for zone in [TimeZone::Utc, TimeZone::LosAngeles] {
             for value in [MIN, END - 1, i64::MIN, i64::MAX] {

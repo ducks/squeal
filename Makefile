@@ -472,6 +472,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/explain_series.py
 	python3 tests/pg_lsn.py
 	python3 tests/time_extract.py
+	python3 tests/date_constructors.py
 	python3 tests/time_input.py
 	python3 tests/time_zones.py
 	python3 tests/relation_visibility.py
