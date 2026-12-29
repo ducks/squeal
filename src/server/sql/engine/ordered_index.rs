@@ -418,6 +418,7 @@ impl Definition {
                         | Type::Date
                         | Type::Timestamp(_)
                         | Type::Timestamptz(_)
+                        | Type::Range(crate::sql::ranges::Kind::Numeric)
                         | Type::Uuid
                         | crate::sql::txid::XID8
                         | Type::Inet

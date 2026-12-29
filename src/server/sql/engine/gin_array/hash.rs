@@ -32,6 +32,7 @@ pub(in crate::sql::engine) fn resolve(
         "name_ops" => ty == Type::Name,
         "float4_ops" => ty == Type::Float4,
         "float8_ops" => ty == Type::Float8,
+        "range_ops" => ty == Type::Range(crate::sql::ranges::Kind::Numeric),
         "uuid_ops" => ty == Type::Uuid,
         "enum_ops" => matches!(ty, Type::Enum(_)),
         "macaddr_ops" | "macaddr8_ops" => ty.is_mac() && name.name == format!("{}_ops", ty.name()),
@@ -63,6 +64,17 @@ fn bytes(value: &[u8]) -> Key {
 
 pub(super) fn key(value: &Value) -> Option<Key> {
     Some(match value {
+        Value::Range(range) if range.kind == crate::sql::ranges::Kind::Numeric => {
+            // Reuse the flags and length framing of range_send. Endpoint
+            // display scale must not separate equal ranges into different buckets.
+            let key = range
+                .binary(|value| match value {
+                    Value::Numeric(n) => Ok(n.equality_key()),
+                    _ => Err(limit("invalid numeric range endpoint")),
+                })
+                .ok()?;
+            bytes(&key)
+        }
         Value::Uuid(v) => bytes(v.as_bytes()),
         Value::Scalar(crate::sql::discovery::Kind::Xid8, text) => {
             bytes(&text.parse::<u64>().ok()?.to_le_bytes())

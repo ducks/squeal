@@ -362,6 +362,7 @@ test-numeric-ranges:
 	python3 tests/range_aggregates.py
 	python3 tests/gist_ranges.py
 	python3 tests/range_exclusion.py
+	python3 tests/numrange_indexes.py
 
 test-upstream-sql: test-numeric-ranges
 	python3 tests/regress_module.py
