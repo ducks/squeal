@@ -1,0 +1,15 @@
+what = "Exercise recovery from the historical NOT NULL column set without names or constraint identities."
+why = "The synthetic legacy catalog retained identities keyed by names it removed, correctly triggering corruption detection."
+how = "Remove both later metadata generations from the migration sample, retain the invalid hybrid as a negative case, and verify regenerated names and OIDs after restart."
+backup = "Keep the engine's identity and shape validation unchanged."
+[context]
+id = "402-not-null-legacy-storage"
+status = "complete"
+branch = "feat/not-null-legacy-storage"
+depends_on = ["011b25-named-not-null", "120-constraint-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_constraint.h", "src/backend/catalog/pg_constraint.c"]
+acceptance = ["Exercise checkpoint and WAL migration, invalid metadata rejection, constraint enforcement, and identity persistence."]
+validation = ["cargo build --bin squeal && python3 tests/storage.py -k not_null && python3 tests/constraint_catalog.py"]
+evidence = ["docs/NOT-NULL-LEGACY-STORAGE.md"]
