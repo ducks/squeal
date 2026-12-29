@@ -20,6 +20,12 @@ impl Numeric {
         let val = self.output().parse::<f64>().expect("valid decimal");
         let weight = (val * PG_LOG10_E).clamp(-2000., 2000.) as i32;
         let scale = (16 - weight).max(i32::from(n.scale)).clamp(0, 1000);
+        if val >= 6000. {
+            return Err(numeric_overflow());
+        }
+        if val <= -6000. {
+            return input(&format!("0e-{scale}"));
+        }
         let coefficient = if n.digits.is_empty() {
             BigInt::ZERO
         } else {
@@ -33,7 +39,8 @@ impl Numeric {
 
 // x denotes a signed coefficient times 10^(-input_scale).
 pub(super) fn exp_scaled(x: &BigInt, input_scale: i32, output_scale: i32) -> Result<Numeric> {
-    if !(-8192..=8192).contains(&input_scale) || !(0..=1000).contains(&output_scale) {
+    if !(-8192..=i32::from(MAX_SCALE)).contains(&input_scale) || !(0..=1000).contains(&output_scale)
+    {
         return Err(SqlError::new(
             "54000",
             "exponential precision limit exceeded",

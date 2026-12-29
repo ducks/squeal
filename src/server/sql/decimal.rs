@@ -19,8 +19,8 @@
 
 use super::types::{Result, SqlError};
 use std::cmp::Ordering;
-const MAX_SCALE: u16 = 16383;
-const MAX_BEFORE_DECIMAL: i32 = 131072;
+pub(super) const MAX_SCALE: u16 = 16383;
+pub(super) const MAX_BEFORE_DECIMAL: i32 = 131072;
 
 #[derive(Clone, Debug)]
 pub(super) struct Number {
@@ -32,7 +32,7 @@ pub(super) struct Number {
     pub(super) scale: u16,
 }
 
-fn numeric_overflow() -> SqlError {
+pub(super) fn numeric_overflow() -> SqlError {
     SqlError::new("22003", "value overflows numeric format")
 }
 

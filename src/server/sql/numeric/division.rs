@@ -43,8 +43,7 @@ impl Numeric {
         };
 
         // Equalize input scales for the remainder. For a quotient, shift
-        // the numerator by the output scale as well. Each input is already
-        // bounded by MAX_DECIMAL and the division scale is at most 1000.
+        // the numerator by the output scale as well.
         let common = a.scale.max(b.scale);
         let scale = match mode {
             Division::Decimal => division_scale(a, b),
@@ -56,8 +55,18 @@ impl Numeric {
         } else {
             scale
         };
-        let numerator = coefficient(a, common + shift);
-        let denominator = coefficient(b, common);
+        // Cancel shared implicit zeros before bigint conversion. For example
+        // 6e131071 / 1e131071 needs only a handful of significant digits.
+        let left = a.point + i32::from(common + shift);
+        let right = b.point + i32::from(common);
+        let cancel = if mode == Division::Remainder {
+            0
+        } else {
+            (left - a.digits.len() as i32).min(right - b.digits.len() as i32)
+        };
+        check_work((left.max(right) - cancel) as usize)?;
+        let numerator = shifted(a, left - cancel);
+        let denominator = shifted(b, right - cancel);
         let magnitude = match mode {
             Division::Remainder => numerator % denominator,
             Division::Integral => numerator / denominator,
@@ -88,6 +97,7 @@ impl Numeric {
         // floor(2 * sqrt(n) * 10^scale) includes the half-unit needed
         // for rounding. Flooring the radicand preserves the integer root.
         let source_scale = n.scale.max(2 * scale);
+        check_work((n.point + i32::from(source_scale)) as usize)?;
         let mut radicand = coefficient(n, source_scale) << 2usize;
         if source_scale > 2 * scale {
             radicand /= BigUint::from(10u8).pow(u32::from(source_scale - 2 * scale));
@@ -110,17 +120,21 @@ impl Numeric {
             scale,
         }));
         if !result.valid() {
-            return Err(SqlError::new("54000", "numeric result limit exceeded"));
+            return Err(numeric_overflow());
         }
         Ok(result)
     }
 }
 
 pub(super) fn coefficient(n: &Number, scale: u16) -> BigUint {
+    shifted(n, n.point + i32::from(scale))
+}
+
+fn shifted(n: &Number, width: i32) -> BigUint {
     if n.digits.is_empty() {
         return BigUint::default();
     }
-    let shift = n.point + i32::from(scale) - n.digits.len() as i32;
+    let shift = width - n.digits.len() as i32;
     debug_assert!(shift >= 0);
     let digits = BigUint::parse_bytes(n.digits.as_bytes(), 10).expect("validated decimal digits");
     digits * BigUint::from(10u8).pow(shift as u32)

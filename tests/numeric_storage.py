@@ -47,6 +47,18 @@ class NumericStorageTest(unittest.TestCase):
                              "-Infinity\n-2.500\nInfinity\nNaN\n")
             server.kill()
 
+    def test_large_rows_recover_at_both_decimal_limits(self):
+        for checkpoint in [1, 1000]:
+            root = self.path / f"large-{checkpoint}"
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, "CREATE TABLE magnitudes (n numeric)")
+            self.ok(server, "INSERT INTO magnitudes VALUES (-9e131071 - 1e-16383)")
+            server.kill()
+            server = self.start(root)
+            self.assertEqual(self.ok(server, "SELECT n FROM magnitudes"),
+                             "-9" + "0" * 131071 + "." + "0" * 16382 + "1\n")
+            server.kill()
+
     def test_corrupt_numeric_default_payload_fails_recovery(self):
         for checkpoint in [1,1000]:
             root=self.path/f'source-{checkpoint}'
@@ -55,7 +67,7 @@ class NumericStorageTest(unittest.TestCase):
             self.ok(server,'INSERT INTO decimals VALUES (2.500)')
             server.kill()
             filename='checkpoint' if checkpoint==1 else 'wal'
-            for index,value in enumerate(['bad','1e4096','NaN!',{'digits':'1'}]):
+            for index,value in enumerate(['bad','1e131072','NaN!',{'digits':'1'}]):
                 corrupt=self.path/f'corrupt-{checkpoint}-{index}'
                 shutil.copytree(root,corrupt)
                 def mutate(catalog):

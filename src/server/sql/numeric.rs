@@ -1,11 +1,23 @@
 mod exponential;
 mod logarithm;
 
-use super::{decimal::Number, types::*};
+use super::{
+    decimal::{MAX_BEFORE_DECIMAL, MAX_SCALE, Number, numeric_overflow},
+    types::*,
+};
 use std::cmp::Ordering;
 
-// Keep input and expanded decimal storage bounded independently of wire limits.
-const MAX_DECIMAL: usize = 4096;
+// Leave room for signs, punctuation and exponent notation in text inputs.
+// Number enforces the separate weight and scale limits on the decoded value.
+const MAX_INPUT: usize = MAX_BEFORE_DECIMAL as usize + MAX_SCALE as usize + 32;
+
+// Bound costly radix conversions separately from storage and linear operations.
+fn check_work(digits: usize) -> Result<()> {
+    if digits > 32_768 {
+        return Err(SqlError::new("54000", "numeric calculation limit exceeded"));
+    }
+    Ok(())
+}
 
 mod discrete;
 mod division;
@@ -99,7 +111,7 @@ pub(super) fn prefix_len(text: &str) -> Option<usize> {
 }
 
 pub fn input(original: &str) -> Result<Numeric> {
-    if original.len() > MAX_DECIMAL {
+    if original.len() > MAX_INPUT {
         return Err(SqlError::new("54000", "numeric input limit exceeded"));
     }
     let text = original.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'));
@@ -159,9 +171,6 @@ pub fn input(original: &str) -> Result<Numeric> {
         return Err(invalid());
     }
     let number = Number::input(text.strip_prefix('+').unwrap_or(text))?;
-    if number.rendered_len() > MAX_DECIMAL {
-        return Err(SqlError::new("54000", "expanded numeric limit exceeded"));
-    }
     Ok(Numeric(Finite(number)))
 }
 
@@ -200,12 +209,12 @@ pub fn packed_modifier(typmod: i32) -> Result<Type> {
 
 impl Numeric {
     pub(super) fn round_scale(&mut self, scale: i16) {
-        self.rescale(scale, true);
+        self.rescale(i32::from(scale), true);
     }
 
-    fn rescale(&mut self, scale: i16, round: bool) {
+    fn rescale(&mut self, scale: i32, round: bool) {
         let Finite(number) = &mut self.0 else { return };
-        let keep = number.point + i32::from(scale);
+        let keep = number.point + scale;
         if keep < number.digits.len() as i32 {
             let round = round
                 && keep >= 0
@@ -228,7 +237,7 @@ impl Numeric {
                 if carry {
                     digits.insert(0, b'1');
                     number.point = if keep == 0 {
-                        1 - i32::from(scale)
+                        1 - scale
                     } else {
                         number.point + 1
                     };
@@ -278,8 +287,11 @@ impl Numeric {
         }
         // Align significant digits by decimal exponent and leave room for a carry.
         let scale = a.scale.max(b.scale);
-        let point = a.point.max(b.point).max(0) + 1;
-        let width = point as usize + usize::from(scale);
+        // Skip implied zeros common to both operands. Display scale remains
+        // independent of the arithmetic, even for exact cancellation.
+        let point = a.point.max(b.point) + 1;
+        let last = (a.point - a.digits.len() as i32).min(b.point - b.digits.len() as i32);
+        let width = (point - last) as usize;
         let mut columns = vec![0i8; width];
         for (n, factor) in [(&a, 1), (&b, if difference { -1 } else { 1 })] {
             for (slot, digit) in columns[(point - n.point) as usize..]
@@ -312,7 +324,7 @@ impl Numeric {
         }
         let value = Self(Finite(result));
         if !value.valid() {
-            return Err(SqlError::new("54000", "numeric result limit exceeded"));
+            return Err(numeric_overflow());
         }
         Ok(value)
     }
@@ -383,7 +395,6 @@ impl Numeric {
             }
             return Ok(Self::infinity(self.negative() != other.negative()));
         };
-        let limit = || SqlError::new("54000", "numeric result limit exceeded");
         let mut result = Number {
             digits: String::new(),
             point: 0,
@@ -391,37 +402,27 @@ impl Numeric {
             scale: a.scale + b.scale,
         };
         if !a.digits.is_empty() && !b.digits.is_empty() {
+            // A product has either m+n or m+n-1 digits. Keep powers of ten
+            // implicit and multiply only the significant coefficients.
+            if a.point + b.point - 1 > MAX_BEFORE_DECIMAL {
+                return Err(numeric_overflow());
+            }
             let width = a.digits.len() + b.digits.len();
-            // The product has width or width - 1 digits before removing
-            // trailing zeros, which still count toward the display limit.
-            if width > MAX_DECIMAL + 1 {
-                return Err(limit());
-            }
-            // Each column accumulates at most MAX_DECIMAL products of 9 * 9.
-            let mut columns = vec![0u32; width];
-            for (i, x) in a.digits.bytes().enumerate() {
-                for (j, y) in b.digits.bytes().enumerate() {
-                    columns[i + j + 1] += u32::from(x - b'0') * u32::from(y - b'0');
-                }
-            }
-            for i in (1..width).rev() {
-                columns[i - 1] += columns[i] / 10;
-                columns[i] %= 10;
-            }
-            let first = usize::from(columns[0] == 0);
-            result.point = a.point + b.point - first as i32;
+            check_work(width)?;
+            let coefficient = |n: &Number| {
+                num_bigint::BigUint::parse_bytes(n.digits.as_bytes(), 10).expect("decimal digits")
+            };
+            let digits = (coefficient(a) * coefficient(b)).to_str_radix(10);
+            result.point = a.point + b.point + digits.len() as i32 - width as i32;
             result.negative = a.negative != b.negative;
-            while columns.last() == Some(&0) {
-                columns.pop();
-            }
-            result.digits = columns[first..]
-                .iter()
-                .map(|&d| char::from(b'0' + d as u8))
-                .collect();
+            result.digits = digits.trim_end_matches('0').to_owned();
         }
-        let product = Numeric(Finite(result));
+        let mut product = Numeric(Finite(result));
+        if a.scale + b.scale > MAX_SCALE {
+            product.rescale(i32::from(MAX_SCALE), true);
+        }
         if !product.valid() {
-            return Err(limit());
+            return Err(numeric_overflow());
         }
         Ok(product)
     }
@@ -448,7 +449,7 @@ impl Numeric {
             return Err(SqlError::new("22003","numeric field overflow").detail(format!("A field with precision {precision}, scale {scale} must round to an absolute value less than {bound}.")));
         }
         if !self.valid() {
-            return Err(SqlError::new("54000", "expanded numeric limit exceeded"));
+            return Err(numeric_overflow());
         }
         Ok(self)
     }
@@ -474,7 +475,7 @@ impl Numeric {
     }
     pub fn valid(&self) -> bool {
         match &self.0 {
-            Finite(n) => n.valid() && n.rendered_len() <= MAX_DECIMAL,
+            Finite(n) => n.valid(),
             _ => true,
         }
     }
@@ -753,9 +754,14 @@ mod tests {
 
     #[test]
     fn sums_keep_scale_and_reject_unrepresentable_results() {
-        let big = input("1e4095").unwrap();
-        let tiny = input("1e-4094").unwrap();
-        assert_eq!(big.clone().combine(tiny, false).unwrap_err().code, "54000");
+        let big = input("9e131071").unwrap();
+        let tiny = input("1e-16383").unwrap();
+        let both = big.clone().combine(tiny, false).unwrap();
+        assert_eq!(input(&both.output()).unwrap(), both);
+        assert_eq!(
+            big.clone().combine(big.clone(), false).unwrap_err().code,
+            "22003"
+        );
         assert_eq!(big.clone().combine(big, true).unwrap().output(), "0");
         assert_eq!(
             input("0.100")
@@ -780,16 +786,13 @@ mod tests {
         ] {
             assert_eq!(product(a, b).unwrap().output(), expected);
         }
-        assert_eq!(product("1e4095", "1").unwrap().output().len(), MAX_DECIMAL);
-        for (a, b) in [("0e-4094", "0.0"), ("1e4095", "-1"), ("9e4095", "2")] {
-            assert_eq!(product(a, b).unwrap_err().code, "54000");
-        }
+        assert_eq!(product("1e131071", "-1").unwrap().output().len(), 131_073);
+        assert_eq!(product("9e131071", "2").unwrap_err().code, "22003");
         assert_eq!(
-            product(&"9".repeat(2049), &"1".repeat(2049))
-                .unwrap_err()
-                .code,
-            "54000"
+            product("5e-16383", "0.1").unwrap(),
+            input("1e-16383").unwrap()
         );
+        assert_eq!(product(&"9".repeat(32_768), "2").unwrap_err().code, "54000");
     }
 
     #[test]
@@ -800,9 +803,10 @@ mod tests {
                 serde_json::from_str::<Numeric>(&serde_json::to_string(value).unwrap()).is_err()
             );
         }
-        for value in ["1e4096", "1e-4096", &"1".repeat(4097)] {
-            assert_eq!(input(value).unwrap_err().code, "54000");
+        for value in ["1e131072", "1e-16384", &"1".repeat(131_073)] {
+            assert_eq!(input(value).unwrap_err().code, "22003");
         }
+        assert_eq!(input(&"1".repeat(MAX_INPUT + 1)).unwrap_err().code, "54000");
         assert!(input("1e4095").unwrap().valid());
         assert!(input("0.000").unwrap().valid());
         assert!(input("NaN").unwrap() > input("1e4095").unwrap());
