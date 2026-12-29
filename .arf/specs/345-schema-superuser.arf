@@ -1,0 +1,15 @@
+what = "Honor the current superuser flag when checking database CREATE for a schema."
+why = "A superuser selected with SET ROLE cannot create a schema without an explicit grant."
+how = "Check the active role directly and retain inherited explicit grants."
+backup = "Never inherit the superuser attribute from membership."
+[context]
+id = "345-schema-superuser"
+status = "complete"
+branch = "feature/schema-superuser"
+depends_on = ["317-database-acls"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/aclchk.c"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/schema_roles.py"]
+evidence = ["docs/SCHEMA-SUPERUSER.md"]
