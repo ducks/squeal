@@ -1,0 +1,15 @@
+what = "Allow the regression runner to request an in-memory Squeal database."
+why = "Replaying the full schedule repeatedly with synced WAL takes over half an hour."
+how = "Omit the server data directory only for explicit Squeal memory runs and record the storage mode."
+backup = "Keep synced storage by default, disallow the flag for PostgreSQL and preserve all qualification rules."
+[context]
+id = "373-memory-regression"
+status = "complete"
+branch = "feat/memory-regression"
+depends_on = ["310-upstream-century"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule"]
+acceptance = ["Verify negative controls, storage label and selected test qualification."]
+validation = ["cargo test --bin squeal-regress","cargo build --bin squeal-regress"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]

@@ -177,3 +177,24 @@ binary_coercible, expanded_record_identity, expanded_record_info and
 expanded_record_field_text. They depend on the PostgreSQL regression module.
 The isolated server does not load arbitrary PostgreSQL shared libraries.
 The setup file still fails and no dependent pass is awarded.
+
+## In-memory compatibility runs
+
+The optional `--in-memory` flag omits the Squeal data directory and records
+the volatile storage mode in report.json. The default still uses synced
+storage. The memory run retains the source and tool verification, original
+schedule, TAP parsing and prerequisite requirements. Use it for SQL
+compatibility only. It supplies no restart or durability evidence.
+
+```sh
+cargo test --bin squeal-regress
+cargo build --bin squeal-regress --bin squeal
+target/debug/squeal-regress run --engine squeal --server target/debug/squeal --reference-build .cache/core-reference --in-memory --profile boolean
+target/debug/squeal-regress run --engine squeal --server target/debug/squeal --reference-build .cache/core-reference --in-memory --profile boolean --negative-control
+target/debug/squeal-regress run --engine reference --in-memory
+```
+
+Nine runner unit tests passed. The boolean smoke test qualified one file.
+The negative control returned failure with zero matches and zero passes.
+The reference invocation rejected the flag. Both Squeal reports recorded
+in-memory storage. These development probes are separate from milestones.
