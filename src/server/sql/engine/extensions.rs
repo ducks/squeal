@@ -12,7 +12,10 @@ impl Catalog {
         if_not_exists: bool,
         path: super::super::SearchPath,
     ) -> Result<()> {
-        if !matches!(name, "hstore" | "pg_trgm" | "unaccent" | "vector") {
+        if !matches!(
+            name,
+            "btree_gin" | "hstore" | "pg_trgm" | "unaccent" | "vector"
+        ) {
             return Err(SqlError::new(
                 "0A000",
                 format!("extension {name} is not supported"),
@@ -69,7 +72,9 @@ impl Catalog {
                 }
             }
         }
-        let count = if name == "hstore" {
+        let count = if name == "btree_gin" {
+            crate::sql::scalar_gin::COUNT
+        } else if name == "hstore" {
             HSTORE_FUNCTIONS.len() + 2
         } else if name == "vector" {
             super::super::vector_catalog::ID_COUNT
@@ -84,6 +89,11 @@ impl Catalog {
         let mut registry = candidate.enum_types().clone();
         if name == "hstore" {
             registry.hstore = Some(HstoreInstallation::new(&ids)?);
+        } else if name == "btree_gin" {
+            registry.scalar_gin = Some(crate::sql::scalar_gin::Installation {
+                extension_oid: ids[0],
+                comment: Some("support for indexing common datatypes in GIN".into()),
+            });
         } else if name == "vector" {
             registry.vector = super::super::vector_catalog::State::Installed(
                 super::super::vector_catalog::Installation::new(&ids)?,
@@ -119,6 +129,12 @@ impl Catalog {
                 return Err(limit("missing vector installation"));
             };
             installation.comment = comment;
+        } else if name == "btree_gin" {
+            registry
+                .scalar_gin
+                .as_mut()
+                .expect("installed extension")
+                .comment = comment;
         } else if name == "hstore" {
             registry
                 .hstore

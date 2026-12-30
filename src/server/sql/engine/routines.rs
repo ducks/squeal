@@ -72,6 +72,7 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
         (747, "array_dims", Text, &[AnyArray], b'i'),
         (2091, "array_lower", Int4, &[AnyArray, Int4], b'i'),
         (2092, "array_upper", Int4, &[AnyArray, Int4], b'i'),
+        (338, "amvalidate", Bool, &[Oid], b'v'),
         (2079, "pg_table_is_visible", Bool, &[Oid], b's'),
         (2080, "pg_type_is_visible", Bool, &[Oid], b's'),
         (3423, "pg_partition_tree", Record, &[Regclass], b'v'),

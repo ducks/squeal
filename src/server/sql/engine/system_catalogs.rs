@@ -1179,6 +1179,14 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
                     Value::Text("1.8".into()),
                 ]
             })
+            .chain(registry.scalar_gin.iter().map(|t| {
+                vec![
+                    Value::Integer(i64::from(t.extension_oid)),
+                    Value::Text("btree_gin".into()),
+                    Value::Integer(2200),
+                    Value::Text("1.3".into()),
+                ]
+            }))
             .chain(registry.pg_trgm.iter().map(|t| {
                 vec![
                     Value::Integer(i64::from(t.extension_oid)),
@@ -1258,6 +1266,16 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
                     ]
                 })
             })
+            .chain(registry.scalar_gin.iter().filter_map(|t| {
+                t.comment.as_ref().map(|text| {
+                    vec![
+                        Value::Integer(i64::from(t.extension_oid)),
+                        Value::Integer(3079),
+                        Value::Integer(0),
+                        Value::Text(text.clone()),
+                    ]
+                })
+            }))
             .chain(registry.pg_trgm.iter().filter_map(|t| {
                 t.comment.as_ref().map(|text| {
                     vec![

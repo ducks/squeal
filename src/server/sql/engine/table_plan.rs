@@ -14,6 +14,7 @@ enum Access<'a> {
     Primary,
     Ordinary(&'a ordered_index::Definition),
     Unique,
+    Gin(&'a gin_array::Definition),
     Hash(&'a gin_array::Definition),
 }
 
@@ -474,6 +475,56 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        if scans.bitmapscan {
+            for (i, term) in plan.filters.iter().enumerate() {
+                let Kind::Binary(op, a, b) = &term.kind else {
+                    continue;
+                };
+                if !matches!(op.as_str(), "<" | "<=" | "=" | ">=" | ">") {
+                    continue;
+                }
+                let mut key = a.as_ref();
+                while let Kind::Cast(inner, _) = &key.kind {
+                    key = inner;
+                }
+                let Kind::Column(column) = key.kind else {
+                    continue;
+                };
+                let mut literal = b.as_ref();
+                while let Kind::Cast(inner, _) = &literal.kind {
+                    literal = inner;
+                }
+                if !matches!(literal.kind, Kind::Literal(_)) {
+                    continue;
+                }
+                if let Some(idx) = table
+                    .gin_indexes
+                    .iter()
+                    .find(|idx| idx.class.is_some() && idx.column == column)
+                {
+                    plan.index = Some(Index {
+                        name: &idx.name,
+                        column,
+                        access: Access::Gin(idx),
+                    });
+                    // Equality on an unmodified column makes that ORDER BY key constant.
+                    // Boolean predicates are simplified separately by the planner.
+                    if op == "="
+                        && a.ty != Type::Bool
+                        && a.ty == b.ty
+                        && (matches!(a.kind, Kind::Column(_))
+                            || (matches!(key.ty, Type::Character(_))
+                                && a.ty == Type::Scalar(crate::sql::discovery::Kind::Bpchar)))
+                    {
+                        plan.direction = order.filter(|(i, _)| *i == column).map(|(_, desc)| desc);
+                    }
+                    plan.conditions.push(plan.filters.remove(i));
+                    plan.bitmap = true;
+                    plan.disabled = false;
+                    return Some(plan);
+                }
+            }
+        }
         let mut best = 0;
         for index in indexes(table) {
             let mut score = 0;
@@ -675,11 +726,19 @@ impl<'a> Plan<'a> {
             // Materialize exact tuple bits first. Heap traversal then discards
             // index order and rechecks the condition against the source row.
             let mut bits = vec![0u64; rows.len().div_ceil(64)];
-            self.positions(index, |position, _| {
+            let mut mark = |position: usize| {
                 context.check_timeout()?;
                 bits[position / 64] |= 1u64 << (position % 64);
-                Ok(true)
-            })?;
+                Ok(())
+            };
+            if let Access::Gin(gin) = index.access {
+                gin.scalar_positions(self.conditions[0], context, mark)?;
+            } else {
+                self.positions(index, |pos, _| {
+                    mark(pos)?;
+                    Ok(true)
+                })?;
+            }
             for (block, mut word) in bits.into_iter().enumerate() {
                 while word != 0 {
                     let pos = block * 64 + word.trailing_zeros() as usize;
@@ -733,6 +792,7 @@ impl<'a> Plan<'a> {
                 |(n, _)| Scalar::Integer(*n),
                 |&(n, pos)| visit(pos, Some(n)),
             ),
+            Access::Gin(_) => unreachable!("GIN requires bitmap"),
             Access::Hash(hash) => {
                 let Scalar::Hash(value) = self.bounds.0.0 else {
                     unreachable!("hash equality")

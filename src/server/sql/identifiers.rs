@@ -100,6 +100,7 @@ pub(super) fn bind(
     let result = match (function, args.len()) {
         (Function::ArrayLength | Function::ArrayLower | Function::ArrayUpper, 2) => Type::Int4,
         (Function::ArrayDims, 1) => Type::Text,
+        (Function::AmValidate, 1) => Type::Bool,
         (Function::UserById, 1) => Type::Name,
         (Function::ArrayToString, 2 | 3) => Type::Text,
         (Function::Reverse, 1) if args[0].ty == Type::Bytea => Type::Bytea,
@@ -153,7 +154,7 @@ pub(super) fn bind(
             {
                 arg.ty
             }
-            (Function::UserById, 0)
+            (Function::AmValidate | Function::UserById, 0)
                 if matches!(
                     arg.ty,
                     Type::Int2
@@ -165,7 +166,7 @@ pub(super) fn bind(
                 *arg = coerce(arg.clone(), Type::Oid)?;
                 continue;
             }
-            (Function::UserById, 0) => Type::Oid,
+            (Function::AmValidate | Function::UserById, 0) => Type::Oid,
             (
                 Function::ArrayLength
                 | Function::ArrayLower
@@ -284,6 +285,17 @@ pub(super) fn evaluate(
         }
     }
     match (function, values) {
+        (Function::AmValidate, [Value::Integer(id)]) => context
+            .enums
+            .and_then(|r| r.scalar_gin.as_ref())
+            .and_then(|g| g.validate_class(*id as u32))
+            .map(Value::Bool)
+            .ok_or_else(|| {
+                SqlError::new(
+                    "0A000",
+                    "operator class validation is unsupported for this class",
+                )
+            }),
         (Function::UserById, [Value::Integer(id)]) => {
             let name = context
                 .relations

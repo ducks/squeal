@@ -186,9 +186,12 @@ pub(super) fn create(
         IndexKind::Brin => owner
             .brin_indexes
             .push(brin::Definition::build(name, &columns, target)?),
-        IndexKind::Gin => owner
-            .gin_indexes
-            .push(gin_array::Definition::build(name, &columns, target)?),
+        IndexKind::Gin => owner.gin_indexes.push(gin_array::Definition::build(
+            name,
+            &columns,
+            target,
+            catalog.enum_types().scalar_gin.as_ref(),
+        )?),
         IndexKind::Hash {
             class,
             predicate,

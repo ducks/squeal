@@ -390,6 +390,48 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
             _ => {}
         }
     }
+    if let Some(g) = &catalog.enum_types().scalar_gin {
+        for (id, (label, input, ops)) in g.classes() {
+            let ty = oid(input as u32);
+            let method = oid(2742);
+            let family = oid(id + 1);
+            let label = Value::Text(label.into());
+            match name {
+                "pg_opclass" => rows.push(vec![
+                    oid(id),
+                    method,
+                    label,
+                    oid(2200),
+                    family,
+                    ty,
+                    Value::Bool(true),
+                    oid(0),
+                ]),
+                "pg_opfamily" => rows.push(vec![family, method, label, oid(2200)]),
+                "pg_amop" => {
+                    let key = oid(match input {
+                        1043 => 25,
+                        650 => 869,
+                        _ => input as u32,
+                    });
+                    for (i, op) in ops.into_iter().enumerate() {
+                        rows.push(vec![
+                            oid(id + 2 + i as u32),
+                            family.clone(),
+                            key.clone(),
+                            key.clone(),
+                            Value::Integer(1 + i as i64),
+                            Value::Byte(b's'),
+                            oid(op),
+                            method.clone(),
+                            oid(0),
+                        ]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     btree_class::append(name, &mut rows);
     column_catalogs::relation(name, fields, rows)
 }

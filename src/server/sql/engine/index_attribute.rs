@@ -227,6 +227,9 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
             };
         }
         if let Some(i) = t.gin_indexes.iter().find(|i| i.name == index) {
+            if let Some(class) = i.class {
+                return Some(i64::from(class));
+            }
             return match (i.hash, oid) {
                 (true, 3906) => Some(10077),
                 (true, 4532) => Some(10081),

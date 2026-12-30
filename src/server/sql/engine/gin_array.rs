@@ -9,6 +9,7 @@ struct Word(String);
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
 enum Key {
+    Scalar(Box<Value>),
     Integer(i64),
     Hash(u32),
     // A thin pointer keeps existing array postings at their original size.
@@ -29,6 +30,7 @@ impl Key {
     fn bytes(&self) -> usize {
         std::mem::size_of::<Posting>()
             + match self {
+                Self::Scalar(v) => std::mem::size_of::<Value>() + v.bytes(),
                 Self::Lexeme(word) => std::mem::size_of::<Word>() + word.0.len(),
                 _ => 0,
             }
@@ -46,6 +48,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) hash: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) class: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     fillfactor: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     equality: Option<i64>,
@@ -59,6 +63,7 @@ pub(super) struct Definition {
 // Only extract's inputs affect posting contents. Column compatibility and
 // index options are checked separately on every validation.
 struct Proof {
+    scalar: bool,
     rows: Arc<()>,
     postings: Weak<Vec<Posting>>,
     column: usize,
@@ -66,7 +71,12 @@ struct Proof {
 }
 
 impl Definition {
-    pub(super) fn build(name: String, columns: &[usize], table: &Table) -> Result<Self> {
+    pub(super) fn build(
+        name: String,
+        columns: &[usize],
+        table: &Table,
+        gin: Option<&crate::sql::scalar_gin::Installation>,
+    ) -> Result<Self> {
         let &[column] = columns else {
             return Err(SqlError::new(
                 "0A000",
@@ -76,6 +86,7 @@ impl Definition {
         Self {
             name,
             hash: false,
+            class: gin.and_then(|g| g.class(table.columns[column].ty)),
             column,
             fillfactor: None,
             equality: None,
@@ -86,11 +97,49 @@ impl Definition {
         .rebuild(table)
     }
 
+    // Evaluate a single-column search once per distinct key, then expand
+    // matching posting lists into the heap bitmap. No heap reads here.
+    pub(super) fn scalar_positions(
+        &self,
+        condition: &Bound,
+        context: EvaluationContext,
+        mut visit: impl FnMut(usize) -> Result<()>,
+    ) -> Result<()> {
+        let mut key_row = vec![Value::Null; self.column + 1];
+        let mut tail = self.postings.as_slice();
+        while let Some((key, _)) = tail.first() {
+            context.check_timeout()?;
+            let Key::Scalar(value) = key else { break };
+            let end = tail.partition_point(|(k, _)| k == key);
+            key_row[self.column] = (**value).clone();
+            if bind::evaluate(condition, &key_row, &[], context)? == Value::Bool(true) {
+                for (_, pos) in &tail[..end] {
+                    visit(*pos)?;
+                }
+            }
+            tail = &tail[end..];
+        }
+        Ok(())
+    }
     fn check_column(&self, table: &Table) -> Result<()> {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid stored posting index name"));
         }
         let ty = table.columns.get(self.column).map(|c| c.ty);
+        if self.class.is_some() {
+            if self.hash
+                || self.fillfactor.is_some()
+                || self.equality.is_some()
+                || !ty.is_some_and(|ty| {
+                    crate::sql::scalar_gin::CLASSES
+                        .iter()
+                        .any(|c| c.1 == ty.oid())
+                })
+            {
+                return Err(limit("invalid scalar GIN definition"));
+            }
+            return Ok(());
+        }
         if self.hash {
             if self.fillfactor.is_some_and(|f| !(10..=100).contains(&f))
                 || (self.equality.is_some()
@@ -153,7 +202,8 @@ impl Definition {
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
         self.check_column(table)?;
         if self.validated.get().is_some_and(|proof| {
-            proof.column == self.column
+            proof.scalar == self.class.is_some()
+                && proof.column == self.column
                 && proof.equality == self.equality
                 && Arc::ptr_eq(&proof.rows, table.rows.snapshot())
                 && proof.postings.ptr_eq(&Arc::downgrade(&self.postings))
@@ -161,12 +211,22 @@ impl Definition {
             return Ok(());
         }
         let mut budget = MAX_BYTES;
-        if *self.postings != extract(self.column, &table.rows, 0, &mut budget, self.equality)? {
+        if *self.postings
+            != extract(
+                self.column,
+                &table.rows,
+                0,
+                &mut budget,
+                self.equality,
+                self.class.is_some(),
+            )?
+        {
             return Err(limit("invalid stored GIN or hash postings"));
         }
         // Arc::make_mut detaches even a unique vector from weak references.
         self.validated.get_or_init(|| {
             Arc::new(Proof {
+                scalar: self.class.is_some(),
                 rows: Arc::clone(table.rows.snapshot()),
                 postings: Arc::downgrade(&self.postings),
                 column: self.column,
@@ -216,6 +276,7 @@ fn extract(
     offset: usize,
     available: &mut usize,
     equality: Option<i64>,
+    scalar: bool,
 ) -> Result<Vec<Posting>> {
     let mut postings = Vec::new();
     for (position, row) in rows.iter().enumerate() {
@@ -231,6 +292,7 @@ fn extract(
         };
         match row.get(column) {
             Some(Value::Null) => push(Key::NullItem)?,
+            Some(v) if scalar => push(Key::Scalar(Box::new(v.clone())))?,
             Some(Value::TsVector(vector)) => {
                 // Canonical vectors already contain one entry per distinct lexeme.
                 let words = vector.lexemes();
@@ -273,6 +335,7 @@ pub(super) fn append(table: &mut Table, rows: &[Vec<Value>], mut available: usiz
             table.rows.len(),
             &mut available,
             index.equality,
+            index.class.is_some(),
         )?;
         let size = index.postings.len();
         let growth = index.directory_bytes(size + entries.len()) - index.directory_bytes(size);

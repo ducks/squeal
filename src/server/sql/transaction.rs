@@ -208,36 +208,38 @@ impl Database {
             _ => None,
         };
         // Reserve all identities for a multi-object DDL statement together across rollback.
-        let reserve_ids = matches!(
-            statement,
-            Statement::CastDdl(_)
-                | Statement::LoginEvent(super::parser::login::Command::Create(..), _)
-                | Statement::CreateHashClass(..)
-                | Statement::Administration(
-                    super::parser::Administration::CreateDomain(..)
-                        | super::parser::Administration::Schema(_)
-                        | super::parser::Administration::Operator(_)
-                        | super::parser::Administration::Comparison(_, Some(_))
-                        | super::parser::Administration::CreateRole { .. },
-                    _
-                )
-                | Statement::AddEnumValue(_)
-                | Statement::Create(..)
-                | Statement::Materialized(..)
-                | Statement::CreateAs(..)
-                | Statement::NullConstraint(..)
-                | Statement::ReplicaIdentity(..)
-                | Statement::AlterNotNull(..)
-                | Statement::AddKey(..)
-                | Statement::AddPrimaryKey(..)
-                | Statement::AddCheck(..)
-                | Statement::AddForeignKey(..)
-                | Statement::ChangeColumn(..)
-        ) || matches!(
-            &statement,
-            Statement::Administration(super::parser::Administration::RoleCommand(cmd), _)
-                if matches!(cmd.as_ref(), super::parser::RoleCommand::AddColumn(..))
-        );
+        let reserve_ids = matches!(&statement,Statement::CreateExtension(n,_,_) if n=="btree_gin")
+            || matches!(
+                statement,
+                Statement::CastDdl(_)
+                    | Statement::LoginEvent(super::parser::login::Command::Create(..), _)
+                    | Statement::CreateHashClass(..)
+                    | Statement::Administration(
+                        super::parser::Administration::CreateDomain(..)
+                            | super::parser::Administration::Schema(_)
+                            | super::parser::Administration::Operator(_)
+                            | super::parser::Administration::Comparison(_, Some(_))
+                            | super::parser::Administration::CreateRole { .. },
+                        _
+                    )
+                    | Statement::AddEnumValue(_)
+                    | Statement::Create(..)
+                    | Statement::Materialized(..)
+                    | Statement::CreateAs(..)
+                    | Statement::NullConstraint(..)
+                    | Statement::ReplicaIdentity(..)
+                    | Statement::AlterNotNull(..)
+                    | Statement::AddKey(..)
+                    | Statement::AddPrimaryKey(..)
+                    | Statement::AddCheck(..)
+                    | Statement::AddForeignKey(..)
+                    | Statement::ChangeColumn(..)
+            )
+            || matches!(
+                &statement,
+                Statement::Administration(super::parser::Administration::RoleCommand(cmd), _)
+                    if matches!(cmd.as_ref(), super::parser::RoleCommand::AddColumn(..))
+            );
         if reserve_ids {
             working.merge_relation_allocator(&self.catalog);
         }

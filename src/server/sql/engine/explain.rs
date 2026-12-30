@@ -335,6 +335,14 @@ pub(super) fn typed_expression(
         Kind::Literal(Value::Scalar(crate::sql::discovery::Kind::Bpchar, s)) => {
             format!("'{}'::bpchar", s.replace('\'', "''"))
         }
+        Kind::Literal(Value::Bool(b)) => b.to_string(),
+        Kind::Cast(inner, _)
+            if matches!(inner.ty, Type::Character(_))
+                && expr.ty == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
+                && matches!(inner.kind, Kind::Column(_)) =>
+        {
+            render(inner)?
+        }
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Literal(Value::Inet(ip)) => format!("'{}'::inet", ip.output(false)),
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
@@ -463,7 +471,21 @@ pub(super) fn clauses_with_context(
 ) -> Result<()> {
     let filters = clauses
         .iter()
-        .map(|filter| typed_expression(filter, sources, false, context))
+        .map(|filter| {
+            if name == "Recheck Cond" {
+                if let Kind::Binary(op, a, b) = &filter.kind {
+                    if let ("=", Kind::Literal(Value::Bool(truth))) = (op.as_str(), &b.kind) {
+                        let value = typed_expression(a, sources, false, context)?;
+                        return Ok(if *truth {
+                            value
+                        } else {
+                            format!("(NOT {value})")
+                        });
+                    }
+                }
+            }
+            typed_expression(filter, sources, false, context)
+        })
         .collect::<Result<Vec<_>>>()?;
     let text = match filters.as_slice() {
         [] => return Ok(()),
