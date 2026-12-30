@@ -325,9 +325,7 @@ pub(super) fn format_type(
     if let Some(super::array::Element::Domain(d)) = registry.enum_array(oid) {
         return Ok(format!("{}[]", format_type(d.oid() as u32, None, context)?));
     }
-    let name = if let Some(definition) =
-        registry.definitions.get(&oid).filter(|d| d.range.is_none())
-    {
+    let name = if let Some(definition) = registry.definitions.get(&oid) {
         super::regclass::quote(&definition.name)
     } else if let Some(kind) = registry.multirange(oid) {
         super::regclass::quote(&registry.definitions[&(kind.range().oid() as u32)].companion_name())
@@ -346,11 +344,13 @@ pub(super) fn format_type(
             _ => name.into(),
         }
     };
-    Ok(if context.search_path == super::SearchPath::Empty {
-        format!("public.{name}")
-    } else {
-        name
-    })
+    Ok(
+        if super::regtype::visible(oid, context) == Value::Bool(false) {
+            format!("public.{name}")
+        } else {
+            name
+        },
+    )
 }
 
 fn format_builtin(ty: Type, modifier: Option<i32>) -> Result<String> {

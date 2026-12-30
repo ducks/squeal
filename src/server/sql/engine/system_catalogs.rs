@@ -614,6 +614,23 @@ fn collations() -> Table {
     }
 }
 
+fn builtin_array(ty: Type) -> i32 {
+    // Some pinned catalog identities have no executable array codec yet.
+    // These OIDs are the array_type_oid fields from pg_type.dat.
+    if let Some(element) = super::super::array::Element::from_element_oid(ty.oid().into()) {
+        return element.oid();
+    }
+    match ty.oid() {
+        24 => 1008,
+        1266 => 1270,
+        2202..=2206 => ty.oid() + 5,
+        2275 => 1263,
+        2970 => 2949,
+        3734 | 3769 | 4089 | 4096 | 4191 => ty.oid() + 1,
+        _ => 0,
+    }
+}
+
 fn type_catalog() -> Table {
     let mut inputs: Vec<_> = super::super::functions::input_functions().collect();
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
@@ -656,6 +673,9 @@ fn type_catalog() -> Table {
                 ("typcollation", Type::Oid),
                 ("typowner", Type::Oid),
                 ("typrelid", Type::Oid),
+                ("typnamespace", Type::Oid),
+                ("typlen", Type::Int2),
+                ("typarray", Type::Oid),
             ],
         ),
         rows: inputs
@@ -755,6 +775,13 @@ fn type_catalog() -> Table {
                     Value::Integer(collation(ty).into()),
                     Value::Integer(10),
                     Value::Integer(0),
+                    Value::Integer(if super::super::regtype::information_schema(ty) {
+                        12423
+                    } else {
+                        11
+                    }),
+                    Value::Integer(ty.size().into()),
+                    Value::Integer(builtin_array(ty).into()),
                 ]
             })
             .collect::<Vec<_>>()
@@ -820,6 +847,34 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
     let mut table = type_catalog();
     let mut rows = table.rows.to_vec();
     let mut add = |oid: u32, name: &str, input, kind| {
+        use crate::sql::base::Layout;
+        let length = match kind {
+            b'e' => 4,
+            b'd' => registry.domain(oid).map_or(-1, |d| d.base().size()),
+            b'b' => match registry.base.types.get(&oid) {
+                Some(None)
+                | Some(Some(crate::sql::base::Definition {
+                    layout: Layout::Int4,
+                    ..
+                })) => 4,
+                Some(Some(crate::sql::base::Definition {
+                    layout: Layout::Int8,
+                    ..
+                })) => 8,
+                _ => -1,
+            },
+            _ => -1,
+        };
+        let array = match kind {
+            b'm' => registry
+                .definitions
+                .values()
+                .find(|d| d.multirange_oid == Some(oid)),
+            b'r' => None,
+            _ => registry.definitions.get(&oid),
+        }
+        .and_then(|d| d.array_oid)
+        .unwrap_or(0);
         rows.push(vec![
             Value::Integer(oid.into()),
             Value::Text(name.into()),
@@ -842,6 +897,9 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                     .unwrap_or(0)
                     .into(),
             ),
+            Value::Integer(2200),
+            Value::Integer(length.into()),
+            Value::Integer(array.into()),
         ]);
     };
     for (kind, name) in [
@@ -900,6 +958,9 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                     0
                 }),
                 Value::Integer(catalog.relation_owner(oid).into()),
+                Value::Integer(0),
+                Value::Integer(2200),
+                Value::Integer(-1),
                 Value::Integer(0),
             ]);
         }

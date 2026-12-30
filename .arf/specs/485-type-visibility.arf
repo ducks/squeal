@@ -1,0 +1,15 @@
+what = "Expose type namespaces, lengths, allocated array identities and pg_type_is_visible."
+why = "psql type discovery uses catalog metadata and search path visibility to filter types."
+how = "Resolve metadata from the built-in type inventory and user registry, distinguishing unknown OIDs and hidden namespaces."
+backup = "Return zero when no array identity exists. Limit visibility to the engine's supported type namespaces and search paths."
+[context]
+id = "485-type-visibility"
+status = "complete"
+branch = "feat/type-visibility"
+depends_on = ["482-multirange-subtypes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c","src/include/catalog/pg_type.dat","src/include/catalog/pg_proc.dat","src/bin/psql/describe.c"]
+acceptance = ["Compare built-in and user-defined type metadata, visibility under supported search paths, unknown identities and dropped types against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/type_visibility.py","make lint"]
+evidence = ["docs/TYPE-VISIBILITY.md"]

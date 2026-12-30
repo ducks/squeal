@@ -25,7 +25,7 @@ def observe(port):
                   "proisstrict, prosecdef, proparallel, prokind, proretset, proleakproof, proargtypes")
         check(f"SELECT {fields} FROM pg_catalog.pg_proc WHERE pronamespace=11 AND proname IN "
               "('abs','booleq','boolne','pg_input_is_valid','pg_input_error_info','pg_get_expr',"
-              "'pg_table_is_visible','pg_partition_ancestors','enum_first','enum_last','enum_range') "
+              "'pg_table_is_visible','pg_type_is_visible','pg_partition_ancestors','enum_first','enum_last','enum_range') "
               "ORDER BY oid")
         check("SELECT oid, proname, proargtypes::text, prorettype::regtype::text FROM pg_proc "
               "WHERE oid IN (60,84,6210,6211) ORDER BY oid")
