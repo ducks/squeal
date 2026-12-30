@@ -15,6 +15,8 @@ pub enum Function {
     TableIsVisible = 2079,
     TypeIsVisible = 2080,
     Publishable = 6121,
+    ArrayDims = 747,
+    ArrayLower = 2091,
     ArrayUpper = 2092,
     CurrentSchemas = 1403,
     NumaAvailable = 4099,
@@ -257,6 +259,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_table_is_visible", Function::TableIsVisible),
     ("pg_type_is_visible", Function::TypeIsVisible),
     ("pg_relation_is_publishable", Function::Publishable),
+    ("array_dims", Function::ArrayDims),
+    ("array_lower", Function::ArrayLower),
     ("array_upper", Function::ArrayUpper),
     ("current_schemas", Function::CurrentSchemas),
     ("pg_numa_available", Function::NumaAvailable),
@@ -872,7 +876,10 @@ mod tests {
                 | Function::DatabaseEncoding => {
                     format!("SELECT {name}()")
                 }
-                Function::ArrayUpper => format!("SELECT {name}(NULL::int[],1)"),
+                Function::ArrayDims => format!("SELECT {name}(NULL::int[])"),
+                Function::ArrayLower | Function::ArrayUpper => {
+                    format!("SELECT {name}(NULL::int[],1)")
+                }
                 Function::Overlay => format!("SELECT {name}(NULL PLACING NULL FROM NULL)"),
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::IsNormalized

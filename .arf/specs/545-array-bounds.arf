@@ -1,0 +1,15 @@
+what = "Support array_dims and array bounds on arrays and catalog vectors"
+why = "Procedure and index checks inspect the actual shape of zero-based vectors"
+how = "Share dimension handling with array_length and retain explicit lower bounds"
+backup = "Keep unsupported argument types rejected"
+[context]
+id = "545-array-bounds"
+status = "complete"
+branch = "feat/array-bounds"
+depends_on = ["540-upstream-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/catalog_vectors.py","make lint"]
+evidence = ["docs/ARRAY-BOUNDS.md"]

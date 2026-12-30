@@ -60,6 +60,8 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
             b's',
         ),
         (6121, "pg_relation_is_publishable", Bool, &[Regclass], b's'),
+        (747, "array_dims", Text, &[AnyArray], b'i'),
+        (2091, "array_lower", Int4, &[AnyArray, Int4], b'i'),
         (2092, "array_upper", Int4, &[AnyArray, Int4], b'i'),
         (2079, "pg_table_is_visible", Bool, &[Oid], b's'),
         (2080, "pg_type_is_visible", Bool, &[Oid], b's'),

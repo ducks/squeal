@@ -334,7 +334,6 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
-        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::TimestampAge(a, b)

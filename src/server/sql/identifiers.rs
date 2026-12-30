@@ -98,7 +98,8 @@ pub(super) fn bind(
         }
     }
     let result = match (function, args.len()) {
-        (Function::ArrayLength, 2) => Type::Int4,
+        (Function::ArrayLength | Function::ArrayLower | Function::ArrayUpper, 2) => Type::Int4,
+        (Function::ArrayDims, 1) => Type::Text,
         (Function::UserById, 1) => Type::Name,
         (Function::ArrayToString, 2 | 3) => Type::Text,
         (Function::Reverse, 1) if args[0].ty == Type::Bytea => Type::Bytea,
@@ -165,16 +166,33 @@ pub(super) fn bind(
                 continue;
             }
             (Function::UserById, 0) => Type::Oid,
-            (Function::ArrayLength | Function::ArrayToString, 0)
-                if matches!(arg.ty, Type::Array(_) | Type::AclArray) =>
-            {
+            (
+                Function::ArrayLength
+                | Function::ArrayLower
+                | Function::ArrayUpper
+                | Function::ArrayDims
+                | Function::ArrayToString,
+                0,
+            ) if matches!(arg.ty, Type::Array(_) | Type::AclArray) => {
                 continue;
             }
-            (Function::ArrayLength, 0) if super::discovery::vector_element(arg.ty).is_some() => {
+            (
+                Function::ArrayLength
+                | Function::ArrayLower
+                | Function::ArrayUpper
+                | Function::ArrayDims,
+                0,
+            ) if super::discovery::vector_element(arg.ty).is_some() => {
                 continue;
             }
-            (Function::ArrayLength, 0) => return Err(invalid()),
-            (Function::ArrayLength, 1) => Type::Int4,
+            (
+                Function::ArrayLength
+                | Function::ArrayLower
+                | Function::ArrayUpper
+                | Function::ArrayDims,
+                0,
+            ) => return Err(invalid()),
+            (Function::ArrayLength | Function::ArrayLower | Function::ArrayUpper, 1) => Type::Int4,
             (Function::ArrayToString, 0) => return Err(invalid()),
             (Function::ArrayToString, _) => Type::Text,
             (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
@@ -206,6 +224,36 @@ pub(super) fn bind(
     })
 }
 
+fn dimensions(function: Function, dims: &[Dimension], rest: &[Value]) -> Result<Value> {
+    let upper = |d: &Dimension| i64::from(d.lower) + d.length as i64 - 1;
+    if function == Function::ArrayDims {
+        if dims.is_empty() {
+            return Ok(Value::Null);
+        }
+        return Ok(Value::Text(
+            dims.iter()
+                .map(|d| format!("[{}:{}]", d.lower, upper(d)))
+                .collect(),
+        ));
+    }
+    let [Value::Integer(n)] = rest else {
+        return Ok(Value::Null);
+    };
+    let Some(d) = usize::try_from(*n)
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| dims.get(i))
+    else {
+        return Ok(Value::Null);
+    };
+    Ok(Value::Integer(match function {
+        Function::ArrayLength => d.length as i64,
+        Function::ArrayLower => i64::from(d.lower),
+        Function::ArrayUpper => upper(d),
+        _ => unreachable!(),
+    }))
+}
+
 pub(super) fn evaluate(
     function: Function,
     values: &[Value],
@@ -213,8 +261,14 @@ pub(super) fn evaluate(
     variadic: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
-    if matches!(function, Function::ArrayLength | Function::ArrayToString)
-        && input_type == Some(Type::AclArray)
+    if matches!(
+        function,
+        Function::ArrayLength
+            | Function::ArrayLower
+            | Function::ArrayUpper
+            | Function::ArrayDims
+            | Function::ArrayToString
+    ) && input_type == Some(Type::AclArray)
     {
         if let Some((Value::Text(text), rest)) = values.split_first() {
             let array = super::array::input(text, Element::Text, false, context)?;
@@ -242,22 +296,27 @@ pub(super) fn evaluate(
                 .map_or_else(|| format!("unknown (OID={id})"), |(n, _)| n.clone());
             Ok(Value::Text(name))
         }
-        (Function::ArrayLength, [Value::Scalar(kind, text), Value::Integer(n)])
-            if super::discovery::vector_element(Type::Scalar(*kind)).is_some() =>
-        {
-            Ok(if *n == 1 {
-                Value::Integer(text.split_ascii_whitespace().count() as i64)
-            } else {
-                Value::Null
-            })
-        }
-        (Function::ArrayLength, [Value::Array(array), Value::Integer(n)]) => {
-            Ok(usize::try_from(*n)
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .and_then(|i| array.dimensions.get(i))
-                .map_or(Value::Null, |d| Value::Integer(d.length as i64)))
-        }
+        (
+            Function::ArrayLength
+            | Function::ArrayLower
+            | Function::ArrayUpper
+            | Function::ArrayDims,
+            [Value::Scalar(kind, text), rest @ ..],
+        ) if super::discovery::vector_element(Type::Scalar(*kind)).is_some() => dimensions(
+            function,
+            &[Dimension {
+                lower: 0,
+                length: text.split_ascii_whitespace().count(),
+            }],
+            rest,
+        ),
+        (
+            Function::ArrayLength
+            | Function::ArrayLower
+            | Function::ArrayUpper
+            | Function::ArrayDims,
+            [Value::Array(array), rest @ ..],
+        ) => dimensions(function, &array.dimensions, rest),
         (Function::ArrayToString, [Value::Array(array), Value::Text(delimiter), rest @ ..]) => {
             let null = match rest {
                 [Value::Text(v)] => Some(v.as_str()),
