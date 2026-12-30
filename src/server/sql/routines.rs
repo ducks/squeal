@@ -253,10 +253,10 @@ impl Registry {
                 if sql.plpgsql
                     && (sql.module.is_some()
                         || sql.return_body
-                        || sql
-                            .args
-                            .iter()
-                            .any(|(_, ty)| *ty != Type::AnyEnum && polymorphic(*ty)))
+                        || sql.args.iter().any(|(_, ty)| {
+                            !matches!(ty, Type::AnyEnum | Type::AnyRange | Type::AnyMultiRange)
+                                && polymorphic(*ty)
+                        }))
                 {
                     return Err(SqlError::new(
                         "0A000",
@@ -432,6 +432,8 @@ fn supported(ty: Type) -> bool {
             | Type::Array(_)
             | Type::Numeric
             | Type::Int4Range
+            | Type::Int4MultiRange
+            | Type::MultiRange(_)
             | Type::Range(_)
             | Type::Date
             | Type::Timestamp(_)
@@ -474,6 +476,7 @@ fn scalar(expr: &Bound) -> bool {
                     && branches.iter().all(|(a, b)| scalar(a) && scalar(b))
             }
             Kind::RangeCall(_, args)
+            | Kind::MultiRange(_, args)
             | Kind::ArrayConstructor(_, args, _)
             | Kind::SqlCall(_, args)
             | Kind::BitString(_, args)
@@ -852,7 +855,7 @@ fn bind_resolved<'a>(
             || d.sql.as_ref().is_some_and(|sig| {
                 sig.polymorphic()
                     && sig
-                        .specialize(&actual)
+                        .specialize(&actual, context.enums)
                         .is_err_and(|err| err.code == "42883")
             })
             || !args.iter().zip(&types).all(|(a, t)| {
@@ -920,7 +923,7 @@ fn bind_resolved<'a>(
     let specialized;
     let sql = if sql.polymorphic() {
         arg_types = actual;
-        specialized = sql.specialize(&arg_types)?;
+        specialized = sql.specialize(&arg_types, context.enums)?;
         &specialized
     } else {
         sql
@@ -1034,7 +1037,7 @@ impl Call {
         }
         let specialized;
         let program = if sql.polymorphic() {
-            specialized = sql.specialize(&self.arg_types)?.compile(
+            specialized = sql.specialize(&self.arg_types, context.enums)?.compile(
                 &definition.body,
                 registry,
                 context.enums,

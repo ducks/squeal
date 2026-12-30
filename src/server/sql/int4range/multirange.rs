@@ -155,6 +155,12 @@ impl Op {
     }
 }
 
+impl Int4MultiRange {
+    pub(in crate::sql) fn merge(&self) -> Int4Range {
+        Int4Range(span(self.parts()))
+    }
+}
+
 type Interval = (Option<i32>, Option<i32>);
 
 // Positional operators consider only the outside edges, even across gaps.

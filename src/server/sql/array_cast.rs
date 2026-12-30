@@ -42,6 +42,8 @@ pub fn require_concrete(ty: Type) -> Result<()> {
             | Type::AnyCompatible
             | Type::AnyCompatibleArray
             | Type::AnyCompatibleRange
+            | Type::AnyMultiRange
+            | Type::AnyCompatibleMultiRange
             | Type::AnyElement
             | Type::AnyEnum
     ) {

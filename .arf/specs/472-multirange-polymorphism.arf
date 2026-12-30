@@ -1,0 +1,15 @@
+what = "Resolve exact and compatible polymorphic multirange routines."
+why = "PostgreSQL can infer a multirange, component range and element from a single actual argument."
+how = "Unify each family by component type, resolve the companion type, and evaluate multirange(range) with the original range identity."
+backup = "Reject mismatched components or missing companion types explicitly."
+[context]
+id = "472-multirange-polymorphism"
+status = "complete"
+branch = "feat/multirange-polymorphism"
+depends_on = ["417-range-polymorphism","462-custom-multiranges"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_coerce.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare inferred result and output types, compatible promotion, error details and range conversion."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_polymorphism.py","make lint"]
+evidence = ["docs/MULTIRANGE-POLYMORPHISM.md"]

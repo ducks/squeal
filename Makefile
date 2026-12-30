@@ -191,6 +191,7 @@ test-routines:
 	python3 tests/routine_integration.py
 	python3 tests/dynamic_scalar.py
 	python3 tests/range_polymorphism.py
+	python3 tests/multirange_polymorphism.py
 	python3 tests/range_outputs.py
 	python3 tests/trigger_writes.py
 	python3 tests/routine_storage.py

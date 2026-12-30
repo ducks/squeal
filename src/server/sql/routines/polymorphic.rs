@@ -1,5 +1,5 @@
 use super::{Result, Signature, SqlError, Type};
-use crate::sql::array::Element;
+use crate::sql::{array::Element, enums::Registry, ranges::multirange};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Family {
@@ -9,10 +9,15 @@ enum Family {
 
 fn family(ty: Type) -> Option<Family> {
     match ty {
-        Type::AnyElement | Type::AnyArray | Type::AnyRange | Type::AnyEnum => Some(Family::Exact),
-        Type::AnyCompatible | Type::AnyCompatibleArray | Type::AnyCompatibleRange => {
-            Some(Family::Compatible)
-        }
+        Type::AnyElement
+        | Type::AnyArray
+        | Type::AnyRange
+        | Type::AnyMultiRange
+        | Type::AnyEnum => Some(Family::Exact),
+        Type::AnyCompatible
+        | Type::AnyCompatibleArray
+        | Type::AnyCompatibleRange
+        | Type::AnyCompatibleMultiRange => Some(Family::Compatible),
         _ => None,
     }
 }
@@ -53,9 +58,18 @@ impl Resolution {
         if actual == Type::Unknown {
             return Ok(());
         }
-        let actual = match target {
-            Type::AnyRange | Type::AnyCompatibleRange => actual.domain_base(),
-            _ => actual,
+        // A multirange fixes the component range identity, even when a
+        // compatible family could otherwise widen the common element.
+        let (target, actual) = match target {
+            Type::AnyRange | Type::AnyCompatibleRange => (target, actual.domain_base()),
+            Type::AnyMultiRange | Type::AnyCompatibleMultiRange => {
+                let multi = actual.domain_base();
+                if !matches!(multi, Type::Int4MultiRange | Type::MultiRange(_)) {
+                    return Err(mismatch());
+                }
+                (Type::AnyRange, multirange::component_type(multi))
+            }
+            _ => (target, actual),
         };
         let element = match (target, actual.base_type()) {
             (Type::AnyArray | Type::AnyCompatibleArray, Type::Array(e)) => {
@@ -88,7 +102,7 @@ impl Resolution {
         Ok(())
     }
 
-    fn resolve(&self, ty: Type) -> Result<Type> {
+    fn resolve(&self, ty: Type, registry: Option<&Registry>) -> Result<Type> {
         let element = match self.element {
             Some(t) => t,
             None if family(ty) == Some(Family::Compatible) => Type::Text,
@@ -100,7 +114,10 @@ impl Resolution {
             }
         };
         match ty {
-            Type::AnyRange | Type::AnyCompatibleRange => {
+            Type::AnyRange
+            | Type::AnyCompatibleRange
+            | Type::AnyMultiRange
+            | Type::AnyCompatibleMultiRange => {
                 let range = self.range.ok_or_else(|| SqlError::new("42804",format!("could not determine polymorphic type {} because input has type unknown", ty.name())))?;
                 let subtype = match range {
                     Type::Range(kind) => kind.subtype(),
@@ -109,7 +126,11 @@ impl Resolution {
                 if subtype != element {
                     return Err(mismatch());
                 }
-                Ok(range)
+                if matches!(ty, Type::AnyMultiRange | Type::AnyCompatibleMultiRange) {
+                    multirange::union_type(range, registry).ok_or_else(mismatch)
+                } else {
+                    Ok(range)
+                }
             }
             Type::AnyArray | Type::AnyCompatibleArray => self
                 .array
@@ -132,14 +153,21 @@ impl Signature {
         let Some(group) = family(result) else {
             return Ok(());
         };
-        let range = matches!(result, Type::AnyRange | Type::AnyCompatibleRange);
-        if self.args.iter().any(|(_, ty)| {
-            if range {
-                *ty == result
-            } else {
-                family(*ty) == Some(group)
-            }
-        }) {
+        let range_type = |ty| {
+            matches!(
+                ty,
+                Type::AnyRange
+                    | Type::AnyCompatibleRange
+                    | Type::AnyMultiRange
+                    | Type::AnyCompatibleMultiRange
+            )
+        };
+        let range = range_type(result);
+        if self
+            .args
+            .iter()
+            .any(|(_, ty)| family(*ty) == Some(group) && (!range || range_type(*ty)))
+        {
             return Ok(());
         }
         let choices = match (group, range) {
@@ -160,7 +188,7 @@ impl Signature {
         )
     }
 
-    pub(super) fn specialize(&self, types: &[Type]) -> Result<Self> {
+    pub(super) fn specialize(&self, types: &[Type], registry: Option<&Registry>) -> Result<Self> {
         let mut result = self.clone();
         for group in [Family::Exact, Family::Compatible] {
             let mut resolution = Resolution::default();
@@ -177,7 +205,7 @@ impl Signature {
                 .chain(result.outputs.iter_mut().map(|o| &mut o.ty))
             {
                 if family(*target) == Some(group) {
-                    *target = resolution.resolve(*target)?;
+                    *target = resolution.resolve(*target, registry)?;
                 }
             }
         }
