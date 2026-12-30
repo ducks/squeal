@@ -17,8 +17,35 @@ pub(super) fn bind(
             format!("function {name} does not exist for these argument types"),
         )
     };
+    let f = match (f, args.as_slice()) {
+        (Function::ToBin | Function::ToOct | Function::ToHex, [arg]) => match arg.ty {
+            Type::Int4 => f,
+            Type::Int8 => match f {
+                Function::ToBin => Function::ToBin64,
+                Function::ToOct => Function::ToOct64,
+                _ => Function::ToHex64,
+            },
+            Type::Unknown | Type::Int2 => {
+                let ty = if arg.ty == Type::Int2 {
+                    "smallint"
+                } else {
+                    "unknown"
+                };
+                return Err(SqlError::new("42725", format!("function {name}({ty}) is not unique"))
+                    .hint("Could not choose a best candidate function. You might need to add explicit type casts."));
+            }
+            _ => return Err(invalid()),
+        },
+        _ => f,
+    };
     let (types, result) = match (f, args.as_slice()) {
         (Function::SplitPart, [_, _, _]) => (vec![Type::Text, Type::Text, Type::Int4], Type::Text),
+        (Function::ToBin | Function::ToOct | Function::ToHex, [_]) => {
+            (vec![Type::Int4], Type::Text)
+        }
+        (Function::ToBin64 | Function::ToOct64 | Function::ToHex64, [_]) => {
+            (vec![Type::Int8], Type::Text)
+        }
         (Function::Chr, [_]) => (vec![Type::Int4], Type::Text),
         (Function::RegexpMatch | Function::RegexpSplitToArray, [_, _] | [_, _, _]) => (
             vec![Type::Text; args.len()],
@@ -115,6 +142,12 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
         (Function::SplitPart, [Value::Text(text), Value::Text(separator), Value::Integer(n)]) => {
             Ok(Value::Text(split_part(text, separator, *n)?.to_owned()))
         }
+        (Function::ToBin, [Value::Integer(n)]) => Ok(Value::Text(format!("{:b}", *n as u32))),
+        (Function::ToOct, [Value::Integer(n)]) => Ok(Value::Text(format!("{:o}", *n as u32))),
+        (Function::ToHex, [Value::Integer(n)]) => Ok(Value::Text(format!("{:x}", *n as u32))),
+        (Function::ToBin64, [Value::Integer(n)]) => Ok(Value::Text(format!("{n:b}"))),
+        (Function::ToOct64, [Value::Integer(n)]) => Ok(Value::Text(format!("{n:o}"))),
+        (Function::ToHex64, [Value::Integer(n)]) => Ok(Value::Text(format!("{n:x}"))),
         (Function::Chr, [Value::Integer(n)]) => {
             if *n < 0 {
                 return Err(SqlError::new("22023", "character number must be positive"));

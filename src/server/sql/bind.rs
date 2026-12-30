@@ -3083,6 +3083,9 @@ fn bind_scalar(
             }
             if let Some(
                 f @ (Function::Sha256
+                | Function::ToBin
+                | Function::ToOct
+                | Function::ToHex
                 | Function::Decode
                 | Function::Encode
                 | Function::Chr
@@ -3101,7 +3104,14 @@ fn bind_scalar(
                     name,
                     args.iter().map(child).collect::<Result<_>>()?,
                     context,
-                );
+                )
+                .map_err(|err| {
+                    if matches!(f, Function::ToBin | Function::ToOct | Function::ToHex) {
+                        err.at(expr.position)
+                    } else {
+                        err
+                    }
+                });
             }
             if named(name) == Some(Function::TsRankCd) {
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;

@@ -1,0 +1,15 @@
+what = "Render integer values in binary, octal and hexadecimal."
+why = "Negative numbers require the selected integer overload's bit width."
+how = "Reject ambiguous int2, preserve int4 and int8 and use unsigned rendering of the selected width."
+backup = "Reject ambiguous or unsupported calls."
+[context]
+id = "499-integer-radix"
+status = "complete"
+branch = "feat/integer-radix"
+depends_on = ["495-upstream-zoned"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare the twelve upstream cases plus width boundaries and nulls."]
+validation = ["cargo build --bin squeal && python3 tests/integer_radix.py","make lint"]
+evidence = ["docs/INTEGER-RADIX.md"]
