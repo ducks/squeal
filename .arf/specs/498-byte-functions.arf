@@ -1,0 +1,15 @@
+what = "Read and update bytea bits and bytes, count set bits, calculate CRC and SHA-2 results, and encode and decode base64."
+why = "The pinned strings regression exercises binary strings beyond existing SHA-256, hex and escape support."
+how = "Use typed binary string dispatch, standard sha2 and base64 engines, and reflected CRC lookup tables."
+backup = "Preserve bit string overloads and byte budgets. Check indices before updates and report invalid inputs."
+[context]
+id = "498-byte-functions"
+status = "complete"
+branch = "feat/byte-functions"
+depends_on = ["475-bytea-position"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/backend/utils/adt/encode.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare pinned SQL, binary parameters, arbitrary bytes, base64 boundaries and errors with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/byte_functions.py && python3 tests/bytea_position.py"]
+evidence = ["docs/BYTE-FUNCTIONS.md"]
