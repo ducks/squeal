@@ -315,7 +315,7 @@ impl Session {
             AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
                 sources.table(self, name)
             }
-            StorageOptions(name, ..) if self.is_temporary(name) => {
+            ColumnStorage(name, ..) | StorageOptions(name, ..) if self.is_temporary(name) => {
                 name.schema = None;
                 return Ok(true);
             }
@@ -426,6 +426,7 @@ impl Session {
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::CreateAs(..)
+                | Statement::ColumnStorage(..)
                 | Statement::StorageOptions(..)
         );
         let delete = match &statement {

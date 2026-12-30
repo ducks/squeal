@@ -524,6 +524,7 @@ pub enum Statement {
     DropConstraint(RelationName, String),
     CatalogOptions(Box<(Expr, Expr)>),
     DatabaseAcl(Box<(Expr, Expr)>),
+    ColumnStorage(RelationName, String, bool),
     StorageOptions(RelationName, Vec<(String, String)>, bool),
     ChangeColumn(RelationName, String, Option<Type>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
@@ -5471,6 +5472,14 @@ impl Parser<'_> {
             if !set {
                 self.expect("drop")?;
             }
+            if set && self.eat("storage") {
+                let external = match self.identifier()?.as_str() {
+                    "external" => true,
+                    "default" | "extended" => false,
+                    _ => return Err(self.fail("unsupported storage strategy")),
+                };
+                return Ok(Statement::ColumnStorage(name, column, external));
+            }
             if self.eat("not") {
                 self.expect("null")?;
                 return Ok(Statement::AlterNotNull(name, column, set, only));
@@ -8564,6 +8573,7 @@ pub(super) fn validate_enum_references(
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::ColumnStorage(..)
         | Statement::StorageOptions(..)
         | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)

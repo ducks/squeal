@@ -150,7 +150,7 @@ impl Catalog {
                 return Err(limit("table row limit exceeded"));
             }
             if let Some(layout) = &mut table.heap {
-                layout.append(&table.columns, &rows)
+                layout.append(&table.columns, &rows, table.options.as_deref())
             }
             table.rows.extend(rows);
             table.rebuild_indexes()?;

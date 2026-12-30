@@ -2002,6 +2002,7 @@ impl Session {
                 | Statement::DropIndex(..)
                 | Statement::DatabaseAcl(..)
                 | Statement::CatalogOptions(..)
+                | Statement::ColumnStorage(..)
                 | Statement::StorageOptions(..)
                 | Statement::ChangeColumn(..)
                 | Statement::DropConstraint(..)

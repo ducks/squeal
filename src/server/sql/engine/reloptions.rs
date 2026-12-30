@@ -4,7 +4,18 @@ use super::*;
 pub(super) struct Storage {
     pub(super) main: Vec<String>,
     pub(super) toast: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) external: Vec<usize>,
     pub(super) toast_oid: Option<u32>,
+}
+
+impl Storage {
+    pub(super) fn target(&self) -> usize {
+        self.main
+            .iter()
+            .find_map(|v| integer_option(v.strip_prefix("toast_tuple_target=")?))
+            .map_or(super::toast::THRESHOLD, |n| n as usize)
+    }
 }
 
 pub(super) fn array(values: &[String]) -> Value {
@@ -71,6 +82,12 @@ fn check(key: &str, value: &str, toast: bool) -> Result<()> {
                 "true" | "false" | "on" | "off" | "0" | "1" | "yes" | "no"
             ) {
                 return Err(error("boolean"));
+            }
+        }
+        "toast_tuple_target" if !toast => {
+            let n = integer_option(value).ok_or_else(|| error("integer"))?;
+            if !(128..=8160).contains(&n) {
+                return Err(outside("128", "8160"));
             }
         }
         "fillfactor" | "parallel_workers" if !toast => {

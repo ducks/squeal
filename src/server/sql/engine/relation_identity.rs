@@ -100,6 +100,14 @@ impl Catalog {
                 };
                 sizes.insert(oid, size);
             }
+            if let Some(oid) = table.options.as_ref().and_then(|o| o.toast_oid) {
+                let size = if table.has_external() || table.heap.is_some() {
+                    table.layout().overflow_bytes()
+                } else {
+                    0
+                };
+                sizes.insert(oid, size);
+            }
             for index in &table.ordered_indexes {
                 if let Some(&oid) = self.relation_oids.get(index.name.as_ref()) {
                     sizes.insert(oid, index.allocation());
