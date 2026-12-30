@@ -2723,6 +2723,25 @@ enum SourceKind<'a> {
     ),
 }
 
+// Catalog scans can carry system columns alongside the stored attributes.
+// Keep them addressable by name without expanding them through either star.
+fn catalog_system_columns(plan: &SourcePlan<'_>, offset: usize, hidden: &mut BTreeSet<usize>) {
+    match &plan.kind {
+        SourceKind::Table(table, name) if super::regclass::catalog_oid(name).is_some() => {
+            for (index, column) in table.columns.iter().enumerate() {
+                if matches!(column.name.as_str(), "ctid" | "tableoid") {
+                    hidden.insert(offset + index);
+                }
+            }
+        }
+        SourceKind::Join(a, b, ..) => {
+            catalog_system_columns(a, offset, hidden);
+            catalog_system_columns(b, offset + a.columns.len(), hidden);
+        }
+        _ => {}
+    }
+}
+
 fn add_qualifier(qualifiers: &mut BTreeSet<String>, qualifier: &str) -> Result<()> {
     if !qualifiers.insert(qualifier.to_owned()) {
         return Err(SqlError::new(
@@ -3707,6 +3726,7 @@ fn prepare_select_arm<'a>(
                 binding,
             )?,
         };
+        catalog_system_columns(&plan, columns.len(), &mut system);
         if let SourceKind::Join(a, b, ..) = &plan.kind {
             for (base, child) in [(columns.len(), a), (columns.len() + a.columns.len(), b)] {
                 if let SourceKind::Heap(table, ..) = child.kind {
