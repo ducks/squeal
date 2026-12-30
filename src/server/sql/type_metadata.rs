@@ -1,0 +1,166 @@
+//! PostgreSQL 18.7 compatibility descriptors. Catalog lookup does not
+//! authorize an SQL call or expand the executable routine inventory.
+use super::{Type, Value, base, discovery, enums};
+mod data;
+
+// Pass by value, alignment, storage, and the procedure OIDs in FIELDS order.
+#[derive(Clone, Copy)]
+struct Layout(bool, u8, u8, [u32; 7]);
+
+pub(super) const FIELDS: [(&str, Type); 11] = [
+    ("typisdefined", Type::Bool),
+    ("typbyval", Type::Bool),
+    ("typalign", Type::Char),
+    ("typstorage", Type::Char),
+    ("typsubscript", Type::Regproc),
+    ("typoutput", Type::Regproc),
+    ("typreceive", Type::Regproc),
+    ("typsend", Type::Regproc),
+    ("typmodin", Type::Regproc),
+    ("typmodout", Type::Regproc),
+    ("typanalyze", Type::Regproc),
+];
+
+fn builtin(oid: u32) -> Layout {
+    let index = data::TYPES
+        .binary_search_by_key(&oid, |row| row.0)
+        .expect("registered type layout");
+    data::TYPES[index].1
+}
+
+impl Layout {
+    fn append(self, row: &mut Vec<Value>, defined: bool) {
+        row.extend([
+            Value::Bool(defined),
+            Value::Bool(self.0),
+            Value::Byte(self.1),
+            Value::Byte(self.2),
+        ]);
+        row.extend(self.3.map(Value::Procedure));
+    }
+}
+
+pub(super) fn append_builtin(row: &mut Vec<Value>, oid: u32) {
+    builtin(oid).append(row, true);
+}
+
+fn double_aligned(def: crate::sql::ranges::Definition) -> bool {
+    match def.subtype() {
+        Type::Composite(_) => true,
+        Type::Domain(_) => false, // Only integer domains have a range codec.
+        ty => builtin(ty.oid() as u32).1 == b'd',
+    }
+}
+
+pub(super) fn append_array(row: &mut Vec<Value>, registry: &enums::Registry, element: u32) {
+    let def = &registry.definitions[&element];
+    let double = registry.base.composites.contains_key(&element)
+        || def.range.is_some_and(double_aligned)
+        || matches!(registry.base.types.get(&element), Some(Some(d)) if d.layout == base::Layout::Int8);
+    // PostgreSQL arrays use integer alignment unless their element needs double alignment.
+    builtin(if double { 1016 } else { 1007 }).append(row, true);
+}
+
+const ENUM: Layout = Layout(true, b'i', b'p', [0, 3507, 3532, 3533, 0, 0, 0]);
+
+pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32, kind: u8) {
+    let layout = match kind {
+        b'c' => builtin(2249),
+        b'e' => ENUM,
+        b'r' | b'm' => {
+            let range = if kind == b'r' { oid } else { oid - 1 };
+            let mut meta = builtin(if kind == b'r' { 3904 } else { 4451 });
+            if registry
+                .definitions
+                .get(&range)
+                .and_then(|d| d.range)
+                .is_some_and(double_aligned)
+            {
+                meta.1 = b'd';
+            }
+            meta
+        }
+        b'd' => {
+            let mut meta = match registry.domain(oid).expect("registered domain").base() {
+                Type::Enum(_) => ENUM,
+                ty => builtin(ty.oid() as u32),
+            };
+            meta.3[2] = 2598; // domain_recv
+            meta.3[4] = 0;
+            meta.3[5] = 0;
+            meta
+        }
+        _ => match registry.base.types.get(&oid) {
+            Some(None) => {
+                return Layout(true, b'i', b'p', [0, 2399, 0, 0, 0, 0, 0]).append(row, false);
+            }
+            Some(Some(def)) => {
+                let mut meta = builtin(match def.layout {
+                    base::Layout::Text => 25,
+                    base::Layout::Int4 => 23,
+                    base::Layout::Int8 => 20,
+                });
+                meta.3 = [0, def.output, 0, 0, 0, 0, 0];
+                meta
+            }
+            None => {
+                let mut meta = Layout(false, b'i', b'x', [0; 7]);
+                if let Some(hstore) = registry.hstore.as_ref().filter(|h| h.type_oid == oid) {
+                    meta.3[1] = hstore.functions["hstore_out"];
+                    meta.3[3] = hstore.functions["hstore_send"];
+                }
+                meta
+            }
+        },
+    };
+    layout.append(row, true);
+}
+
+// OID, name, result, implementation, volatility, strict, parallel, leakproof, arguments.
+struct Routine(
+    u32,
+    &'static str,
+    u32,
+    &'static str,
+    u8,
+    bool,
+    u8,
+    bool,
+    &'static str,
+);
+
+pub(super) fn name(oid: u32) -> Option<&'static str> {
+    data::ROUTINES
+        .binary_search_by_key(&oid, |p| p.0)
+        .ok()
+        .map(|i| data::ROUTINES[i].1)
+}
+
+pub(super) fn lookup(name: &str) -> Option<u32> {
+    data::ROUTINES
+        .iter()
+        .find_map(|p| (p.1 == name).then_some(p.0))
+}
+
+pub(super) fn rows() -> impl Iterator<Item = Vec<Value>> {
+    data::ROUTINES.iter().map(
+        |&Routine(oid, name, result, src, volatility, strict, parallel, leak, args)| {
+            vec![
+                Value::Integer(oid.into()),
+                Value::Text(name.into()),
+                Value::Integer(11),
+                Value::Integer(result.into()),
+                Value::Integer(args.split_ascii_whitespace().count() as i64),
+                Value::Text(src.into()),
+                Value::Byte(volatility),
+                Value::Bool(strict),
+                Value::Bool(false),
+                Value::Byte(parallel),
+                Value::Byte(b'f'),
+                Value::Bool(false),
+                Value::Bool(leak),
+                Value::Scalar(discovery::Kind::OidVector, args.into()),
+            ]
+        },
+    )
+}

@@ -24,13 +24,16 @@ def compare(reference_client, native):
         return actual
 
     identities = execute(native, 'SELECT oid FROM pg_type WHERE oid < 16384 AND oid <> 8000 ORDER BY oid')
-    ids = ','.join(str(int(oid)) for oid, in identities)
-    assert len(identities) == len(set(ids.split(','))) >= 34
-    types = check('SELECT t.oid,t.typname,t.typelem,t.typdelim,t.typinput,r.rngsubtype,t.typtype,t.typbasetype '
-                  f'FROM pg_type t LEFT JOIN pg_range r ON t.oid=r.rngtypid WHERE t.oid IN ({ids}) ORDER BY t.oid')
-    inputs = check('SELECT t.oid,t.typname,p.oid,p.proname,p.pronamespace,p.prorettype,p.pronargs,p.prosrc,'
-                   'p.provolatile,p.proisstrict,p.prosecdef,p.proparallel,p.prokind,p.proretset '
-                   f'FROM pg_type t JOIN pg_proc p ON p.oid=t.typinput WHERE t.oid IN ({ids}) ORDER BY t.oid')
+    assert len(identities) == len({oid for oid, in identities}) >= 34
+    # Compare every identity within the parser's 128-element IN limit.
+    types, inputs = [], []
+    for i in range(0, len(identities), 128):
+        ids = ','.join(str(int(oid)) for oid, in identities[i:i+128])
+        types.extend(check('SELECT t.oid,t.typname,t.typelem,t.typdelim,t.typinput,r.rngsubtype,t.typtype,t.typbasetype '
+                      f'FROM pg_type t LEFT JOIN pg_range r ON t.oid=r.rngtypid WHERE t.oid IN ({ids}) ORDER BY t.oid'))
+        inputs.extend(check('SELECT t.oid,t.typname,p.oid,p.proname,p.pronamespace,p.prorettype,p.pronargs,p.prosrc,'
+                       'p.provolatile,p.proisstrict,p.prosecdef,p.proparallel,p.prokind,p.proretset '
+                       f'FROM pg_type t JOIN pg_proc p ON p.oid=t.typinput WHERE t.oid IN ({ids}) ORDER BY t.oid'))
     assert len(identities) == len(types) == len(inputs)
     for sql in ["CREATE TYPE public.mood AS ENUM ('happy','sad')", 'BEGIN', 'CREATE EXTENSION hstore']:
         check(sql)

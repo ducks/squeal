@@ -106,6 +106,9 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
         ("void", 2278),
         ("record", 2249),
         ("pg_node_tree", 194),
+        ("internal", 2281),
+        ("cstring[]", 1263),
+        ("_cstring", 1263),
     ] {
         if trimmed.eq_ignore_ascii_case(ty)
             || trimmed.eq_ignore_ascii_case(&format!("pg_catalog.{ty}"))
@@ -146,6 +149,8 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
 pub fn output(oid: u32, context: EvaluationContext) -> String {
     match oid {
         2278 => "void".into(),
+        2281 => "internal".into(),
+        1263 => "cstring[]".into(),
         1034 => Type::AclArray.display_name().into(),
         2249 => "record".into(),
         _ => match column_functions::format_type(oid, None, context) {

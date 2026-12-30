@@ -1,4 +1,5 @@
 use super::{Column, Table, Type, Value};
+use crate::sql::type_metadata;
 use std::sync::OnceLock;
 
 pub(super) fn is_reserved(name: &str) -> bool {
@@ -55,7 +56,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 || !t.brin_indexes.is_empty()
         });
         let method = match kind {
-            b'r' => 2,
+            b'r' | b't' => 2,
             b'i' | b'I' => methods.get(name).copied().unwrap_or(403),
             _ => 0,
         };
@@ -458,6 +459,8 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                         ("rngcollation", Type::Oid),
                         ("rngsubdiff", Type::Regproc),
                         ("rngsubopc", Type::Oid),
+                        ("rngcanonical", Type::Regproc),
+                        ("rngmultitypid", Type::Oid),
                     ],
                 ),
                 rows: std::iter::once((3904, 23))
@@ -622,6 +625,7 @@ fn builtin_array(ty: Type) -> i32 {
     }
     match ty.oid() {
         24 => 1008,
+        1790 => 2201,
         1266 => 1270,
         2202..=2206 => ty.oid() + 5,
         2275 => 1263,
@@ -663,21 +667,25 @@ fn type_catalog() -> Table {
         columns: columns(
             "pg_type",
             &[
-                ("oid", Type::Oid),
-                ("typname", Type::Name),
-                ("typelem", Type::Oid),
-                ("typdelim", Type::Char),
-                ("typinput", Type::Regproc),
-                ("typtype", Type::Char),
-                ("typbasetype", Type::Oid),
-                ("typcollation", Type::Oid),
-                ("typowner", Type::Oid),
-                ("typrelid", Type::Oid),
-                ("typacl", Type::AclArray),
-                ("typnamespace", Type::Oid),
-                ("typlen", Type::Int2),
-                ("typarray", Type::Oid),
-            ],
+                &[
+                    ("oid", Type::Oid),
+                    ("typname", Type::Name),
+                    ("typelem", Type::Oid),
+                    ("typdelim", Type::Char),
+                    ("typinput", Type::Regproc),
+                    ("typtype", Type::Char),
+                    ("typbasetype", Type::Oid),
+                    ("typcollation", Type::Oid),
+                    ("typowner", Type::Oid),
+                    ("typrelid", Type::Oid),
+                    ("typacl", Type::AclArray),
+                    ("typnamespace", Type::Oid),
+                    ("typlen", Type::Int2),
+                    ("typarray", Type::Oid),
+                ][..],
+                &type_metadata::FIELDS,
+            ]
+            .concat(),
         ),
         rows: inputs
             .into_iter()
@@ -750,7 +758,7 @@ fn type_catalog() -> Table {
                     | Type::Array(_) => b'b',
                     Type::Unknown => unreachable!("unknown has no registered input function"),
                 };
-                vec![
+                let mut row = vec![
                     Value::Integer(ty.oid() as i64),
                     Value::Text(ty.name().into()),
                     Value::Integer(i64::from(match ty {
@@ -784,7 +792,9 @@ fn type_catalog() -> Table {
                     }),
                     Value::Integer(ty.size().into()),
                     Value::Integer(builtin_array(ty).into()),
-                ]
+                ];
+                type_metadata::append_builtin(&mut row, ty.oid() as u32);
+                row
             })
             .collect::<Vec<_>>()
             .into(),
@@ -802,16 +812,35 @@ fn range_row(oid: u32, subtype: i32, collation: u32, diff: u32) -> Vec<Value> {
         1700 => 3125,
         _ => unreachable!("built-in range subtype"),
     };
-    range_metadata(oid, subtype, collation, diff, class)
+    let (canonical, multi) = match oid {
+        3904 => (3914, 4451),
+        3906 => (0, 4532),
+        3908 => (0, 4533),
+        3910 => (0, 4534),
+        3912 => (3915, 4535),
+        3926 => (3928, 4536),
+        _ => unreachable!("built-in range type"),
+    };
+    range_metadata(oid, subtype, collation, diff, class, canonical, multi)
 }
 
-fn range_metadata(oid: u32, subtype: i32, collation: u32, diff: u32, class: i64) -> Vec<Value> {
+fn range_metadata(
+    oid: u32,
+    subtype: i32,
+    collation: u32,
+    diff: u32,
+    class: i64,
+    canonical: u32,
+    multi: u32,
+) -> Vec<Value> {
     vec![
         Value::Integer(oid.into()),
         Value::Integer(subtype.into()),
         Value::Integer(collation.into()),
         Value::Procedure(diff),
         Value::Integer(class),
+        Value::Procedure(canonical),
+        Value::Integer(multi.into()),
     ]
 }
 
@@ -838,6 +867,8 @@ pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
                 collation,
                 diff,
                 class,
+                0,
+                definition.multirange_oid.unwrap_or(0),
             ));
         }
     }
@@ -884,7 +915,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             _ => registry.definitions.get(&oid),
         };
         let array = definition.and_then(|d| d.array_oid).unwrap_or(0);
-        rows.push(vec![
+        let mut row = vec![
             Value::Integer(oid.into()),
             Value::Text(name.into()),
             Value::Integer(0),
@@ -922,7 +953,9 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             namespace(definition.and_then(|d| d.companion_schema.as_deref())),
             Value::Integer(length.into()),
             Value::Integer(array.into()),
-        ]);
+        ];
+        type_metadata::append_user(&mut row, registry, oid, kind);
+        rows.push(row);
     };
     for (kind, name) in [
         (super::super::vector_catalog::Kind::Dense, "vector"),
@@ -966,7 +999,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
     }
     for (&oid, def) in &registry.definitions {
         if let Some(array_oid) = def.array_oid {
-            rows.push(vec![
+            let mut row = vec![
                 Value::Integer(array_oid.into()),
                 Value::Text(def.array_name()),
                 Value::Integer(def.multirange_oid.unwrap_or(oid).into()),
@@ -985,7 +1018,9 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                 namespace(def.companion_schema.as_deref()),
                 Value::Integer(-1),
                 Value::Integer(0),
-            ]);
+            ];
+            type_metadata::append_array(&mut row, registry, oid);
+            rows.push(row);
         }
     }
     rows.sort_by(|a, b| a[0].cmp(&b[0]));
@@ -1184,7 +1219,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 140);
+        assert_eq!(types.rows.len(), 141);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -1239,11 +1274,11 @@ mod tests {
                 790, 791, 829, 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1011,
                 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040,
                 1041, 1042, 1043, 1082, 1083, 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231,
-                1266, 1560, 1561, 1562, 1563, 1700, 2202, 2203, 2204, 2205, 2206, 2275, 2276, 2277,
-                2283, 2950, 2951, 2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769, 3802,
-                3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927,
-                4072, 4073, 4089, 4096, 4191, 5038, 5039, 5069, 6150, 6151, 6157, 12436, 12437,
-                12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
+                1266, 1560, 1561, 1562, 1563, 1700, 1790, 2202, 2203, 2204, 2205, 2206, 2275, 2276,
+                2277, 2283, 2950, 2951, 2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769,
+                3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926,
+                3927, 4072, 4073, 4089, 4096, 4191, 5038, 5039, 5069, 6150, 6151, 6157, 12436,
+                12437, 12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -1266,7 +1301,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            123
+            124
         );
         assert_eq!(
             types
@@ -1298,7 +1333,7 @@ mod tests {
                 range_row(3926, 20, 0, 3923)
             ]
         );
-        assert_eq!(ranges.columns.len(), 5);
+        assert_eq!(ranges.columns.len(), 7);
         assert_eq!(ranges.columns[4].name, "rngsubopc");
         assert_eq!(ranges.columns[4].ty, Type::Oid);
         assert!(
