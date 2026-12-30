@@ -164,7 +164,7 @@ impl Session {
                         || (n.catalog_visible()
                             && (matches!(
                                 n.name.as_str(),
-                                "pg_class" | "pg_type" | "pg_namespace" | "pg_locks"
+                                "pg_class" | "pg_type" | "pg_enum" | "pg_namespace" | "pg_locks"
                             ) || superuser
                                 && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })

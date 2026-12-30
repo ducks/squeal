@@ -848,6 +848,14 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
     let registry = catalog.enum_types();
     let mut table = type_catalog();
     let mut rows = table.rows.to_vec();
+    let namespace = |schema: Option<&str>| {
+        Value::Integer(
+            schema
+                .and_then(|s| catalog.namespaces.oid(s))
+                .unwrap_or(2200)
+                .into(),
+        )
+    };
     let mut add = |oid: u32, name: &str, input, kind| {
         use crate::sql::base::Layout;
         let length = match kind {
@@ -867,16 +875,15 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             },
             _ => -1,
         };
-        let array = match kind {
+        let definition = match kind {
             b'm' => registry
                 .definitions
                 .values()
                 .find(|d| d.multirange_oid == Some(oid)),
             b'r' => None,
             _ => registry.definitions.get(&oid),
-        }
-        .and_then(|d| d.array_oid)
-        .unwrap_or(0);
+        };
+        let array = definition.and_then(|d| d.array_oid).unwrap_or(0);
         rows.push(vec![
             Value::Integer(oid.into()),
             Value::Text(name.into()),
@@ -912,7 +919,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
-            Value::Integer(2200),
+            namespace(definition.and_then(|d| d.companion_schema.as_deref())),
             Value::Integer(length.into()),
             Value::Integer(array.into()),
         ]);
@@ -975,7 +982,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                 Value::Integer(catalog.relation_owner(oid).into()),
                 Value::Integer(0),
                 Value::Null,
-                Value::Integer(2200),
+                namespace(def.companion_schema.as_deref()),
                 Value::Integer(-1),
                 Value::Integer(0),
             ]);
