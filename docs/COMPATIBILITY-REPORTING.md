@@ -2,18 +2,18 @@
 
 ## In-memory SQL compatibility
 
-At 2a44d54c, Squeal passed **115 of 235** unchanged PostgreSQL 18.7
-files in memory. The full schedule added type_sanity and retained
-[all 114 previous passes](../evidence/milestones/512-upstream-encoding.json).
-Reaching 202 requires 87 more files.
+At 056ed530, Squeal passed **116 of 235** unchanged PostgreSQL 18.7
+files in memory. The full schedule added expressions and retained
+[all 115 previous passes](../evidence/milestones/526-upstream-types.json).
+Reaching 202 requires 86 more files.
 
 Both engines independently passed all 85 standalone files. Squeal
 passed setup alone. The full run finished with pg_regress exit 1 and
-118 output mismatches. Two of the 117 raw matches are excluded.
+117 output mismatches. Two of the 118 raw matches are excluded.
 collate.icu.utf8 skipped its checks and select_distinct_on depends on
-a failed create_index. Six files failed directly and 114 were blocked.
+a failed create_index. Five files failed directly and 114 were blocked.
 
-The [recorded evidence](../evidence/milestones/526-upstream-types.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/534-upstream-expressions.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -27,6 +27,53 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## User-defined comparisons (534)
+
+The unchanged expressions file matched byte for byte. Its last transaction
+[stores an integer-backed base type](BASE-INT-STORAGE.md), defines
+[comparison functions](BASE-COMPARISONS.md) and [linked equality
+operators](BASE-OPERATORS.md), and registers a [default hash operator
+class](BASE-HASH-CLASS.md). Replacing the comparison routine changes the
+result of [IN and NOT IN](BASE-MEMBERSHIP.md) on null operands. Both short
+and long lists use a linear scan. Hashed membership and physical hash
+indexes on user base types remain open.
+
+The [catalog vector checks](CATALOG-VECTOR-LENGTHS.md) cover argument
+counts and conversion to regtype arrays. The [routine catalog](ROUTINE-LANGUAGES.md)
+reports language and variadic type OIDs for the registered functions.
+The focused comparison covered 407 built-ins and four user functions.
+Variadic function declarations are still unsupported.
+
+Each count sums added and removed output lines, excluding diff headers.
+
+| File | 526 | 534 | Result or remaining gap |
+| --- | ---: | ---: | --- |
+| expressions | 112 | 0 | Exact match |
+| stats_import | 1,091 | 1,091 | Restoring relation and attribute statistics |
+| tstypes | 1,122 | 1,122 | Nested tsquery operations and ranking |
+| opr_sanity | 1,282 | 1,264 | Aggregate and procedure catalogs |
+| horology | 2,461 | 2,461 | Date and timestamp input templates |
+| geometry | 4,440 | 4,440 | Geometric arithmetic and operators |
+
+Repeat the earlier focused suites and run the following in the Nix shell.
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+make test-sql
+make test-storage
+cargo build --bin squeal
+for t in base_operators base_comparisons base_hash_class base_int_storage \
+    catalog_vectors vector_comparisons create_cast create_operator operator_links \
+    hash_opclasses hash_functions routine_languages; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+Strict lint passed on Rust 1.86 and 1.99.1. Validation included 490 Rust
+tests (six ignored), 26 Python unit tests, 2,108 differential SQL statements
+and 205 storage tests.
 
 ## Type catalogs (526)
 
