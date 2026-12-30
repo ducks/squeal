@@ -2,8 +2,8 @@
 
 ## In-memory SQL compatibility
 
-At f6458f72, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
-files in memory. The [previous 108 files](../evidence/milestones/435-upstream-inputs.json)
+At e7a3f033, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
+files in memory. The [previous 108 files](../evidence/milestones/443-upstream-operators.json)
 all still pass. The four direct failures improved without adding any
 whole-file passes. Reaching 202 requires 94 more files.
 
@@ -14,7 +14,7 @@ and select_distinct_on depends on a failed create_index. Both remain excluded.
 After prerequisite checks, strings, timestamptz, interval and multirangetypes
 failed directly and 123 files were blocked.
 
-The [recorded evidence](../evidence/milestones/443-upstream-operators.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/451-upstream-fields.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,38 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Progress on direct failures (451)
+
+The four files below still fail. The combined number of added and removed
+lines in their output fell from 6,283 to 4,893. These counts exclude diff
+headers. One early error can cause many later differences.
+
+| File | Lines at 443 | Lines at 451 | First remaining difference |
+| --- | ---: | ---: | --- |
+| [strings](SUBSTRING-SIMILAR.md) | 1859 | 1604 | Replacement escapes and capture groups in regexp_replace |
+| [interval](STANDARD-INTERVALS.md) | 857 | 472 | ISO 8601 alternative date and time forms |
+| [timestamptz](EXTENDED-ZONES.md) | 2030 | 1899 | Lower bound at 4714 BC |
+| [multirangetypes](MULTIRANGE-STORAGE.md) | 1537 | 918 | Storing int4multirange for GiST tests |
+
+The [interval qualifier checks](INTERVAL-QUALIFIERS.md) compare field
+ranges, fractional precision and column metadata. Both multirange storage
+layouts passed restart checks. On one invalid range constructor, Squeal
+still sends column metadata before the error. Older binaries may reject
+stored timestamps beyond their previous limit.
+
+Run the checks from milestone 443 below plus the following commands
+in the project Nix shell.
+
+```sh
+for t in standard_intervals interval_qualifiers extended_zones substring_similar multirange_storage; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+Strict lint passed on Rust 1.86 and 1.99.1. The integrated build passed
+487 Rust tests (six ignored), 26 Python tests, the focused checks above,
+2,104 SQL comparisons, protocol checks and 205 storage tests.
 
 ## Progress on direct failures (443)
 
