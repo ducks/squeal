@@ -1882,6 +1882,14 @@ fn bind_scalar(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
+            } else if op == "~~"
+                && [a.ty, b.ty].contains(&Type::Bytea)
+                && [a.ty, b.ty]
+                    .iter()
+                    .all(|ty| matches!(ty, Type::Bytea | Type::Unknown))
+            {
+                a = coerce_with_context(a, Type::Bytea, context)?;
+                b = coerce_with_context(b, Type::Bytea, context)?;
             } else if matches!(op.as_str(), "~~" | "~~*" | "~" | "!~" | "~*" | "!~*") {
                 if ![a.ty, b.ty].iter().all(|ty| {
                     matches!(
@@ -2230,6 +2238,14 @@ fn bind_scalar(
                 *greatest,
                 args.iter().map(child).collect::<Result<_>>()?,
                 &positions,
+                context,
+            );
+        }
+        ExprKind::Call(name, args) if name == "pg_catalog.like_escape" => {
+            return super::binary_string::bind(
+                super::functions::Function::LikeEscape,
+                "like_escape",
+                args.iter().map(child).collect::<Result<_>>()?,
                 context,
             );
         }
@@ -3091,6 +3107,7 @@ fn bind_scalar(
                 | Function::RegexpSplitToArray
                 | Function::RegexpCount
                 | Function::RegexpInstr
+                | Function::LikeEscape
                 | Function::RegexpLike
                 | Function::RegexpSubstr
                 | Function::Substr),
@@ -4234,6 +4251,9 @@ fn evaluate_scalar(
                 },
                 "~~" | "~~*" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Bytes(text), Value::Bytes(pattern)) if op == "~~" => {
+                        Value::Bool(super::text_like::matches_bytes(&text, &pattern)?)
+                    }
                     (Value::Text(mut text), Value::Text(mut pattern)) => {
                         // PostgreSQL's C locale folds only ASCII letters.
                         if op == "~~*" {

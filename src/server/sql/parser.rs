@@ -2456,7 +2456,16 @@ impl Parser<'_> {
                 let insensitive = self.eat("ilike");
                 if insensitive || self.eat("like") {
                     let op = if insensitive { "~~*" } else { "~~" };
-                    let right = self.expr(6)?;
+                    let mut right = self.expr(6)?;
+                    if self.eat("escape") {
+                        right = Expr {
+                            position: right.position,
+                            kind: ExprKind::Call(
+                                "pg_catalog.like_escape".into(),
+                                vec![right, self.expr(6)?],
+                            ),
+                        };
+                    }
                     left = Expr {
                         position,
                         kind: ExprKind::Binary(op.into(), Box::new(left), Box::new(right)),

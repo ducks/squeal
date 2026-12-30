@@ -21,9 +21,9 @@ The matcher retains two cursors at the most recent percent sign and
 retries the suffix one character later on mismatch. It does not recurse
 or allocate a pattern-sized buffer. Repeated matching can still take
 quadratic time. Each evaluation permits 4,194,304 matching steps plus
-linear scanning of wildcard runs, then returns SQLSTATE 54000. Custom
-ESCAPE clauses, non-default collations and
-quantified patterns remain unsupported.
+linear scanning of wildcard runs, then returns SQLSTATE 54000.
+[Custom ESCAPE clauses and binary LIKE](LIKE-ESCAPE.md) are covered by
+slice 496. Non-default collations and quantified patterns remain unsupported.
 
 ## Reproduction
 

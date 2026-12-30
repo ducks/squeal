@@ -19,6 +19,14 @@ pub(super) fn bind(
     };
     let (types, result) = match (f, args.as_slice()) {
         (Function::SplitPart, [_, _, _]) => (vec![Type::Text, Type::Text, Type::Int4], Type::Text),
+        (Function::LikeEscape, [pattern, escape]) => {
+            let ty = if [pattern.ty, escape.ty].contains(&Type::Bytea) {
+                Type::Bytea
+            } else {
+                Type::Text
+            };
+            (vec![ty, ty], ty)
+        }
         (Function::Chr, [_]) => (vec![Type::Int4], Type::Text),
         (Function::RegexpMatch | Function::RegexpSplitToArray, [_, _] | [_, _, _]) => (
             vec![Type::Text; args.len()],
@@ -114,6 +122,13 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
         }
         (Function::SplitPart, [Value::Text(text), Value::Text(separator), Value::Integer(n)]) => {
             Ok(Value::Text(split_part(text, separator, *n)?.to_owned()))
+        }
+        (Function::LikeEscape, [Value::Text(pattern), Value::Text(escape)]) => {
+            super::text_like::normalize(pattern.chars(), escape.chars()).map(Value::Text)
+        }
+        (Function::LikeEscape, [Value::Bytes(pattern), Value::Bytes(escape)]) => {
+            super::text_like::normalize(pattern.iter().copied(), escape.iter().copied())
+                .map(Value::Bytes)
         }
         (Function::Chr, [Value::Integer(n)]) => {
             if *n < 0 {

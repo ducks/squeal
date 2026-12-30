@@ -71,6 +71,7 @@ pub enum Function {
     ConcatWs = 3059,
     ToDate = 1780,
     Replace = 2087,
+    LikeEscape = 1637,
     Chr = 1621,
     RegexpMatch = 3396,
     RegexpSplitToArray = 2767,
@@ -292,6 +293,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("concat_ws", Function::ConcatWs),
     ("to_date", Function::ToDate),
     ("replace", Function::Replace),
+    ("like_escape", Function::LikeEscape),
     ("chr", Function::Chr),
     ("regexp_match", Function::RegexpMatch),
     ("regexp_split_to_array", Function::RegexpSplitToArray),
@@ -558,6 +560,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        2009 => return Some("like_escape"),
         1698 | 2014 => return Some("position"),
         2763..=2764 => return Some("regexp_matches"),
         2765..=2766 => return Some("regexp_split_to_table"),
@@ -817,6 +820,7 @@ mod tests {
                 | Function::RegexpSplitToArray
                 | Function::RegexpCount
                 | Function::RegexpInstr
+                | Function::LikeEscape
                 | Function::RegexpLike
                 | Function::RegexpSubstr
                 | Function::Substr
