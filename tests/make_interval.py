@@ -9,6 +9,7 @@ def queries():
     result.extend(line for line in sql.splitlines() if line.startswith('select make_interval('))
     result.extend([
         'RESET IntervalStyle',
+        "SELECT parse_ident('a.b[]', strict => false), make_interval(mins := 1, days => 2)",
         'SELECT make_interval()',
         'SELECT make_interval(1,2,3,4,5,6,7.25)',
         'SELECT make_interval(2, days => -5, months := 1)',

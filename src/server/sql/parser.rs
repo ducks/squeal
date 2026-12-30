@@ -801,8 +801,8 @@ fn tokenize_mode(
                 i += 2;
             } else if i < chars.len()
                 && [
-                    "..", "::", ":=", "=>", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>",
-                    "<@", "||", "~~", "!~", "~=", "&&", "&<", "&>", "^+", "^-",
+                    "..", "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||",
+                    "~~", "!~", "~=", "&&", "&<", "&>", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -2812,6 +2812,17 @@ impl Parser<'_> {
         Ok(ExprKind::Call(format!("\0filtered.{name}"), args))
     }
 
+    // Other SQL and procedural parsers consume these symbols separately.
+    fn named_argument_marker(&self) -> bool {
+        let Some([left, right]) = self.tokens.get(self.cursor + 1..self.cursor + 3) else {
+            return false;
+        };
+        left.end + 1 == right.position
+            && matches!((&left.kind, &right.kind),
+            (TokenKind::Symbol(a), TokenKind::Symbol(b))
+                if matches!((a.as_str(), b.as_str()), (":", "=") | ("=", ">")))
+    }
+
     fn interval_arguments(&mut self, name: String) -> Result<ExprKind> {
         const NAMES: [&str; 7] = ["years", "months", "weeks", "days", "hours", "mins", "secs"];
         let position = self.tokens[self.cursor - 2].position;
@@ -2820,9 +2831,7 @@ impl Parser<'_> {
         let mut names = std::collections::BTreeSet::new();
         if !self.eat(")") {
             loop {
-                let key = if self.at_identifier()
-                    && matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind), Some(TokenKind::Symbol(op)) if op == ":=" || op == "=>")
-                {
+                let key = if self.at_identifier() && self.named_argument_marker() {
                     let key = self.identifier()?;
                     if !names.insert(key.clone()) {
                         return Err(SqlError::new(
@@ -2831,7 +2840,7 @@ impl Parser<'_> {
                         )
                         .at(self.tokens[self.cursor - 1].position));
                     }
-                    self.cursor += 1;
+                    self.cursor += 2;
                     Some(key)
                 } else {
                     if !names.is_empty() {

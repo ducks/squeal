@@ -1,0 +1,15 @@
+what = "Keep make_interval argument markers local to constructor parsing."
+why = "Combining these tokens globally broke four standalone regression files."
+how = "Recognize adjacent punctuation after parameter names and retain the existing shared tokenizer."
+backup = "Rerun the complete standalone profile and reject any lost pass."
+[context]
+id = "458-interval-argument-tokens"
+status = "complete"
+branch = "feat/interval-argument-tokens"
+depends_on = ["456-make-interval"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/test/regress/sql/name.sql","src/test/regress/sql/interval.sql"]
+acceptance = ["Keep both argument spellings while restoring parse_ident and procedural assignments."]
+validation = ["cargo build --bin squeal && python3 tests/make_interval.py && python3 tests/parse_ident.py && python3 tests/portal_startup.py","make lint"]
+evidence = ["docs/MAKE-INTERVAL.md"]
