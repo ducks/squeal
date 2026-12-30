@@ -75,6 +75,15 @@ pub(in crate::sql) fn decode(
     }) {
         text.replace_range(i..i + 1, " ");
     }
+    // A plus sign starts a displacement even without a space. A third
+    // hyphen belongs to the date token and is a syntax error.
+    if let Some((date, _)) = text.split_once('+').filter(|(date, _)| {
+        zoned
+            && date.split('-').count() == 3
+            && date.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+    }) {
+        text.insert(date.len(), ' ');
+    }
     let mut tokens: Vec<_> = text.split_ascii_whitespace().collect();
     if tokens.is_empty() || tokens.len() > 10 {
         return Err(syntax());

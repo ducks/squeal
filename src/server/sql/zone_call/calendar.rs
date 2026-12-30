@@ -15,10 +15,17 @@ pub enum Function {
     Truncate,
 }
 
-pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Bound> {
+pub(super) fn bind(
+    name: &str,
+    args: Vec<Bound>,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
     use Type::*;
     let invalid =
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
+    let can_cast_to_instant =
+        |ty: Type| matches!(ty, Unknown | Date | Timestamp(_) | Timestamptz(_));
     let (function, ty, targets): (_, _, &[Type]) = match (name, args.as_slice()) {
         ("make_interval", [_, _, _, _, _, _, _]) => (
             Function::MakeInterval,
@@ -33,18 +40,25 @@ pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Boun
         ),
         ("date_bin", [stride, source, origin])
             if matches!(stride.ty, Unknown | Scalar(super::Scalar::Interval))
-                && matches!(source.ty, Unknown | Timestamp(_))
-                && matches!(origin.ty, Unknown | Timestamp(_)) =>
+                && can_cast_to_instant(source.ty)
+                && can_cast_to_instant(origin.ty) =>
         {
-            (
-                Function::Bin,
-                Timestamp(None),
-                &[
-                    Scalar(super::Scalar::Interval),
+            let types = [source.ty, origin.ty];
+            if types.iter().any(|t| matches!(t, Timestamptz(_)))
+                || !types.iter().any(|t| matches!(t, Timestamp(_)))
+            {
+                (
+                    Function::Bin,
+                    Timestamptz(None),
+                    &[clock_types::INTERVAL, Timestamptz(None), Timestamptz(None)],
+                )
+            } else {
+                (
+                    Function::Bin,
                     Timestamp(None),
-                    Timestamp(None),
-                ],
-            )
+                    &[clock_types::INTERVAL, Timestamp(None), Timestamp(None)],
+                )
+            }
         }
         ("make_time", [_, _, _]) => (
             Function::MakeTime,
@@ -56,6 +70,22 @@ pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Boun
             Timestamp(None),
             &[Text, Timestamp(None)],
         ),
+        ("date_trunc", [_, value, _]) if can_cast_to_instant(value.ty) => (
+            Function::Truncate,
+            Timestamptz(None),
+            &[Text, Timestamptz(None), Text],
+        ),
+        ("date_trunc", [field, value])
+            if value.ty == Unknown && matches!(field.ty, Unknown | Text | Varchar(_) | Name) =>
+        {
+            let message = format!(
+                "function date_trunc({}, unknown) is not unique",
+                field.ty.display_name()
+            );
+            return Err(SqlError::new("42725",message)
+                .hint("Could not choose a best candidate function. You might need to add explicit type casts.")
+                .at(position));
+        }
         ("date_trunc", [_, value]) if matches!(value.ty, Date | Timestamptz(_)) => (
             Function::Truncate,
             Timestamptz(None),
@@ -79,7 +109,7 @@ pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Boun
             if !valid {
                 return Err(invalid());
             }
-            bind::coerce(arg, target)
+            bind::coerce_with_context(arg, target, context)
         })
         .collect::<Result<_>>()?;
     Ok(Bound {
@@ -261,7 +291,11 @@ fn truncate(field: &str, value: i64, zone: Option<TimeZone>) -> Result<i64> {
         return Ok(value);
     }
     let local = if let Some(zone) = zone {
-        timestamptz::to_timestamp(value, zone)?
+        // The intermediate local date may lie outside the unzoned input
+        // range even when the truncated instant fits in UTC.
+        value
+            .checked_add(i64::from(zone.offset(value)?.0) * 1_000_000)
+            .ok_or_else(timestamp_range)?
     } else {
         value
     };
@@ -292,16 +326,21 @@ fn truncate(field: &str, value: i64, zone: Option<TimeZone>) -> Result<i64> {
     };
     let start = (boundary - EPOCH)
         .checked_mul(DAY)
-        .filter(|&v| timestamp::valid_input(v))
         .ok_or_else(timestamp_range)?;
     if let Some(zone) = zone {
         timestamptz::from_timestamp(start, zone)
-    } else {
+    } else if timestamp::valid_input(start) {
         Ok(start)
+    } else {
+        Err(timestamp_range())
     }
 }
 
-pub(super) fn evaluate(function: Function, args: &[Value], zone: TimeZone) -> Result<Value> {
+pub(super) fn evaluate(
+    function: Function,
+    args: &[Value],
+    context: EvaluationContext,
+) -> Result<Value> {
     use Value::*;
     match (function, args) {
         (
@@ -342,12 +381,26 @@ pub(super) fn evaluate(function: Function, args: &[Value], zone: TimeZone) -> Re
                 Timestamp(origin),
             ],
         ) => Ok(Timestamp(bin(stride, *source, *origin)?)),
+        (
+            Function::Bin,
+            [
+                Scalar(super::Scalar::Interval, stride),
+                Timestamptz(source),
+                Timestamptz(origin),
+            ],
+        ) => Ok(Timestamptz(bin(stride, *source, *origin)?)),
+        (Function::Truncate, [Text(field), Timestamptz(value), Text(name)]) => {
+            let zone = super::timestamp::calendar_zone(name, context)?;
+            Ok(Timestamptz(truncate(field, *value, Some(zone))?))
+        }
         (Function::Truncate, [Text(field), Timestamp(value)]) => {
             Ok(Timestamp(truncate(field, *value, None)?))
         }
-        (Function::Truncate, [Text(field), Timestamptz(value)]) => {
-            Ok(Timestamptz(truncate(field, *value, Some(zone))?))
-        }
+        (Function::Truncate, [Text(field), Timestamptz(value)]) => Ok(Timestamptz(truncate(
+            field,
+            *value,
+            Some(context.timezone),
+        )?)),
         _ => Err(SqlError::new("XX000", "invalid calendar operands")),
     }
 }

@@ -25,7 +25,7 @@ pub(super) fn bind(
         name,
         "make_date" | "make_interval" | "make_time" | "date_trunc" | "make_timestamp" | "date_bin"
     ) {
-        return calendar::bind(name, args, position);
+        return calendar::bind(name, args, position, context);
     }
     let invalid =
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
@@ -139,7 +139,7 @@ pub(super) fn evaluate(
         return timestamp::evaluate(&values, ctx);
     }
     if let Operation::Calendar(function) = op {
-        return calendar::evaluate(function, &values, ctx.timezone);
+        return calendar::evaluate(function, &values, ctx);
     }
     if matches!(op, Operation::Setting) {
         if let [Value::Text(key)] = values.as_slice() {

@@ -25,6 +25,18 @@ fn resolve(name: &str, context: EvaluationContext) -> Option<TimeZone> {
     None
 }
 
+pub(super) fn calendar_zone(name: &str, context: EvaluationContext) -> Result<TimeZone> {
+    if let Some(zone) =
+        views::session_calendar_zone(context.timezone, name)?.or_else(|| resolve(name, context))
+    {
+        return Ok(zone);
+    }
+    let key = views::dynamic_zone(name).unwrap_or(name);
+    views::canonical(key)?
+        .map(TimeZone::Named)
+        .ok_or_else(|| SqlError::new("22023", format!("time zone \"{name}\" not recognized")))
+}
+
 pub(super) fn evaluate(values: &[Value], ctx: EvaluationContext) -> Result<Value> {
     let invalid = || SqlError::new("XX000", "invalid timestamp zone operands");
     let (input, zone) = values.split_last().ok_or_else(invalid)?;
