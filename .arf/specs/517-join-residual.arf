@@ -1,0 +1,15 @@
+what = "Keep integer comparisons in the residual filter of chained equality joins."
+why = "Type I/O checks compare two routines after joining both by OID."
+how = "Recognize infallible integer column comparisons in conjunctive filters."
+backup = "Keep candidate limits and require existing keys for each join."
+[context]
+id = "517-join-residual"
+status = "complete"
+branch = "feat/join-residual"
+depends_on = ["516-correlated-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/comma_joins.py","make lint"]
+evidence = ["docs/JOIN-RESIDUAL.md"]

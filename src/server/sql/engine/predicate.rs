@@ -398,6 +398,18 @@ pub(super) fn integer_literal(expr: &Bound) -> Option<(usize, i64)> {
     None
 }
 
+// Only infallible comparisons can be deferred past an equality probe.
+fn integer_comparison(term: &Bound) -> bool {
+    let Kind::Binary(op, a, b) = &term.kind else {
+        return false;
+    };
+    matches!(op.as_str(), "<>" | "!=" | "<" | ">" | "<=" | ">=")
+        && a.ty == b.ty
+        && matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
+        && integer_column(a).is_some()
+        && integer_column(b).is_some()
+}
+
 // Attach simple integer predicates as soon as their operands are available.
 // Preserve source order, original slots and the final WHERE recheck.
 pub(super) fn plan_chain(plan: &mut PreparedSelect<'_>) {
@@ -416,6 +428,7 @@ pub(super) fn plan_chain(plan: &mut PreparedSelect<'_>) {
     collect(filter, &mut terms);
     if terms.iter().any(|t| {
         integer_literal(t).is_none()
+            && !integer_comparison(t)
             && !(1..plan.plans.len()).any(|i| {
                 equality_pair(t, plan.plans[..i].iter().map(|p| p.columns.len()).sum()).is_some()
             })

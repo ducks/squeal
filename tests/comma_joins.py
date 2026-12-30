@@ -35,6 +35,9 @@ def observe(port):
                   "ON (t.a=l.a AND t.b=l.b AND t.t IN ('a','b')) "
                   f"WHERE i.id={n} AND i.id=l.a AND k.id=l.b ORDER BY 1,2,3")
         check("SELECT count(*) FROM items i, links l, items k WHERE i.id=l.a AND l.b=k.id")
+        for op in ("!=", "<>", "<", ">", "<=", ">="):
+            check("SELECT l.a,l.b FROM links l,items i,items j "
+                  f"WHERE l.a=i.id AND l.b=j.id AND i.id {op} j.id ORDER BY 1,2")
     return results
 
 
