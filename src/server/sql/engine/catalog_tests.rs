@@ -119,42 +119,54 @@ fn builtins_describe_real_types_without_becoming_stored_tables() {
                 Value::Integer(23),
                 Value::Integer(0),
                 Value::Procedure(3922),
-                Value::Integer(1978)
+                Value::Integer(1978),
+                Value::Procedure(3914),
+                Value::Integer(4451)
             ],
             vec![
                 Value::Integer(3906),
                 Value::Integer(1700),
                 Value::Integer(0),
                 Value::Procedure(3924),
-                Value::Integer(3125)
+                Value::Integer(3125),
+                Value::Procedure(0),
+                Value::Integer(4532)
             ],
             vec![
                 Value::Integer(3908),
                 Value::Integer(1114),
                 Value::Integer(0),
                 Value::Procedure(3929),
-                Value::Integer(3128)
+                Value::Integer(3128),
+                Value::Procedure(0),
+                Value::Integer(4533)
             ],
             vec![
                 Value::Integer(3910),
                 Value::Integer(1184),
                 Value::Integer(0),
                 Value::Procedure(3930),
-                Value::Integer(3127)
+                Value::Integer(3127),
+                Value::Procedure(0),
+                Value::Integer(4534)
             ],
             vec![
                 Value::Integer(3912),
                 Value::Integer(1082),
                 Value::Integer(0),
                 Value::Procedure(3925),
-                Value::Integer(3122)
+                Value::Integer(3122),
+                Value::Procedure(3915),
+                Value::Integer(4535)
             ],
             vec![
                 Value::Integer(3926),
                 Value::Integer(20),
                 Value::Integer(0),
                 Value::Procedure(3923),
-                Value::Integer(3124)
+                Value::Integer(3124),
+                Value::Procedure(3928),
+                Value::Integer(4536)
             ]
         ]
     );

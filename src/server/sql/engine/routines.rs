@@ -113,7 +113,8 @@ fn input_row(
         Value::Integer(namespace),
         Value::Integer(result.into()),
         Value::Integer(nargs),
-        Value::Text(name.into()),
+        // Legacy txid_snapshot_in shares the pg_snapshot implementation.
+        Value::Text(if oid == 2939 { "pg_snapshot_in" } else { name }.into()),
         Value::Byte(volatility),
         Value::Bool(oid != super::super::functions::Function::DomainIn as u32),
         Value::Bool(false),
@@ -591,6 +592,7 @@ impl Catalog {
                 })
                 .chain(input_rows(self))
                 .chain(builtin_rows())
+                .chain(crate::sql::type_metadata::rows())
                 .collect::<Vec<_>>()
                 .into(),
             checks: Default::default(),

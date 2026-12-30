@@ -560,6 +560,8 @@ pub fn input_functions() -> impl Iterator<Item = (super::types::Type, Function)>
     FUNCTIONS
         .iter()
         .filter_map(|(_, function)| function.input_type().map(|ty| (ty, *function)))
+        // Refcursor shares the text I/O routines, including their declared result type.
+        .chain([(super::types::Type::RefCursor, Function::TextIn)])
         .chain(
             super::domains::ALL
                 .into_iter()
@@ -649,6 +651,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
     FUNCTIONS
         .iter()
         .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
+        .or_else(|| super::type_metadata::name(oid))
 }
 
 pub(super) fn current_schemas(path: super::SearchPath, implicit: bool) -> super::types::Value {

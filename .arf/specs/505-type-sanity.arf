@@ -1,0 +1,15 @@
+what = "Expose pg_type layout and support procedure metadata and pg_range canonical and multirange links."
+why = "The pinned type_sanity.sql checks catalog integrity through support routine identities and signatures."
+how = "Generate pinned static descriptors for built-in types and linked procedures, derive user-defined descriptors from registry state and expose the same identities through regproc."
+backup = "Keep executable type and SQL function dispatch independent from catalog descriptors. Unsupported calls must remain explicit errors."
+[context]
+id = "505-type-sanity"
+status = "complete"
+branch = "feat/type-sanity"
+depends_on = ["475-bytea-position"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_type.dat","src/include/catalog/pg_proc.dat","src/include/catalog/pg_range.dat","src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare projected metadata, support routine identities, generated and user-defined types and tractable pinned sanity checks with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/type_sanity.py"]
+evidence = ["docs/TYPE-SANITY.md"]

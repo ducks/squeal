@@ -368,7 +368,11 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
         ],
         "pg_database" => &[1, 2, 6, 7, 8],
         "pg_am" => &[1, 2, 4],
-        "pg_type" => &[1, 2, 14, 11, 16, 7, 26, 29],
+        "pg_type" => &[
+            1, 2, 14, 11, 16, 7, 26, 29, 4, 12, 32, 3, 5, 15, 10, 6, 23, 24, 13, 17, 18, 19, 20,
+            21, 22,
+        ],
+        "pg_range" => &[1, 2, 4, 7, 5, 6, 3],
         "pg_extension" => &[1, 2, 4, 6],
         "pg_opclass" => &[1, 2, 3, 4, 6, 7, 8, 9],
         _ => &[],

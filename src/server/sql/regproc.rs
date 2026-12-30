@@ -75,9 +75,12 @@ pub fn input(value: &str) -> Result<u32> {
             format!("more than one function named \"{value}\""),
         ));
     }
-    name.and_then(|name| super::functions::named(name))
-        .map(|function| function as u32)
-        .ok_or_else(|| SqlError::new("42883", format!("function \"{value}\" does not exist")))
+    name.and_then(|name| {
+        super::functions::named(name)
+            .map(|function| function as u32)
+            .or_else(|| super::type_metadata::lookup(name))
+    })
+    .ok_or_else(|| SqlError::new("42883", format!("function \"{value}\" does not exist")))
 }
 
 pub fn output(value: u32) -> String {
