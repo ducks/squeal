@@ -77,6 +77,14 @@ def observe(port, restart=False):
         check("SELECT ('1 2'::int2vector)[0] = 1, ('2 9'::oidvector)[1] = 9::oid")
         for d in (-1, 0, 1, 2):
             check(f"SELECT array_length(a,{d}),array_length(c,{d}) FROM catalog_vectors ORDER BY id")
+            check(f"SELECT array_lower(a,{d}),array_upper(a,{d}),array_lower(c,{d}),"
+                  f"array_upper(c,{d}) FROM catalog_vectors ORDER BY id")
+        check("SELECT array_dims(a),array_dims(c) FROM catalog_vectors ORDER BY id")
+        for a in ("'{}'::int[]", "NULL::int[]", "'[-1:0][3:4]={{1,2},{3,4}}'::int[]"):
+            check(f"SELECT array_dims({a}),array_lower({a},1),array_upper({a},2),"
+                  f"array_lower({a},NULL),array_upper({a},0)")
+        check("SELECT array_dims(proargtypes),array_lower(proargtypes,1),array_upper(proargtypes,1) "
+              "FROM pg_proc WHERE oid IN (747,2091,2092) ORDER BY oid")
         check("SELECT c[array_length(c,1)-1] FROM catalog_vectors ORDER BY id")
         check("SELECT '23 25 701'::oidvector::regtype[], ''::oidvector::regtype[], NULL::oidvector::regtype[]")
         check("SELECT proargtypes::regtype[],proargtypes[array_length(proargtypes,1)-1] "

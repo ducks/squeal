@@ -62,7 +62,6 @@ pub enum Kind {
     PartitionRoot(Box<Bound>),
     PartitionKeyDef(Box<Bound>),
     Publishable(Box<Bound>),
-    ArrayUpper(Box<Bound>, Box<Bound>),
     CurrentSchemas(Box<Bound>),
     Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -236,7 +235,6 @@ pub(super) fn validate_enum_references(
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
-        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::TimestampAge(a, b)
@@ -375,7 +373,6 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
-        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::TimestampAge(a, b)
@@ -3154,6 +3151,9 @@ fn bind_scalar(
             if let Some(
                 function @ (Function::RowToJson
                 | Function::ParseIdent
+                | Function::ArrayDims
+                | Function::ArrayLower
+                | Function::ArrayUpper
                 | Function::ArrayLength
                 | Function::UserById
                 | Function::ArrayToString
@@ -3775,22 +3775,6 @@ fn bind_scalar(
                         name,
                         expr.position,
                     );
-                }
-                Some(Function::ArrayUpper) => {
-                    if !matches!(a.ty, Type::Array(_))
-                        || !matches!(b.ty, Type::Int2 | Type::Int4 | Type::Unknown)
-                    {
-                        return Err(SqlError::new(
-                            "42883",
-                            "array_upper requires an array and integer",
-                        )
-                        .at(expr.position));
-                    }
-                    return Ok(Bound {
-                        kind: Kind::ArrayUpper(Box::new(a), Box::new(coerce(b, Type::Int4)?)),
-                        ty: Type::Int4,
-                        label: name.clone(),
-                    });
                 }
                 Some(Function::ArrayPosition) => {
                     return super::array_position::bind(a, b, expr.position, context);
@@ -4930,19 +4914,6 @@ fn evaluate_scalar(
                     "invalid publishable relation argument",
                 ));
             }
-        },
-        Kind::ArrayUpper(a, b) => match (
-            evaluate(a, row, parameters, context)?,
-            evaluate(b, row, parameters, context)?,
-        ) {
-            (Value::Null, _) | (_, Value::Null) => Value::Null,
-            (Value::Array(array), Value::Integer(n)) => array
-                .dimensions
-                .get((n - 1) as usize)
-                .map_or(Value::Null, |dim| {
-                    Value::Integer(i64::from(dim.lower) + dim.length as i64 - 1)
-                }),
-            _ => return Err(SqlError::new("XX000", "invalid array_upper arguments")),
         },
         Kind::TypeIsVisible(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
