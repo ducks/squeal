@@ -11,7 +11,7 @@ type Zones = BTreeMap<&'static str, Entry>;
 struct Entry {
     recorded: Zone,
     tail: Option<(i64, Zone)>,
-    abbrevs: OnceLock<std::collections::BTreeSet<String>>,
+    abbrevs: OnceLock<BTreeMap<String, Option<(i32, bool)>>>,
 }
 impl Entry {
     fn at(&self, now: Timestamp) -> &Zone {
@@ -50,7 +50,7 @@ pub(in crate::sql) fn known(name: &str) -> Result<bool> {
     Ok(canonical(name)?.is_some())
 }
 
-pub(super) fn canonical(name: &str) -> Result<Option<&'static str>> {
+pub(in crate::sql) fn canonical(name: &str) -> Result<Option<&'static str>> {
     Ok(zones()?
         .keys()
         .copied()
@@ -73,11 +73,52 @@ pub(in crate::sql) fn session_abbrev(zone: TimeZone, name: &str) -> Result<Optio
     let entry = lookup(key)?;
     // Include both the initial offset and historical abbreviations, even
     // those no longer used in the zone's modern rules.
-    let abbrevs = entry.abbrevs.get_or_init(|| {
+    Ok(abbreviation_offsets(entry)
+        .contains_key(&name.to_ascii_uppercase())
+        .then_some(key))
+}
+
+// An abbreviation has a fixed meaning only if its displacement and DST
+// status agree at every occurrence. Variable abbreviations use the entire
+// referenced zone for calendar operations.
+fn abbreviation_offsets(entry: &Entry) -> &BTreeMap<String, Option<(i32, bool)>> {
+    entry.abbrevs.get_or_init(|| {
         let cutoff = Timestamp::from_second(13_569_465_600).unwrap(); // 2400-01-01 UTC
-        meanings(&entry.recorded, cutoff).into_keys().collect()
-    });
-    Ok(abbrevs.contains(&name.to_ascii_uppercase()).then_some(key))
+        let mut values = BTreeMap::new();
+        let first = entry.recorded.to_offset_info(Timestamp::MIN);
+        values.insert(
+            first.abbreviation().to_string(),
+            Some((first.offset().seconds(), first.dst().is_dst())),
+        );
+        for t in entry
+            .recorded
+            .following(Timestamp::MIN)
+            .take_while(|t| t.timestamp() <= cutoff)
+        {
+            let current = Some((t.offset().seconds(), t.dst().is_dst()));
+            let known = values
+                .entry(t.abbreviation().to_string())
+                .or_insert(current);
+            if *known != current {
+                *known = None;
+            }
+        }
+        values
+    })
+}
+
+pub(in crate::sql) fn session_calendar_zone(
+    zone: TimeZone,
+    name: &str,
+) -> Result<Option<TimeZone>> {
+    let Some(key) = session_abbrev(zone, name)? else {
+        return Ok(None);
+    };
+    let offsets = abbreviation_offsets(lookup(key)?);
+    Ok(Some(match offsets[&name.to_ascii_uppercase()] {
+        Some((east, _)) => TimeZone::Fixed(east),
+        None => zone,
+    }))
 }
 
 pub(in crate::sql) fn dynamic_zone(name: &str) -> Option<&'static str> {

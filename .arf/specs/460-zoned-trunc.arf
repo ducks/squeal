@@ -1,0 +1,15 @@
+what = "Truncate timestamp instants using explicit time zones and the paired instant-based bins."
+why = "The pinned timestamptz regression compares local date boundaries, dynamic abbreviations, unsupported units and fixed-duration bins."
+how = "Bind timestamp-with-zone arguments in session context. Resolve the explicit zone at execution and share calendar logic for local transitions."
+backup = "Keep instant bounds, strict null behavior and explicit errors for invalid zones and units."
+[context]
+id = "460-zoned-trunc"
+status = "complete"
+branch = "feat/zoned-trunc"
+depends_on = ["452-ancient-zones"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare explicit zone truncation for named zones, abbreviations, DST changes and invalid inputs against PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/zoned_trunc.py"]
+evidence = ["docs/ZONED-TRUNC.md"]

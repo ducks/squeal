@@ -33,7 +33,8 @@ timestamp.sql, including the five multi-row VALUES comparisons. The
 additional 98 calendar observations, 30 epoch and division comparisons
 and 39 clock observations passed.
 
-The binning overload covers timestamps without time zone. Explicit
-timezone and interval truncation overloads remain unsupported. Interval
+This slice covers binning timestamps without time zone. See
+[zoned truncation and binning](ZONED-TRUNC.md) for explicit time zones
+and the timestamptz overload. Interval
 scaling covers finite intervals and smallint or integer factors. This
 evidence is separate from a complete timestamp.sql regression result.
