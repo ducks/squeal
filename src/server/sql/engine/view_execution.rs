@@ -88,7 +88,7 @@ pub(super) fn scan(
         let inputs = scan_rows(&plans[..1], parameters, context)?;
         return function.visit(&inputs, filter, parameters, context, &mut |row| visit(&row));
     }
-    if let Some(rows) = ordered_product::candidates(plans, filter, context)? {
+    if let Some(rows) = ordered_product::candidates(plans, filter, parameters, context)? {
         for row in rows {
             if !visit(&row)? {
                 break;

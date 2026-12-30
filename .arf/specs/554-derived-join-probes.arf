@@ -1,0 +1,15 @@
+what = "Join a leading derived relation using integer keys"
+why = "Index vector expansion feeds multiway joins over attribute and operator catalogs"
+how = "Materialize the first source once and reuse bounded equality probes on stored tables"
+backup = "Preserve null and residual checks and candidate limits"
+[context]
+id = "554-derived-join-probes"
+status = "complete"
+branch = "feat/derived-join-probes"
+depends_on = ["553-vector-expansion"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/comma_joins.py","make lint"]
+evidence = ["docs/DERIVED-JOIN-PROBES.md"]
