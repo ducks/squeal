@@ -539,6 +539,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/make_interval.py
 	python3 tests/interval_parts.py
 	python3 tests/interval_clock.py
+	python3 tests/cross_join.py
 	python3 tests/lateral_input_info.py
 	python3 tests/dbsize.py
 	python3 tests/copy_encoding_conversion.py

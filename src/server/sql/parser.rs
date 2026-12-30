@@ -95,6 +95,7 @@ pub struct WindowOrder {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum JoinType {
     Inner,
+    Cross,
     Left,
     Full,
 }
@@ -3445,13 +3446,18 @@ impl Parser<'_> {
         let mut source = self.source_atom(nesting)?;
         let mut depth = join_depth(&source);
         while self.is("join")
+            || self.is("cross")
             || self.is("natural")
             || self.is("inner")
             || self.is("left")
             || self.is("full")
         {
-            let natural = self.eat("natural");
-            let join_type = if self.eat("full") {
+            let position = self.tokens[self.cursor].position;
+            let cross = self.eat("cross");
+            let natural = !cross && self.eat("natural");
+            let join_type = if cross {
+                JoinType::Cross
+            } else if self.eat("full") {
                 self.eat("outer");
                 JoinType::Full
             } else if self.eat("left") {
@@ -3467,7 +3473,16 @@ impl Parser<'_> {
             if depth > 64 {
                 return Err(SqlError::new("54000", "join nesting limit exceeded"));
             }
-            source = if natural || self.eat("using") {
+            source = if cross {
+                if self.is("on") || self.is("using") {
+                    return Err(self.syntax_at(self.cursor));
+                }
+                let on = Expr {
+                    position,
+                    kind: ExprKind::Literal(Value::Bool(true), Type::Bool),
+                };
+                Source::Join(Box::new(source), Box::new(right), on, join_type)
+            } else if natural || self.eat("using") {
                 if matches!(join_type, JoinType::Full) {
                     return Err(SqlError::new("0A000", "FULL JOIN USING is unsupported"));
                 }
