@@ -2922,7 +2922,10 @@ fn bind_scalar(
                 });
             }
             if let Some(
-                function @ (Function::Position | Function::ConvertFrom | Function::ConvertTo),
+                function @ (Function::Position
+                | Function::StrPos
+                | Function::ConvertFrom
+                | Function::ConvertTo),
             ) = named(name)
             {
                 let [a, b] = args.as_slice() else {
@@ -3083,6 +3086,7 @@ fn bind_scalar(
                 | Function::Decode
                 | Function::Encode
                 | Function::Chr
+                | Function::SplitPart
                 | Function::RegexpMatch
                 | Function::RegexpSplitToArray
                 | Function::RegexpCount

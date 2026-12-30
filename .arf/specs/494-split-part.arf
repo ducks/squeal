@@ -1,0 +1,15 @@
+what = "Find character positions with strpos and select delimited text fields with split_part."
+why = "The strings regression exercises both functions, including reverse indexing and empty separators."
+how = "Bind typed text and integer inputs, use character indices and count non-overlapping delimiters without collecting fields."
+backup = "Treat out-of-range indices as empty, diagnose zero and avoid overflow on the smallest int4."
+[context]
+id = "494-split-part"
+status = "complete"
+branch = "feat/split-part"
+depends_on = ["475-bytea-position"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare all upstream strpos and split_part calls plus multibyte strings, repeated and overlapping separators, nulls and signed field extremes."]
+validation = ["cargo build --bin squeal && python3 tests/split_part.py","make lint"]
+evidence = ["docs/SPLIT-PART.md"]

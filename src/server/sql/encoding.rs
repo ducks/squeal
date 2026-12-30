@@ -26,7 +26,7 @@ pub(super) fn bind(
         Function::ConvertFrom if matches!(a.ty, Type::Bytea | Type::Unknown) && text(b.ty) => {
             (Type::Bytea, Type::Name, Type::Text)
         }
-        Function::Position
+        Function::Position | Function::StrPos
             if (text(a.ty) || a.ty == Type::Char) && (text(b.ty) || b.ty == Type::Char) =>
         {
             (Type::Text, Type::Text, Type::Int4)
@@ -39,8 +39,13 @@ pub(super) fn bind(
         {
             (Type::Bytea, Type::Bytea, Type::Int4)
         }
-        Function::Position => {
-            return Err(SqlError::new("42883", format!("function pg_catalog.position({}, {}) does not exist",a.ty.display_name(),b.ty.display_name())).at(position)
+        Function::Position | Function::StrPos => {
+            let name = if function == Function::Position {
+                "pg_catalog.position"
+            } else {
+                "strpos"
+            };
+            return Err(SqlError::new("42883", format!("function {name}({}, {}) does not exist",a.ty.display_name(),b.ty.display_name())).at(position)
                 .hint("No function matches the given name and argument types. You might need to add explicit type casts."));
         }
         _ => {
@@ -69,7 +74,7 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
             let offset = memchr::memmem::find(&haystack, &needle);
             Ok(Value::Integer(offset.map_or(0, |index| index as i64 + 1)))
         }
-        (Function::Position, Value::Text(haystack), Value::Text(needle)) => {
+        (Function::Position | Function::StrPos, Value::Text(haystack), Value::Text(needle)) => {
             Ok(Value::Integer(haystack.find(&needle).map_or(0, |index| {
                 haystack[..index].chars().count() as i64 + 1
             })))

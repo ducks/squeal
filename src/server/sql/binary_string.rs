@@ -18,6 +18,7 @@ pub(super) fn bind(
         )
     };
     let (types, result) = match (f, args.as_slice()) {
+        (Function::SplitPart, [_, _, _]) => (vec![Type::Text, Type::Text, Type::Int4], Type::Text),
         (Function::Chr, [_]) => (vec![Type::Int4], Type::Text),
         (Function::RegexpMatch | Function::RegexpSplitToArray, [_, _] | [_, _, _]) => (
             vec![Type::Text; args.len()],
@@ -110,6 +111,9 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
     match (f, args) {
         (Function::RegexpMatch | Function::RegexpSplitToArray, _) => {
             super::text_search_fields::search::scalar(f, args)
+        }
+        (Function::SplitPart, [Value::Text(text), Value::Text(separator), Value::Integer(n)]) => {
+            Ok(Value::Text(split_part(text, separator, *n)?.to_owned()))
         }
         (Function::Chr, [Value::Integer(n)]) => {
             if *n < 0 {
@@ -256,4 +260,29 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
         }
         _ => Err(SqlError::new("XX000", "invalid binary string arguments")),
     }
+}
+
+fn split_part<'a>(text: &'a str, separator: &str, field: i64) -> Result<&'a str> {
+    if field == 0 {
+        return Err(SqlError::new("22023", "field position must not be zero"));
+    }
+    if separator.is_empty() {
+        return Ok(if matches!(field, -1 | 1) { text } else { "" });
+    }
+    // Count from the left even with a negative field number. A reverse
+    // search would choose different matches for overlapping separators.
+    let mut parts = text.split(separator);
+    let index = if field < 0 {
+        let Some(index) = parts
+            .clone()
+            .count()
+            .checked_sub(field.unsigned_abs() as usize)
+        else {
+            return Ok("");
+        };
+        index
+    } else {
+        (field - 1) as usize
+    };
+    Ok(parts.nth(index).unwrap_or(""))
 }

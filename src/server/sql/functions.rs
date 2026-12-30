@@ -31,6 +31,8 @@ pub enum Function {
     Initcap = 872,
     Casefold = 6412,
     Position = 849,
+    StrPos = 868,
+    SplitPart = 2088,
     OctetLength = 1374,
     CharLength = 1381,
     Length = 1317,
@@ -249,6 +251,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("initcap", Function::Initcap),
     ("casefold", Function::Casefold),
     ("position", Function::Position),
+    ("strpos", Function::StrPos),
+    ("split_part", Function::SplitPart),
     ("char_length", Function::CharLength),
     ("octet_length", Function::OctetLength),
     ("length", Function::Length),
@@ -802,7 +806,8 @@ mod tests {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
-                Function::TextRight
+                Function::StrPos
+                | Function::TextRight
                 | Function::ToDate
                 | Function::ToNumber
                 | Function::ConcatWs
@@ -818,7 +823,9 @@ mod tests {
                 | Function::Repeat => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
-                Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::TsRankCd | Function::Replace | Function::SplitPart => {
+                    format!("SELECT {name}(NULL,NULL,NULL)")
+                }
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Gcd | Function::Lcm => format!("SELECT {name}(NULL,1)"),
                 Function::CurrTid => format!("SELECT {name}(NULL,NULL)"),
