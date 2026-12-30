@@ -1,0 +1,15 @@
+what = "Implement numeric interval construction with positional and named arguments."
+why = "The interval regression uses make_interval to test signed inputs and arithmetic overflow."
+how = "Bind seven typed parameters with zero defaults and check calendar and elapsed units separately."
+backup = "Reject duplicate, unknown and misplaced arguments and out-of-range values."
+[context]
+id = "456-make-interval"
+status = "complete"
+branch = "feat/make-interval"
+depends_on = ["455-iso-interval-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/parser/gram.y","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare numeric constructor values, nulls and overflow with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/make_interval.py","make lint"]
+evidence = ["docs/MAKE-INTERVAL.md"]
