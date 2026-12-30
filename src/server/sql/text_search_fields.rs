@@ -295,19 +295,13 @@ pub(super) fn substring(text: &str, pattern: &str) -> Result<Option<String>> {
     let mut pattern = pattern.chars().peekable();
     let matcher = branch(&mut pattern)?;
     let unsupported = || SqlError::new("0A000", "unsupported substring capture shape");
-    if pattern.peek().is_some()
-        || matcher
-            .terms
-            .iter()
-            .any(|term| matches!(term, Term::Open(_)))
-    {
+    if pattern.peek().is_some() {
         return Err(unsupported());
     }
-    let mut marks = matcher
-        .terms
-        .iter()
-        .enumerate()
-        .filter_map(|(i, term)| matches!(term, Term::Boundary).then_some(i));
+    let mut optional_missing = false;
+    let mut marks = matcher.terms.iter().enumerate().filter_map(|(i, term)| {
+        matches!(term, Term::Boundary | Term::Open(_) | Term::Close(_)).then_some(i)
+    });
     let (prefix, suffix) = match (marks.next(), marks.next(), marks.next()) {
         (None, None, None) => (0, 0),
         (Some(a), Some(b), None)
@@ -316,6 +310,12 @@ pub(super) fn substring(text: &str, pattern: &str) -> Result<Option<String>> {
                 .chain(&matcher.terms[b + 1..])
                 .all(|term| matches!(term, Term::Consume(_, None))) =>
         {
+            // With fixed-width context, an empty slice means an optional
+            // capture was skipped unless the group can itself match empty.
+            optional_missing = matches!(matcher.terms[a], Term::Open(_))
+                && matcher.terms[a + 1..b]
+                    .iter()
+                    .any(|t| matches!(t, Term::Consume(_, None | Some('+'))));
             (a, matcher.terms.len() - b - 1)
         }
         _ => return Err(unsupported()),
@@ -331,6 +331,9 @@ pub(super) fn substring(text: &str, pattern: &str) -> Result<Option<String>> {
     }
     if suffix > 0 {
         chars.nth_back(suffix - 1);
+    }
+    if optional_missing && chars.as_str().is_empty() {
+        return Ok(None);
     }
     Ok(Some(chars.as_str().to_owned()))
 }

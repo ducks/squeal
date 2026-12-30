@@ -86,6 +86,7 @@ pub enum Kind {
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
     SchemaPrivilege(Vec<Bound>),
+    Similar(Vec<Bound>),
     Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
@@ -266,6 +267,7 @@ pub(super) fn validate_enum_references(
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)
+        | Kind::Similar(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -397,6 +399,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)
+        | Kind::Similar(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -2181,6 +2184,13 @@ fn bind_scalar(
                 context,
             );
         }
+        ExprKind::Call(name, args) if name == "\0similar" => {
+            return super::similar::bind(
+                args.iter().map(child).collect::<Result<_>>()?,
+                Type::Bool,
+                context,
+            );
+        }
         ExprKind::Call(name, args) if name == "\0collate_c" => {
             let [arg] = args.as_slice() else {
                 return Err(SqlError::new("42601", "invalid COLLATE expression"));
@@ -2401,6 +2411,17 @@ fn bind_scalar(
                     source,
                     Type::Text | Type::Unknown | Type::Name | Type::Bytea
                 ) {
+                    if source != Type::Bytea
+                        && bound.len() == 3
+                        && bound[1..].iter().all(|a| {
+                            matches!(
+                                a.ty.string_cast_type(),
+                                Type::Text | Type::Unknown | Type::Name
+                            )
+                        })
+                    {
+                        return super::similar::bind(bound, Type::Text, context);
+                    }
                     if source != Type::Bytea
                         && bound.len() == 2
                         && !matches!(bound[1].ty, Type::Int2 | Type::Int4)
@@ -4466,6 +4487,13 @@ fn evaluate_scalar(
                 };
             }
             Value::Bool(bits & requested != 0)
+        }
+        Kind::Similar(args) => {
+            let values = args
+                .iter()
+                .map(|a| evaluate(a, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::similar::evaluate(expr.ty, &values)?
         }
         Kind::Replace(args) => {
             let values = args

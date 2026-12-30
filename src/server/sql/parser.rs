@@ -1995,6 +1995,34 @@ impl Parser<'_> {
                 args.push(self.expr(0)?)
             }
         } else {
+            if s == "substring" && self.eat("for") {
+                let count = self.expr(0)?;
+                if self.eat("from") {
+                    args.push(self.expr(0)?);
+                    args.push(count);
+                } else {
+                    // FOR alone specifies an integer count, including when
+                    // the literal or parameter has no declared type.
+                    let position = count.position;
+                    args.push(Expr {
+                        position,
+                        kind: ExprKind::Literal(Value::Integer(1), Type::Int4),
+                    });
+                    args.push(Expr {
+                        position,
+                        kind: ExprKind::Cast(Box::new(count), Type::Int4, None, None),
+                    });
+                }
+                self.expect(")")?;
+                return Ok(ExprKind::Call(s, args));
+            }
+            if s == "substring" && self.eat("similar") {
+                args.push(self.expr(0)?);
+                self.expect("escape")?;
+                args.push(self.expr(0)?);
+                self.expect(")")?;
+                return Ok(ExprKind::Call(s, args));
+            }
             if s == "overlay" {
                 self.expect("placing")?;
                 args.push(self.expr(0)?)
@@ -2245,8 +2273,13 @@ impl Parser<'_> {
             }
             let negated = self.is("not")
                 && matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind),
-                    Some(TokenKind::Word(word)) if matches!(word.as_str(), "in" | "like" | "ilike"));
-            if minimum <= 5 && (self.is("in") || self.is("like") || self.is("ilike") || negated) {
+                    Some(TokenKind::Word(word)) if matches!(word.as_str(), "in" | "like" | "ilike" | "similar"));
+            // A bare SIMILAR also separates arguments in SUBSTRING.
+            let similar = self.is("similar")
+                && matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind), Some(TokenKind::Word(w)) if w=="to");
+            if minimum <= 5
+                && (self.is("in") || self.is("like") || self.is("ilike") || negated || similar)
+            {
                 if in_or_like_seen {
                     return Err(self.fail("chained IN, LIKE or ILIKE requires parentheses"));
                 }
@@ -2254,6 +2287,29 @@ impl Parser<'_> {
                 let operator_position = self.tokens[self.cursor].position;
                 if negated {
                     self.cursor += 1;
+                }
+                if self.eat("similar") {
+                    self.expect("to")?;
+                    let pattern = self.expr(6)?;
+                    let escape = if self.eat("escape") {
+                        self.expr(6)?
+                    } else {
+                        Expr {
+                            kind: ExprKind::Literal(Value::Text("\\".into()), Type::Text),
+                            position,
+                        }
+                    };
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Call("\0similar".into(), vec![left, pattern, escape]),
+                    };
+                    if negated {
+                        left = Expr {
+                            position,
+                            kind: ExprKind::Not(Box::new(left)),
+                        };
+                    }
+                    continue;
                 }
                 let insensitive = self.eat("ilike");
                 if insensitive || self.eat("like") {

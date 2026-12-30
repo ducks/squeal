@@ -201,6 +201,7 @@ fn simple(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
         Kind::Is(arg, None, _) => simple(arg),
+        Kind::Similar(args) if expr.ty == Type::Bool => args.iter().all(simple),
         Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
         Kind::Cast(arg, _)
             if expr.ty == Type::Text && arg.ty.domain_base().string_cast_type() == Type::Text =>

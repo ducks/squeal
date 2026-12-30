@@ -1,0 +1,15 @@
+what = "Implement SQL pattern substring and SIMILAR TO predicates, including escapes, explain output and optional POSIX capture."
+why = "SQL substring requires a whole-string match with independently scoped alternatives, minimal outer parts and a maximal result."
+how = "Translate SQL patterns into bounded regex parts and use the same translation to describe filters. Keep optional POSIX captures separate from SQL pattern separators."
+backup = "Reject unsupported patterns and excessive work explicitly. Retain numeric, bytea and bit slicing."
+[context]
+id = "448-substring-similar"
+status = "complete"
+branch = "feat/substring-similar"
+depends_on = ["055-optional-regex"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regexp.c","src/backend/parser/gram.y","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare both substring forms, SQL pattern matching, diagnostics and plan filters with the pinned reference."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/substring_similar.py"]
+evidence = ["docs/SUBSTRING-SIMILAR.md"]
