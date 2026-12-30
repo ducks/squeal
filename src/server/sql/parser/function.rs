@@ -42,6 +42,7 @@ impl Parser<'_> {
                             name: name.clone(),
                             ty,
                             input: inout.then_some(args.len()),
+                            before_input: (!inout).then_some(args.len()),
                         });
                         if inout {
                             args.push((Some(name), ty));
@@ -109,6 +110,7 @@ impl Parser<'_> {
                     name: self.identifier()?,
                     ty: self.datatype()?,
                     input: None,
+                    before_input: None,
                 });
                 if self.eat(")") {
                     break;

@@ -1,3 +1,4 @@
+mod procedure_fields;
 use super::*;
 
 use super::super::routines::conflicts_with_public_function;
@@ -554,6 +555,16 @@ impl Catalog {
             ),
             ("prolang", Type::Oid),
             ("provariadic", Type::Oid),
+            ("pronargdefaults", Type::Int2),
+            ("proargdefaults", Type::PgNodeTree),
+            ("probin", Type::Text),
+            ("prosqlbody", Type::PgNodeTree),
+            (
+                "proallargtypes",
+                Type::Array(crate::sql::array::Element::Oid),
+            ),
+            ("proargmodes", Type::Array(crate::sql::array::Element::Char)),
+            ("proargnames", Type::Array(crate::sql::array::Element::Text)),
         ];
         let mut table = Table {
             tablespace: None,
@@ -635,6 +646,10 @@ impl Catalog {
                     row
                 })
                 .chain(crate::sql::aggregate_catalog::procedures())
+                .map(|mut row| {
+                    procedure_fields::extend(self, &mut row);
+                    row
+                })
                 .collect::<Vec<_>>()
                 .into(),
             checks: Default::default(),

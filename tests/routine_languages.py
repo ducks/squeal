@@ -1,5 +1,6 @@
-"""Check pg_proc language and variadic metadata by OID against PostgreSQL."""
+"""Check pg_proc implementation and argument metadata by OID against PostgreSQL."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -16,8 +17,22 @@ def run(port, sql):
     return result.stdout.splitlines()
 
 
+FIELDS = """proname, prolang, provariadic, pronargdefaults, proargdefaults IS NULL,
+            probin, prosqlbody IS NOT NULL, proallargtypes, proargmodes, proargnames"""
+
+
+def sanity(port):
+    source = (Path(__file__).resolve().parents[1] /
+              '.cache/core-reference/postgresql-18.7/src/test/regress/sql/opr_sanity.sql').read_text()
+    checks = [q for q in re.findall(r"^SELECT p1.oid, p1.proname\nFROM pg_proc as p1\n[^;]*;", source, re.M | re.I)
+              if any(field in q for field in ('prosqlbody', 'proargdefaults', 'probin', 'array_length(proarg'))]
+    assert len(checks) == 10, checks
+    for q in checks:
+        assert run(port, q) == [], q
+
+
 def inventory(port):
-    rows = run(port, "SELECT oid, proname, prolang, provariadic FROM pg_proc WHERE pronamespace=11")
+    rows = run(port, f"SELECT oid, {FIELDS} FROM pg_proc WHERE pronamespace=11")
     return {oid: metadata for oid, *metadata in (row.split('|') for row in rows)}
 
 
@@ -28,11 +43,14 @@ def routines(port, create):
                     AS $$BEGIN RETURN $1 + 2; END$$""")
         run(port, """CREATE FUNCTION row_trigger() RETURNS trigger LANGUAGE plpgsql
                     AS $$BEGIN RETURN NEW; END$$""")
+        run(port, "CREATE FUNCTION mixed_out(a int, OUT c int, INOUT b int) LANGUAGE sql AS 'SELECT $2,$1'")
+        run(port, "CREATE FUNCTION fixed_out() RETURNS TABLE(x int,y text) LANGUAGE sql AS $$SELECT 1,'foo'::text$$")
+        run(port, "CREATE FUNCTION return_one(a int) RETURNS int LANGUAGE sql RETURN a + 1")
         run(port, "CREATE TYPE sample")
         run(port, """CREATE FUNCTION sample_in(cstring) RETURNS sample
                     STRICT IMMUTABLE LANGUAGE internal AS 'int4in'""")
-    return run(port, """SELECT proname,prolang,provariadic FROM pg_proc
-        WHERE proname IN ('sum_one','sum_two','row_trigger','sample_in')
+    return run(port, f"""SELECT {FIELDS} FROM pg_proc
+        WHERE proname IN ('sum_one','sum_two','row_trigger','sample_in','fixed_out','mixed_out','return_one')
         ORDER BY proname""")
 
 
@@ -41,9 +59,10 @@ if __name__ == '__main__':
         root = Path(tmp)
         pg = reference(root)
         try:
+            sanity(pg.port)
             expected = inventory(pg.port)
             user = routines(pg.port, True)
-            assert len(user) == 4
+            assert len(user) == 7
         finally:
             pg.kill()
         for create in (True, False):
@@ -53,6 +72,7 @@ if __name__ == '__main__':
                 assert len(actual) >= 407
                 for oid, row in actual.items():
                     assert row == expected[oid], (oid, row, expected[oid])
+                sanity(sq.port)
                 got = routines(sq.port, create)
                 assert got == user, (got, user)
             finally:

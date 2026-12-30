@@ -390,6 +390,9 @@ pub struct Output {
     pub name: String,
     pub ty: Type,
     pub input: Option<usize>,
+    // Number of input arguments preceding a pure OUT in declaration order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_input: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
