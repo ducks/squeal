@@ -1,0 +1,15 @@
+what = "Expose the handler references, procedure signatures and result types of the pinned access methods."
+why = "opr_sanity.sql checks both table and index handlers through pg_am, pg_proc and regtype."
+how = "Generate descriptors from the pinned catalogs, publish pg_am fields in catalog order and resolve their procedure and type identities."
+backup = "Keep handler execution and access method validation outside this metadata slice. Fail unsupported calls explicitly."
+[context]
+id = "537-access-method-handlers"
+status = "complete"
+branch = "feat/access-method-handlers"
+depends_on = ["533-routine-languages","513-type-array-metadata"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_am.dat","src/include/catalog/pg_proc.dat","src/include/catalog/pg_type.dat","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare all seven handler references and signatures to PostgreSQL. Verify the three pinned pg_am queries and reject unsupported handler execution."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/relation_details.py && python3 tests/type_sanity.py"]
+evidence = ["docs/ACCESS-METHOD-HANDLERS.md"]

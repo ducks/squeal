@@ -252,6 +252,17 @@ fn procedures() -> impl Iterator<Item = (u32, &'static str, &'static [Type])> {
         .iter()
         .map(|&(id, _, _, args, _)| (id, super::functions::name_for_oid(id).unwrap(), args))
         .chain([(super::functions::Function::Now as u32, "now", &[][..])])
+        .chain(
+            super::type_metadata::ACCESS_METHODS
+                .iter()
+                .map(|&(_, _, id, _)| {
+                    (
+                        id,
+                        super::type_metadata::name(id).expect("registered access method handler"),
+                        &[Type::Internal][..],
+                    )
+                }),
+        )
 }
 
 // PostgreSQL 18.7 pg_authid.dat. These names can be referenced by OID
