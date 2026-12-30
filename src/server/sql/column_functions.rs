@@ -32,7 +32,10 @@ pub(super) fn bind(
 ) -> Result<Bound> {
     let (first, second) = if function == Function::PgGetExpr {
         (Type::PgNodeTree, Type::Oid)
-    } else if function == Function::PgGetConstraintdef {
+    } else if matches!(
+        function,
+        Function::PgGetConstraintdef | Function::PgGetRuledef
+    ) {
         (Type::Oid, Type::Bool)
     } else if matches!(
         function,
@@ -124,6 +127,9 @@ pub(super) fn evaluate(
             Value::Text(format_type(oid as u32, modifier, context)?)
         }
         (_, Value::Null, _) | (_, _, Value::Null) => Value::Null,
+        (Function::PgGetRuledef, Value::Integer(oid), Value::Bool(pretty)) => {
+            return super::engine::rules::definition(oid as u32, pretty, context);
+        }
         (Function::PgGetConstraintdef, Value::Integer(oid), Value::Bool(pretty)) => {
             let Some(key) = context
                 .relations
@@ -193,6 +199,12 @@ pub(super) fn catalog_definition(
     mut args: Vec<Bound>,
     position: usize,
 ) -> Result<Bound> {
+    if f == Function::PgGetRuledef {
+        let [oid, pretty]: [Bound; 2] = args.try_into().map_err(|_| {
+            SqlError::new("42883", "expected pg_get_ruledef(oid, boolean)").at(position)
+        })?;
+        return bind(f, oid, pretty, None, "pg_get_ruledef", position);
+    }
     if f == Function::PgGetConstraintdef {
         let pretty = match args.len() {
             2 => args.pop().unwrap(),

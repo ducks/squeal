@@ -1,0 +1,15 @@
+what = "Describe numeric and bpchar view casts and verbose scalar-array membership plans."
+why = "The psql view queries in expressions.sql cannot bind an OID or print typmod conversions. The planner cannot render scalar IN arrays."
+how = "Read stored view projections by identity, preserve type modifiers, and render bound casts and constant IN groups without evaluating volatile left operands."
+backup = "Keep unsupported view shapes and predicates explicit. Use an index plan only for a real indexed key lookup."
+[context]
+id = "515-expression-plans"
+status = "complete"
+branch = "feat/expression-plans"
+depends_on = ["491-at-local"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/ruleutils.c","src/backend/parser/parse_expr.c","src/test/regress/sql/expressions.sql","src/bin/psql/describe.c","src/include/catalog/pg_rewrite.h"]
+acceptance = ["Compare unchanged expressions.sql view descriptions and verbose plans against PostgreSQL, with additional populated and renamed cases."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/expression_plans.py"]
+evidence = ["docs/EXPRESSION-PLANS.md"]

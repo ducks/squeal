@@ -33,6 +33,16 @@ fn result_expression(expr: &Bound, context: EvaluationContext) -> Result<String>
                 expr.ty.display_name()
             )
         }
+        Kind::Random => "random()".into(),
+        Kind::Cast(inner, _)
+            if matches!(
+                expr.ty,
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric | Type::Float8
+            ) =>
+        {
+            format!("({})::{}", render(inner)?, expr.ty.display_name())
+        }
+        Kind::In(plan) => scalar_membership(plan, context)?,
         Kind::ClockTimestamp => "clock_timestamp()".into(),
         Kind::TransactionTimestamp(None) if expr.label == "now" => "now()".into(),
         Kind::TransactionTimestamp(None) if expr.label == "current_timestamp" => {
@@ -60,6 +70,57 @@ fn result_expression(expr: &Bound, context: EvaluationContext) -> Result<String>
     })
 }
 
+// An IN group has already chosen the comparison type and coerced its
+// constants during binding. Never evaluate the left side for EXPLAIN.
+fn scalar_membership(
+    plan: &crate::sql::in_list::Plan,
+    context: EvaluationContext,
+) -> Result<String> {
+    use crate::sql::array::{Array, Dimension, Element};
+    fn literal(e: &Bound) -> bool {
+        match &e.kind {
+            Kind::Literal(_) => true,
+            Kind::Cast(arg, _) | Kind::UnaryMinus(arg) => literal(arg),
+            _ => false,
+        }
+    }
+    let [group] = plan.groups.as_slice() else {
+        return Err(unsupported());
+    };
+    if group.values.len() < 2
+        || !matches!(
+            group.left_type,
+            Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Numeric
+        )
+        || !group.values.iter().all(literal)
+    {
+        return Err(unsupported());
+    }
+    let element = Element::from_type(group.left_type).ok_or_else(unsupported)?;
+    let array = Array {
+        element,
+        dimensions: vec![Dimension {
+            lower: 1,
+            length: group.values.len(),
+        }],
+        values: group
+            .values
+            .iter()
+            .map(|x| bind::evaluate(x, &[], &[], context))
+            .collect::<Result<_>>()?,
+    };
+    let values = crate::sql::array::output(&array, context);
+    let mut left = result_expression(&plan.left, context)?;
+    if plan.left.ty != group.left_type {
+        left = format!("({left})::{}", group.left_type.display_name());
+    }
+    let op = if plan.negate { "<> ALL" } else { "= ANY" };
+    Ok(format!(
+        "({left} {op} ('{values}'::{}))",
+        element.display_name()
+    ))
+}
+
 pub(super) fn plan(
     query: &PreparedSelect<'_>,
     context: EvaluationContext,
@@ -67,7 +128,8 @@ pub(super) fn plan(
 ) -> Result<Output> {
     if verbose {
         if !query.scalar_result() {
-            return Err(unsupported());
+            let plan = table_plan::Plan::build(query, context.scans).ok_or_else(unsupported)?;
+            return plan.verbose(query, context);
         }
         let expressions = query
             .projections
@@ -170,10 +232,16 @@ pub(super) fn expression(
     sources: &[SourcePlan<'_>],
     qualify: bool,
 ) -> Result<String> {
+    let qualify = qualify
+        && (sources.len() > 1
+            || matches!(
+                sources.first().map(|source| &source.kind),
+                Some(SourceKind::Join(..))
+            ));
     typed_expression(expr, sources, qualify, EvaluationContext::default())
 }
 
-fn typed_expression(
+pub(super) fn typed_expression(
     expr: &Bound,
     sources: &[SourcePlan<'_>],
     qualify: bool,
@@ -188,7 +256,7 @@ fn typed_expression(
                 .nth(*i)
                 .ok_or_else(unsupported)?;
             let name = quote(&col.name);
-            if qualify && (sources.len() > 1 || matches!(sources[0].kind, SourceKind::Join(..))) {
+            if qualify {
                 format!(
                     "{}.{name}",
                     quote(col.qualifier.as_deref().ok_or_else(unsupported)?)
@@ -263,6 +331,9 @@ fn typed_expression(
         Kind::Zone(crate::sql::zone_call::Operation::Timestamp, args) => {
             let values = args.iter().map(render).collect::<Result<Vec<_>>>()?;
             format!("timezone({})", values.join(", "))
+        }
+        Kind::Literal(Value::Scalar(crate::sql::discovery::Kind::Bpchar, s)) => {
+            format!("'{}'::bpchar", s.replace('\'', "''"))
         }
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Literal(Value::Inet(ip)) => format!("'{}'::inet", ip.output(false)),
@@ -344,6 +415,17 @@ fn typed_expression(
                 render(left)?,
                 elements.join(",")
             )
+        }
+        Kind::Cast(arg, _)
+            if expr.ty.is_numeric()
+                || expr.ty.base_type() == Type::Scalar(crate::sql::discovery::Kind::Bpchar) =>
+        {
+            let ty = crate::sql::column_functions::format_type(
+                expr.ty.oid() as u32,
+                Some(expr.ty.typmod()),
+                context,
+            )?;
+            format!("({})::{ty}", render(arg)?)
         }
         Kind::Cast(arg, _) => format!("({})::{}", render(arg)?, expr.ty.display_name()),
         _ => return Err(unsupported()),

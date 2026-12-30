@@ -24,6 +24,7 @@ pub(super) struct ColumnCatalogs {
     initial: CachedTable,
     roles: CachedTable,
     policy: CachedTable,
+    rewrite: CachedTable,
     extended: CachedTable,
     casts: CachedTable,
     pg_shdepend: CachedTable,
@@ -74,6 +75,9 @@ impl ColumnCatalogs {
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.roles_view()))),
             // The server has no policy or extended statistics DDL. These
             // native catalogs expose their descriptors with no objects.
+            "pg_rewrite" => self
+                .rewrite
+                .get_or_init(|| rules::catalog(catalog).map(Box::new)),
             "pg_policy" => self.policy.get_or_init(|| {
                 Ok(Box::new(relation(
                     "pg_policy",
@@ -251,6 +255,7 @@ impl ColumnCatalogs {
         let slot = match name {
             "pg_tablespace" => &mut self.spaces,
             "pg_roles" => &mut self.roles,
+            "pg_rewrite" => &mut self.rewrite,
             "pg_policy" => &mut self.policy,
             "pg_statistic_ext" => &mut self.extended,
             "pg_cast" => &mut self.casts,

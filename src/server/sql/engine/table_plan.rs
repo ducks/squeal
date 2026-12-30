@@ -13,7 +13,7 @@ struct Index<'a> {
 enum Access<'a> {
     Primary,
     Ordinary(&'a ordered_index::Definition),
-    EnumUnique,
+    Unique,
     Hash(&'a gin_array::Definition),
 }
 
@@ -21,6 +21,7 @@ enum Access<'a> {
 enum Scalar<'a> {
     Min,
     Integer(i64),
+    Bpchar(&'a str),
     Interval(i128),
     Enum(&'a crate::sql::enums::EnumValue),
     Uuid(&'a crate::sql::uuid::Uuid),
@@ -76,6 +77,9 @@ fn interval_key(text: &str) -> Scalar<'static> {
 fn scalar(value: &Value) -> Scalar<'_> {
     match value {
         Value::Integer(n) => Scalar::Integer(*n),
+        Value::Scalar(crate::sql::discovery::Kind::Bpchar, s) => {
+            Scalar::Bpchar(s.trim_end_matches(' '))
+        }
         Value::Scalar(crate::sql::discovery::Kind::Interval, text) => interval_key(text),
         Value::Enum(e) => Scalar::Enum(e),
         Value::Range(v) => Scalar::Range(v),
@@ -91,7 +95,17 @@ fn range<'a>(expr: &'a Bound, index: &Index<'_>) -> Option<(Endpoint<'a>, Endpoi
     let Kind::Binary(op, a, b) = &expr.kind else {
         return None;
     };
-    let (Kind::Column(slot), Kind::Literal(value)) = (&a.kind, &b.kind) else {
+    // Removing the bpchar width preserves its blank-insensitive ordering.
+    let key = match &a.kind {
+        Kind::Cast(inner, _)
+            if matches!(inner.ty, Type::Character(_))
+                && a.ty == Type::Scalar(crate::sql::discovery::Kind::Bpchar) =>
+        {
+            &inner.kind
+        }
+        other => other,
+    };
+    let (Kind::Column(slot), Kind::Literal(value)) = (key, &b.kind) else {
         return None;
     };
     if *slot != index.column {
@@ -110,7 +124,10 @@ fn range<'a>(expr: &'a Bound, index: &Index<'_>) -> Option<(Endpoint<'a>, Endpoi
             | Value::Uuid(_)
             | Value::Range(_)
             | Value::MultiRange(_)
-            | Value::Scalar(crate::sql::discovery::Kind::Interval, _)
+            | Value::Scalar(
+                crate::sql::discovery::Kind::Interval | crate::sql::discovery::Kind::Bpchar,
+                _
+            )
     ) {
         return None;
     }
@@ -148,17 +165,17 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
             access: Access::Ordinary(index),
         })
     });
-    let enums = table.unique_indexes.iter().filter_map(|idx| {
+    let unique = table.unique_indexes.iter().filter_map(|idx| {
         let &[column] = idx.columns.as_slice() else {
             return None;
         };
-        (matches!(table.columns[column].ty, Type::Enum(_))
+        (matches!(table.columns[column].ty, Type::Enum(_) | Type::Character(_))
             && idx.predicate.is_none()
             && idx.attributes() == [column + 1])
         .then_some(Index {
             name: &idx.name,
             column,
-            access: Access::EnumUnique,
+            access: Access::Unique,
         })
     });
     let hashes = table.gin_indexes.iter().filter_map(|idx| {
@@ -180,7 +197,7 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
                     Type::Uuid | Type::Inet | crate::sql::clock_types::INTERVAL
                 ) || crate::sql::ranges::btree(table.columns[index.column].ty)))
         })
-        .chain(enums)
+        .chain(unique)
         .chain(hashes)
 }
 
@@ -215,6 +232,13 @@ fn simple(expr: &Bound) -> bool {
             args,
         ) => args.iter().all(simple),
         Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
+        Kind::Cast(arg, _)
+            if (expr.ty.is_numeric() && arg.ty.is_numeric())
+                || (expr.ty.base_type() == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
+                    && arg.ty.base_type() == expr.ty.base_type()) =>
+        {
+            simple(arg)
+        }
         Kind::Cast(arg, _)
             if expr.ty == Type::Text && arg.ty.domain_base().string_cast_type() == Type::Text =>
         {
@@ -751,8 +775,8 @@ impl<'a> Plan<'a> {
                     )
                 }
             }
-            Access::EnumUnique => self.walk(
-                &rows.enum_positions(index.column),
+            Access::Unique => self.walk(
+                &rows.unique_positions(index.column),
                 |&pos| scalar(&rows[pos][index.column]),
                 |&pos| visit(pos, None),
             ),
@@ -786,6 +810,62 @@ impl<'a> Plan<'a> {
         self.filters
             .iter()
             .any(|expr| matches!(expr.kind, Kind::Literal(Value::Bool(false))))
+    }
+
+    pub(super) fn verbose(
+        &self,
+        query: &PreparedSelect<'_>,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        if self.window
+            || self.count_rows
+            || self.bitmap
+            || self.pair.is_some()
+            || self.composite.is_some()
+            || self.spatial.is_some()
+            || self.regex.is_some()
+            || self.range.is_some()
+            || self.network.is_some()
+            || self.disabled
+            || !query.order.is_empty()
+            || query.count.is_some()
+            || query.offset.is_some()
+            || self.empty()
+            || self.covering
+            || !query
+                .lookup_catalog
+                .and_then(|catalog| catalog.tables.get(self.name))
+                .is_some_and(|table| std::ptr::eq(table, self.table))
+            || query.plans[0]
+                .columns
+                .first()
+                .and_then(|c| c.qualifier.as_deref())
+                != Some(self.name)
+        {
+            return Err(explain::unsupported());
+        }
+        let render = |e| explain::typed_expression(e, &query.plans, true, context);
+        let mut lines = vec![];
+        let target = format!("public.{}", quote(self.name));
+        let scan = match &self.index {
+            None => format!("Seq Scan on {target}"),
+            Some(idx) => format!("Index Scan using {} on {target}", quote(idx.name)),
+        };
+        explain::node(&mut lines, 0, &scan);
+        let outputs = query
+            .projections
+            .iter()
+            .map(render)
+            .collect::<Result<Vec<_>>>()?;
+        explain::detail(&mut lines, 0, "Output", &outputs.join(", "));
+        for (label, terms) in [("Index Cond", &self.conditions), ("Filter", &self.filters)] {
+            match terms.as_slice() {
+                [] => {}
+                [expr] => explain::detail(&mut lines, 0, label, &render(expr)?),
+                _ => return Err(explain::unsupported()),
+            }
+        }
+        Ok(explain::output(lines))
     }
 
     pub(super) fn explain(

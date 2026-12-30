@@ -23,7 +23,7 @@ struct Data {
     integer_keys: OnceLock<IntegerKeys>,
     composite: OnceLock<(Vec<usize>, Arc<Composite>)>,
     primary: OnceLock<(usize, Vec<(i64, usize)>)>,
-    enum_positions: OnceLock<(usize, Vec<usize>)>,
+    unique_positions: OnceLock<(usize, Vec<usize>)>,
 }
 
 #[derive(Clone)]
@@ -181,17 +181,23 @@ impl Rows {
     }
 
     // As for the integer primary key, retain at most one permutation per
-    // snapshot. Compare the full enum order, including inserted labels.
-    pub(super) fn enum_positions(&self, column: usize) -> std::borrow::Cow<'_, [usize]> {
+    // snapshot. Fixed-width strings compare without trailing padding.
+    pub(super) fn unique_positions(&self, column: usize) -> std::borrow::Cow<'_, [usize]> {
         let build = || {
             let mut positions: Vec<_> = (0..self.len()).collect();
             positions.sort_unstable_by_key(|&pos| {
                 let value = &self[pos][column];
-                (matches!(value, Value::Null), value, pos)
+                let key = match value {
+                    Value::Scalar(crate::sql::discovery::Kind::Bpchar, text) => {
+                        text.trim_end_matches(' ')
+                    }
+                    _ => "",
+                };
+                (matches!(value, Value::Null), key, value, pos)
             });
             positions
         };
-        let (cached, entries) = self.0.enum_positions.get_or_init(|| (column, build()));
+        let (cached, entries) = self.0.unique_positions.get_or_init(|| (column, build()));
         if *cached == column {
             std::borrow::Cow::Borrowed(entries)
         } else {
@@ -247,7 +253,7 @@ impl Rows {
         data.primary.take();
         data.composite.take();
         data.integer_keys.take();
-        data.enum_positions.take();
+        data.unique_positions.take();
         data.bytes = data.bytes.saturating_add(additional);
         data.values.extend(values);
     }
@@ -293,7 +299,7 @@ impl From<Vec<Vec<Value>>> for Rows {
             integer_keys: OnceLock::new(),
             primary: OnceLock::new(),
             composite: OnceLock::new(),
-            enum_positions: OnceLock::new(),
+            unique_positions: OnceLock::new(),
         }))
     }
 }

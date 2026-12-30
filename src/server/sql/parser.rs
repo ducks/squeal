@@ -2830,7 +2830,8 @@ impl Parser<'_> {
                 ));
             }
             if schema == "pg_catalog"
-                && (name == "unnest" || super::ranges::multirange::builtin(&name).is_some())
+                && (matches!(name.as_str(), "unnest" | "pg_get_viewdef")
+                    || super::ranges::multirange::builtin(&name).is_some())
             {
                 return self.function_call(name);
             }

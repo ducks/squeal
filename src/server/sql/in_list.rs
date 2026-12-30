@@ -21,6 +21,14 @@ pub(super) fn comparison_type(
     negate: bool,
     position: usize,
 ) -> Result<Type> {
+    if [left, right].contains(&super::geometry::spatial::POINT) {
+        let op = if negate { "<>" } else { "=" };
+        return Err(SqlError::new(
+            "42883",
+            format!("operator does not exist: {} {op} {}", left.display_name(), right.display_name()),
+        ).at(position)
+            .hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+    }
     for ty in [left, right] {
         if ty != Type::Scalar(super::discovery::Kind::OidVector) {
             super::array_cast::require_concrete(ty)?;
@@ -130,7 +138,11 @@ pub fn bind(
         target = Type::Text;
     }
     let array = constants > 1 && compatible;
-    let operator_type = comparison_type(target, target, negate, position)?;
+    let operator_type = if array {
+        comparison_type(target, target, negate, position)?
+    } else {
+        target
+    };
     let mut groups = Vec::new();
     let mut remaining = Vec::new();
     let mut values = Vec::new();
