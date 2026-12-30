@@ -309,6 +309,7 @@ pub(super) fn evaluate(
             Ok(Value::Text(out))
         }
         (_, args) if args.contains(&Value::Null) => Ok(Value::Null),
+        (Function::Reverse, [Value::RawText(b)]) => super::raw_text::reverse(b),
         (Function::Reverse, [Value::Bytes(bytes)]) => {
             Ok(Value::Bytes(bytes.iter().rev().copied().collect()))
         }
@@ -450,6 +451,14 @@ pub(super) fn evaluate(
 pub(super) fn concat(left: Value, right: Value) -> Result<Value> {
     match (left, right) {
         (_, Value::Null) | (Value::Null, _) => Ok(Value::Null),
+        (a @ Value::RawText(_), b) | (a, b @ Value::RawText(_)) => {
+            let a = super::raw_text::bytes(&a)?;
+            let b = super::raw_text::bytes(&b)?;
+            if a.len() + b.len() > MAX_BYTES {
+                return Err(limit());
+            }
+            Ok(super::raw_text::datum([a, b].concat()))
+        }
         (Value::Text(mut a), Value::Text(b)) => {
             if a.len() + b.len() > MAX_BYTES {
                 return Err(limit());

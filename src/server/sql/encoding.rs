@@ -79,6 +79,9 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
                 haystack[..index].chars().count() as i64 + 1
             })))
         }
+        (Function::ConvertTo, Value::RawText(b), Value::Text(name)) => {
+            encode(&convert(&b, "UTF8")?, &name).map(Value::Bytes)
+        }
         (Function::ConvertTo, Value::Text(text), Value::Text(name)) => {
             encode(&text, &name).map(Value::Bytes)
         }
@@ -184,7 +187,7 @@ fn hex(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-fn invalid(name: &str, bytes: &[u8]) -> SqlError {
+pub(super) fn invalid(name: &str, bytes: &[u8]) -> SqlError {
     SqlError::new(
         "22021",
         format!(
@@ -375,6 +378,9 @@ pub(super) fn check_output(
             encode(&column.name, name)?;
         }
         for value in output.rows.iter().flatten() {
+            if let Value::RawText(b) = value {
+                convert(b, "UTF8")?;
+            }
             if let Some(text) = value.wire_with_context(context) {
                 encode(&text, name)?;
             }

@@ -1,4 +1,6 @@
+mod raw;
 mod replacement;
+pub(super) use raw::replace_raw;
 pub(super) mod search;
 use super::types::{Result, SqlError};
 pub(super) use replacement::regexp_replace;

@@ -489,6 +489,9 @@ pub(super) fn encode(
     format: i16,
     context: sql::EvaluationContext,
 ) -> Result<Option<Vec<u8>>> {
+    if let Value::RawText(b) = value {
+        return Ok(Some(b.clone()));
+    }
     if format == 0 {
         return Ok(value.wire_with_context(context).map(String::into_bytes));
     }

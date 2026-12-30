@@ -11,6 +11,10 @@ struct Module {
 
 static MODULE: OnceLock<Module> = OnceLock::new();
 
+pub(super) fn configured() -> bool {
+    MODULE.get().is_some()
+}
+
 pub(crate) fn configure(path: String) -> anyhow::Result<()> {
     let file = Path::new(&path);
     anyhow::ensure!(
@@ -74,6 +78,9 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
             ("test_atomic_ops", [], Bool)
                 | ("binary_coercible", [Oid, Oid], Bool)
                 | ("make_tuple_indirect", [Record], Record)
+                | ("test_bytea_to_text", [Bytea], Text)
+                | ("test_text_to_bytea", [Text], Bytea)
+                | ("test_mblen_func", [Text, Text, Text, Int4], Int4)
                 | ("test_pglz_compress", [Bytea], Bytea)
                 | ("test_pglz_decompress", [Bytea, Int4, Bool], Bytea)
                 | ("expanded_record_identity", [AnyElement], AnyElement)
@@ -128,6 +135,13 @@ fn binary_coercible(source: i64, target: i64) -> Result<bool> {
 pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext) -> Result<Value> {
     match (symbol, values) {
         ("test_atomic_ops", []) => atomic::run(),
+        ("test_bytea_to_text", [Value::Bytes(b)]) => Ok(super::raw_text::datum(b.clone())),
+        ("test_text_to_bytea", [value]) => {
+            Ok(Value::Bytes(super::raw_text::bytes(value)?.to_vec()))
+        }
+        ("test_mblen_func", [Value::Text(f), Value::Text(e), value, Value::Integer(i)]) => {
+            super::raw_text::mblen(f, e, value, *i)
+        }
         ("test_pglz_compress", [Value::Bytes(b)]) => super::pglz::compress(b),
         (
             "test_pglz_decompress",

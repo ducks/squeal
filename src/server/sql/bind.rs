@@ -4664,6 +4664,20 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             if values.contains(&Value::Null) {
                 Value::Null
+            } else if let [
+                Value::RawText(b),
+                Value::Text(pattern),
+                Value::Text(to),
+                Value::Text(flags),
+            ] = values.as_slice()
+            {
+                if !flags.is_empty() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported regex flags for malformed text",
+                    ));
+                }
+                super::text_search_fields::replace_raw(b, pattern, to)?
             } else if let [Value::Text(text), Value::Text(pattern)] = values.as_slice() {
                 super::text_search_fields::substring(text, pattern)?
                     .map_or(Value::Null, Value::Text)
@@ -4927,6 +4941,11 @@ fn evaluate_scalar(
         },
         Kind::CharLength(input, bytes) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
+            Value::RawText(b) => Value::Integer(if *bytes {
+                b.len()
+            } else {
+                super::raw_text::length(&b)?
+            } as i64),
             Value::Bytes(data) if *bytes => Value::Integer(data.len() as i64),
             Value::Text(text) => Value::Integer(if *bytes {
                 text.len()

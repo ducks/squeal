@@ -1204,6 +1204,10 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             text.len() <= 1024 * 1024 && !text.contains(char::from(0))
         }
         (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
+        (Value::RawText(b), Type::Text) => {
+            super::regress_module::configured()
+                && (b.contains(&0) || std::str::from_utf8(b).is_err())
+        }
         (Value::Text(text), Type::Text | Type::Collated(_)) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
             !s.contains('\0') && s.chars().count() == width as usize
