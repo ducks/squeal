@@ -255,10 +255,12 @@ pub(super) fn bind_aggregate(
                     if name == "range_intersect_agg" {
                         Operation::RangeIntersection(ty)
                     } else {
-                        Operation::RangeUnion(multirange::union_type(ty).ok_or_else(|| {
-                            SqlError::new("0A000", "user-defined multiranges are unsupported")
-                                .at(expr.position)
-                        })?)
+                        Operation::RangeUnion(
+                            multirange::union_type(ty, context.enums).ok_or_else(|| {
+                                SqlError::new("0A000", "user-defined multiranges are unsupported")
+                                    .at(expr.position)
+                            })?,
+                        )
                     }
                 }
                 _ => {

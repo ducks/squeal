@@ -96,7 +96,10 @@ impl Definition {
     }
 
     pub(super) fn assign_ids(&mut self, oid: u32) -> Result<()> {
-        if self.range == Some(super::ranges::Definition::TextC) {
+        if self
+            .range
+            .is_some_and(super::ranges::Definition::has_companion)
+        {
             self.multirange_oid = Some(
                 oid.checked_add(1)
                     .ok_or_else(|| SqlError::new("54000", "range OID space exhausted"))?,
@@ -142,15 +145,23 @@ impl Registry {
     }
 
     pub fn multirange_named(&self, name: &str) -> Option<super::ranges::multirange::MultiKind> {
-        self.definitions.iter().find_map(|(&oid, d)| {
-            (d.multirange_oid.is_some() && multirange_name(&d.name) == name)
-                .then_some(super::ranges::multirange::MultiKind::Text(oid))
+        self.definitions.values().find_map(|d| {
+            let mid = d.multirange_oid?;
+            (multirange_name(&d.name) == name).then(|| self.multirange(mid))?
         })
     }
     pub fn multirange(&self, oid: u32) -> Option<super::ranges::multirange::MultiKind> {
         let base = oid.checked_sub(1)?;
-        (self.definitions.get(&base)?.multirange_oid == Some(oid))
-            .then_some(super::ranges::multirange::MultiKind::Text(base))
+        use super::ranges::{Definition, multirange::MultiKind};
+        let d = self.definitions.get(&base)?;
+        if d.multirange_oid != Some(oid) {
+            return None;
+        }
+        match d.range? {
+            Definition::TextC => Some(MultiKind::Text(base)),
+            def if def.has_companion() => Some(MultiKind::User(base, def)),
+            _ => None,
+        }
     }
     pub(super) fn array_element(&self, oid: u32) -> Option<super::array::Element> {
         if let Some(d) = self.domain(oid) {
@@ -413,7 +424,9 @@ impl Registry {
                 return Err(invalid());
             }
             if let Some(mid) = definition.multirange_oid {
-                if definition.range != Some(super::ranges::Definition::TextC)
+                if !definition
+                    .range
+                    .is_some_and(super::ranges::Definition::has_companion)
                     || oid.checked_add(1) != Some(mid)
                     || !names.insert(multirange_name(&definition.name))
                 {
@@ -501,7 +514,7 @@ impl Registry {
                 format!("type \"{name}\" already exists"),
             ));
         }
-        if range == Some(super::ranges::Definition::TextC) {
+        if range.is_some_and(super::ranges::Definition::has_companion) {
             let companion = multirange_name(&name);
             if companion == name
                 || self.resolve(None, &companion).is_some()

@@ -1,0 +1,15 @@
+what = "Resolve range_agg through registered companion types and extend custom multiranges."
+why = "The multirangetypes script aggregates user-defined text ranges and stores float8 multiranges."
+how = "Verify the registry identity when binding aggregates and preserve each subtype in normalized components and durable records."
+backup = "Keep unsupported subtypes explicit and preserve old range catalog records without companions."
+[context]
+id = "462-custom-multiranges"
+status = "complete"
+branch = "feat/custom-multiranges"
+depends_on = ["431-text-multirange","356-range-aggregates","447-multirange-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/multirangetypes.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare custom aggregate results, multirange type identities, operations and restart with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/custom_multiranges.py"]
+evidence = ["docs/CUSTOM-MULTIRANGES.md"]

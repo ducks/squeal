@@ -1142,8 +1142,8 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
-        (Value::MultiRange(parts), super::ranges::multirange::NUMERIC) => {
-            super::ranges::multirange::storage::valid(parts)
+        (Value::MultiRange(parts), Type::MultiRange(kind)) => {
+            super::ranges::multirange::storage::valid(parts, kind.range())
         }
         (Value::Tid(..), super::tid::TYPE) => true,
         (Value::Timetz(v), Type::Timetz(p)) => v.valid(p),

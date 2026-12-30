@@ -376,6 +376,7 @@ test-numeric-ranges:
 	python3 tests/range_plans.py
 	python3 tests/int4multirange.py
 	python3 tests/text_multirange.py
+	python3 tests/custom_multiranges.py
 	python3 tests/multirange_unnest.py
 	python3 tests/multirange_storage.py
 	python3 tests/int4multirange_storage.py

@@ -188,7 +188,7 @@ impl Database {
             Statement::CreateEnum(name, labels) => Some((name.name.clone(), 1 + labels.len())),
             Statement::CreateRange(name, spec) => Some((
                 name.name.clone(),
-                usize::from(spec.definition == super::ranges::Definition::TextC),
+                usize::from(spec.definition.has_companion()),
             )),
             _ => None,
         };

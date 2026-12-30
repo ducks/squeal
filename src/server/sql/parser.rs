@@ -1167,12 +1167,13 @@ impl Parser<'_> {
                 | super::domains::Domain::UserIntArray(_),
             )
             | Type::Range(super::ranges::Kind::User(..))
-            | Type::MultiRange(super::ranges::multirange::MultiKind::Text(_)) => {
-                match &self.tokens[self.cursor - 1].kind {
-                    TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
-                    _ => unreachable!("user datatype ends with its identifier"),
-                }
-            }
+            | Type::MultiRange(
+                super::ranges::multirange::MultiKind::Text(_)
+                | super::ranges::multirange::MultiKind::User(..),
+            ) => match &self.tokens[self.cursor - 1].kind {
+                TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
+                _ => unreachable!("user datatype ends with its identifier"),
+            },
             Type::Array(super::array::Element::Enum(oid, _)) if !internal_name => self
                 .enums
                 .and_then(|r| r.definition(oid))
@@ -1398,7 +1399,10 @@ impl Parser<'_> {
             ty,
             Type::Enum(_)
                 | Type::Range(super::ranges::Kind::User(..))
-                | Type::MultiRange(super::ranges::multirange::MultiKind::Text(_))
+                | Type::MultiRange(
+                    super::ranges::multirange::MultiKind::Text(_)
+                        | super::ranges::multirange::MultiKind::User(..)
+                )
         ) && self.is("(")
         {
             return Err(SqlError::new(
@@ -2023,7 +2027,10 @@ impl Parser<'_> {
                         ty,
                         Type::Enum(_)
                             | Type::Range(super::ranges::Kind::User(..))
-                            | Type::MultiRange(super::ranges::multirange::MultiKind::Text(_))
+                            | Type::MultiRange(
+                                super::ranges::multirange::MultiKind::Text(_)
+                                    | super::ranges::multirange::MultiKind::User(..)
+                            )
                     )
                     .then_some(s);
                     ExprKind::Cast(Box::new(value), ty, None, label)
