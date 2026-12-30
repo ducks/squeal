@@ -2,6 +2,21 @@ use super::*;
 
 use super::super::routines::conflicts_with_public_function;
 
+// pg_language.dat plus the PL/pgSQL extension installed by 18.7 initdb.
+const INTERNAL_LANGUAGE: i64 = 12;
+const C_LANGUAGE: i64 = 13;
+const SQL_LANGUAGE: i64 = 14;
+const PLPGSQL_LANGUAGE: i64 = 12777;
+
+fn routine_language(definition: &super::super::routines::Definition) -> i64 {
+    match &definition.sql {
+        Some(sig) if sig.internal => INTERNAL_LANGUAGE,
+        Some(sig) if sig.module.is_some() => C_LANGUAGE,
+        Some(sig) if !sig.plpgsql => SQL_LANGUAGE,
+        _ => PLPGSQL_LANGUAGE,
+    }
+}
+
 type BuiltinSignature = (u32, &'static str, Type, &'static [Type], u8);
 pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
     use Type::{
@@ -94,6 +109,11 @@ fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
                         .collect::<Vec<_>>()
                         .join(" "),
                 ),
+                // Two-argument lpad and rpad are SQL wrappers in pg_proc.dat.
+                Value::Integer(match oid {
+                    879 | 880 => SQL_LANGUAGE,
+                    _ => INTERNAL_LANGUAGE,
+                }),
             ]
         })
 }
@@ -127,6 +147,12 @@ fn input_row(
             super::super::discovery::Kind::OidVector,
             ["2275", "26", "23"][..nargs as usize].join(" "),
         ),
+        // Extension input functions are implemented in C.
+        Value::Integer(if namespace == 11 {
+            INTERNAL_LANGUAGE
+        } else {
+            C_LANGUAGE
+        }),
     ]
 }
 
@@ -525,6 +551,8 @@ impl Catalog {
                 "proargtypes",
                 Type::Scalar(super::super::discovery::Kind::OidVector),
             ),
+            ("prolang", Type::Oid),
+            ("provariadic", Type::Oid),
         ];
         let mut table = Table {
             tablespace: None,
@@ -591,11 +619,20 @@ impl Catalog {
                                 .collect::<Vec<_>>()
                                 .join(" "),
                         ),
+                        Value::Integer(routine_language(d)),
                     ]
                 })
                 .chain(input_rows(self))
                 .chain(builtin_rows())
-                .chain(crate::sql::type_metadata::rows())
+                .chain(crate::sql::type_metadata::rows().map(|mut row| {
+                    row.push(Value::Integer(INTERNAL_LANGUAGE));
+                    row
+                }))
+                .map(|mut row| {
+                    // No registered signature currently has a variadic argument.
+                    row.push(Value::Integer(0));
+                    row
+                })
                 .collect::<Vec<_>>()
                 .into(),
             checks: Default::default(),

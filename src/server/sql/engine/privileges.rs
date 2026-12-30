@@ -394,6 +394,8 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
         "oid" => 1,
         "proname" => 2,
         "pronamespace" => 3,
+        "prolang" => 5,
+        "provariadic" => 8,
         "prokind" => 10,
         "prosecdef" => 11,
         "proleakproof" => 12,
