@@ -2,8 +2,8 @@
 
 ## In-memory SQL compatibility
 
-At e8e8219d, Squeal passed **116 of 235** unchanged PostgreSQL 18.7
-files in memory. The [qualified list](../evidence/milestones/534-upstream-expressions.json) was unchanged.
+At 2983b7cf, Squeal passed **116 of 235** unchanged PostgreSQL 18.7
+files in memory. The [qualified list](../evidence/milestones/540-upstream-catalogs.json) was unchanged.
 Reaching 202 requires 86 more files.
 
 Both engines independently passed all 85 standalone files. Squeal
@@ -12,7 +12,7 @@ passed setup alone. The full run finished with pg_regress exit 1 and
 collate.icu.utf8 skipped its checks and select_distinct_on depends on
 a failed create_index. Five files failed directly and 114 were blocked.
 
-The [recorded evidence](../evidence/milestones/540-upstream-catalogs.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/549-upstream-metadata.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -26,6 +26,52 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Catalog metadata (549)
+
+The difference in opr_sanity fell from 980 to 844 added and
+removed lines against the pinned output, measured with `diff -U0`.
+The file still fails. The other four direct failures have unchanged
+difference counts.
+
+[Conversion metadata](CONVERSION-CATALOG.md) links 128 conversions to
+84 procedures. The [procedure fields](PROCEDURE-FIELDS.md) include
+module paths for those C procedures, argument names and output modes.
+SQL bodies use source text in place of PostgreSQL's internal node format.
+[Subquery membership](CATALOG-MEMBERSHIP.md) can compare registered
+object references to OIDs. The [aggregate catalog](AGGREGATE-SYSTEM-COLUMNS.md)
+has local tuple identities. [Array bounds](ARRAY-BOUNDS.md) now cover
+zero-based vectors, including [index collations and options](INDEX-VECTORS.md).
+
+The number of added ERROR lines in opr_sanity fell from 40 to 18.
+Missing pg_proc fields include procost, prosupport and tableoid.
+The remaining failures also involve pseudo-types, catalog descriptions,
+array expansion, correlated queries and access method validation.
+Not all non-ASCII character conversions are executable.
+
+The initial run exposed an obsolete [procedure privilege mapping](PROCEDURE-GRANTS.md)
+and an unregistered [conversion OID index](CONVERSION-INDEX.md). The
+recorded runs include both fixes.
+
+Repeat the release commands above and run the focused checks in the Nix shell
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+make test-sql
+make test-storage
+cargo build --bin squeal
+for t in init_privs conversion_catalog routine_languages regress_module correlated_exists \
+    in_subqueries aggregate_catalog catalog_vectors publication_catalogs \
+    builtin_signatures index_attribute catalog_oid_indexes gist_include; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+The integrated procedure comparison matched 686 built-ins and seven
+user routines across restart. Both Rust 1.86 and 1.99.1 passed strict
+lint. Validation included 490 Rust tests with six ignored, 26 Python
+tests, 2,108 SQL differential statements and 205 storage tests.
 
 ## Catalogs and joins (540)
 
