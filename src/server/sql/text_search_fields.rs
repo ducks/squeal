@@ -1,5 +1,6 @@
 mod advanced;
 mod raw;
+pub(super) use advanced::prefix;
 mod replacement;
 pub(super) use raw::replace_raw;
 pub(super) mod search;

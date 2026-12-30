@@ -444,3 +444,58 @@ pub(super) fn scan<const N: usize>(
     }
     Ok(parser.groups)
 }
+
+// Extract only the obligatory literal run at the beginning of a single
+// anchored branch. A partial run can narrow a scan but never replaces the
+// predicate. Even a single ambiguous transition ends extraction.
+pub(in crate::sql) fn prefix(pattern: &str) -> Option<(String, bool)> {
+    if pattern.len() > super::MAX_PATTERN {
+        return None;
+    }
+    let mut parser = Parser {
+        chars: pattern.chars().peekable(),
+        groups: 0,
+        closed: [None; CAPTURES],
+        has_refs: false,
+    };
+    let expr = parser.expression(0, false).ok()?;
+    if parser.chars.peek().is_some() {
+        return None;
+    }
+    let [branch] = expr.alternatives.as_slice() else {
+        return None;
+    };
+    let (anchor, parts) = branch.split_first()?;
+    if !matches!(anchor.node, Node::Assert('^' | 'A')) {
+        return None;
+    }
+    let mut literal = String::new();
+    for part in parts {
+        if matches!(part.node, Node::Assert('$' | 'Z')) {
+            return Some((literal, true));
+        }
+        if !append_literal(part, &mut literal) {
+            break;
+        }
+    }
+    (!literal.is_empty()).then_some((literal, false))
+}
+
+fn append_literal(part: &Part, literal: &mut String) -> bool {
+    if part.min == 0 {
+        return false;
+    }
+    match &part.node {
+        Node::Char(Atom::Literal(c)) => literal.push(*c),
+        Node::Group(_, expr) => {
+            let [branch] = expr.alternatives.as_slice() else {
+                return false;
+            };
+            if !branch.iter().all(|p| append_literal(p, literal)) {
+                return false;
+            }
+        }
+        _ => return false,
+    }
+    part.max == 1
+}
