@@ -344,6 +344,7 @@ pub enum Type {
     Varchar(Option<u32>),
     Character(u32),
     TimeModified(u8),
+    IntervalModified(i32),
     Timetz(Option<u8>),
     Timestamp(Option<u8>),
     Timestamptz(Option<u8>),
@@ -501,6 +502,7 @@ impl Type {
             Self::Internal => "internal",
             Self::Character(_) => "bpchar",
             Self::TimeModified(_) => "time",
+            Self::IntervalModified(_) => "interval",
             Self::Timetz(_) => "timetz",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
@@ -561,6 +563,7 @@ impl Type {
             Self::Varbit(_) => "bit varying",
             Self::Character(_) => "character",
             Self::TimeModified(_) => "time without time zone",
+            Self::IntervalModified(_) => "interval",
             Self::Timetz(_) => "time with time zone",
             Self::Varchar(_) => "character varying",
             Self::Timestamp(_) => "timestamp without time zone",
@@ -638,6 +641,7 @@ impl Type {
             Self::Internal => 2281,
             Self::Character(_) => 1042,
             Self::TimeModified(_) => 1083,
+            Self::IntervalModified(_) => 1186,
             Self::Timetz(_) => 1266,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
@@ -661,6 +665,7 @@ impl Type {
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
             Self::TimeModified(_) => 8,
+            Self::IntervalModified(_) => 16,
             Self::Timetz(_) => 12,
             Self::AclItem => 16,
             Self::Bool | Self::Char => 1,
@@ -705,6 +710,9 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
+        if let Self::IntervalModified(m) = self {
+            return super::clock_types::valid_modifier(m);
+        }
         if let Self::TimeModified(p) | Self::Timetz(Some(p)) = self {
             return p <= 6;
         }
@@ -730,6 +738,7 @@ impl Type {
             }
             Self::Bit(Some(n)) | Self::Varbit(Some(n)) => n as i32,
             Self::TimeModified(p) => p as i32,
+            Self::IntervalModified(m) => m,
             Self::Timetz(Some(p)) => p as i32,
             Self::Varchar(Some(length)) | Self::Character(length) => length as i32 + 4,
             Self::Halfvec(identity) => identity.dimensions.map_or(-1, i32::from),
@@ -748,6 +757,7 @@ impl Type {
             Self::Varbit(_) => Self::Varbit(None),
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
+            Self::IntervalModified(_) => super::clock_types::INTERVAL,
             Self::Timetz(_) => Self::Timetz(None),
             Self::Varchar(_) => Self::Varchar(None),
             Self::Halfvec(identity) => Self::Halfvec(identity.with_dimensions(None)),
@@ -762,6 +772,7 @@ impl Type {
             Self::NumericModified { .. } => Self::Numeric,
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
+            Self::IntervalModified(_) => super::clock_types::INTERVAL,
             Self::Timetz(_) => Self::Timetz(None),
             Self::Varchar(_) | Self::Collated(_) => Self::Text,
             _ => self,
@@ -1023,13 +1034,25 @@ pub fn cast_context(
         domain.check_registered(&value, context.enums)?;
         return Ok(value);
     }
-    let source = if matches!(source, Type::Character(_) | Type::TimeModified(_)) {
+    let source = if matches!(
+        source,
+        Type::Character(_) | Type::TimeModified(_) | Type::IntervalModified(_)
+    ) {
         source.base_type()
     } else {
         source
     };
     if matches!(source, Type::Timetz(_)) || matches!(target, Type::Timetz(_)) {
         return super::timetz::cast(value, source, target, explicit, context);
+    }
+    if let Type::IntervalModified(m) = target {
+        use super::discovery::Kind::Interval;
+        super::discovery::validate_cast(source, target)?;
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Text(text) | Value::Scalar(Interval, text) => Interval.parse(&text, m),
+            _ => Err(SqlError::new("XX000", "invalid interval conversion")),
+        };
     }
     if let Type::TimeModified(p) = target {
         let time = super::discovery::Kind::Time;

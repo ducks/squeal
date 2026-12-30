@@ -263,6 +263,7 @@ fn type_sql(ty: Type, catalog: &Catalog) -> Result<String> {
         Type::Timestamptz(Some(n)) => format!("timestamp({n}) with time zone"),
         Type::NumericModified { precision, scale } => format!("numeric({precision},{scale})"),
         Type::Timetz(Some(p)) => format!("time({p}) with time zone"),
+        Type::IntervalModified(m) => crate::sql::column_functions::interval(m)?,
         Type::TimeModified(p) => format!("time({p}) without time zone"),
         Type::Character(n) => format!("character({n})"),
         Type::Varchar(Some(n)) => format!("character varying({n})"),

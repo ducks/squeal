@@ -171,6 +171,18 @@ struct Interval {
 
 impl Interval {
     fn read(text: &str) -> Result<Self> {
+        Self::read_fields(text, 0x7fff)
+    }
+
+    fn read_fields(text: &str, mask: i32) -> Result<Self> {
+        let trailing = match mask {
+            0x0004 => "year",
+            0x0002 | 0x0006 => "mon",
+            0x0008 => "day",
+            0x0400 | 0x0408 => "hour",
+            0x0800 | 0x0c00 | 0x0c08 => "min",
+            _ => "sec",
+        };
         let mut value = Self::default();
         let mut years = 0_i128;
         let mut seen = std::collections::BTreeSet::new();
@@ -273,7 +285,29 @@ impl Interval {
                     if words.next().is_some() {
                         return Err(syntax());
                     }
-                    duration = Some(clock(word, true)?);
+                    duration = Some(
+                        if word.matches(':').count() == 1 && (mask == 0x1800 || word.contains('.'))
+                        {
+                            let magnitude = word.strip_prefix(['-', '+']).unwrap_or(word);
+                            let (minutes, seconds) =
+                                magnitude.split_once(':').ok_or_else(syntax)?;
+                            if seconds.starts_with(['+', '-']) {
+                                return Err(syntax());
+                            }
+                            let seconds = decimal(seconds)?;
+                            if seconds / SECOND > 60 {
+                                return Err(overflow());
+                            }
+                            let micros = unsigned(minutes)? * MINUTE + seconds;
+                            if word.starts_with('-') {
+                                -micros
+                            } else {
+                                micros
+                            }
+                        } else {
+                            clock(word, true)?
+                        },
+                    );
                     break;
                 }
                 let magnitude = word.strip_prefix(['-', '+']).unwrap_or(word);
@@ -289,7 +323,12 @@ impl Interval {
                 let (number, suffix) = match word.find(|c: char| c.is_ascii_alphabetic()) {
                     Some(i) => word.split_at(i),
                     None if words.peek().is_some_and(|next| next.contains(':')) => (word, "day"),
-                    None => (word, words.next().unwrap_or("sec")),
+                    None if trailing == "hour"
+                        && words.peek().is_some_and(|next| decimal(next).is_ok()) =>
+                    {
+                        (word, "day")
+                    }
+                    None => (word, words.next().unwrap_or(trailing)),
                 };
                 let field = match suffix {
                     "decade" | "decades" | "dec" | "decs" => "decade",
@@ -383,6 +422,28 @@ pub(super) fn iso_interval(canonical: &str) -> String {
     out
 }
 
+pub(super) fn valid_modifier(m: i32) -> bool {
+    let mask = m >> 16;
+    let precision = m & 0xffff;
+    matches!(
+        mask,
+        0x0004
+            | 0x0002
+            | 0x0006
+            | 0x0008
+            | 0x0400
+            | 0x0408
+            | 0x0800
+            | 0x0c00
+            | 0x0c08
+            | 0x1000
+            | 0x1800
+            | 0x1c00
+            | 0x1c08
+            | 0x7fff
+    ) && (precision == 0xffff || (mask & 0x1000 != 0 && precision <= 6))
+}
+
 pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
     if text.len() > 1024 {
         return Err(SqlError::new(
@@ -412,21 +473,38 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
                 "-infinity" => return Ok(text),
                 _ => {}
             }
-            let mut v = Interval::read(&text).map_err(input_error)?;
-            if typmod >= 0 {
-                if typmod >> 16 != 0x7fff {
-                    return Err(unsupported());
-                }
-                let precision = typmod & 0xffff;
-                if precision != 0xffff {
-                    v.micros = rounded(v.micros, precision)?;
-                }
+            if typmod >= 0 && !valid_modifier(typmod) {
+                return Err(unsupported());
             }
+            let mask = if typmod < 0 { 0x7fff } else { typmod >> 16 };
+            let mut v = Interval::read_fields(&text, mask).map_err(input_error)?;
             if i32::try_from(v.months).is_err()
                 || i32::try_from(v.days).is_err()
                 || i64::try_from(v.micros).is_err()
             {
                 return Err(input_error(overflow()));
+            }
+            // PostgreSQL keeps fields above the leading field but discards
+            // those below the trailing field, truncating toward zero.
+            match mask {
+                0x0004 | 0x0002 | 0x0006 => {
+                    if mask == 0x0004 {
+                        v.months = v.months / 12 * 12;
+                    }
+                    v.days = 0;
+                    v.micros = 0;
+                }
+                0x0008 => v.micros = 0,
+                0x0400 | 0x0408 => v.micros = v.micros / HOUR * HOUR,
+                0x0800 | 0x0c00 | 0x0c08 => v.micros = v.micros / MINUTE * MINUTE,
+                _ => {}
+            }
+            let precision = typmod & 0xffff;
+            if typmod >= 0 && precision != 0xffff {
+                let offset = 10_i128.pow(6 - precision as u32) / 2;
+                i64::try_from(v.micros + v.micros.signum() * offset)
+                    .map_err(|_| SqlError::new("22008", "interval out of range"))?;
+                v.micros = rounded(v.micros, precision)?;
             }
             Ok(v.postgres())
         }

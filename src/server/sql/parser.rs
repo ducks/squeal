@@ -996,6 +996,82 @@ impl Parser<'_> {
             _ => Err(self.syntax()),
         }
     }
+    fn interval_precision(&mut self) -> Result<i32> {
+        if !self.eat("(") {
+            return Ok(0xffff);
+        }
+        let Some(TokenKind::Number(n)) = self.tokens.get(self.cursor).map(|t| &t.kind) else {
+            return Err(self.fail("expected interval precision"));
+        };
+        let p = n
+            .parse::<i32>()
+            .ok()
+            .filter(|p| (0..=6).contains(p))
+            .ok_or_else(|| {
+                SqlError::new("0A000", "interval precision outside 0..6 is not supported")
+            })?;
+        self.cursor += 1;
+        self.expect(")")?;
+        Ok(p)
+    }
+
+    fn interval_type(&mut self, leading_precision: i32) -> Result<Type> {
+        let mask = if self.eat("year") {
+            if self.eat("to") {
+                self.expect("month")?;
+                0x0006
+            } else {
+                0x0004
+            }
+        } else if self.eat("month") {
+            0x0002
+        } else if self.eat("day") {
+            if !self.eat("to") {
+                0x0008
+            } else if self.eat("hour") {
+                0x0408
+            } else if self.eat("minute") {
+                0x0c08
+            } else {
+                self.expect("second")?;
+                0x1c08
+            }
+        } else if self.eat("hour") {
+            if !self.eat("to") {
+                0x0400
+            } else if self.eat("minute") {
+                0x0c00
+            } else {
+                self.expect("second")?;
+                0x1c00
+            }
+        } else if self.eat("minute") {
+            if self.eat("to") {
+                self.expect("second")?;
+                0x1800
+            } else {
+                0x0800
+            }
+        } else if self.eat("second") {
+            0x1000
+        } else {
+            0x7fff
+        };
+        if leading_precision != 0xffff && mask != 0x7fff {
+            return Err(self.fail("interval precision specified before field qualifier"));
+        }
+        let precision = if mask != 0x7fff && mask & 0x1000 != 0 {
+            self.interval_precision()?
+        } else {
+            leading_precision
+        };
+        if mask == 0x7fff && precision == 0xffff {
+            Ok(super::clock_types::INTERVAL)
+        } else {
+            Ok(Type::IntervalModified((mask << 16) | precision))
+        }
+    }
+
     fn datatype(&mut self) -> Result<Type> {
         let scalar = self.scalar_datatype()?;
         if !self.is("[") {
@@ -1263,6 +1339,10 @@ impl Parser<'_> {
             }
         }
         let ty = self.named_datatype(schema.as_deref(), &name, quoted)?;
+        if ty == super::clock_types::INTERVAL {
+            let precision = self.interval_precision()?;
+            return self.interval_type(precision);
+        }
         if matches!(ty, Type::Halfvec(_) | Type::Vector(_)) && self.eat("(") {
             let mut modifiers = Vec::new();
             loop {
@@ -1863,6 +1943,25 @@ impl Parser<'_> {
                 } else {
                     ExprKind::MinMax(s == "greatest", args)
                 }
+            }
+            TokenKind::Word(s)
+                if s == "interval"
+                    && (self.is("(")
+                        || matches!(
+                            self.tokens.get(self.cursor).map(|token| &token.kind),
+                            Some(TokenKind::String(_))
+                        )) =>
+            {
+                let precision = self.interval_precision()?;
+                if !matches!(
+                    self.tokens.get(self.cursor).map(|token| &token.kind),
+                    Some(TokenKind::String(_))
+                ) {
+                    return Err(self.fail("expected interval literal"));
+                }
+                let value = self.expr(11)?;
+                let ty = self.interval_type(precision)?;
+                ExprKind::Cast(Box::new(value), ty, None, Some(s))
             }
             // Unlike a column declaration or ::char, a bare typed literal has no width.
             TokenKind::Word(s)

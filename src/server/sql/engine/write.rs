@@ -430,6 +430,7 @@ fn prepare_bound(
                                         | Scalar::Macaddr
                                         | Scalar::Macaddr8
                                 )
+                                | Type::IntervalModified(_)
                                 | Type::TimeModified(_)
                                 | Type::Timetz(_)
                                 | Type::Timestamp(_)
@@ -563,6 +564,10 @@ pub(in crate::sql) fn validate_assignment(
                 | (
                     Type::Bit(_) | Type::Varbit(_),
                     Type::Bit(_) | Type::Varbit(_)
+                )
+                | (
+                    Type::IntervalModified(_) | Type::Scalar(Scalar::Interval),
+                    Type::IntervalModified(_) | Type::Scalar(Scalar::Interval)
                 )
                 | (
                     Type::TimeModified(_) | Type::Scalar(Scalar::Time),

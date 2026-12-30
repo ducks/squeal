@@ -690,6 +690,7 @@ fn type_catalog() -> Table {
                     | Type::Character(_)
                     | Type::Timetz(_)
                     | Type::TimeModified(_)
+                    | Type::IntervalModified(_)
                     | Type::Scalar(_)
                     | Type::Bit(_)
                     | Type::Varbit(_)
