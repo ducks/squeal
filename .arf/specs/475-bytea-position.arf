@@ -1,0 +1,15 @@
+what = "Bind and evaluate binary POSITION and report bytea and bit procedure names."
+why = "The five bytea POSITION cases in strings.sql fail with 0A000 although bytea is a native Squeal type."
+how = "Resolve unknown operands against bytea, search the raw bytes with memchr and return one-based int4 positions."
+backup = "Keep text and bit semantics separate and report missing overloads with typed diagnostics."
+[context]
+id = "475-bytea-position"
+status = "complete"
+branch = "feat/bytea-position"
+depends_on = ["024-euc-kr","011b9-bytea"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare unchanged POSITION statements, zero bytes, unknown arguments, prepared binary parameters and diagnostics with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/bytea_position.py && python3 tests/euc_kr.py"]
+evidence = ["docs/BYTEA-POSITION.md"]

@@ -604,6 +604,7 @@ dependencies = [
  "jiff",
  "libc",
  "md-5",
+ "memchr",
  "num-bigint",
  "pbkdf2",
  "regex",
