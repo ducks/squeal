@@ -199,7 +199,7 @@ impl Settings {
                 .or(self.authorization.as_ref())
                 .map(|r| r.1)
                 .filter(|oid| *oid != 10),
-            search_path: if matches!(self.search_path.trim(), "" | "\"\"") {
+            search_path: if matches!(self.search_path.trim(), "" | "\"\"" | "pg_catalog") {
                 super::SearchPath::Empty
             } else {
                 super::SearchPath::Public
@@ -798,7 +798,8 @@ impl Settings {
                             && !s.starts_with("pg_")
                     });
                 if !named
-                    && !["", "\"\"", "public", "\"$user\", public"].contains(&normalized.as_str())
+                    && !["", "\"\"", "pg_catalog", "public", "\"$user\", public"]
+                        .contains(&normalized.as_str())
                 {
                     return Err(SqlError::new("0A000", "unsupported search_path list"));
                 }

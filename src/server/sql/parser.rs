@@ -936,6 +936,7 @@ pub struct RangeSpec {
 }
 
 struct Parser<'a> {
+    warnings: Vec<SqlError>,
     search_path: super::SearchPath,
     enums: Option<&'a super::enums::Registry>,
     source: Vec<char>,
@@ -1663,7 +1664,7 @@ impl Parser<'_> {
         )
     }
 
-    fn timestamp_expression(&mut self, position: usize) -> Result<ExprKind> {
+    fn timestamp_expression(&mut self, name: String, position: usize) -> Result<ExprKind> {
         let precision = if self.eat("(") {
             let Some(Token {
                 kind: TokenKind::Number(number),
@@ -1672,21 +1673,48 @@ impl Parser<'_> {
             else {
                 return Err(self.fail("expected integer timestamp precision"));
             };
-            let precision = number
-                .parse::<u8>()
-                .ok()
-                .filter(|n| *n <= 6)
-                .ok_or_else(|| {
-                    SqlError::new("0A000", "CURRENT_TIMESTAMP precision supports 0 through 6")
-                        .at(position)
-                })?;
+            let precision = number.parse::<i32>().map_err(|_| self.syntax())?;
             self.cursor += 1;
             self.expect(")")?;
-            Some(precision)
+            if precision > 6 {
+                let ty = if name.ends_with("stamp") {
+                    "TIMESTAMP"
+                } else {
+                    "TIME"
+                };
+                let zone = if name.starts_with("current") {
+                    " WITH TIME ZONE"
+                } else {
+                    ""
+                };
+                self.warnings.push(SqlError::new(
+                    "22023",
+                    format!("{ty}({precision}){zone} precision reduced to maximum allowed, 6"),
+                ));
+            }
+            Some(precision.min(6) as u8)
         } else {
             None
         };
-        Ok(ExprKind::CurrentTimestamp(precision))
+        let ty = match name.as_str() {
+            "current_timestamp" => return Ok(ExprKind::CurrentTimestamp(precision)),
+            "current_time" => Type::Timetz(precision),
+            "localtimestamp" => Type::Timestamp(precision),
+            "localtime" => precision.map_or(
+                Type::Scalar(super::discovery::Kind::Time),
+                Type::TimeModified,
+            ),
+            _ => unreachable!(),
+        };
+        Ok(ExprKind::Cast(
+            Box::new(Expr {
+                kind: ExprKind::CurrentTimestamp(None),
+                position,
+            }),
+            ty,
+            None,
+            Some(name),
+        ))
     }
 
     fn signed_expression(&mut self, s: &str) -> Result<ExprKind> {
@@ -1956,8 +1984,21 @@ impl Parser<'_> {
                 None,
                 Some("current_date".into()),
             ),
-            TokenKind::Word(s) if s == "current_timestamp" => {
-                self.timestamp_expression(position)?
+            TokenKind::Word(s)
+                if s == "current_catalog" || (s == "current_schema" && !self.is("(")) =>
+            {
+                if self.is("(") {
+                    return Err(self.syntax());
+                }
+                ExprKind::Call(s, vec![])
+            }
+            TokenKind::Word(s)
+                if matches!(
+                    s.as_str(),
+                    "current_time" | "current_timestamp" | "localtime" | "localtimestamp"
+                ) =>
+            {
+                self.timestamp_expression(s, position)?
             }
             TokenKind::Word(s) if s == "cast" && self.eat("(") => self.cast_expression(position)?,
             TokenKind::Word(s) if s == "case" => self.case_expression(position)?,
@@ -8111,6 +8152,7 @@ fn parse_type_name_inner(
         depth: 0,
         subquery_count: 0,
         subquery_depth: 0,
+        warnings: Vec::new(),
         memberships: None,
     };
     let ty = parser.datatype()?;
@@ -8224,6 +8266,7 @@ fn statement_parser_mode<'a>(
         depth: 0,
         subquery_count: 0,
         subquery_depth: 0,
+        warnings: Vec::new(),
         memberships: None,
     })
 }
@@ -8460,6 +8503,15 @@ pub(super) fn parse_mode(
     search_path: super::SearchPath,
     legacy: bool,
 ) -> Result<Statement> {
+    parse_with_warnings(sql, enums, search_path, legacy).map(|(stmt, _)| stmt)
+}
+
+pub(super) fn parse_with_warnings(
+    sql: &str,
+    enums: Option<&super::enums::Registry>,
+    search_path: super::SearchPath,
+    legacy: bool,
+) -> Result<(Statement, Vec<SqlError>)> {
     let mut parser = statement_parser_mode(sql, enums, search_path, legacy)?;
     let result = parser.statement()?;
     parser.eat(";");
@@ -8484,7 +8536,7 @@ pub(super) fn parse_mode(
         )
         .at(parser.tokens[parser.cursor].position));
     }
-    Ok(result)
+    Ok((result, parser.warnings))
 }
 
 pub(super) fn stored_expression(sql: &str) -> Result<Expr> {
@@ -8497,6 +8549,7 @@ pub(super) fn stored_expression(sql: &str) -> Result<Expr> {
         depth: 0,
         subquery_count: 0,
         subquery_depth: 0,
+        warnings: Vec::new(),
         memberships: None,
     };
     let expr = parser.expr(0)?;
