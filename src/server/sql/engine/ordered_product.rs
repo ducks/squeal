@@ -30,6 +30,7 @@ fn prefix(e: &Bound, ranges: &[std::ops::Range<usize>], keys: &mut Vec<(Slot, Sl
 pub(super) fn candidates(
     plans: &[SourcePlan<'_>],
     filter: Option<&Bound>,
+    parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Option<Vec<Vec<Value>>>> {
     let Some(filter) = filter else {
@@ -38,11 +39,17 @@ pub(super) fn candidates(
     if !(3..=INPUTS).contains(&plans.len()) {
         return Ok(None);
     }
-    let mut tables = Vec::new();
+    let derived = matches!(plans[0].kind, SourceKind::Derived(_, false));
+    let mut tables: Vec<&[Vec<Value>]> = Vec::new();
     let mut ranges = Vec::new();
     let mut width = 0;
     let mut product = 1usize;
-    for plan in plans {
+    for (i, plan) in plans.iter().enumerate() {
+        ranges.push(width..width + plan.columns.len());
+        width += plan.columns.len();
+        if derived && i == 0 {
+            continue;
+        }
         let SourceKind::Table(table, _) = &plan.kind else {
             return Ok(None);
         };
@@ -51,14 +58,25 @@ pub(super) fn candidates(
         }
         product = product.saturating_mul(table.rows.len());
         tables.push(&table.rows);
-        ranges.push(width..width + plan.columns.len());
-        width += plan.columns.len();
     }
-    if product <= MAX_ROWS {
+    if !derived && product <= MAX_ROWS {
         return Ok(None);
     }
     let mut keys = Vec::new();
     prefix(filter, &ranges, &mut keys);
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    // Decide eligibility before evaluating a derived input. From this point
+    // the result must be consumed here, even when all its keys are nullable.
+    let first;
+    if derived {
+        first = source_rows(&plans[0], 0, parameters, context)?;
+        if first.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        tables.insert(0, &first);
+    }
     // UNKNOWN AND a fallible expression still evaluates the expression.
     // Only prune on keys that cannot produce UNKNOWN.
     keys.retain(|&(x, y)| {
@@ -68,14 +86,14 @@ pub(super) fn candidates(
                 .all(|r| JoinKey(c, None).extract(r).is_some())
         })
     });
-    if keys.is_empty() {
+    if !derived && keys.is_empty() {
         return Ok(None);
     }
     let mut used = [false; INPUTS];
     let mut positions = vec![[0usize; INPUTS]];
-    for _ in plans {
+    for step in 0..plans.len() {
         let (i, key) = (0..tables.len())
-            .filter(|&i| !used[i])
+            .filter(|&i| !used[i] && (!derived || step != 0 || i == 0))
             .map(|i| {
                 let key = keys
                     .iter()
@@ -85,12 +103,20 @@ pub(super) fn candidates(
             })
             .min_by_key(|(i, key)| (key.is_none(), tables[*i].len()))
             .unwrap();
+        // A coarse first key (for example relation OID) can identify
+        // many rows. Probe a second equality from the same pair too.
+        let second = key.and_then(|((j, _), _)| {
+            keys.iter().copied().find(|&pair| {
+                let ((l, _), (r, _)) = pair;
+                Some(pair) != key && l == j && r == i
+            })
+        });
         let rows = tables[i];
         let mut buckets = BTreeMap::<_, Vec<usize>>::new();
         if let Some((_, (_, c))) = key {
             for (n, row) in rows.iter().enumerate() {
                 buckets
-                    .entry(JoinKey(c, None).extract(row))
+                    .entry(JoinKey(c, second.map(|(_, (_, right))| right)).extract(row))
                     .or_default()
                     .push(n);
             }
@@ -108,7 +134,8 @@ pub(super) fn candidates(
                 Ok(())
             };
             if let Some(((j, c), _)) = key {
-                let probe = JoinKey(c, None).extract(&tables[j][pos[j]]);
+                let probe =
+                    JoinKey(c, second.map(|((_, left), _)| left)).extract(&tables[j][pos[j]]);
                 if let Some(bucket) = buckets.get(&probe) {
                     for &n in bucket {
                         append(n)?;
