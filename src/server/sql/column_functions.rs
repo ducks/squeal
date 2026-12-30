@@ -304,8 +304,14 @@ pub(super) fn format_type(
     match oid {
         0 => return Ok("-".into()),
         705 => return Ok("unknown".into()),
-        194 => return Ok(Type::PgNodeTree.name().into()),
         _ => {}
+    }
+    if let Some(ty) = super::type_metadata::identity(oid) {
+        return if ty.element == 0 {
+            Ok(ty.name.into())
+        } else {
+            Ok(format!("{}[]", format_type(ty.element, modifier, context)?))
+        };
     }
     if let Some(ty) = super::functions::input_functions()
         .map(|(ty, _)| ty)
@@ -319,6 +325,13 @@ pub(super) fn format_type(
     let registry = context
         .enums
         .unwrap_or_else(|| super::enums::empty_registry());
+    if let Some((&base, _)) = registry
+        .definitions
+        .iter()
+        .find(|(_, d)| d.range_array_oid == Some(oid))
+    {
+        return Ok(format!("{}[]", format_type(base, None, context)?));
+    }
     if let Some(super::array::Element::UserMultiRange(kind, _)) = registry.enum_array(oid) {
         return Ok(format!(
             "{}[]",

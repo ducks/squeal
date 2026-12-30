@@ -10,6 +10,9 @@ pub(super) fn information_schema(ty: Type) -> bool {
 pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
     use super::vector_catalog::Kind::{Dense, Half};
     let registry = context.enums.unwrap_or_else(|| enums::empty_registry());
+    if super::type_metadata::identity(oid).is_some() {
+        return Value::Bool(true);
+    }
     let builtin = || super::functions::input_functions().map(|(ty, _)| ty);
     let namespace = |name: &str| {
         context.path_text.and_then(|path| {
@@ -55,6 +58,12 @@ pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
             return Value::Bool(namespace(schema).is_some());
         }
         d.array_name()
+    } else if let Some(d) = registry
+        .definitions
+        .values()
+        .find(|d| d.range_array_oid == Some(oid))
+    {
+        d.range_array_name()
     } else if registry.hstore_oid() == Some(oid)
         || [Dense, Half]
             .into_iter()
@@ -100,15 +109,26 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
             format!("syntax error at or near \"{bad}\""),
         ));
     }
+    // Resolve catalog identities without advertising an executable column codec.
+    let simple = match trimmed.split_once('.') {
+        Some((schema, ty)) if schema.eq_ignore_ascii_case("pg_catalog") => ty,
+        _ => trimmed,
+    };
+    if let Some(ty) = super::type_metadata::supplemental().iter().find(|ty| {
+        simple.eq_ignore_ascii_case(ty.name)
+            || (ty.element != 0
+                && simple
+                    .strip_suffix("[]")
+                    .is_some_and(|base| base.eq_ignore_ascii_case(ty.name.trim_start_matches('_'))))
+    }) {
+        return Ok(ty.oid);
+    }
     // These catalog types are intentionally unavailable as ordinary column types.
     for (ty, oid) in [
         ("unknown", 705),
         ("void", 2278),
         ("record", 2249),
-        ("pg_node_tree", 194),
         ("internal", 2281),
-        ("cstring[]", 1263),
-        ("_cstring", 1263),
     ] {
         if trimmed.eq_ignore_ascii_case(ty)
             || trimmed.eq_ignore_ascii_case(&format!("pg_catalog.{ty}"))
@@ -117,6 +137,17 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
         }
     }
     let registry = context.enums.unwrap_or_else(|| enums::empty_registry());
+    if context.search_path.public_visible(None) {
+        let public = trimmed.strip_prefix("public.").unwrap_or(trimmed);
+        for def in registry.definitions.values() {
+            if let Some(array) = def.range_array_oid {
+                if public == def.range_array_name() || public.strip_suffix("[]") == Some(&def.name)
+                {
+                    return Ok(array);
+                }
+            }
+        }
+    }
     let ty = parser::parse_type_name_with_path(name, registry, context.search_path)
         .map_err(|e| type_error(name, e))?;
     let scalar = match ty {
@@ -150,7 +181,6 @@ pub fn output(oid: u32, context: EvaluationContext) -> String {
     match oid {
         2278 => "void".into(),
         2281 => "internal".into(),
-        1263 => "cstring[]".into(),
         1034 => Type::AclArray.display_name().into(),
         2249 => "record".into(),
         _ => match column_functions::format_type(oid, None, context) {

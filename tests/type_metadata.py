@@ -31,10 +31,25 @@ def extract(client):
         assert value in ('t', 'f')
         return str(value == 't').lower()
 
+    # Retain the bootstrapped system relation row types, their arrays, and
+    # PostgreSQL's internal variable-length types with opaque input support.
+    bootstrap = "1247,1249,1255,1259"
+    special = get(f"""WITH bases AS
+                    (SELECT oid FROM pg_type WHERE typnamespace=11 AND
+                    (typrelid IN ({bootstrap}) OR typtype='m' OR typname='gtsvector' OR
+                     (typtype='b' AND typcategory='Z' AND typlen=-1)))
+                    SELECT oid,typname,typtype,typinput::oid,typelem,typarray,typrelid,typcollation
+                    FROM pg_type
+                    WHERE oid IN (SELECT oid FROM bases)
+                       OR (typnamespace=11 AND typinput='array_in'::regproc
+                           AND typelem IN (SELECT oid FROM pg_type WHERE typtype <> 'c'
+                                           UNION SELECT oid FROM bases))
+                    ORDER BY oid""")
     fields = ','.join(f'{name}::oid' for name in FIELDS.split(',')[4:])
     types = get(f"""SELECT oid,typbyval,typalign,typstorage,{fields} FROM pg_type
-                    WHERE oid < 16384 AND typtype <> 'c'
-                      AND typelem NOT IN (SELECT oid FROM pg_type WHERE typtype='c')
+                    WHERE oid < 16384 AND (typtype <> 'c' OR typrelid IN ({bootstrap}))
+                      AND typelem NOT IN (SELECT oid FROM pg_type WHERE typtype='c'
+                                         AND typrelid NOT IN ({bootstrap}))
                     ORDER BY oid""")
     # Include support routines used by user-defined enums, shell types and ranges.
     ids = {2290, 2399, 3507, 3532, 3533, 3914, 3915, 3928, 4231}
@@ -43,6 +58,12 @@ def extract(client):
     for oid, byval, align, storage, *links in types:
         ids.update(int(link) for link in links if link != '0')
         output.append(f"    ({oid}, Layout({boolean(byval)}, b'{align}', b'{storage}', [{', '.join(links)}])),")
+    output.extend(['];', '#[rustfmt::skip]', 'pub(super) const SPECIAL: &[CatalogType] = &['])
+    for oid, name, kind, proc, element, array, rel, collation in special:
+        if not int(element):
+            ids.add(int(proc))
+        output.append(f'    CatalogType {{ oid: {oid}, name: "{name}", kind: b\'{kind}\', '
+                      f'input: {proc}, element: {element}, array: {array}, relation: {rel}, collation: {collation} }},')
     output.extend(['];', '#[rustfmt::skip]', 'pub(super) const ROUTINES: &[Routine] = &['])
     procs = get(f"""SELECT oid,{SUPPORT} FROM pg_proc
                    WHERE oid IN ({','.join(map(str, sorted(ids)))}) AND pronamespace=11

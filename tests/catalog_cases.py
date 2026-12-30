@@ -98,7 +98,7 @@ def check_protocol(reference_port, squeal_port):
         assert not any(e['tag'] == 'E' for e in events), events
         rows = [[bytes.fromhex(v).decode() for v in e['value_hex']]
                 for e in events if e['tag'] == 'D']
-        assert rows == [
+        executable = [
             ['16', 'bool'], ['17', 'bytea'], ['18', 'char'], ['19', 'name'],
             ['20', 'int8'], ['21', 'int2'], ['22', 'int2vector'], ['23', 'int4'], ['24', 'regproc'],
             ['25', 'text'], ['26', 'oid'], ['27', 'tid'], ['28', 'xid'], ['29', 'cid'], ['30', 'oidvector'], ['114', 'json'], ['142', 'xml'],
@@ -133,7 +133,23 @@ def check_protocol(reference_port, squeal_port):
             ['12441', '_sql_identifier'], ['12442', 'sql_identifier'],
             ['12447', '_time_stamp'], ['12448', 'time_stamp'],
             ['12449', '_yes_or_no'], ['12450', 'yes_or_no'],
-        ], rows
+        ]
+        catalog_only = [
+            ['71', 'pg_type'], ['75', 'pg_attribute'], ['81', 'pg_proc'], ['83', 'pg_class'],
+            ['194', 'pg_node_tree'], ['210', '_pg_type'], ['270', '_pg_attribute'],
+            ['272', '_pg_proc'], ['273', '_pg_class'], ['1008', '_regproc'], ['1263', '_cstring'],
+            ['1270', '_timetz'], ['2201', '_refcursor'], ['2207', '_regprocedure'],
+            ['2208', '_regoper'], ['2209', '_regoperator'], ['2210', '_regclass'],
+            ['2211', '_regtype'], ['2949', '_txid_snapshot'], ['3361', 'pg_ndistinct'],
+            ['3402', 'pg_dependencies'], ['3642', 'gtsvector'], ['3644', '_gtsvector'], ['3735', '_regconfig'], ['3770', '_regdictionary'],
+            ['4090', '_regnamespace'], ['4097', '_regrole'], ['4192', '_regcollation'],
+            ['4451', 'int4multirange'], ['4532', 'nummultirange'], ['4533', 'tsmultirange'],
+            ['4534', 'tstzmultirange'], ['4535', 'datemultirange'], ['4536', 'int8multirange'],
+            ['4600', 'pg_brin_bloom_summary'], ['4601', 'pg_brin_minmax_multi_summary'],
+            ['5017', 'pg_mcv_list'], ['6152', '_tsmultirange'], ['6153', '_tstzmultirange'],
+            ['6155', '_datemultirange'],
+        ]
+        assert rows == sorted(executable + catalog_only, key=lambda pair: int(pair[0])), rows
         squeal.send('Q', b'SELECT rngtypid, rngsubtype FROM pg_range\0')
         events = squeal.read_until({'Z'})
         assert not any(e['tag'] == 'E' for e in events), events

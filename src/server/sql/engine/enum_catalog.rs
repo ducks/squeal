@@ -391,6 +391,7 @@ impl Catalog {
                 .array_oid
                 .iter()
                 .chain(&definition.multirange_oid)
+                .chain(&definition.range_array_oid)
                 .chain(&definition.label_oids)
                 .chain(&definition.relation)
                 .any(|id| {
@@ -467,9 +468,9 @@ impl Catalog {
                         format!("type \"{companion}\" already exists"),
                     ));
                 }
-                3
+                4
             }
-            Some(_) => 1,
+            Some(_) => 2,
         };
         registry.insert_type(oid, name, labels, range)?;
         registry
@@ -513,6 +514,7 @@ impl Catalog {
             + 1
             + u64::from(def.array_oid.is_some())
             + u64::from(def.multirange_oid.is_some())
+            + u64::from(def.range_array_oid.is_some())
             + def.label_oids.len() as u64;
         self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(next));
         self.enum_type_catalog.take();

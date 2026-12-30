@@ -3,6 +3,59 @@
 use super::{Type, Value, base, discovery, enums};
 mod data;
 
+#[derive(Clone, Copy)]
+pub(super) struct CatalogType {
+    pub oid: u32,
+    pub name: &'static str,
+    pub kind: u8,
+    pub input: u32,
+    pub element: u32,
+    pub array: u32,
+    pub relation: u32,
+    pub collation: u32,
+}
+
+// Catalog-only identities are available to regtype and discovery. They
+// are intentionally separate from the set of executable SQL codecs.
+pub(super) fn supplemental() -> &'static [CatalogType] {
+    static TYPES: std::sync::OnceLock<Vec<CatalogType>> = std::sync::OnceLock::new();
+    TYPES.get_or_init(|| {
+        let mut known = super::functions::input_functions()
+            .map(|(ty, _)| ty.oid() as u32)
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut extra = Vec::new();
+        for ty in data::SPECIAL.iter().filter(|t| t.element == 0) {
+            if known.insert(ty.oid) {
+                extra.push(*ty);
+            }
+        }
+        for ty in data::SPECIAL.iter().filter(|t| t.element != 0) {
+            if known.contains(&ty.element) && !known.contains(&ty.oid) {
+                extra.push(*ty);
+            }
+        }
+        extra
+    })
+}
+
+pub(super) fn identity(oid: u32) -> Option<&'static CatalogType> {
+    supplemental().iter().find(|t| t.oid == oid)
+}
+
+pub(super) fn array_oid(element: u32) -> u32 {
+    supplemental()
+        .iter()
+        .find(|t| t.element == element)
+        .map_or(0, |t| t.oid)
+}
+
+pub(super) fn row_type(relation: u32) -> u32 {
+    supplemental()
+        .iter()
+        .find(|t| t.kind == b'c' && t.relation == relation)
+        .map_or(0, |t| t.oid)
+}
+
 // Pass by value, alignment, storage, and the procedure OIDs in FIELDS order.
 #[derive(Clone, Copy)]
 struct Layout(bool, u8, u8, [u32; 7]);
