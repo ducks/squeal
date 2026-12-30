@@ -2,19 +2,19 @@
 
 ## In-memory SQL compatibility
 
-At 71757253, Squeal passed **109 of 235** unchanged PostgreSQL 18.7
-files in memory. The qualified files are identical to the
-[109 previous passes](../evidence/milestones/468-upstream-expressions.json).
-Reaching 202 requires 93 more files.
+At baa041e8, Squeal passed **110 of 235** unchanged PostgreSQL 18.7
+files in memory. The full schedule added multirangetypes and retained
+[all 109 previous passes](../evidence/milestones/479-upstream-multiranges.json).
+Reaching 202 requires 92 more files.
 
 Both engines independently passed all 85 standalone files. Squeal passed
-setup alone. The full run finished with pg_regress exit 1 and 124 output
-differences. Of 111 raw matches, collate.icu.utf8 skipped its checks
+setup alone. The full schedule finished with pg_regress exit 1 and 123
+output mismatches. Of 112 raw matches, collate.icu.utf8 skipped its checks
 and select_distinct_on depends on a failed create_index. Both remain
-excluded. After prerequisite checks, strings, timestamptz and
-multirangetypes failed directly and 123 files were blocked.
+excluded. After prerequisite checks, strings and timestamptz failed
+directly and 123 files were blocked.
 
-The [recorded evidence](../evidence/milestones/479-upstream-multiranges.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/488-upstream-companions.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,45 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Multiranges (488)
+
+The unchanged multirangetypes output matched byte for byte, closing the
+64 lines of differences at milestone 479. The full schedule includes
+rangetypes, which creates the array and bit string ranges needed later.
+The [catalog integration](COMPANION-CATALOG.md) check also runs the real
+psql client before and after revoking public usage.
+
+The changes cover [schema permissions](MULTIRANGE-SCHEMA.md),
+[ownership](MULTIRANGE-OWNER.md), [custom subtypes](MULTIRANGE-SUBTYPES.md),
+[wide numeric bounds](NUMERIC-MULTIRANGE-BOUNDS.md) and
+[custom multirange arrays](CUSTOM-MULTIRANGE-ARRAYS.md). Type discovery
+uses [catalog visibility](TYPE-VISIBILITY.md) and
+[correlated scalar filters](CORRELATED-WHERE.md).
+
+The next direct mismatches are text OVERLAY in strings and
+make_timestamptz in the session zone. Whole-file matches do not cover
+all protocol phases. In particular, some invalid bounds and denied type
+lookups send column metadata earlier than PostgreSQL.
+
+Repeat the checks from milestone 479 and these checks in the Nix shell.
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+make test-storage
+make test-sql
+python3 tests/multirange_owner.py --arrays
+for t in builtin_signatures type_ownership correlated_scalars correlated_arrays \
+    multirange_owner multirange_schema multirange_subtypes type_visibility \
+    custom_multirange_arrays numeric_multirange_bounds correlated_where companion_catalog; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+Both Rust 1.86 and 1.99.1 passed strict lint. The merged revision passed
+490 Rust tests (six ignored), 26 Python unit tests, 205 storage tests,
+2,108 SQL comparisons and the focused checks above.
 
 ## Progress on the three direct failures (479)
 
