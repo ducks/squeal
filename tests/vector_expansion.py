@@ -6,6 +6,7 @@ import tempfile
 from copy_cases import error_code, frames, query
 from extended_protocol_reference import Client
 from storage import ROOT, Server
+from regress_module import MODULE
 from transaction_timeout_reference import reference
 
 
@@ -34,9 +35,15 @@ def observe(port):
         check("SELECT indexrelid,unnest(indkey),unnest(indclass),unnest(indcollation) "
               "FROM pg_index WHERE indexrelid IN (2670,2690,2697) ORDER BY 1")
         path = ROOT / '.cache/core-reference/postgresql-18.7/src/test/regress/sql/opr_sanity.sql'
-        sql = '\n'.join(path.read_text().splitlines()[1421:]).split(';', 1)[0]
-        assert sql.startswith('SELECT indexrelid') and 'unnest(indclass)' in sql
-        check(sql)
+        check("SELECT c.oid,c.opcname,c.opcintype,c.opcdefault,f.oid,f.opfname "
+              "FROM pg_opclass c JOIN pg_opfamily f ON c.opcfamily=f.oid WHERE c.oid=1981")
+        check("SELECT indclass FROM pg_index WHERE indexrelid='pg_aggregate_fnoid_index'::regclass")
+        check(f"CREATE FUNCTION binary_coercible(oid,oid) RETURNS bool AS '{MODULE}', "
+              "'binary_coercible' LANGUAGE C STRICT STABLE PARALLEL SAFE")
+        for line in (1383,1396,1422):
+            sql = '\n'.join(path.read_text().splitlines()[line-1:]).split(';', 1)[0]
+            assert sql.startswith('SELECT indexrelid') and 'unnest(indclass)' in sql
+            check(sql)
     return results
 
 
@@ -48,7 +55,7 @@ if __name__ == '__main__':
             expected = observe(pg.port)
         finally:
             pg.kill()
-        sq = Server(root / 'native', root)
+        sq = Server(root / 'native', root, extra=['--regress-module', str(MODULE)])
         try:
             actual = observe(sq.port)
         finally:
