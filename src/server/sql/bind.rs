@@ -1686,10 +1686,11 @@ fn bind_scalar(
                 .filter(|_| op.starts_with("public.") || context.search_path.public_visible(None))
             {
                 let name = op.strip_prefix("public.").unwrap_or(op);
-                if registry
-                    .operators
-                    .values()
-                    .any(|o| o.name == name && o.code != 0)
+                if !matches!(op.as_str(), "=" | "<>" | "!=")
+                    && registry
+                        .operators
+                        .values()
+                        .any(|o| o.name == name && o.code != 0)
                 {
                     return super::operator::bind(name, vec![a, child(b)?], context);
                 }
@@ -1785,6 +1786,11 @@ fn bind_scalar(
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
             let mut b = child(b_expr)?;
+            if matches!(op.as_str(), "=" | "<>" | "!=")
+                && (matches!(a.ty, Type::Base(_)) || matches!(b.ty, Type::Base(_)))
+            {
+                return super::operator::base_comparison(op, a, b, context, expr.position);
+            }
             if let Some(operation) = super::int4range::multirange::predicate(op).filter(|_| {
                 [a.ty.domain_base(), b.ty.domain_base()].contains(&Type::Int4MultiRange)
             }) {

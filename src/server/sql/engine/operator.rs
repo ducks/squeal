@@ -17,26 +17,31 @@ impl Catalog {
             .map(|(&k, _)| k)
     }
     fn shell_operator(&mut self, name: String, args: [Type; 2]) -> Result<u32> {
-        if matches!(
-            name.as_str(),
-            "=" | "<>"
-                | "!="
-                | "<"
-                | ">"
-                | "<="
-                | ">="
-                | "<<"
-                | ">>"
-                | "%"
-                | "^"
-                | "&"
-                | "|"
-                | "#"
-                | "||"
-                | "~~"
-                | "~"
-                | "!~"
-        ) {
+        let base_comparison = matches!(name.as_str(), "=" | "<>")
+            && matches!(args[0], Type::Base(_))
+            && args[0] == args[1];
+        if !base_comparison
+            && matches!(
+                name.as_str(),
+                "=" | "<>"
+                    | "!="
+                    | "<"
+                    | ">"
+                    | "<="
+                    | ">="
+                    | "<<"
+                    | ">>"
+                    | "%"
+                    | "^"
+                    | "&"
+                    | "|"
+                    | "#"
+                    | "||"
+                    | "~~"
+                    | "~"
+                    | "!~"
+            )
+        {
             return Err(SqlError::new(
                 "0A000",
                 "overloading built-in operator names is unsupported",
