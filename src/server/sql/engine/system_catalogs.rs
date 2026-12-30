@@ -426,26 +426,20 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 &[
                     ("oid", Type::Oid),
                     ("amname", Type::Name),
+                    ("amhandler", Type::Regproc),
                     ("amtype", Type::Char),
                 ],
-                [
-                    (2, "heap", b't'),
-                    (403, "btree", b'i'),
-                    (405, "hash", b'i'),
-                    (783, "gist", b'i'),
-                    (2742, "gin", b'i'),
-                    (4000, "spgist", b'i'),
-                    (3580, "brin", b'i'),
-                ]
-                .into_iter()
-                .map(|(oid, name, kind)| {
-                    vec![
-                        Value::Integer(oid),
-                        Value::Text(name.into()),
-                        Value::Byte(kind),
-                    ]
-                })
-                .collect(),
+                type_metadata::ACCESS_METHODS
+                    .iter()
+                    .map(|&(oid, name, handler, kind)| {
+                        vec![
+                            Value::Integer(oid.into()),
+                            Value::Text(name.into()),
+                            Value::Procedure(handler),
+                            Value::Byte(kind),
+                        ]
+                    })
+                    .collect(),
             )
         })),
         "pg_collation" => Some(COLLATIONS.get_or_init(collations)),
@@ -834,7 +828,7 @@ fn type_catalog() -> Table {
                     Value::Integer(ty.relation.into()),
                     Value::Null,
                     Value::Integer(11),
-                    Value::Integer(-1),
+                    Value::Integer(ty.length.into()),
                     Value::Integer(ty.array.into()),
                 ];
                 type_metadata::append_builtin(&mut row, ty.oid);
@@ -1288,8 +1282,8 @@ mod tests {
     #[test]
     fn type_rows_have_distinct_executable_or_metadata_only_identities() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 183);
-        assert_eq!(type_metadata::supplemental().len(), 40);
+        assert_eq!(types.rows.len(), 185);
+        assert_eq!(type_metadata::supplemental().len(), 42);
         let mut all = std::collections::BTreeSet::new();
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {

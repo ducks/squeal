@@ -34,11 +34,14 @@ def extract(client):
     # Retain the bootstrapped system relation row types, their arrays, and
     # PostgreSQL's internal variable-length types with opaque input support.
     bootstrap = "1247,1249,1255,1259"
+    methods = get("SELECT oid,amname,amhandler::oid,amtype FROM pg_am ORDER BY ctid")
+    assert len(methods) == 7
     special = get(f"""WITH bases AS
                     (SELECT oid FROM pg_type WHERE typnamespace=11 AND
-                    (typrelid IN ({bootstrap}) OR typtype='m' OR typname='gtsvector' OR
+                    (typrelid IN ({bootstrap}) OR typtype='m' OR
+                     typname IN ('gtsvector','table_am_handler','index_am_handler') OR
                      (typtype='b' AND typcategory='Z' AND typlen=-1)))
-                    SELECT oid,typname,typtype,typinput::oid,typelem,typarray,typrelid,typcollation
+                    SELECT oid,typname,typtype,typinput::oid,typelem,typarray,typrelid,typcollation,typlen
                     FROM pg_type
                     WHERE oid IN (SELECT oid FROM bases)
                        OR (typnamespace=11 AND typinput='array_in'::regproc
@@ -59,11 +62,18 @@ def extract(client):
         ids.update(int(link) for link in links if link != '0')
         output.append(f"    ({oid}, Layout({boolean(byval)}, b'{align}', b'{storage}', [{', '.join(links)}])),")
     output.extend(['];', '#[rustfmt::skip]', 'pub(super) const SPECIAL: &[CatalogType] = &['])
-    for oid, name, kind, proc, element, array, rel, collation in special:
+    for oid, name, kind, proc, element, array, rel, collation, length in special:
         if not int(element):
             ids.add(int(proc))
         output.append(f'    CatalogType {{ oid: {oid}, name: "{name}", kind: b\'{kind}\', '
-                      f'input: {proc}, element: {element}, array: {array}, relation: {rel}, collation: {collation} }},')
+                      f'input: {proc}, element: {element}, array: {array}, relation: {rel}, collation: {collation}, length: {length} }},')
+    output.extend(['];', '#[rustfmt::skip]',
+                   'pub(super) const METHODS: &[(u32, &str, u32, u8)] = &['])
+    handlers = set()
+    for oid, name, handler, kind in methods:
+        handlers.add(int(handler))
+        ids.add(int(handler))
+        output.append(f"    ({oid}, \"{name}\", {handler}, b'{kind}'),")
     output.extend(['];', '#[rustfmt::skip]', 'pub(super) const ROUTINES: &[Routine] = &['])
     procs = get(f"""SELECT oid,{SUPPORT} FROM pg_proc
                    WHERE oid IN ({','.join(map(str, sorted(ids)))}) AND pronamespace=11
@@ -71,6 +81,8 @@ def extract(client):
     assert len(procs) == len(ids)
     for oid, name, result, count, src, volatility, strict, parallel, leak, args in procs:
         assert int(count) == len(args.split())
+        if int(oid) in handlers:
+            assert args == '2281' and result in ('269', '325')
         output.append(f'    Routine({oid}, "{name}", {result}, "{src}", b\'{volatility}\', '
                       f'{boolean(strict)}, b\'{parallel}\', {boolean(leak)}, "{args}"),')
     return '\n'.join(output + ['];', ''])

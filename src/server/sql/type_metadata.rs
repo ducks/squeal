@@ -3,6 +3,8 @@
 use super::{Type, Value, base, discovery, enums};
 mod data;
 
+pub(super) const ACCESS_METHODS: &[(u32, &str, u32, u8)] = data::METHODS;
+
 #[derive(Clone, Copy)]
 pub(super) struct CatalogType {
     pub oid: u32,
@@ -13,6 +15,7 @@ pub(super) struct CatalogType {
     pub array: u32,
     pub relation: u32,
     pub collation: u32,
+    pub length: i16,
 }
 
 // Catalog-only identities are available to regtype and discovery. They

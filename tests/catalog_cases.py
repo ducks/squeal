@@ -135,6 +135,7 @@ def check_protocol(reference_port, squeal_port):
             ['12449', '_yes_or_no'], ['12450', 'yes_or_no'],
         ]
         catalog_only = [
+            ['269', 'table_am_handler'], ['325', 'index_am_handler'],
             ['71', 'pg_type'], ['75', 'pg_attribute'], ['81', 'pg_proc'], ['83', 'pg_class'],
             ['194', 'pg_node_tree'], ['210', '_pg_type'], ['270', '_pg_attribute'],
             ['272', '_pg_proc'], ['273', '_pg_class'], ['1008', '_regproc'], ['1034', '_aclitem'], ['1263', '_cstring'],

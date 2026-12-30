@@ -1279,6 +1279,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
         ExprKind::Cast(inner, ..) => preserves_label(inner),
+        ExprKind::Binary(op, left, _) if op == "[]" => preserves_label(left),
         ExprKind::Case(_, fallback, _) => preserves_label(fallback),
         _ => false,
     }
