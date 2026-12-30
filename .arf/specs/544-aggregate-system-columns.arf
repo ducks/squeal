@@ -1,0 +1,15 @@
+what = "Expose aggregate catalog system columns"
+why = "PostgreSQL checks invalid aggregate rows by tuple identity"
+how = "Assign tuple IDs by physical row position and expose the relation OID outside wildcard projections"
+backup = "Keep system columns out of generated public descriptors"
+[context]
+id = "544-aggregate-system-columns"
+status = "complete"
+branch = "feat/aggregate-system-columns"
+depends_on = ["540-upstream-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/aggregate_catalog.py","make lint"]
+evidence = ["docs/AGGREGATE-SYSTEM-COLUMNS.md"]

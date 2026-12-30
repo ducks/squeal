@@ -366,11 +366,19 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     static DESCRIPTIONS: OnceLock<Table> = OnceLock::new();
     match name {
         "pg_aggregate" => Some(AGGREGATES.get_or_init(|| {
-            super::column_catalogs::relation(
-                "pg_aggregate",
-                aggregate_catalog::FIELDS,
-                aggregate_catalog::rows(),
-            )
+            let mut fields = aggregate_catalog::FIELDS.to_vec();
+            fields.extend([("tableoid", Type::Oid), ("ctid", crate::sql::tid::TYPE)]);
+            let mut rows = aggregate_catalog::rows();
+            // This immutable catalog occupies one logical page. Tuple offsets
+            // identify positions within Squeal's own aggregate inventory.
+            for (offset, row) in rows.iter_mut().enumerate() {
+                row.push(Value::Integer(2600));
+                row.push(Value::Tid(
+                    0,
+                    u16::try_from(offset + 1).expect("aggregate page overflow"),
+                ));
+            }
+            super::column_catalogs::relation("pg_aggregate", &fields, rows)
         })),
         "pg_publication" => Some(PUBLICATIONS.get_or_init(|| {
             super::column_catalogs::relation(
