@@ -1,4 +1,4 @@
-"""Compare numeric multirange columns, btree scans and recovery with PostgreSQL."""
+"""Compare numeric and temporal multirange columns, btree scans and recovery with PostgreSQL."""
 from contextlib import closing
 from pathlib import Path
 import tempfile
@@ -52,6 +52,13 @@ def observe(port, restart=False):
             check("REINDEX INDEX piece_order")
             # Preserve a change to display scale even though SQL equality is unchanged.
             check("UPDATE pieces SET m='{[1.00,2.0),[4.000,5]}' WHERE id=5")
+            check("CREATE TABLE calendar (id int, d datemultirange, t tsmultirange, z tstzmultirange)")
+            check("INSERT INTO calendar VALUES (1,'{[2020-01-01,2020-02-01]}',"
+                  "'{(,2021-02-03 12:34:56)}','{[2021-01-02 12:00:00+04,)}'),"
+                  "(2,'{}',NULL,'{}'),(3,NULL,'{(,)}',NULL)")
+            check("CREATE TABLE dates AS SELECT range_agg(daterange('2000-01-01','2000-01-02')) AS days FROM calendar")
+        check("SELECT * FROM calendar ORDER BY id")
+        check("SELECT days FROM dates")
         check("SELECT m FROM merged")
         check("SELECT id,m FROM pieces ORDER BY id")
         check("SELECT oid,opcmethod,opcname,opcfamily,opcintype,opcdefault FROM pg_opclass "
@@ -109,4 +116,4 @@ if __name__ == '__main__':
                     server.kill()
             mismatches = [(a, b) for a, b in zip(expected, actual, strict=True) if a != b]
             assert not mismatches, mismatches
-            print(layout, len(actual), 'numeric multirange storage observations matched PostgreSQL')
+            print(layout, len(actual), 'numeric and temporal multirange storage observations matched PostgreSQL')

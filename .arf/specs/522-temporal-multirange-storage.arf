@@ -1,0 +1,15 @@
+what = "Store date, timestamp and timestamptz multiranges."
+why = "Core types tables include all three temporal multiranges."
+how = "Reuse tagged canonical storage and check both replay layouts."
+backup = "Keep kind checks and limits on decoded components."
+[context]
+id = "522-temporal-multirange-storage"
+status = "complete"
+branch = "feat/temporal-multirange-storage"
+depends_on = ["518-regtype-arrays"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_storage.py","make lint"]
+evidence = ["docs/TEMPORAL-MULTIRANGE-STORAGE.md"]
