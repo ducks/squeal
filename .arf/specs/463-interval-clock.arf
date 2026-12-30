@@ -1,0 +1,15 @@
+what = "Support interval arithmetic with clocks and calendars and interval truncation."
+why = "The infinite interval regression checks both calendar and clock arithmetic."
+how = "Use checked calendar shifts, wrap elapsed clock values at midnight and validate truncation units before handling infinite input."
+backup = "Reject invalid conversions and unsupported units explicitly."
+[context]
+id = "463-interval-clock"
+status = "complete"
+branch = "feat/interval-clock"
+depends_on = ["457-interval-parts"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/date.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare finite and infinite arithmetic, timezone conversion, truncation and casts."]
+validation = ["cargo build --bin squeal && python3 tests/interval_clock.py","make lint"]
+evidence = ["docs/INTERVAL-CLOCK.md"]

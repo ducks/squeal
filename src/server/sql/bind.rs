@@ -1029,11 +1029,21 @@ pub(super) fn arithmetic(
             b = coerce_with_context(b, ty, context)?;
             ty
         }
-        ("+", Type::Timestamptz(_), Type::Scalar(super::discovery::Kind::Interval)) => {
+        ("+" | "-", Type::Timestamptz(_), INTERVAL) | ("+", INTERVAL, Type::Timestamptz(_)) => {
             Type::Timestamptz(None)
         }
-        ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
-            Type::Timestamp(None)
+        ("+" | "-", Type::Date | Type::Timestamp(_), INTERVAL)
+        | ("+", INTERVAL, Type::Date | Type::Timestamp(_)) => Type::Timestamp(None),
+        ("+" | "-", Type::Timetz(_), INTERVAL) | ("+", INTERVAL, Type::Timetz(_)) => {
+            Type::Timetz(None)
+        }
+        (
+            "+" | "-",
+            Type::TimeModified(_) | Type::Scalar(super::discovery::Kind::Time),
+            INTERVAL,
+        )
+        | ("+", INTERVAL, Type::TimeModified(_) | Type::Scalar(super::discovery::Kind::Time)) => {
+            Type::Scalar(super::discovery::Kind::Time)
         }
         _ => {
             return Err(SqlError::new("0A000", "unsupported arithmetic operands").at(position));
@@ -4071,16 +4081,19 @@ fn evaluate_scalar(
                 {
                     super::clock_types::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
+                "+" | "-"
+                    if types.0 == super::clock_types::INTERVAL
+                        || types.1 == super::clock_types::INTERVAL =>
+                {
+                    super::clock_types::apply_interval(
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                        op == "-",
+                        context.timezone,
+                    )?
+                }
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
-                    (
-                        Value::Timestamptz(us),
-                        Value::Scalar(super::discovery::Kind::Interval, text),
-                    ) => {
-                        let value = super::clock_types::shift(us, &text, context.timezone)?;
-                        super::timestamptz::validate_input(value)?;
-                        Value::Timestamptz(value)
-                    }
                     (Value::Integer(a), Value::Integer(b)) => {
                         let sum = a
                             .checked_add(b)
