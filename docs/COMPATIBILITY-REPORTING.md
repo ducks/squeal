@@ -2,19 +2,19 @@
 
 ## In-memory SQL compatibility
 
-At 2489c80a, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
-files in memory. The [previous 108 files](../evidence/milestones/451-upstream-fields.json)
-all still pass. The four direct failures improved without adding any
-whole-file passes. Reaching 202 requires 94 more files.
+At 014fedb3, Squeal passed **109 of 235** unchanged PostgreSQL 18.7
+files in memory. The interval file now passes alongside all
+[108 previous passes](../evidence/milestones/459-upstream-intervals.json).
+Reaching 202 requires 93 more files.
 
-Both engines passed all 85 standalone files independently. Squeal also
-passed setup alone. The full run finished with pg_regress exit 1 and 125
-output differences. Of 110 raw matches, collate.icu.utf8 skipped its checks
-and select_distinct_on depends on a failed create_index. Both remain excluded.
-After prerequisite checks, strings, timestamptz, interval and multirangetypes
-failed directly and 123 files were blocked.
+Both engines independently passed all 85 standalone files. Squeal passed
+setup alone. The full run finished with pg_regress exit 1 and 124 output
+differences. Of 111 raw matches, collate.icu.utf8 skipped its checks
+and select_distinct_on depends on a failed create_index. Both remain
+excluded. After prerequisite checks, strings, timestamptz and
+multirangetypes failed directly and 123 files were blocked.
 
-The [recorded evidence](../evidence/milestones/459-upstream-intervals.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/468-upstream-expressions.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,42 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Interval and related expressions (468)
+
+The unmodified interval file passed in the complete schedule. It exercises
+[arithmetic and truncation](INTERVAL-CLOCK.md), [CROSS JOIN](CROSS-JOIN.md)
+and a [PL/pgSQL function](DYNAMIC-SCALAR.md) that returns either a dynamic
+expression result or an error message. The supported dynamic SQL subset
+accepts one source-free scalar SELECT. It rejects relation access, nested
+calls and additional statements.
+
+The table counts added and removed lines in each output diff, excluding
+headers. A single error can affect many subsequent statements.
+
+| File | Lines at 459 | Lines at 468 | Result or first remaining difference |
+| --- | ---: | ---: | --- |
+| [interval](DYNAMIC-SCALAR.md) | 127 | 0 | Exact match |
+| [strings](REGEXP-COUNT.md) | 1487 | 1189 | Returning capture groups from regexp_matches |
+| [timestamptz](ZONED-TRUNC.md) | 1875 | 1764 | Extracting local fields with date_part |
+| [multirangetypes](CUSTOM-MULTIRANGES.md) | 309 | 268 | Domain over int4multirange with an upper bound check |
+
+Repeat the checks from milestone 459 and these additional checks in the
+project Nix shell.
+
+```sh
+for t in interval_clock cross_join dynamic_scalar grouped_joins mixed_joins \
+    join_using zoned_trunc regexp_count custom_multiranges; do
+    python3 "tests/$t.py" || exit 1
+done
+make test-routines
+```
+
+Strict lint passed on Rust 1.86 and 1.99.1. The integrated checks passed
+490 Rust tests (six ignored), 26 Python unit tests, 2,107 SQL comparisons,
+205 storage tests and the focused suites above. After the release build,
+slice 467 updated a native test for the new CROSS JOIN syntax and checked
+the 512-column limit. The release code and upstream fixtures were unchanged.
 
 ## Progress on direct failures (459)
 
