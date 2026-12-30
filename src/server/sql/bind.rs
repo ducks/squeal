@@ -3090,12 +3090,21 @@ fn bind_scalar(
                     SqlError::new("42883", format!("{name} requires {arity} text arguments"))
                         .at(expr.position)
                 };
-                if args.len() != arity && !(arity == 4 && args.len() == 3) {
+                if args.len() != arity && !(arity == 4 && matches!(args.len(), 3 | 5 | 6)) {
                     return Err(invalid());
                 }
                 let mut values = Vec::with_capacity(arity);
-                for arg in args {
+                for (i, arg) in args.iter().enumerate() {
                     let value = child(arg)?;
+                    if matches!(i, 3 | 4)
+                        && (args.len() >= 5 || matches!(value.ty, Type::Int2 | Type::Int4))
+                    {
+                        if !matches!(value.ty, Type::Unknown | Type::Int2 | Type::Int4) {
+                            return Err(invalid());
+                        }
+                        values.push(coerce(value, Type::Int4)?);
+                        continue;
+                    }
                     if !matches!(
                         value.ty.string_cast_type(),
                         Type::Unknown
@@ -4533,11 +4542,20 @@ fn evaluate_scalar(
                 Value::Text(text),
                 Value::Text(pattern),
                 Value::Text(to),
-                Value::Text(flags),
+                options @ ..,
             ] = values.as_slice()
             {
+                let (start, n, flags) = match options {
+                    [Value::Text(flags)] => (1, None, flags.as_str()),
+                    [Value::Integer(start)] => (*start, None, ""),
+                    [Value::Integer(start), Value::Integer(n)] => (*start, Some(*n), ""),
+                    [Value::Integer(start), Value::Integer(n), Value::Text(flags)] => {
+                        (*start, Some(*n), flags.as_str())
+                    }
+                    _ => return Err(SqlError::new("XX000", "invalid regexp_replace options")),
+                };
                 Value::Text(super::text_search_fields::regexp_replace(
-                    text, pattern, to, flags,
+                    text, pattern, to, flags, start, n,
                 )?)
             } else {
                 return Err(SqlError::new("XX000", "invalid replace arguments"));

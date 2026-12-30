@@ -12,15 +12,17 @@ The four-text-argument function (OID 2285) uses the bounded
 [regular expression parser](SEARCH-FIELDS.md) with ASCII bracket
 expressions, [optional groups](OPTIONAL-REGEX.md) and flat alternatives.
 It selects the longest match at the earliest possible character and
-substitutes literal replacement text. The g flag repeats this process
+expands the replacement text. The g flag repeats this process
 over non-overlapping matches. After an empty match the scan advances
 one Unicode character. Without g it stops after the first match.
 A NULL argument returns NULL.
 
 The c, s and t flags request the supported defaults of case-sensitive
-matching, ordinary newlines and tight syntax. Other valid flags, general grouped
-expressions, named classes, replacement escapes and backreferences
-remain unsupported. Only the four-text-argument overload is available.
+matching, ordinary newlines and tight syntax. The
+[replacement extension](REGEXP-REPLACEMENTS.md) adds ASCII case folding,
+capture and whole-match references, literal backslashes, and integer start
+and occurrence arguments. Named classes and group repetition remain outside
+the supported subset.
 The input is limited to 256 KiB, the pattern to 4096 bytes and the result
 to 32 MiB. The product of the input and pattern byte counts, each raised
 by one, cannot exceed 4,194,304.

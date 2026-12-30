@@ -17,10 +17,10 @@ its end. The reverse replacement scan chooses the longest endpoint
 reachable through or around the group. Both use iterative scans and
 retain the existing 4096-byte pattern and 4,194,304-step work limits.
 
-Plain groups, repeated groups, alternatives inside groups, lookaround
-and capture references remain unsupported. Replacement strings are
-literal. The existing ASCII class syntax includes negated lists and
-ranges.
+Repeated groups, alternatives inside groups and lookaround remain unsupported.
+[Regular expression replacement](REGEXP-REPLACEMENTS.md) now expands
+numbered captures and whole-match references. The existing ASCII class
+syntax includes negated lists and ranges.
 
 ## Verification
 

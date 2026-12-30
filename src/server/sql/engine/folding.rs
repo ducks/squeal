@@ -67,18 +67,23 @@ fn literal_argument(expr: &Bound) -> bool {
 impl PreparedSelect<'_> {
     pub(in crate::sql) fn fold_cases(&mut self) -> Result<()> {
         for expr in &mut self.projections {
-            match &expr.kind {
-                Kind::Case(..) => fold_result(expr)?,
-                // Evaluate immutable top-level patterns before RowDescription.
-                // Keep parameterized and conditional calls for execution.
-                Kind::Similar(args)
-                | Kind::BinaryString(crate::sql::functions::Function::Substr, args)
-                    if args.iter().all(literal_argument) =>
-                {
-                    let value = bind::evaluate(expr, &[], &[], EvaluationContext::default())?;
-                    expr.kind = Kind::Literal(value);
+            // Evaluate immutable top-level patterns before RowDescription.
+            // Keep parameterized and conditional calls for execution.
+            let args = match &expr.kind {
+                Kind::Case(..) => {
+                    fold_result(expr)?;
+                    continue;
                 }
-                _ => {}
+                Kind::Similar(args)
+                | Kind::BinaryString(crate::sql::functions::Function::Substr, args) => args,
+                // The binder supplies default flags for regexp_replace.
+                // The shorter forms are POSIX substring and plain replace.
+                Kind::Replace(args) if args.len() >= 4 => args,
+                _ => continue,
+            };
+            if args.iter().all(literal_argument) {
+                let value = bind::evaluate(expr, &[], &[], EvaluationContext::default())?;
+                expr.kind = Kind::Literal(value);
             }
         }
         Ok(())
