@@ -654,6 +654,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/ctas_diagnostics.py
 	python3 tests/syntax_diagnostics.py
 	python3 tests/aggregate_ddl_errors.py
+	python3 tests/aggregate_ddl.py
 	python3 tests/scoped_ctas.py
 	python3 tests/ctas_functions.py
 	python3 tests/hash_functions.py

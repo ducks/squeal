@@ -19,7 +19,7 @@ pub(super) fn signature(catalog: &Catalog, name: &RelationName, args: &[Type]) -
 
 // Exact support signatures only. The extra arithmetic signatures describe
 // catalog types for DDL validation, never new executable routines.
-fn builtin_result(name: &str, args: &[Type]) -> Option<Type> {
+pub(super) fn builtin_result(name: &str, args: &[Type]) -> Option<Type> {
     use Type::*;
     if let Some(result) = crate::sql::operator::function_result(name, args) {
         return Some(result);
