@@ -2313,6 +2313,23 @@ fn bind_scalar(
                 );
             }
 
+            if name == "multirange" && args.len() == 1 {
+                let input = child(&args[0])?;
+                let ty = input.ty.domain_base();
+                if matches!(ty, Type::Range(_) | Type::Int4Range) {
+                    let multi = super::ranges::multirange::union_type(ty, context.enums)
+                        .ok_or_else(|| {
+                            SqlError::new("0A000", "range has no registered multirange type")
+                                .at(expr.position)
+                        })?;
+                    let arg = coerce_with_context(input, ty, context)?;
+                    return super::ranges::calls::Op::Construct(multi).bind(
+                        name,
+                        vec![arg],
+                        context,
+                    );
+                }
+            }
             if name == "int4multirange" {
                 return super::int4range::multirange::constructor(
                     args.iter().map(child).collect::<Result<_>>()?,

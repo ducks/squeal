@@ -305,8 +305,10 @@ pub enum Type {
     Array(super::array::Element),
     AnyArray,
     AnyRange,
+    AnyMultiRange,
     AnyElement,
     AnyCompatibleRange,
+    AnyCompatibleMultiRange,
     AnyCompatibleArray,
     AnyCompatible,
     AnyEnum,
@@ -401,8 +403,10 @@ impl Type {
         match name {
             "anyarray" => Ok(Self::AnyArray),
             "anyrange" => Ok(Self::AnyRange),
+            "anymultirange" => Ok(Self::AnyMultiRange),
             "anyelement" => Ok(Self::AnyElement),
             "anycompatiblerange" => Ok(Self::AnyCompatibleRange),
+            "anycompatiblemultirange" => Ok(Self::AnyCompatibleMultiRange),
             "anycompatiblearray" => Ok(Self::AnyCompatibleArray),
             "anycompatible" => Ok(Self::AnyCompatible),
             "anyenum" => Ok(Self::AnyEnum),
@@ -457,8 +461,10 @@ impl Type {
             Self::Array(element) => element.name(),
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
+            Self::AnyMultiRange => "anymultirange",
             Self::AnyElement => "anyelement",
             Self::AnyCompatibleRange => "anycompatiblerange",
+            Self::AnyCompatibleMultiRange => "anycompatiblemultirange",
             Self::AnyCompatibleArray => "anycompatiblearray",
             Self::AnyCompatible => "anycompatible",
             Self::AnyEnum => "anyenum",
@@ -526,8 +532,10 @@ impl Type {
             Self::Array(element) => element.display_name(),
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
+            Self::AnyMultiRange => "anymultirange",
             Self::AnyElement => "anyelement",
             Self::AnyCompatibleRange => "anycompatiblerange",
+            Self::AnyCompatibleMultiRange => "anycompatiblemultirange",
             Self::AnyCompatibleArray => "anycompatiblearray",
             Self::AnyCompatible => "anycompatible",
             Self::AnyEnum => "anyenum",
@@ -596,8 +604,10 @@ impl Type {
             Self::Array(element) => element.oid(),
             Self::AnyArray => 2277,
             Self::AnyRange => 3831,
+            Self::AnyMultiRange => 4537,
             Self::AnyElement => 2283,
             Self::AnyCompatibleRange => 5080,
+            Self::AnyCompatibleMultiRange => 4538,
             Self::AnyCompatibleArray => 5078,
             Self::AnyCompatible => 5077,
             Self::AnyEnum => 3500,
@@ -1039,6 +1049,8 @@ pub fn cast_context(
             | Type::AnyElement
             | Type::AnyCompatible
             | Type::AnyCompatibleRange
+            | Type::AnyMultiRange
+            | Type::AnyCompatibleMultiRange
             | Type::AnyCompatibleArray
     ) {
         return if value == Value::Null {

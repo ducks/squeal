@@ -296,6 +296,9 @@ impl Op {
                 }
                 (Type::Bool, args)
             }
+            Merge if args.len() == 1 && args[0].ty == Type::Int4MultiRange => {
+                (Type::Int4Range, args)
+            }
             Lower | Upper | LowerInc | UpperInc | LowerInf | UpperInf | Empty => {
                 let [arg] = args.as_slice() else {
                     return Err(invalid());
@@ -411,6 +414,9 @@ impl Op {
         }
         if args.contains(&Value::Null) {
             return Ok(Value::Null);
+        }
+        if let (Merge, [Value::Int4MultiRange(m)]) = (self, args) {
+            return Ok(Value::Int4Range(m.merge()));
         }
         if (args.len() == 2 || self == Merge)
             && args.iter().any(|v| matches!(v, Value::MultiRange(_)))
