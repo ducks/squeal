@@ -23,6 +23,7 @@ def observe(port, native=False):
 
         check("CREATE TABLE items (n int, label text)")
         check("CREATE TABLE choices (k bigint, label varchar)")
+        check("SELECT 'int4in' IN (SELECT typinput FROM pg_type WHERE oid = 23)", "22P02")
         check("INSERT INTO items VALUES (1,'x'),(2,'y'),(3,'z'),(NULL,NULL)")
         check("CREATE VIEW selected AS SELECT k FROM choices WHERE k > 1")
         truth = """SELECT n, n IN (SELECT k FROM choices), n NOT IN (SELECT k FROM choices),
