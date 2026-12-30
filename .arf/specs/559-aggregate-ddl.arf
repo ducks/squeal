@@ -1,0 +1,15 @@
+what = "Resolve aggregate definitions, signatures, and support functions"
+why = "Modern and legacy aggregate DDL in create_aggregate exercises definition-time checks before execution"
+how = "Parse typed arguments and options and resolve support function signatures against native catalogs"
+backup = "Reject definitions and execution outside the verified scope explicitly"
+[context]
+id = "559-aggregate-ddl"
+status = "complete"
+branch = "feat/aggregate-ddl"
+depends_on = ["558-upstream-catalog-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_aggregate.sql"]
+acceptance = ["Compare supported DDL with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/aggregate_ddl_errors.py && python3 tests/aggregate_ddl.py","make lint"]
+evidence = ["docs/AGGREGATE-DDL.md"]

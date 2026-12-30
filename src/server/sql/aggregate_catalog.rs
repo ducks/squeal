@@ -113,3 +113,16 @@ pub(super) fn lookup(name: &str) -> Option<(u32, bool)> {
         .iter()
         .find_map(|p| (p.1 == name).then_some((p.0, p.10)))
 }
+
+/// Look up a transition or final function by its complete signature.
+pub(super) fn support(name: &str, args: &[Type]) -> Option<(u32, bool)> {
+    let vector = args
+        .iter()
+        .map(|ty| ty.oid().to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    data::PROCEDURES
+        .iter()
+        .find(|p| p.1 == name && p.7 == b'f' && p.9 == vector)
+        .map(|p| (p.2, p.5))
+}

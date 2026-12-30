@@ -5838,6 +5838,9 @@ impl Parser<'_> {
                 return Ok(RoleCommand::Comment(name, text).statement());
             }
 
+            if self.eat("aggregate") {
+                return self.comment_aggregate();
+            }
             if self.eat("operator") {
                 return self.operator_comment();
             }
@@ -6494,8 +6497,8 @@ impl Parser<'_> {
                     invoker,
                 ));
             }
-            if !replace && self.eat("aggregate") {
-                return self.create_aggregate();
+            if self.eat("aggregate") {
+                return self.create_aggregate(replace);
             }
             if self.eat("function") {
                 return self.create_function(replace);

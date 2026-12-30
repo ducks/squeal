@@ -188,7 +188,11 @@ impl Signature {
         )
     }
 
-    pub(super) fn specialize(&self, types: &[Type], registry: Option<&Registry>) -> Result<Self> {
+    pub(in crate::sql) fn specialize(
+        &self,
+        types: &[Type],
+        registry: Option<&Registry>,
+    ) -> Result<Self> {
         let mut result = self.clone();
         for group in [Family::Exact, Family::Compatible] {
             let mut resolution = Resolution::default();
