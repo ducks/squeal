@@ -87,6 +87,10 @@ def observe(client, _fields, aggregates, procedures, reference_side):
     ids = ','.join(row[0] for row in aggregates)
     source = f'WHERE aggfnoid::oid IN ({ids})' if reference_side else ''
     yield get(client, f'SELECT * FROM pg_aggregate {source} ORDER BY aggfnoid::oid')
+    yield get(client, f'SELECT a.tableoid,a.ctid IS NOT NULL,a.* FROM pg_aggregate a '
+                      f'{source} ORDER BY aggfnoid::oid')
+    yield get(client, f'SELECT a.aggfnoid::oid FROM pg_aggregate a JOIN pg_aggregate b '
+                      f'ON a.ctid=b.ctid WHERE a.aggfnoid::oid IN ({ids}) ORDER BY 1')
     for offset in range(0, len(procedures), 35):
         links = ','.join(row[0] for row in procedures[offset:offset + 35])
         yield get(client, f'SELECT {PROC} FROM pg_proc WHERE oid IN ({links}) ORDER BY oid')
@@ -101,7 +105,7 @@ def observe(client, _fields, aggregates, procedures, reference_side):
 
     source = ROOT / '.cache/reference/postgresql-18.7/src/test/regress/sql/opr_sanity.sql'
     lines = source.read_text().splitlines()
-    for line in (854, 868, 943, 1045, 1054, 1064, 1075, 1087, 1159):
+    for line in (842, 854, 868, 930, 935, 943, 1045, 1054, 1064, 1075, 1087, 1159):
         sql = '\n'.join(lines[line - 1:]).split(';', 1)[0] + ';'
         assert sql.startswith('SELECT') and 'pg_aggregate' in sql
         events = query(client, sql)
