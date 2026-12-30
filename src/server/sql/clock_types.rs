@@ -1,5 +1,6 @@
 pub use arithmetic::Justify;
 mod arithmetic;
+mod iso;
 pub(super) use arithmetic::{IntervalAggregate, binary, negate};
 pub(super) mod time;
 use super::discovery::Kind;
@@ -43,6 +44,35 @@ fn decimal(text: &str) -> Result<i128> {
     };
     let total = unsigned(whole)? * SECOND + micros;
     Ok(if negative { -total } else { total })
+}
+
+fn fractional_micros(fraction: f64, scale: i128) -> i64 {
+    let us = fraction * scale as f64;
+    // PostgreSQL breaks exact half-microsecond ties toward zero on input.
+    us as i64
+        + if us.fract().abs() > 0.5 {
+            us.signum() as i64
+        } else {
+            0
+        }
+}
+
+fn elapsed_input(text: &str, scale: i128) -> Result<i128> {
+    let magnitude = text.strip_prefix(['-', '+']).unwrap_or(text);
+    let (whole, rest) = magnitude.split_once('.').unwrap_or((magnitude, ""));
+    if !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(syntax());
+    }
+    // Parse only the fraction as a float so large whole units remain exact.
+    let fraction = if rest.is_empty() {
+        0.0
+    } else {
+        magnitude[whole.len()..]
+            .parse::<f64>()
+            .map_err(|_| syntax())?
+    };
+    let us = unsigned(whole)? * scale + i128::from(fractional_micros(fraction, scale));
+    Ok(if text.starts_with('-') { -us } else { us })
 }
 
 fn clock(text: &str, interval: bool) -> Result<i128> {
@@ -175,6 +205,9 @@ impl Interval {
     }
 
     fn read_fields(text: &str, mask: i32, standard: bool) -> Result<Self> {
+        if let Some(body) = text.strip_prefix('p') {
+            return iso::parse(body);
+        }
         let trailing = match mask {
             0x0004 => "year",
             0x0002 | 0x0006 => "mon",
@@ -226,9 +259,7 @@ impl Interval {
                     value.days += days / SECOND;
                     value.micros += (days % SECOND) * (DAY / SECOND);
                 }
-                "hour" => value.micros += n * 3600,
-                "min" => value.micros += n * 60,
-                "sec" => value.micros += n,
+                "hour" | "min" | "sec" => value.micros += n,
                 "ms" | "us" => {
                     // decimal() scales the unit by 10^6. Round sub-microsecond
                     // fractions to nearest, keeping exact halves toward zero.
@@ -244,33 +275,7 @@ impl Interval {
             }
             Ok(())
         };
-        if let Some(mut rest) = text.strip_prefix('p') {
-            let mut time = false;
-            if rest.is_empty() {
-                return Err(syntax());
-            }
-            while !rest.is_empty() {
-                if !time && rest.starts_with('t') {
-                    time = true;
-                    rest = &rest[1..];
-                }
-                let i = rest
-                    .find(|c: char| c.is_ascii_alphabetic())
-                    .ok_or_else(syntax)?;
-                let unit = match (time, rest.as_bytes()[i]) {
-                    (false, b'y') => "year",
-                    (false, b'm') => "mon",
-                    (false, b'w') => "week",
-                    (false, b'd') => "day",
-                    (true, b'h') => "hour",
-                    (true, b'm') => "min",
-                    (true, b's') => "sec",
-                    _ => return Err(syntax()),
-                };
-                add(decimal(&rest[..i])?, unit)?;
-                rest = &rest[i + 1..];
-            }
-        } else {
+        {
             let (text, ago) = text
                 .strip_suffix(" ago")
                 .map_or((text, false), |v| (v, true));
@@ -290,7 +295,18 @@ impl Interval {
             let signed = |n: i128| if force_negative { -n.abs() } else { n };
             let mut duration = None;
             while let Some(word) = words.next() {
-                if word.contains(':') {
+                if let Some((first, rest)) = word.split_once(':') {
+                    // A decimal before the first colon ends the unsigned number
+                    // token. The following clock makes that number a day field.
+                    let word = if first.contains('.')
+                        && first.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                        && rest.contains(':')
+                    {
+                        add(signed(decimal(first)?), "day")?;
+                        rest
+                    } else {
+                        word
+                    };
                     if words.next().is_some() {
                         return Err(syntax());
                     }
@@ -348,7 +364,13 @@ impl Interval {
                     "millennium" | "millenniums" | "millennia" | "mil" | "mils" => "millennium",
                     _ => unit(suffix).ok_or_else(syntax)?,
                 };
-                add(signed(decimal(number)?), field)?;
+                let n = match field {
+                    "hour" => elapsed_input(number, HOUR)?,
+                    "min" => elapsed_input(number, MINUTE)?,
+                    "sec" => elapsed_input(number, SECOND)?,
+                    _ => decimal(number)?,
+                };
+                add(signed(n), field)?;
             }
             if let Some(duration) = duration {
                 if seen

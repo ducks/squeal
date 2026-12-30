@@ -1,0 +1,15 @@
+what = "Parse ISO 8601 interval alternatives and high precision fractional interval fields."
+why = "The interval regression first diverges at basic and extended ISO input."
+how = "Read date and time groups independently and check component arithmetic before building a canonical interval."
+backup = "Reject malformed and out-of-range fields with SQL errors."
+[context]
+id = "455-iso-interval-input"
+status = "complete"
+branch = "feat/iso-interval-input"
+depends_on = ["450-standard-intervals"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/datetime.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare compact, extended, designated and overflow cases against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/iso_interval_input.py","make lint"]
+evidence = ["docs/ISO-INTERVAL-INPUT.md"]
