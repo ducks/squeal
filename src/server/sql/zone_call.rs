@@ -53,6 +53,7 @@ pub(super) fn bind(
             }
             let ty = match val.ty {
                 Type::Timetz(_) => Type::Timetz(None),
+                Type::TimeModified(_) | Type::Scalar(Scalar::Time) => Type::Timetz(None),
                 Type::Timestamp(_) => Type::Timestamptz(None),
                 Type::Timestamptz(_) => Type::Timestamp(None),
                 Type::Unknown | Type::Date => {
@@ -162,13 +163,21 @@ pub(super) fn evaluate(
         ));
     }
     let invalid = || SqlError::new("XX000", "invalid time zone operands");
-    let Some((Value::Timetz(time), zone)) = values.split_last() else {
+    let Some((value, zone)) = values.split_last() else {
         return Err(invalid());
     };
     let east = match zone {
         [] => offset(ctx.timezone, ctx)?,
         [Value::Text(s)] => named(s, ctx)?,
         [Value::Scalar(Scalar::Interval, s)] => super::clock_types::zone_offset(s)?,
+        _ => return Err(invalid()),
+    };
+    let time = match value {
+        Value::Timetz(t) => *t,
+        Value::Scalar(Scalar::Time, text) => super::timetz::TimeTz {
+            micros: super::clock_types::time::parse_parts(text, "time")?.micros as i64,
+            east: offset(ctx.timezone, ctx)?,
+        },
         _ => return Err(invalid()),
     };
     let micros = (time.micros + i64::from(east - time.east) * 1_000_000).rem_euclid(86_400_000_000);

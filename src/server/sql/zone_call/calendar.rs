@@ -13,6 +13,7 @@ pub enum Function {
     MakeTimestamp,
     Bin,
     Truncate,
+    IntervalTruncate,
 }
 
 pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Bound> {
@@ -50,6 +51,11 @@ pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Boun
             Function::MakeTime,
             Type::Scalar(super::Scalar::Time),
             &[Int4, Int4, Float8],
+        ),
+        ("date_trunc", [_, value]) if value.ty.base_type() == clock_types::INTERVAL => (
+            Function::IntervalTruncate,
+            clock_types::INTERVAL,
+            &[Text, clock_types::INTERVAL],
         ),
         ("date_trunc", [_, value]) if matches!(value.ty, Timestamp(_)) => (
             Function::Truncate,
@@ -342,6 +348,9 @@ pub(super) fn evaluate(function: Function, args: &[Value], zone: TimeZone) -> Re
                 Timestamp(origin),
             ],
         ) => Ok(Timestamp(bin(stride, *source, *origin)?)),
+        (Function::IntervalTruncate, [Text(field), Scalar(super::Scalar::Interval, text)]) => {
+            clock_types::truncate_interval(field, text)
+        }
         (Function::Truncate, [Text(field), Timestamp(value)]) => {
             Ok(Timestamp(truncate(field, *value, None)?))
         }

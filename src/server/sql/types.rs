@@ -1068,6 +1068,11 @@ pub fn cast_context(
     if matches!(source, Type::Timetz(_)) || matches!(target, Type::Timetz(_)) {
         return super::timetz::cast(value, source, target, explicit, context);
     }
+    if source == super::clock_types::INTERVAL
+        && target.base_type() == Type::Scalar(super::discovery::Kind::Time)
+    {
+        return super::clock_types::interval_time(value, target.typmod());
+    }
     if let Type::IntervalModified(m) = target {
         use super::discovery::Kind::Interval;
         super::discovery::validate_cast(source, target)?;

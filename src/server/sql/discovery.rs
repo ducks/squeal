@@ -193,6 +193,7 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     }
     if (matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)))
         && source != target
+        && (source, target) != (Type::Scalar(Kind::Interval), Type::Scalar(Kind::Time))
         && (source, target) != (super::txid::XID8, super::txid::XID)
         && !(source.is_mac() && target.is_mac())
         && !matches!(
