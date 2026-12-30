@@ -1,0 +1,15 @@
+what = "Use native array elements for regtype casts."
+why = "Catalog filters compare OIDs with arrays of named types."
+how = "Apply scalar regtype lookup and array binary and text I/O."
+backup = "Check nulls, errors and array comparisons."
+[context]
+id = "518-regtype-arrays"
+status = "complete"
+branch = "feat/regtype-arrays"
+depends_on = ["516-correlated-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/regtype_arrays.py","make lint"]
+evidence = ["docs/REGTYPE-ARRAYS.md"]

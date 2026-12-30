@@ -28,7 +28,13 @@ pub fn bind(
         };
         let args = args
             .into_iter()
-            .map(|arg| bind::coerce_mode_with_context(arg, ty, true, context))
+            .zip(positions)
+            .map(|(arg, &pos)| {
+                bind::coerce_mode_with_context(arg, ty, true, context).map_err(|mut e| {
+                    e.position.get_or_insert(pos);
+                    e
+                })
+            })
             .collect::<Result<Vec<_>>>()?;
         (element, args)
     } else {
