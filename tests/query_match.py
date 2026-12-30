@@ -33,6 +33,13 @@ def observe(port):
                      "''growing'':*AB", 'gardens & gardens', ''):
             for config in ('simple', 'english'):
                 check(f"SELECT to_tsquery('{config}', '{term}')")
+        check("SELECT ts_rank_cd('a:1 b:2'::tsvector, 'a <-> b'::tsquery, 0)")
+        check("SELECT 'a:1 b:2'::tsvector @@ 'a <-> (b | x <-> c)'::tsquery")
+        check("SELECT strip('x:1 y:2'), ts_delete('x:1 y:2', 'y'), array_to_tsvector(ARRAY['b','a','a'])")
+        check("SELECT * FROM unnest('alpha:1,2B beta'::tsvector)")
+        check("SELECT tsvectorin(tsvectorout('ocean:2A'::tsvector)), "
+              "setweight('salt:1 fresh:2', 'b', '{salt}'), ts_filter('red:3A,5B', '{a}')")
+        check("SELECT 'salt:1 sea:2'::tsvector @@ '(salt | sand <-> dune) <-> sea'")
         check("SELECT 0|32, 8|32, -1|2, NULL::int|32, to_tsquery('english',NULL)")
         check("SELECT to_tsvector('english','Small gardens') @@ to_tsquery('english','gardens')")
         check("SELECT id FROM docs WHERE data @@ 'garden' ORDER BY id")
@@ -82,7 +89,6 @@ def main():
             with closing(NamedClient(server.port)) as client:
                 for sql in ["SELECT to_tsquery('english','''two words'' & test')",
                             "SELECT to_tsquery('english','garden & ''the shade''')",
-                            "SELECT ts_rank_cd('a:1 b:2'::tsvector, 'a <-> b'::tsquery, 0)",
                             "SELECT to_tsquery('german','wort')"]:
                     assert error_code(query(client, sql)) == '0A000', sql
         finally:
