@@ -32,6 +32,8 @@ pub(super) fn bind(
             | "make_timestamp"
             | "make_timestamptz"
             | "date_bin"
+            | "date_add"
+            | "date_subtract"
     ) {
         return calendar::bind(name, args, position, context);
     }
@@ -128,6 +130,14 @@ fn named(text: &str, context: EvaluationContext) -> Result<i32> {
         }
     }
     Err(SqlError::new("0A000", "unsupported time zone name"))
+}
+
+pub(super) fn optional_zone(arg: Option<&Value>, context: EvaluationContext) -> Result<TimeZone> {
+    match arg {
+        Some(Value::Text(name)) => timestamp::calendar_zone(name, context),
+        None => Ok(context.timezone),
+        _ => Err(SqlError::new("XX000", "invalid calendar zone operand")),
+    }
 }
 
 pub(super) fn evaluate(

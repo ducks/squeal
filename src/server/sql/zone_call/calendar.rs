@@ -14,6 +14,7 @@ pub enum Function {
     MakeTimestamp,
     MakeTimestamptz,
     Bin,
+    Shift { subtract: bool },
     Truncate,
     IntervalTruncate,
 }
@@ -52,6 +53,23 @@ pub(super) fn bind(
             Timestamptz(None),
             &[Int4, Int4, Int4, Int4, Int4, Float8, Text],
         ),
+        ("date_add" | "date_subtract", [value, step, zone @ ..])
+            if can_cast_to_instant(value.ty)
+                && matches!(
+                    step.ty.base_type(),
+                    Unknown | Scalar(super::Scalar::Interval)
+                )
+                && zone.len() <= 1 =>
+        {
+            let targets = &[Timestamptz(None), clock_types::INTERVAL, Text];
+            (
+                Function::Shift {
+                    subtract: name == "date_subtract",
+                },
+                Timestamptz(None),
+                &targets[..args.len()],
+            )
+        }
         ("date_bin", [stride, source, origin])
             if matches!(stride.ty, Unknown | Scalar(super::Scalar::Interval))
                 && can_cast_to_instant(source.ty)
@@ -427,6 +445,10 @@ pub(super) fn evaluate(
                 Timestamp(origin),
             ],
         ) => Ok(Timestamp(bin(stride, *source, *origin)?)),
+        (Function::Shift { subtract }, [source, step, zone @ ..]) => {
+            let zone = super::optional_zone(zone.first(), context)?;
+            clock_types::apply_interval(source.clone(), step.clone(), subtract, zone)
+        }
         (Function::IntervalTruncate, [Text(field), Scalar(super::Scalar::Interval, text)]) => {
             clock_types::truncate_interval(field, text)
         }

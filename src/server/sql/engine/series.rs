@@ -8,32 +8,59 @@ pub(super) fn plan<'a>(
     context: BindingContext,
 ) -> Result<SourcePlan<'a>> {
     let invalid = || SqlError::new("42883", "unsupported function signature: generate_series");
-    if !(2..=3).contains(&args.len()) {
+    if !(2..=4).contains(&args.len()) {
         return Err(invalid());
     }
     let bound = args
         .iter()
         .map(|expr| bind::bind_with_context(expr, columns, context))
         .collect::<Result<Vec<_>>>()?;
-    if bound.iter().all(|v| v.ty == Type::Unknown) {
+    if bound.len() < 4 && bound.iter().all(|v| v.ty == Type::Unknown) {
         return Err(SqlError::new(
             "42725",
             "generate_series argument types are ambiguous",
         ));
     }
-    let ty = if bound[..2]
-        .iter()
-        .any(|v| matches!(v.ty, Type::Timestamp(_)))
+    let ty = if bound.len() == 4
+        || bound
+            .get(2)
+            .is_some_and(|v| v.ty.base_type() == clock_types::INTERVAL)
+        || bound[..2]
+            .iter()
+            .any(|v| matches!(v.ty, Type::Timestamp(_) | Type::Timestamptz(_) | Type::Date))
     {
-        if bound.len() != 3
-            || !bound[..2]
-                .iter()
-                .all(|v| matches!(v.ty, Type::Timestamp(_) | Type::Unknown))
-            || !matches!(bound[2].ty, Type::Scalar(Scalar::Interval) | Type::Unknown)
+        if bound.len() < 3
+            || !bound[..2].iter().all(|v| {
+                matches!(
+                    v.ty,
+                    Type::Timestamp(_) | Type::Timestamptz(_) | Type::Date | Type::Unknown
+                )
+            })
+            || !matches!(
+                bound[2].ty.base_type(),
+                Type::Scalar(Scalar::Interval) | Type::Unknown
+            )
+            || bound.get(3).is_some_and(|v| {
+                !matches!(
+                    v.ty,
+                    Type::Unknown | Type::Text | Type::Name | Type::Varchar(_)
+                )
+            })
         {
             return Err(invalid());
         }
-        Type::Timestamp(None)
+        if bound.len() == 3
+            && bound[..2]
+                .iter()
+                .any(|v| matches!(v.ty, Type::Timestamp(_)))
+            && !bound[..2]
+                .iter()
+                .any(|v| matches!(v.ty, Type::Timestamptz(_)))
+        {
+            Type::Timestamp(None)
+        } else {
+            Type::Timestamptz(None)
+        }
     } else {
         let mut ty = Type::Int4;
         for value in &bound {
@@ -50,10 +77,12 @@ pub(super) fn plan<'a>(
         .into_iter()
         .enumerate()
         .map(|(index, v)| {
-            let target = if index == 2 && matches!(ty, Type::Timestamp(_)) {
-                Type::Scalar(Scalar::Interval)
-            } else {
-                ty
+            let target = match index {
+                2 if matches!(ty, Type::Timestamp(_) | Type::Timestamptz(_)) => {
+                    clock_types::INTERVAL
+                }
+                3 => Type::Text,
+                _ => ty,
             };
             bind::coerce_with_context(v, target, context)
         })
@@ -134,7 +163,11 @@ pub(super) fn visit_until(
     for (slot, arg) in values.iter_mut().zip(args) {
         *slot = bind::evaluate(arg, row, parameters, context)?;
     }
-    if values.contains(&Value::Null) {
+    let explicit = args
+        .get(3)
+        .map(|arg| bind::evaluate(arg, row, parameters, context))
+        .transpose()?;
+    if values.contains(&Value::Null) || explicit == Some(Value::Null) {
         return Ok(());
     }
     let mut produced = 0;
@@ -202,7 +235,18 @@ pub(super) fn visit_until(
             Value::Timestamp(mut current),
             Value::Timestamp(end),
             Value::Scalar(Scalar::Interval, text),
+        ]
+        | [
+            Value::Timestamptz(mut current),
+            Value::Timestamptz(end),
+            Value::Scalar(Scalar::Interval, text),
         ] => {
+            let zoned = matches!(args[0].ty, Type::Timestamptz(_));
+            let zone = if zoned {
+                crate::sql::zone_call::optional_zone(explicit.as_ref(), context)?
+            } else {
+                TimeZone::Utc
+            };
             if text.ends_with("infinity") {
                 return Err(SqlError::new("22023", "step size cannot be infinite"));
             }
@@ -221,8 +265,12 @@ pub(super) fn visit_until(
             } {
                 // PostgreSQL computes the successor before returning a row,
                 // including the last row, so overflow remains observable.
-                let next = clock_types::shift_parts(current, parts, TimeZone::Utc)?;
-                if !push(Value::Timestamp(current))? {
+                let next = clock_types::shift_parts(current, parts, zone)?;
+                if !push(if zoned {
+                    Value::Timestamptz(current)
+                } else {
+                    Value::Timestamp(current)
+                })? {
                     break;
                 }
                 current = next;
