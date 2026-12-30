@@ -1,0 +1,15 @@
+what = "Execute bounded dynamic scalar SELECT expressions into a PL/pgSQL text local."
+why = "The interval suite uses a dynamic expression and an exception handler to display both successful results and database errors."
+how = "Compile the command expression, parse the resulting single SELECT and evaluate supported literal expressions in the caller's session. Return SQLERRM for caught evaluation errors."
+backup = "Reject commands with side effects, relation access, nested calls, extra statements or unsupported handlers."
+[context]
+id = "465-dynamic-scalar"
+status = "complete"
+branch = "feat/dynamic-scalar"
+depends_on = ["463-interval-clock","464-cross-join"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_exec.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare parameter-dependent scalar expressions, NULL, exceptions and the original interval queries. Check unsupported commands fail explicitly."]
+validation = ["cargo build --bin squeal && python3 tests/dynamic_scalar.py","make lint"]
+evidence = ["docs/DYNAMIC-SCALAR.md"]

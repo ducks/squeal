@@ -188,6 +188,7 @@ test-foreign-keys:
 test-routines:
 	cargo build --bin squeal
 	python3 tests/routine_integration.py
+	python3 tests/dynamic_scalar.py
 	python3 tests/range_polymorphism.py
 	python3 tests/range_outputs.py
 	python3 tests/trigger_writes.py

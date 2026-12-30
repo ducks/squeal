@@ -307,6 +307,7 @@ impl Parser<'_> {
 // The single-assignment form has no observable intermediate state. Compile
 // the local assignment to its declared cast and return that value once.
 pub(in crate::sql) struct ScalarBody {
+    pub execute_into: bool,
     pub value: Expr,
     pub notice: Option<(String, Expr)>,
 }
@@ -343,6 +344,46 @@ pub(in crate::sql) fn scalar_body(
     } else {
         None
     };
+    if parser.eat("execute") {
+        let Some((name, Type::Text)) = local else {
+            return Err(unsupported());
+        };
+        if notice.is_some() {
+            return Err(unsupported());
+        }
+        let value = parser.expr(0)?;
+        parser.expect("into")?;
+        if parser.identifier()? != name {
+            return Err(unsupported());
+        }
+        parser.expect(";")?;
+        parser.expect("return")?;
+        if parser.identifier()? != name {
+            return Err(unsupported());
+        }
+        for token in [
+            ";",
+            "exception",
+            "when",
+            "others",
+            "then",
+            "return",
+            "sqlerrm",
+            ";",
+            "end",
+        ] {
+            parser.expect(token)?;
+        }
+        parser.eat(";");
+        if parser.cursor != parser.tokens.len() {
+            return Err(unsupported());
+        }
+        return Ok(ScalarBody {
+            value,
+            notice: None,
+            execute_into: true,
+        });
+    }
     let result = if let Some((name, ty)) = local {
         if parser.identifier()? != name {
             return Err(unsupported());
@@ -370,6 +411,7 @@ pub(in crate::sql) fn scalar_body(
         return Err(unsupported());
     }
     Ok(ScalarBody {
+        execute_into: false,
         value: result,
         notice,
     })
@@ -417,4 +459,64 @@ pub(in crate::sql) fn perform_handler(
         return Err(SqlError::new("0A000", "unsupported exception handler"));
     }
     Ok((expr, message, code.into(), notice))
+}
+
+/// Parse a source-free scalar SELECT, never a command or a statement batch.
+pub(in crate::sql) fn dynamic_select(source: &str, path: crate::sql::SearchPath) -> Result<Expr> {
+    let unsupported = || SqlError::new("0A000", "EXECUTE requires one supported scalar SELECT");
+    if source.len() > 16384 {
+        return Err(SqlError::new("54000", "dynamic expression limit exceeded"));
+    }
+    let mut p = statement_parser(source, None, path)?;
+    if !p.eat("select") {
+        return Err(unsupported());
+    }
+    if p.tokens.len() > 256 {
+        return Err(SqlError::new("54000", "dynamic expression limit exceeded"));
+    }
+    let expr = p.expr(0)?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(unsupported());
+    }
+    // Check the whole tree before binding. Disallow subqueries, user routines,
+    // parameters, catalog access, and calls that can modify session state.
+    fn allowed(e: &Expr, depth: usize) -> bool {
+        if depth > 24 {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::Literal(..) => true,
+            ExprKind::Cast(
+                inner,
+                Type::Date
+                | Type::Timestamp(_)
+                | Type::Timestamptz(_)
+                | Type::Text
+                | Type::Int2
+                | Type::Int4
+                | Type::Int8
+                | Type::Numeric
+                | Type::Float8
+                | Type::Bool
+                | Type::Scalar(crate::sql::discovery::Kind::Interval)
+                | Type::IntervalModified(_),
+                ..,
+            ) => allowed(inner, depth + 1),
+            ExprKind::UnaryMinus(inner) | ExprKind::UnaryPlus(inner) => allowed(inner, depth + 1),
+            ExprKind::Binary(op, a, b)
+                if matches!(
+                    op.as_str(),
+                    "+" | "-" | "*" | "/" | "%" | "||" | "=" | "<>" | "<" | ">"
+                ) =>
+            {
+                allowed(a, depth + 1) && allowed(b, depth + 1)
+            }
+            _ => false,
+        }
+    }
+    if !allowed(&expr, 0) {
+        return Err(unsupported());
+    }
+    Ok(expr)
 }
