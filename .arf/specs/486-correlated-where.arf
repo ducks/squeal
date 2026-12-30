@@ -1,0 +1,15 @@
+what = "Bind scalar subqueries inside filters to columns of the outer row."
+why = "Catalog inspection and application filters can use scalar expressions over a related table."
+how = "Use typed row parameters and the existing bounded scalar executor for qualified outer references in inner WHERE clauses."
+backup = "Preserve local name precedence, scalar cardinality diagnostics and aggregate restrictions."
+[context]
+id = "486-correlated-where"
+status = "complete"
+branch = "feat/correlated-where"
+depends_on = ["479-upstream-multiranges"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c"]
+acceptance = ["Compare correlated scalar filters with PostgreSQL including nulls, joins, shadowing and errors."]
+validation = ["cargo build --bin squeal && python3 tests/correlated_where.py","make lint"]
+evidence = ["docs/CORRELATED-WHERE.md"]

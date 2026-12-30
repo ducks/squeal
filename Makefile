@@ -516,6 +516,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/regtype_enums.py
 	python3 tests/enum_add_value.py
 	python3 tests/correlated_scalars.py
+	python3 tests/correlated_where.py
 	python3 tests/partition_lookup.py
 	python3 tests/builtin_signatures.py
 	python3 tests/comma_equijoin.py

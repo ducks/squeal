@@ -3683,6 +3683,15 @@ fn prepare_select_arm<'a>(
     let mut types = Vec::new();
     let mut correlations = BTreeMap::new();
     let mut scalar_filters = BTreeMap::new();
+    let mut filter_slots = BTreeSet::new();
+    if let Some(filter) = &mut select.filter {
+        view_query::expressions(filter, &mut |expr| {
+            if let super::parser::ExprKind::ScalarSelect(slot) = expr.kind {
+                filter_slots.insert(slot);
+            }
+            Ok(())
+        })?;
+    }
     for (slot, mut query) in select.memberships.into_iter().enumerate() {
         let array = select
             .items
@@ -3691,7 +3700,9 @@ fn prepare_select_arm<'a>(
         let scalar = select.items.iter().any(|item| {
             matches!(item, Item::Expr(Expr { kind: super::parser::ExprKind::ScalarSelect(i), .. }, _) if *i == slot)
         });
-        let outer_parameters = if query.exists_keys == Some(0) && query.filter.is_some()
+        let filter_scalar = filter_slots.contains(&slot);
+        let outer_parameters = if filter_scalar
+            || query.exists_keys == Some(0) && query.filter.is_some()
             || !array
                 && query.exists_keys.is_none()
                 && select
@@ -3706,6 +3717,7 @@ fn prepare_select_arm<'a>(
                 &aliases,
                 binding,
                 parameter_types.len(),
+                filter_scalar,
             )?
         } else {
             vec![]
