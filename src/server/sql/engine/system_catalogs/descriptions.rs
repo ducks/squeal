@@ -66,6 +66,7 @@ pub(super) const BUILTINS: &[(i64, i64, &str)] = &[
     (1255, 333, "gin index access method handler"),
     (1255, 334, "spgist index access method handler"),
     (1255, 335, "brin index access method handler"),
+    (1255, 338, "validate an operator class"),
     (1255, 347, "I/O"),
     (1255, 348, "I/O"),
     (1255, 436, "I/O"),

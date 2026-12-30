@@ -175,6 +175,11 @@ pub(super) fn extensions(catalog: &Catalog) -> [Table; 2] {
             "1.1",
             "text search dictionary that removes accents",
         ),
+        (
+            "btree_gin",
+            "1.3",
+            "support for indexing common datatypes in GIN",
+        ),
         ("vector", "0.8.7", "vector and halfvec data types"),
     ] {
         let installed = catalog.enum_types().extension_installed(name);

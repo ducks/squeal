@@ -1554,7 +1554,10 @@ pub fn compare_values(
     if left_type == right_type
         && matches!(
             left_type,
-            super::money::TYPE | super::txid::XID8 | super::clock_types::INTERVAL
+            super::money::TYPE
+                | super::txid::XID8
+                | super::clock_types::INTERVAL
+                | Type::Scalar(super::discovery::Kind::Cidr)
         )
     {
         return Ok(Some(super::order::compare(left, right)));

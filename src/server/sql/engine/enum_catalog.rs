@@ -351,6 +351,14 @@ impl Catalog {
     }
     pub(super) fn validate_enum_state(&self) -> Result<()> {
         self.enum_types().validate()?;
+        if let Some(g) = &self.enum_types().scalar_gin {
+            if g.ids().any(|id| {
+                u64::from(id) >= self.next_relation_oid.unwrap_or(0)
+                    || self.relation_oids.values().any(|v| *v == id)
+            }) {
+                return Err(limit("invalid stored btree_gin identity"));
+            }
+        }
         if let Some(vector) = self.enum_types().vector.installation() {
             if vector.ids().into_iter().any(|oid| {
                 u64::from(oid) >= self.next_relation_oid.unwrap_or(0)

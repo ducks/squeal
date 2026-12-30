@@ -1006,6 +1006,17 @@ impl Catalog {
             }
             for index in &table.gin_indexes {
                 index.validate(table)?;
+                if let Some(id) = index.class {
+                    if self
+                        .enum_types()
+                        .scalar_gin
+                        .as_ref()
+                        .and_then(|g| g.class(table.columns[index.column].ty))
+                        != Some(id)
+                    {
+                        return Err(limit("missing scalar GIN class"));
+                    }
+                }
             }
             for index in &table.ordered_indexes {
                 let before = index.bytes();

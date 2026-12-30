@@ -16,6 +16,14 @@ pub(super) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
         }
         (Value::RawText(a), Value::Text(b)) => a.as_slice().cmp(b.as_bytes()),
         (Value::Text(a), Value::RawText(b)) => a.as_bytes().cmp(b),
+        (
+            Value::Scalar(super::discovery::Kind::Cidr, a),
+            Value::Scalar(super::discovery::Kind::Cidr, b),
+        ) => {
+            // CIDR values are stored as validated, canonical network strings.
+            let network = |s: &str| super::inet::input(s).expect("validated CIDR");
+            network(a).cmp(&network(b))
+        }
         (Value::Null, Value::Null) => Ordering::Equal,
         (
             Value::Scalar(super::discovery::Kind::Money, a),
@@ -97,6 +105,7 @@ pub(super) fn require_ordering(ty: Type, position: usize) -> Result<()> {
         super::money::TYPE
             | super::clock_types::INTERVAL
             | Type::Scalar(super::discovery::Kind::OidVector)
+            | Type::Scalar(super::discovery::Kind::Cidr)
     ) {
         return Ok(());
     }

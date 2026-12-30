@@ -94,6 +94,7 @@ pub(crate) mod regtype;
 mod relation;
 pub(crate) mod routines;
 mod scalar_array;
+mod scalar_gin;
 mod sequence;
 mod session_call;
 mod settings;

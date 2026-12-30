@@ -1,0 +1,15 @@
+what = "Implement scalar GIN operator classes and bitmap comparisons."
+why = "Scalar data needs real posting keys and range scans."
+how = "Register btree_gin classes, track identities and validate posting keys across writes."
+backup = "Keep array GIN and hash paths independent."
+[context]
+id = "562-scalar-gin"
+status = "complete"
+branch = "feat/scalar-gin"
+depends_on = ["558-upstream-catalog-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/btree_gin/sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/scalar_gin.py","make lint"]
+evidence = ["docs/SCALAR-GIN.md"]

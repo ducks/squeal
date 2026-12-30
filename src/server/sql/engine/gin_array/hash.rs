@@ -154,6 +154,7 @@ impl Definition {
         Self {
             name,
             hash: true,
+            class: None,
             column,
             equality,
             fillfactor,
@@ -175,6 +176,7 @@ impl Definition {
             0,
             &mut budget,
             self.equality,
+            self.class.is_some(),
         )?);
         Ok(self)
     }

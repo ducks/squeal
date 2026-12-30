@@ -23,6 +23,8 @@ pub struct Registry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pg_trgm: Option<super::extensions::TrigramInstallation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scalar_gin: Option<super::scalar_gin::Installation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unaccent: Option<super::extensions::UnaccentInstallation>,
     // Missing state belongs to stores written when halfvec was a bootstrap type.
     #[serde(default = "super::vector_catalog::State::legacy")]
@@ -178,6 +180,7 @@ impl Registry {
         match name {
             "hstore" => self.hstore.is_some(),
             "pg_trgm" => self.pg_trgm.is_some(),
+            "btree_gin" => self.scalar_gin.is_some(),
             "unaccent" => self.unaccent.is_some(),
             "vector" => self.vector.installation().is_some(),
             _ => false,
@@ -345,6 +348,7 @@ impl Registry {
     pub(super) fn has_extension_catalog(&self) -> bool {
         self.hstore.is_some()
             || self.pg_trgm.is_some()
+            || self.scalar_gin.is_some()
             || self.unaccent.is_some()
             || self.vector.installation().is_some()
     }
@@ -361,6 +365,10 @@ impl Registry {
             + self.base.bytes()
             + self.hstore.as_ref().map_or(0, |h| h.bytes())
             + self.pg_trgm.as_ref().map_or(0, |t| t.bytes())
+            + self
+                .scalar_gin
+                .as_ref()
+                .map_or(0, |g| 64 + g.comment.as_ref().map_or(0, String::len))
             + self.unaccent.as_ref().map_or(0, |u| u.bytes())
             + self.vector.bytes()
             + self
@@ -400,6 +408,39 @@ impl Registry {
             return Err(invalid());
         }
         self.vector.validate()?;
+        if let Some(g) = &self.scalar_gin {
+            if g.extension_oid < 16384
+                || g.extension_oid
+                    .checked_add(super::scalar_gin::COUNT as u32)
+                    .is_none()
+                || g.comment.as_ref().is_some_and(|s| {
+                    s.is_empty()
+                        || s.contains('\0')
+                        || s.len() > super::extensions::MAX_COMMENT_BYTES
+                })
+                || g.ids().any(|id| {
+                    self.definitions.contains_key(&id)
+                        || self
+                            .vector
+                            .installation()
+                            .is_some_and(|v| v.ids().contains(&id))
+                        || self
+                            .unaccent
+                            .as_ref()
+                            .is_some_and(|v| v.ids().any(|i| i == id))
+                        || self
+                            .pg_trgm
+                            .as_ref()
+                            .is_some_and(|v| v.ids().any(|i| i == id))
+                        || self
+                            .hstore
+                            .as_ref()
+                            .is_some_and(|v| v.ids().any(|i| i == id))
+                })
+            {
+                return Err(invalid());
+            }
+        }
         if let Some(vector) = self.vector.installation() {
             if vector.ids().into_iter().any(|oid| {
                 self.definitions.contains_key(&oid)
@@ -617,6 +658,10 @@ impl Registry {
                 .chain(definition.relation)
             {
                 if id < 16384
+                    || self
+                        .scalar_gin
+                        .as_ref()
+                        .is_some_and(|g| g.ids().any(|i| i == id))
                     || !identities.insert(id)
                     || self
                         .vector

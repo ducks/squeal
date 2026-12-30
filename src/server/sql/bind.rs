@@ -1129,6 +1129,7 @@ pub(super) fn comparison(
                     | super::discovery::Kind::Interval
                     | super::discovery::Kind::OidVector
                     | super::discovery::Kind::Money
+                    | super::discovery::Kind::Cidr
             )
         ) {
             super::array_cast::require_concrete(ty)?;
@@ -3155,6 +3156,7 @@ fn bind_scalar(
                 | Function::ArrayLower
                 | Function::ArrayUpper
                 | Function::ArrayLength
+                | Function::AmValidate
                 | Function::UserById
                 | Function::ArrayToString
                 | Function::DescribeObject
