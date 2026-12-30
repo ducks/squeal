@@ -829,6 +829,8 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 B(false),
                 Value::Null,
                 index_attribute::bootstrap(p.rel, p.key),
+                index_attribute::bootstrap_collations(p.rel, p.key),
+                index_attribute::options(None, p.key.len()),
             ],
         )?;
     }
@@ -884,6 +886,15 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     B(table.replica_index() == Some(index)),
                     index_attribute::predicate(table, index),
                     index_attribute::classes(table, index, &attributes[..keys]),
+                    index_attribute::collations(catalog, table, index, &attributes[..keys]),
+                    index_attribute::options(
+                        table
+                            .ordered_indexes
+                            .iter()
+                            .find(|i| i.name.as_ref() == index)
+                            .and_then(|i| i.order.as_deref()),
+                        keys,
+                    ),
                 ],
             )
         };
@@ -951,6 +962,11 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 "indclass",
                 Type::Scalar(crate::sql::discovery::Kind::OidVector),
             ),
+            (
+                "indcollation",
+                Type::Scalar(crate::sql::discovery::Kind::OidVector),
+            ),
+            ("indoption", Type::Scalar(Int2Vector)),
         ],
         rows,
     ))
