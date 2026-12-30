@@ -77,6 +77,7 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
         || !matches!(
             (symbol, sig.types().as_slice(), sig.result),
             ("test_atomic_ops", [], Bool)
+                | ("is_catalog_text_unique_index_oid", [Oid], Bool)
                 | ("binary_coercible", [Oid, Oid], Bool)
                 | ("make_tuple_indirect", [Record], Record)
                 | ("test_valid_server_encoding", [Text], Bool)
@@ -164,6 +165,12 @@ pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext)
             "test_pglz_decompress",
             [Value::Bytes(b), Value::Integer(size), Value::Bool(complete)],
         ) => super::pglz::decompress(b, *size, *complete),
+        // PostgreSQL 18.7 catalog.c uses a fixed set to avoid catalog access
+        // while building the relcache. These are the shared and local
+        // security label, replication origin and parameter ACL index OIDs.
+        ("is_catalog_text_unique_index_oid", [Value::Integer(oid)]) => {
+            Ok(Value::Bool(matches!(*oid, 3593 | 3597 | 6002 | 6246)))
+        }
         ("binary_coercible", [Value::Integer(a), Value::Integer(b)]) => {
             Ok(Value::Bool(binary_coercible(*a, *b)?))
         }

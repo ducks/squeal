@@ -186,6 +186,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                         format!("FOR VALUES FROM ({lo}) TO ({hi})")
                     })
                 }),
+            Value::Integer(super::column_catalogs::attribute_count(
+                catalog, name, oid, kind,
+            )),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -245,6 +248,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         primary_key: None,
         parents: Vec::new(),
         inherited_slots: Vec::new(),
+        declared_local: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         rules: Vec::new(),
@@ -287,6 +291,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relowner", Type::Oid),
                 ("relhassubclass", Type::Bool),
                 ("relpartbound", Type::PgNodeTree),
+                ("relnatts", Type::Int2),
             ],
         ),
         rows: builtins
@@ -436,6 +441,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 primary_key: None,
                 parents: Vec::new(),
                 inherited_slots: Vec::new(),
+                declared_local: Vec::new(),
                 foreign_keys: Vec::new(),
                 triggers: Vec::new(),
                 rules: Vec::new(),
@@ -574,6 +580,7 @@ fn collations() -> Table {
         primary_key: None,
         parents: Vec::new(),
         inherited_slots: Vec::new(),
+        declared_local: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         rules: Vec::new(),
@@ -649,6 +656,7 @@ fn type_catalog() -> Table {
         primary_key: None,
         parents: Vec::new(),
         inherited_slots: Vec::new(),
+        declared_local: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         rules: Vec::new(),
@@ -1064,6 +1072,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
         primary_key: None,
         parents: Vec::new(),
         inherited_slots: Vec::new(),
+        declared_local: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         rules: Vec::new(),
@@ -1140,6 +1149,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
         primary_key: None,
         parents: Vec::new(),
         inherited_slots: Vec::new(),
+        declared_local: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         rules: Vec::new(),

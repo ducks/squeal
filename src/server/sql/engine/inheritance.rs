@@ -105,7 +105,7 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
     let invalid = || limit("invalid stored inheritance metadata");
     for (name, child) in &catalog.tables {
         if child.parents.is_empty() {
-            if !child.inherited_slots.is_empty() {
+            if !child.inherited_slots.is_empty() || !child.declared_local.is_empty() {
                 return Err(invalid());
             }
             continue;
@@ -113,7 +113,16 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
         // INHERITS is only supported at creation. Strictly older parent OIDs
         // rule out cycles without a recursive traversal during recovery.
         let oid = catalog.relation_oids.get(name).ok_or_else(invalid)?;
-        if child.parents.len() > MAX_PARENTS {
+        if child.parents.len() > MAX_PARENTS
+            || child
+                .declared_local
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+            || child
+                .declared_local
+                .last()
+                .is_some_and(|&i| usize::from(i) >= child.columns.len())
+        {
             return Err(invalid());
         }
         let mut seen = BTreeSet::new();
@@ -446,6 +455,9 @@ impl Catalog {
             }
             pending[start..].sort_by_key(|n| std::cmp::Reverse(self.relation_oids[n]));
             let t = self.tables.get_mut(&name).unwrap();
+            if name == root && !t.parents.is_empty() {
+                t.declared_local.push(t.columns.len() as u8);
+            }
             t.columns.push(Column {
                 name: column.into(),
                 qualifier: Some(name.clone()),

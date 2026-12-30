@@ -77,6 +77,7 @@ impl Table {
             })
             + inheritance::bytes(&self.parents)
             + self.inherited_slots.len()
+            + self.declared_local.len()
             + self
                 .null_counts
                 .as_ref()

@@ -13,6 +13,20 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
     } else if let Some(i) = t.ordered_indexes.iter().find(|i| i.name.as_ref() == name) {
         i.attributes(t.columns.len()).1
     } else {
+        if let Some(slot) = t
+            .gin_indexes
+            .iter()
+            .find(|i| i.name == name)
+            .map(|i| i.column)
+            .or_else(|| {
+                t.brin_indexes
+                    .iter()
+                    .find(|i| i.name == name)
+                    .map(|i| i.column)
+            })
+        {
+            return Some(vec![t.columns.get(slot)?.clone()]);
+        }
         let i = t.gist_indexes.iter().find(|i| i.name == name)?;
         if i.range_offset.is_some() {
             return Some(vec![Column {

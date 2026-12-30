@@ -294,6 +294,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         primary_key: None,
         parents: Vec::new(),
         inherited_slots: Vec::new(),
+        declared_local: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         rules: Vec::new(),
@@ -390,12 +391,107 @@ pub(super) fn oid_key(table: &Table, index: &str) -> Result<primary_key::Definit
     Ok(key)
 }
 
+pub(super) fn attribute_count(catalog: &Catalog, name: &str, oid: u32, kind: u8) -> i64 {
+    use crate::sql::regclass::bootstrap::RELNATTS;
+    if let Ok(index) = RELNATTS.binary_search_by_key(&oid, |row| row.0) {
+        return RELNATTS[index].1;
+    }
+    match kind {
+        b't' | b'S' => 3,
+        b'i' | b'I' => index_attribute::columns(catalog, name).map_or(0, |cols| cols.len() as i64),
+        b'v' => catalog
+            .views
+            .get(name)
+            .and_then(|v| view_query::StoredQuery::decode(v.as_bytes()).ok())
+            .map_or(0, |v| v.columns().len() as i64),
+        b'c' => catalog
+            .enum_types()
+            .definitions
+            .iter()
+            .find(|(_, d)| d.relation == Some(oid))
+            .and_then(|(id, _)| catalog.enum_types().base.composites.get(id))
+            .map_or(0, |cols| cols.len() as i64),
+        _ => catalog
+            .namespaces
+            .scoped
+            .values()
+            .find(|e| e.oid == oid)
+            .map(|e| &e.table)
+            .or_else(|| catalog.tables.get(name))
+            .map_or(0, |t| t.columns.len() as i64),
+    }
+}
+
+// These relation kinds have catalog identities but no ordinary Table.
+fn auxiliary_columns(catalog: &Catalog) -> BTreeMap<u32, (u8, Vec<Column>)> {
+    let mut extra = BTreeMap::new();
+    let col = |name: &str, ty| Column {
+        name: name.into(),
+        ty,
+        qualifier: None,
+    };
+    for table in catalog.tables.values() {
+        if let Some(oid) = table.options.as_ref().and_then(|opts| opts.toast_oid) {
+            extra.insert(
+                oid,
+                (
+                    b't',
+                    vec![
+                        col("chunk_id", Type::Oid),
+                        col("chunk_seq", Type::Int4),
+                        col("chunk_data", Type::Bytea),
+                    ],
+                ),
+            );
+        }
+    }
+    for name in catalog.sequences.keys() {
+        if let Some(&oid) = catalog.relation_oids.get(name) {
+            extra.insert(
+                oid,
+                (
+                    b'S',
+                    vec![
+                        col("last_value", Type::Int8),
+                        col("log_cnt", Type::Int8),
+                        col("is_called", Type::Bool),
+                    ],
+                ),
+            );
+        }
+    }
+    for (id, def) in &catalog.enum_types().definitions {
+        if let (Some(oid), Some(fields)) =
+            (def.relation, catalog.enum_types().base.composites.get(id))
+        {
+            extra.insert(
+                oid,
+                (b'c', fields.iter().map(|(n, t)| col(n, *t)).collect()),
+            );
+        }
+    }
+    extra
+}
+
 fn attributes(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
     use Value::{Bool as B, Byte as C, Integer as I};
-    for &(rel, name, ty, len, num, dims, modifier, required, default, coll, storage) in
-        crate::sql::regclass::bootstrap::ATTRIBUTES
+    for &(
+        rel,
+        name,
+        ty,
+        len,
+        num,
+        dims,
+        modifier,
+        required,
+        default,
+        coll,
+        storage,
+        byval,
+        align,
+    ) in crate::sql::regclass::bootstrap::ATTRIBUTES
     {
         append(
             &mut rows,
@@ -417,9 +513,26 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 catalog.namespaces.acls.column(rel as u32, num as i16),
                 C(storage),
                 Value::Null,
+                C(0),
+                I(0),
+                B(true),
+                C(align),
+                B(byval),
             ],
         )?;
     }
+    let types = super::table(catalog, &RelationName::new(None, "pg_type".into()))?;
+    let layouts: BTreeMap<_, _> = types
+        .rows
+        .iter()
+        .filter_map(|r| match (&r[0], &r[12], &r[15], &r[16], &r[17]) {
+            (I(oid), I(len), B(byval), C(align), C(storage)) => {
+                Some((*oid, (*len, *byval, *align, *storage)))
+            }
+            _ => None,
+        })
+        .collect();
+    let extras = auxiliary_columns(catalog);
     for (name, oid) in catalog
         .relation_oids
         .iter()
@@ -430,6 +543,12 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 .scoped
                 .values()
                 .map(|entry| (entry.name.as_str(), entry.oid)),
+        )
+        .chain(
+            extras
+                .iter()
+                .filter(|(_, (kind, _))| *kind != b'S')
+                .map(|(&id, _)| ("", id)),
         )
     {
         let table = if let Some(entry) = catalog.namespaces.scoped.values().find(|e| e.oid == oid) {
@@ -444,7 +563,9 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
         };
         let view;
         let index;
-        let columns = if let Some(t) = table {
+        let columns = if let Some((_, cols)) = extras.get(&oid) {
+            cols.as_slice()
+        } else if let Some(t) = table {
             t.columns.as_slice()
         } else if let Some(definition) = catalog.views.get(name) {
             view = view_query::StoredQuery::decode(definition.as_bytes())?;
@@ -455,7 +576,8 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
         } else {
             continue;
         };
-        let stats = if table.is_none() {
+        let kind = extras.get(&oid).map(|(kind, _)| *kind);
+        let stats = if table.is_none() && kind.is_none() {
             catalog
                 .tables
                 .values()
@@ -467,8 +589,39 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
         };
         for (i, column) in columns.iter().enumerate() {
             let ty = column.ty;
+            let (len, byval, align, storage) = layouts
+                .get(&i64::from(ty.oid()))
+                .copied()
+                .or_else(|| {
+                    // Array wrappers can lack their own registered pg_type entry.
+                    // Their alignment follows the element's double-word requirement.
+                    let Type::Array(element) = ty else {
+                        return None;
+                    };
+                    let (_, _, align, _) = layouts.get(&i64::from(element.ty().oid()))?;
+                    Some((-1, false, if *align == b'd' { b'd' } else { b'i' }, b'x'))
+                })
+                .ok_or_else(|| {
+                    SqlError::new(
+                        "0A000",
+                        format!("unsupported attribute layout for {}", ty.name()),
+                    )
+                })?;
+            let inherited = table.map_or(0, |t| {
+                t.parents
+                    .iter()
+                    .filter(|p| {
+                        catalog.tables.get(*p).is_some_and(|parent| {
+                            parent.columns.iter().any(|c| c.name == column.name)
+                        })
+                    })
+                    .count()
+            });
+            let local =
+                inherited == 0 || table.is_some_and(|t| t.declared_local.contains(&(i as u8)));
             let number = privileges::attribute_number(name, &column.name, i)?;
-            let required = (i == 0 && super::super::regclass::oid_index(name).is_some())
+            let required = matches!(kind, Some(b't' | b'S'))
+                || (i == 0 && super::super::regclass::oid_index(name).is_some())
                 || table.is_some_and(|t| t.not_null.contains(&i));
             let default = table
                 .and_then(|t| t.defaults.get(&i))
@@ -490,7 +643,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Integer(oid.into()),
                     Value::Text(column.name.clone()),
                     Value::Integer(ty.oid().into()),
-                    Value::Integer(ty.size().into()),
+                    Value::Integer(len),
                     Value::Integer(number.into()),
                     Value::Integer(i64::from(matches!(ty, Type::Array(_)))),
                     Value::Integer(ty.typmod().into()),
@@ -501,20 +654,24 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(false),
                     Value::Integer(system_catalogs::collation(ty).into()),
                     catalog.namespaces.acls.column(oid, number),
-                    Value::Byte(if table.is_some_and(|t| t.external(i)) {
+                    Value::Byte(if kind == Some(b't') {
+                        b'p'
+                    } else if table.is_some_and(|t| t.external(i)) {
                         b'e'
                     } else {
-                        super::toast::storage(ty)
+                        storage
                     }),
                     stats
                         .and_then(|s| s.get(&i))
                         .map_or(Value::Null, |v| Value::Integer((*v).into())),
+                    C(0),
+                    I(inherited as i64),
+                    B(local),
+                    C(align),
+                    B(byval),
                 ],
             )?;
         }
-    }
-    for row in &mut rows {
-        row.push(Value::Byte(0));
     }
     Ok(relation(
         "pg_attribute",
@@ -536,6 +693,10 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attstorage", Type::Char),
             ("attstattarget", Type::Int2),
             ("attcompression", Type::Char),
+            ("attinhcount", Type::Int2),
+            ("attislocal", Type::Bool),
+            ("attalign", Type::Char),
+            ("attbyval", Type::Bool),
         ],
         rows,
     ))
