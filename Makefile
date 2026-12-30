@@ -513,6 +513,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/time_zones.py
 	python3 tests/relation_visibility.py
 	python3 tests/type_visibility.py
+	python3 tests/companion_catalog.py
 	python3 tests/relation_details.py
 	python3 tests/identity_generated.py
 	python3 tests/table_plans.py

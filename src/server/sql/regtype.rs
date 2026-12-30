@@ -42,12 +42,18 @@ pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
         .values()
         .find(|d| d.multirange_oid == Some(oid))
     {
+        if let Some(schema) = &d.companion_schema {
+            return Value::Bool(namespace(schema).is_some());
+        }
         d.companion_name()
     } else if let Some(d) = registry
         .definitions
         .values()
         .find(|d| d.array_oid == Some(oid))
     {
+        if let Some(schema) = &d.companion_schema {
+            return Value::Bool(namespace(schema).is_some());
+        }
         d.array_name()
     } else if registry.hstore_oid() == Some(oid)
         || [Dense, Half]
@@ -110,8 +116,12 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
     let registry = context.enums.unwrap_or_else(|| enums::empty_registry());
     let ty = parser::parse_type_name_with_path(name, registry, context.search_path)
         .map_err(|e| type_error(name, e))?;
+    let scalar = match ty {
+        Type::Array(e) => e.ty(),
+        _ => ty,
+    };
     if let (Type::MultiRange(kind), Some(role), Some(names)) =
-        (ty, context.role_oid, context.relations)
+        (scalar, context.role_oid, context.relations)
     {
         if let Some(schema) = registry
             .definitions

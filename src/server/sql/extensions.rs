@@ -201,8 +201,10 @@ impl HstoreInstallation {
         Ok(())
     }
     pub fn bytes(&self) -> usize {
-        // Includes fixed metadata/rows of the generated type and extension caches.
-        40 * 1024
+        // The generated catalog includes every built-in type row and column.
+        // Reserve the extension-specific metadata separately.
+        super::engine::builtin_type_cache_bytes()
+            + 4096
             + self.comment.as_ref().map_or(0, |text| 8 * text.len() + 128)
             + self
                 .functions

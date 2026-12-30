@@ -137,6 +137,11 @@ pub(super) use write::{
     prepare_insert_with_context, prepare_insert_with_inferred_parameters_with_context,
 };
 
+pub(super) fn builtin_type_cache_bytes() -> usize {
+    let types = system_catalogs::table("pg_type").expect("built-in type catalog");
+    types.metadata_bytes() + types.rows.bytes()
+}
+
 const MAX_COLUMNS: usize = 128;
 const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;

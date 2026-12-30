@@ -1,0 +1,15 @@
+what = "Verify type ownership, visibility and array identities together in the live psql catalog."
+why = "Schema-qualified multiranges need the right namespace, ACL and array identity when displayed or used by a different role."
+how = "Integrate companion metadata and permissions across phases and compare psql type descriptions with PostgreSQL."
+backup = "Preserve unsupported cases and measure the remaining differences in unchanged pg_regress output."
+[context]
+id = "487-companion-catalog"
+status = "complete"
+branch = "feat/companion-catalog"
+depends_on = ["480-multirange-schema","481-multirange-owner","482-multirange-subtypes","483-numeric-multirange-bounds","484-custom-multirange-arrays","485-type-visibility","486-correlated-where"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare psql type listings and test role-based temporary array columns on the integrated engine."]
+validation = ["cargo build --bin squeal && python3 tests/companion_catalog.py && python3 tests/multirange_owner.py --arrays","make lint"]
+evidence = ["docs/COMPANION-CATALOG.md"]
