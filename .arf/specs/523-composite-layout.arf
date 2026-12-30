@@ -1,0 +1,15 @@
+what = "Keep composite row type OIDs separate from attribute counts."
+why = "Merging both pg_class projections shifted the composite override."
+how = "Use the reltype slot in the combined catalog and compare both fields together."
+backup = "Exercise user and bootstrap composite types."
+[context]
+id = "523-composite-layout"
+status = "complete"
+branch = "feat/composite-layout"
+depends_on = ["513-type-array-metadata","514-attribute-layout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/attribute_layout.py","make lint"]
+evidence = ["docs/COMPOSITE-LAYOUT.md"]

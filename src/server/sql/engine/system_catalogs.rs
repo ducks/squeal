@@ -42,7 +42,12 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             methods.insert(index.name.as_str(), if index.hash { 405 } else { 2742 });
         }
     }
-    let row = |name: &str, oid: u32, namespace, kind, options: Option<&[String]>| {
+    let row = |name: &str,
+               oid: u32,
+               namespace,
+               kind,
+               options: Option<&[String]>,
+               composite: Option<u32>| {
         let table = catalog
             .tables
             .get(name)
@@ -189,7 +194,11 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Integer(super::column_catalogs::attribute_count(
                 catalog, name, oid, kind,
             )),
-            Value::Integer(type_metadata::row_type(oid).into()),
+            Value::Integer(
+                composite
+                    .unwrap_or_else(|| type_metadata::row_type(oid))
+                    .into(),
+            ),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -206,11 +215,12 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 b'r'
             },
             None,
+            None,
         )
     });
     let indexes = crate::sql::regclass::bootstrap::PRIMARY
         .iter()
-        .map(|p| row(p.name, p.index, 11, b'i', None));
+        .map(|p| row(p.name, p.index, 11, b'i', None, None));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.materialized(name) {
             b'm'
@@ -235,6 +245,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 .as_ref()
                 .map_or(2200, |t| i64::from(t.namespace)),
             kind,
+            None,
             None,
         )
     });
@@ -305,9 +316,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     .definitions
                     .iter()
                     .filter_map(|(&oid, d)| {
-                        let mut values = row(&d.name, d.relation?, 2200, b'c', None);
+                        let mut values = row(&d.name, d.relation?, 2200, b'c', None, Some(oid));
                         values[21] = Value::Integer(catalog.relation_owner(oid).into());
-                        values[24] = Value::Integer(oid.into());
                         Some(values)
                     }),
             )
@@ -321,6 +331,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     99,
                     b't',
                     Some(&opts.toast),
+                    None,
                 ))
             }))
             .chain(catalog.namespaces.scoped.values().map(|entry| {
@@ -329,6 +340,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     entry.oid,
                     i64::from(entry.namespace),
                     b'r',
+                    None,
                     None,
                 )
             }))
