@@ -205,6 +205,13 @@ fn simple(expr: &Bound) -> bool {
         Kind::Literal(_) | Kind::Column(_) => true,
         Kind::Is(arg, None, _) => simple(arg),
         Kind::Similar(args) if expr.ty == Type::Bool => args.iter().all(simple),
+        // Zone conversion can be evaluated as a row filter. Only a bare
+        // column comparison qualifies as an ordinary index bound below.
+        Kind::Zone(
+            crate::sql::zone_call::Operation::AtTimestamp
+            | crate::sql::zone_call::Operation::Timestamp,
+            args,
+        ) => args.iter().all(simple),
         Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
         Kind::Cast(arg, _)
             if expr.ty == Type::Text && arg.ty.domain_base().string_cast_type() == Type::Text =>
@@ -765,7 +772,12 @@ impl<'a> Plan<'a> {
             .any(|expr| matches!(expr.kind, Kind::Literal(Value::Bool(false))))
     }
 
-    pub(super) fn explain(&self, query: &PreparedSelect<'_>) -> Result<Output> {
+    pub(super) fn explain(
+        &self,
+        query: &PreparedSelect<'_>,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        let context = context.with_relations(&query.relations);
         let mut lines = Vec::new();
         let mut depth = 0;
         if query.count.is_some() || query.offset.is_some() {
@@ -823,34 +835,34 @@ impl<'a> Plan<'a> {
             .filter(|_| self.bitmap)
         {
             explain::node(&mut lines, depth, &format!("Bitmap Heap Scan on {target}"));
-            explain::clauses(
+            explain::clauses_with_context(
                 &mut lines,
                 depth,
                 "Recheck Cond",
                 &self.conditions,
                 &query.plans,
-                Some(&query.relations.enums),
+                context,
             )?;
-            explain::clauses(
+            explain::clauses_with_context(
                 &mut lines,
                 depth,
                 "Filter",
                 &self.filters,
                 &query.plans,
-                Some(&query.relations.enums),
+                context,
             )?;
             explain::node(
                 &mut lines,
                 depth + 1,
                 &format!("Bitmap Index Scan on {}", quote(name)),
             );
-            explain::clauses(
+            explain::clauses_with_context(
                 &mut lines,
                 depth + 1,
                 "Index Cond",
                 &self.conditions,
                 &query.plans,
-                Some(&query.relations.enums),
+                context,
             )?;
             return Ok(explain::output(lines));
         }
@@ -887,13 +899,13 @@ impl<'a> Plan<'a> {
         if self.disabled {
             explain::detail(&mut lines, depth, "Disabled", "true");
         }
-        explain::clauses(
+        explain::clauses_with_context(
             &mut lines,
             depth,
             "Index Cond",
             &self.conditions,
             &query.plans,
-            Some(&query.relations.enums),
+            context,
         )?;
         if let Some((slot, strict, ip)) = self.network {
             let key = quote(&self.table.columns[slot].name);
@@ -915,13 +927,13 @@ impl<'a> Plan<'a> {
                 &explain::expression(key, &query.plans, false)?,
             );
         }
-        explain::clauses(
+        explain::clauses_with_context(
             &mut lines,
             depth,
             "Filter",
             &self.filters,
             &query.plans,
-            Some(&query.relations.enums),
+            context,
         )?;
         Ok(explain::output(lines))
     }
