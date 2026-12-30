@@ -235,6 +235,7 @@ impl Settings {
             timezone: super::timezone::TimeZone::from_setting(&self.timezone)
                 .expect("validated timezone setting"),
             bytea_escape: self.bytea_output == "escape",
+            standard_interval: self.interval_style == "sql_standard",
             iso_interval: self.interval_style == "iso_8601",
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.interval_style == "postgres_verbose",

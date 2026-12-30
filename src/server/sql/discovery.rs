@@ -48,12 +48,15 @@ impl Kind {
         if self == Self::Box { b';' } else { b',' }
     }
     pub fn parse(self, text: &str, typmod: i32) -> Result<Value> {
+        self.parse_styled(text, typmod, false)
+    }
+    pub(super) fn parse_styled(self, text: &str, typmod: i32, standard: bool) -> Result<Value> {
         if text.len() > 1024 * 1024 || text.contains(char::from(0)) {
             return Err(SqlError::new("54000", "invalid or oversized scalar input"));
         }
         let canonical = match self {
             Self::Int2Vector | Self::OidVector => catalog_vector(self, text)?,
-            Self::Time | Self::Interval => super::clock_types::parse(self, text, typmod)?,
+            Self::Time | Self::Interval => super::clock_types::parse(self, text, typmod, standard)?,
             Self::JsonPath => super::jsonpath::parse(text)?,
             Self::Xid | Self::Xid8 | Self::Cid => {
                 super::oid::parse_unsigned(text, false, self.name(), self == Self::Xid8)?
