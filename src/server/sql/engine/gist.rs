@@ -114,6 +114,7 @@ impl Tree {
             let key = match row.get(column) {
                 Some(Value::Null) => None,
                 Some(Value::Int4Range(r)) => Some(range::point(*r)),
+                Some(Value::Int4MultiRange(m)) => Some(range::multi_point(m)),
                 Some(v @ Value::Scalar(Point | BoxType, _)) => {
                     Some(crate::sql::geometry::polygon::bounds(v)?)
                 }
@@ -283,11 +284,11 @@ impl Definition {
         }
         if !matches!(
             table.columns.get(self.column).map(|c| c.ty),
-            Some(POINT | Type::Scalar(BoxType) | Type::Int4Range)
+            Some(POINT | Type::Scalar(BoxType) | Type::Int4Range | Type::Int4MultiRange)
         ) {
             return Err(SqlError::new(
                 "0A000",
-                "GiST supports point, box or int4range columns",
+                "GiST supports point, box, int4range or int4multirange columns",
             ));
         }
         self.tree(table)?;

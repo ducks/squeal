@@ -124,6 +124,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         3220 => Ok(Type::PgLsn),
         2950 => Ok(Type::Uuid),
         3904 => Ok(Type::Int4Range),
+        4451 => Ok(Type::Int4MultiRange),
         4532 => Ok(sql::ranges::multirange::NUMERIC),
         3906 | 3908 | 3910 | 3912 | 3926 => Ok(Type::Range(
             sql::ranges::KINDS
@@ -559,7 +560,7 @@ pub(super) fn encode(
             Type::Range(kind.range()),
             context,
         )?),
-        (Value::Text(_), Type::Int4MultiRange) => {
+        (Value::Int4MultiRange(_), Type::Int4MultiRange) => {
             let parts = sql::ranges::multirange::components(value.clone())?;
             Some(encode_multirange(&parts, Type::Int4Range, context)?)
         }

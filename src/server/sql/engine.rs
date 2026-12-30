@@ -689,7 +689,7 @@ impl Catalog {
                         std::mem::size_of::<Value>()
                             + match value {
                                 Value::Range(v) => v.bytes(),
-                                Value::MultiRange(_) => value.bytes(),
+                                Value::MultiRange(_) | Value::Int4MultiRange(_) => value.bytes(),
                                 Value::Scalar(_, text)
                                 | Value::Bits(text)
                                 | Value::Text(text)
@@ -1133,6 +1133,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::PgLsn(_), Type::PgLsn)
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Int4Range(_), Type::Int4Range)
+        | (Value::Int4MultiRange(_), Type::Int4MultiRange)
         | (Value::Bytes(_), Type::Bytea) => true,
         (Value::Registered(k, _), Type::Registered(other)) => *k == other,
         (v, Type::Domain(d)) => stored_value_valid(v, d.base()) && d.check(v).is_ok(),

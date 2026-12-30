@@ -161,6 +161,7 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
         if let Some(i) = t.gist_indexes.iter().find(|i| i.name == index) {
             return match (i.partitioned, oid) {
                 (false, 3904) => Some(10078),
+                (false, 4451) => Some(10082),
                 (false, _) if matches!(ty, Type::Range(_)) => Some(10078),
                 (true, 3904) => Some(10079),
                 (true, 25 | 1043) => Some(10086),

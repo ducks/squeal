@@ -83,7 +83,7 @@ if __name__ == '__main__':
             with closing(Client(sq.port)) as client:
                 for sql, code in [
                     ("CREATE TABLE blocked (r datemultirange)", "0A000"),
-                    ("CREATE TABLE blocked AS SELECT range_agg(int4range(1,2)) FROM spans", "0A000"),
+                    ("CREATE TABLE blocked AS SELECT range_agg(int8range(1,2)) FROM spans", "0A000"),
                     ("SELECT range_agg('[a,b)'::letters)", "0A000"),
                     ("SELECT range_agg(int4range(i*2,i*2+1)) FROM generate_series(1,7000) g(i)", "54000"),
                 ]:

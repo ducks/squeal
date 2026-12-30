@@ -244,8 +244,8 @@ fn typed_expression(
                 crate::sql::ranges::multirange::output(parts, Default::default())
             )
         }
-        Kind::Literal(Value::Text(s)) if expr.ty == Type::Int4MultiRange => {
-            format!("'{s}'::int4multirange")
+        Kind::Literal(Value::Int4MultiRange(m)) => {
+            format!("'{}'::int4multirange", m.output())
         }
         Kind::RangeCall(..) | Kind::MultiRange(..) if gist::range::condition(expr).is_some() => {
             let (op, a, b) = gist::range::condition(expr).ok_or_else(unsupported)?;

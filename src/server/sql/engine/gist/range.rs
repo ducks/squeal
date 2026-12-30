@@ -1,5 +1,5 @@
 use super::*;
-use crate::sql::int4range::{self, Int4Range, multirange::Op as Multi};
+use crate::sql::int4range::{self, Int4MultiRange, Int4Range, multirange::Op as Multi};
 use crate::sql::ranges::calls::Op;
 
 const INF: f64 = f64::INFINITY;
@@ -18,18 +18,23 @@ pub(super) fn point(range: Int4Range) -> Rect {
     [coordinates(range); 2]
 }
 
+// A multirange key stores only its outer bounds. Every candidate is
+// rechecked against the original row, including gaps and empty values.
+pub(super) fn multi_point(m: &Int4MultiRange) -> Rect {
+    let parts = m.parts();
+    let xy = match (parts.first(), parts.last()) {
+        (Some(first), Some(last)) => [coordinates(*first)[0], coordinates(*last)[1]],
+        _ => [INF, NEG],
+    };
+    [xy; 2]
+}
+
 pub(super) fn window(op: &str, key: &Value) -> Result<Option<Rect>> {
     let [lo, hi] = match key {
         Value::Null => return Ok(None),
         Value::Int4Range(r) => coordinates(*r),
         Value::Integer(n) => [*n as f64, *n as f64 + 1.0],
-        Value::Text(s) => {
-            let parts = int4range::multi(s)?;
-            match (parts.first(), parts.last()) {
-                (Some(first), Some(last)) => [coordinates(*first)[0], coordinates(*last)[1]],
-                _ => [INF, NEG],
-            }
-        }
+        Value::Int4MultiRange(m) => multi_point(m)[0],
         _ => return Err(limit("invalid integer range scan key")),
     };
     // The heap predicate checks strict edges, empty tuples and multirange gaps.
@@ -49,7 +54,11 @@ pub(super) fn window(op: &str, key: &Value) -> Result<Option<Rect>> {
 
 pub(in crate::sql::engine) fn condition(term: &Bound) -> Option<(&'static str, &Bound, &Bound)> {
     let (symbol, args) = match &term.kind {
-        Kind::Binary(op, a, b) if op == "=" && a.ty == Type::Int4Range => return Some(("=", a, b)),
+        Kind::Binary(op, a, b)
+            if op == "=" && matches!(a.ty, Type::Int4Range | Type::Int4MultiRange) =>
+        {
+            return Some(("=", a, b));
+        }
         Kind::RangeCall(op, args) => (
             match op {
                 Op::Contains | Op::ContainsElement => "@>",
@@ -81,7 +90,7 @@ pub(in crate::sql::engine) fn condition(term: &Bound) -> Option<(&'static str, &
         _ => return None,
     };
     let [a, b] = args.as_slice() else { return None };
-    (a.ty == Type::Int4Range).then_some((symbol, a, b))
+    matches!(a.ty, Type::Int4Range | Type::Int4MultiRange).then_some((symbol, a, b))
 }
 
 // DDL and scans recognize the same typed tree, including the column identity.

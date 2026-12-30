@@ -246,6 +246,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::PgLsn, Value::PgLsn(_))
             | (Type::Uuid, Value::Uuid(_))
             | (Type::Int4Range | Type::AnyRange, Value::Int4Range(_))
+            | (Type::Int4MultiRange, Value::Int4MultiRange(_))
             | (Type::Float4, Value::Float4(_))
             | (Type::Float8, Value::Float8(_))
             | (Type::Regproc, Value::Procedure(_))

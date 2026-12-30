@@ -14,7 +14,17 @@ pub enum Op {
     Adjacent,
 }
 
-pub fn constructor(args: Vec<Bound>) -> Result<Bound> {
+pub fn constructor(mut args: Vec<Bound>) -> Result<Bound> {
+    if args.len() == 1
+        && matches!(
+            args[0].ty,
+            Type::Unknown | Type::Text | Type::Int4MultiRange
+        )
+    {
+        let mut cast = bind::coerce_mode(args.pop().unwrap(), Type::Int4MultiRange, true)?;
+        cast.label = "int4multirange".into();
+        return Ok(cast);
+    }
     let args = args
         .into_iter()
         .map(|arg| {
@@ -51,7 +61,22 @@ pub fn predicate(symbol: &str) -> Option<Op> {
 impl Op {
     pub fn bind(self, a: Bound, b: Bound) -> Result<Bound> {
         use Type::{Int4MultiRange as Multi, Int4Range as Single};
-        if !matches!((a.ty, b.ty), (Multi, Multi | Single) | (Single, Multi)) {
+        let a = if a.ty == Type::Unknown {
+            bind::coerce(a, Multi)?
+        } else {
+            a
+        };
+        let b = if b.ty == Type::Unknown {
+            bind::coerce(b, Multi)?
+        } else {
+            b
+        };
+        if !matches!((a.ty, b.ty), (Multi, Multi | Single) | (Single, Multi))
+            && !matches!(
+                (self, a.ty, b.ty),
+                (Self::Contains, Multi, Type::Int4) | (Self::Contained, Type::Int4, Multi)
+            )
+        {
             return Err(SqlError::new("42883", "incompatible multirange operands"));
         }
         Ok(Bound {
@@ -79,19 +104,30 @@ impl Op {
                     _ => return Err(SqlError::new("XX000", "invalid multirange member")),
                 }
             }
-            return Ok(Value::Text(render(&normalize(parts))?));
+            return Ok(Value::Int4MultiRange(Int4MultiRange::new(parts)?));
         }
         if args.contains(&Value::Null) {
             return Ok(Value::Null);
         }
-        let components = |value: &Value| match value {
-            Value::Text(text) => multi(text),
-            Value::Int4Range(r) => Ok(r.0.map(|_| *r).into_iter().collect()),
-            _ => Err(SqlError::new("XX000", "invalid multirange operand")),
-        };
-        let a = components(&args[0])?;
-        let b = components(&args[1])?;
-        Ok(Value::Bool(self.compare(&a, &b)))
+        if let [Value::Int4MultiRange(m), Value::Integer(n)]
+        | [Value::Integer(n), Value::Int4MultiRange(m)] = args
+        {
+            return Ok(Value::Bool(m.parts().iter().any(|part| {
+                let (lo, hi) = part.endpoints().expect("nonempty multirange component");
+                lo.is_none_or(|x| i64::from(x) <= *n) && hi.is_none_or(|x| *n < i64::from(x))
+            })));
+        }
+        fn components(value: &Value) -> Result<&[Int4Range]> {
+            match value {
+                Value::Int4MultiRange(m) => Ok(m.parts()),
+                Value::Int4Range(Int4Range(None)) => Ok(&[]),
+                Value::Int4Range(r) => Ok(std::slice::from_ref(r)),
+                _ => Err(SqlError::new("XX000", "invalid multirange operand")),
+            }
+        }
+        Ok(Value::Bool(
+            self.compare(components(&args[0])?, components(&args[1])?),
+        ))
     }
 
     fn compare(self, a: &[Int4Range], b: &[Int4Range]) -> bool {

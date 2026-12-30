@@ -1,0 +1,15 @@
+what = "Persist normalized int4multirange columns and evaluate component predicates."
+why = "The multirangetypes regression loads 3,700 integer multiranges from series and tests scalar, range and multirange probes."
+how = "Keep ordered typed components in memory, validate bounded canonical text on restart and use GiST outer endpoint windows with full predicate rechecks."
+backup = "Preserve explicit unsupported index paths and storage limits."
+[context]
+id = "454-int4multirange-storage"
+status = "complete"
+branch = "feat/int4multirange-storage"
+depends_on = ["447-multirange-storage","352-int4multirange"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/multirangetypes.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare inserts, predicates, ordering, GiST and restart on both supported storage layouts against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/int4multirange_storage.py"]
+evidence = ["docs/INT4MULTIRANGE-STORAGE.md"]

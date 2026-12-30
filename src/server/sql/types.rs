@@ -822,6 +822,7 @@ pub enum Value {
     Enum(super::enums::EnumValue),
     Hstore(u32, super::hstore::Hstore),
     Int4Range(super::int4range::Int4Range),
+    Int4MultiRange(super::int4range::Int4MultiRange),
     Range(Box<super::ranges::Range>),
     #[serde(with = "super::ranges::multirange::storage")]
     MultiRange(Vec<Value>),
@@ -860,6 +861,7 @@ impl Value {
             Self::Enum(v) => Some(v.output()),
             Self::Hstore(_, v) => Some(v.output()),
             Self::Int4Range(v) => Some(v.output()),
+            Self::Int4MultiRange(v) => Some(v.output()),
             Self::Range(v) => Some(v.output(context)),
             Self::MultiRange(parts) => Some(super::ranges::multirange::output(parts, context)),
             Self::Float4(v) => Some(super::float4::render(*v, context.extra_float_digits)),
@@ -898,6 +900,7 @@ impl Value {
             Self::Record(value) => value.bytes(),
             Self::Array(value) => super::array::bytes(value),
             Self::Range(v) => v.bytes(),
+            Self::Int4MultiRange(m) => m.bytes() + 24,
             Self::MultiRange(parts) => {
                 parts.capacity() * std::mem::size_of::<Value>()
                     + parts.iter().map(Value::bytes).sum::<usize>()
@@ -995,8 +998,17 @@ pub fn cast_context(
     if target == Type::Int4MultiRange && matches!(source, Type::Text | Type::Unknown | Type::Name) {
         return match value {
             Value::Null => Ok(Value::Null),
-            Value::Text(s) => Ok(Value::Text(super::int4range::multi_output(&s)?)),
+            Value::Text(s) => Ok(Value::Int4MultiRange(
+                super::int4range::Int4MultiRange::parse(&s)?,
+            )),
             _ => Err(SqlError::new("42846", "invalid int4multirange input")),
+        };
+    }
+    if source == Type::Int4MultiRange && target == Type::Text {
+        return match value {
+            Value::Int4MultiRange(m) => Ok(Value::Text(m.output())),
+            Value::Null => Ok(Value::Null),
+            _ => Err(SqlError::new("XX000", "invalid multirange value")),
         };
     }
     if matches!(source, Type::AclItem | Type::Int4MultiRange)
@@ -1358,6 +1370,7 @@ pub fn cast_context(
                 Value::Enum(value) => value.label,
                 Value::Hstore(_, value) => value.output(),
                 Value::Int4Range(value) => value.output(),
+                Value::Int4MultiRange(value) => value.output(),
                 Value::Range(v) => v.output(context),
                 Value::MultiRange(parts) => super::ranges::multirange::output(&parts, context),
                 Value::Byte(value) => super::char_type::output(value),

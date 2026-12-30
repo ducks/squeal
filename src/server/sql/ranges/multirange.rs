@@ -1,5 +1,4 @@
-// Built-in multirange results other than int4multirange, which has an
-// existing canonical text representation used by hashing and predicates.
+// Shared operations for typed and integer multiranges.
 pub(super) mod operations;
 pub(in crate::sql) mod storage;
 pub(crate) const NUMERIC: Type = Type::MultiRange(MultiKind::Numeric);
@@ -116,10 +115,7 @@ pub(in crate::sql) fn component_type(ty: Type) -> Type {
 
 pub fn components(input: Value) -> Result<Vec<Value>> {
     match input {
-        Value::Text(s) => Ok(int4range::multi(&s)?
-            .into_iter()
-            .map(Value::Int4Range)
-            .collect()),
+        Value::Int4MultiRange(m) => Ok(m.parts().iter().copied().map(Value::Int4Range).collect()),
         Value::MultiRange(parts) => Ok(parts),
         Value::Range(_) | Value::Int4Range(_) => Ok(vec![input]),
         _ => Err(SqlError::new("XX000", "invalid multirange input")),
