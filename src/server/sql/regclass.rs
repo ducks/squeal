@@ -55,6 +55,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_type", 1247),
     ("pg_enum", 3501),
     ("pg_proc", 1255),
+    ("pg_aggregate", 2600),
     ("pg_init_privs", 3394),
     ("pg_cast", 2605),
     ("pg_depend", 2608),

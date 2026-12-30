@@ -30,6 +30,15 @@ pub fn input(value: &str) -> Result<u32> {
             ));
         }
     };
+    if let Some((oid, ambiguous)) = name.and_then(|n| super::aggregate_catalog::lookup(n)) {
+        if ambiguous {
+            return Err(SqlError::new(
+                "42725",
+                format!("more than one function named \"{value}\""),
+            ));
+        }
+        return Ok(oid);
+    }
     // Overloaded PostgreSQL functions cannot be resolved by name alone.
     if name.is_some_and(|name| {
         matches!(
@@ -86,6 +95,9 @@ pub fn input(value: &str) -> Result<u32> {
 pub fn output(value: u32) -> String {
     if let Some(name) = super::operator::builtin(value) {
         return name.into();
+    }
+    if let Some((name, true)) = super::aggregate_catalog::name(value) {
+        return format!("pg_catalog.{}", super::regclass::quote(name));
     }
     if value == 0 {
         "-".into()

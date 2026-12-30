@@ -659,6 +659,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         .iter()
         .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
         .or_else(|| super::type_metadata::name(oid))
+        .or_else(|| super::aggregate_catalog::name(oid).map(|(name, _)| name))
 }
 
 pub(super) fn explicit_schemas(context: super::types::EvaluationContext<'_>) -> Vec<&str> {
