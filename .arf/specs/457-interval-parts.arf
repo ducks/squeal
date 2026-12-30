@@ -1,0 +1,15 @@
+what = "Evaluate EXTRACT and date_part for intervals."
+why = "The interval regression compares signed components for entire tables."
+how = "Read independent month, day and elapsed components. Preserve exact numeric scales for EXTRACT and double precision for date_part."
+backup = "Report unsupported and unknown fields separately."
+[context]
+id = "457-interval-parts"
+status = "complete"
+branch = "feat/interval-parts"
+depends_on = ["455-iso-interval-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare signed fields, errors, epoch, infinity including reserved component extrema, and NULL with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/interval_parts.py","make lint"]
+evidence = ["docs/INTERVAL-PARTS.md"]

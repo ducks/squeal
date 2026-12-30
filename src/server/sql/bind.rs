@@ -2677,7 +2677,9 @@ fn bind_scalar(
                     Type::Date
                         | Type::Timestamp(_)
                         | Type::Timestamptz(_)
-                        | Type::Scalar(super::discovery::Kind::Time)
+                        | Type::Scalar(
+                            super::discovery::Kind::Time | super::discovery::Kind::Interval
+                        )
                         | Type::Timetz(_)
                 ) && matches!(
                     unit.ty,
