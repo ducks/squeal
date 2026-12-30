@@ -2,19 +2,19 @@
 
 ## In-memory SQL compatibility
 
-At add90671, Squeal passed **111 of 235** unchanged PostgreSQL 18.7
-files in memory. The full schedule added timestamptz and retained
-[all 110 previous passes](../evidence/milestones/488-upstream-companions.json).
-Reaching 202 requires 91 more files.
+At ba879437, Squeal passed **112 of 235** unchanged PostgreSQL 18.7
+files in memory. The full schedule added strings and retained
+[all 111 previous passes](../evidence/milestones/495-upstream-zoned.json).
+Reaching 202 requires 90 more files.
 
 Both engines independently passed all 85 standalone files. Squeal passed
-setup alone. The full schedule finished with pg_regress exit 1 and 122
-output mismatches. Of 113 raw matches, collate.icu.utf8 skipped its checks
+setup alone. The full schedule finished with pg_regress exit 1 and 121
+output mismatches. Of 114 raw matches, collate.icu.utf8 skipped its checks
 and select_distinct_on depends on a failed create_index. Both remain
-excluded. After prerequisite checks, only strings failed
-directly and 123 files were blocked.
+excluded. After prerequisite checks, nine files failed directly and
+114 were blocked.
 
-The [recorded evidence](../evidence/milestones/495-upstream-zoned.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/502-upstream-strings.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,47 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Strings (501)
+
+The unchanged strings file matched byte for byte, closing all 650 changed
+lines from milestone 495. The changes cover [LIKE and ESCAPE](LIKE-ESCAPE.md),
+[Unicode and padding](STRING-CHARS.md), [binary functions](BYTE-FUNCTIONS.md),
+[integer conversions](INTEGER-RADIX.md) and
+[external heap allocation](EXTERNAL-STORAGE.md). The heap tracks overflow
+pages and tuple placement while retaining logical values in native storage.
+Some constant errors can still send field metadata earlier than PostgreSQL.
+
+Nine files previously blocked on strings now have all recorded prerequisites.
+The counts below sum added and removed output lines without diff headers.
+One error can affect many lines, so these counts do not measure effort.
+
+| File | Changed lines | Observed gaps |
+| --- | ---: | --- |
+| encoding | 214 | Regression module signatures and bytea to text conversions |
+| expressions | 304 | Function-style date conversion and custom type myint |
+| type_sanity | 382 | Type catalog columns including typoutput and typreceive |
+| regex | 557 | Regular expression syntax and scan plans |
+| stats_import | 1,088 | Restoring relation and attribute statistics |
+| tstypes | 1,122 | Nested tsquery operations and ranking overloads |
+| opr_sanity | 1,272 | pg_aggregate and pg_proc columns |
+| horology | 2,482 | Date and timestamp input templates |
+| geometry | 4,440 | Geometric arithmetic and operators |
+
+Repeat the checks from milestone 495 and run these comparisons in the Nix shell.
+
+```sh
+cargo build --bin squeal
+for t in integer_radix external_storage toast_catalog text_like string_chars byte_functions; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+Both Rust 1.86 and 1.99.1 passed strict lint. The combined checks passed
+490 Rust tests (six ignored), 26 Python unit tests, 205 storage tests,
+2,108 SQL comparisons and the focused checks above. The unit run includes
+the [inventory assertion correction](INTEGER-RADIX.md#inventory-check-501)
+after the release build. That change touches test expectations only.
 
 ## Zoned timestamps and strings (495)
 
