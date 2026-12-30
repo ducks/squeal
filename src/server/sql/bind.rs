@@ -2509,6 +2509,14 @@ fn bind_scalar(
                 "get_bit" | "set_bit" | "bit_count" | "overlay" | "substring"
             ) {
                 let bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                if matches!(name.as_str(), "get_bit" | "set_bit" | "bit_count") {
+                    return super::binary_string::bind_bit_overload(
+                        name,
+                        bound,
+                        expr.position,
+                        context,
+                    );
+                }
                 if name == "overlay" && !bound.iter().take(2).any(|a| a.ty.is_bits()) {
                     return super::binary_string::bind(Function::Overlay, name, bound, context);
                 }
@@ -3083,6 +3091,13 @@ fn bind_scalar(
             }
             if let Some(
                 f @ (Function::Sha256
+                | Function::Sha224
+                | Function::Sha384
+                | Function::Sha512
+                | Function::Crc32
+                | Function::Crc32c
+                | Function::GetByte
+                | Function::SetByte
                 | Function::Decode
                 | Function::Encode
                 | Function::Chr

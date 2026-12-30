@@ -478,6 +478,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/path.py
 	python3 tests/euc_kr.py
 	python3 tests/bytea_position.py
+	python3 tests/byte_functions.py
 	python3 tests/string_overlay.py
 	python3 tests/split_part.py
 	python3 tests/geometry_circles.py

@@ -3,7 +3,49 @@ use super::{
     functions::Function,
     types::*,
 };
-use sha2::{Digest, Sha256};
+mod bytes;
+
+pub(super) fn bind_bit_overload(
+    name: &str,
+    mut args: Vec<Bound>,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    // With an unknown first argument only an exact index type can
+    // distinguish bit (integer) from bytea (bigint).
+    let f = super::functions::named(name).expect("bit overload");
+    if args.first().is_some_and(|a| a.ty == Type::Bytea) {
+        return bind(f, name, args, context);
+    }
+    let valid_shape = match (f, args.as_slice()) {
+        (Function::BitCount, [_]) | (Function::GetBit, [_, _]) => true,
+        (Function::SetBit, [_, _, value]) => {
+            matches!(value.ty, Type::Unknown | Type::Int2 | Type::Int4)
+        }
+        _ => false,
+    };
+    if valid_shape && args[0].ty == Type::Unknown {
+        match args.get(1).map(|a| a.ty) {
+            Some(Type::Int8) => return bind(f, name, args, context),
+            Some(Type::Int4) => {
+                let input = args.remove(0);
+                args.insert(0, coerce_with_context(input, Type::Bit(None), context)?);
+            }
+            Some(Type::Int2 | Type::Unknown) | None => {
+                let types = args
+                    .iter()
+                    .map(|a| a.ty.display_name())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(SqlError::new("42725", format!("function {name}({types}) is not unique"))
+                    .hint("Could not choose a best candidate function. You might need to add explicit type casts.")
+                    .at(position));
+            }
+            _ => {}
+        }
+    }
+    super::bits::bind(name, args, position, context)
+}
 
 pub(super) fn bind(
     f: Function,
@@ -52,7 +94,16 @@ pub(super) fn bind(
             ],
             Type::Text,
         ),
-        (Function::Sha256, [_]) => (vec![Type::Bytea], Type::Bytea),
+        (Function::Sha224 | Function::Sha256 | Function::Sha384 | Function::Sha512, [_]) => {
+            (vec![Type::Bytea], Type::Bytea)
+        }
+        (Function::Crc32 | Function::Crc32c | Function::BitCount, [_]) => {
+            (vec![Type::Bytea], Type::Int8)
+        }
+        (Function::GetByte, [_, _]) => (vec![Type::Bytea, Type::Int4], Type::Int4),
+        (Function::SetByte, [_, _, _]) => (vec![Type::Bytea, Type::Int4, Type::Int4], Type::Bytea),
+        (Function::GetBit, [_, _]) => (vec![Type::Bytea, Type::Int8], Type::Int4),
+        (Function::SetBit, [_, _, _]) => (vec![Type::Bytea, Type::Int8, Type::Int4], Type::Bytea),
         (Function::Decode, [_, _]) => (vec![Type::Text, Type::Text], Type::Bytea),
         (Function::Encode, [_, _]) => (vec![Type::Bytea, Type::Text], Type::Text),
         (Function::Overlay, [a, b, _] | [a, b, _, _]) => {
@@ -91,6 +142,7 @@ pub(super) fn bind(
                     Type::Name | Type::Varchar(_) | Type::Character(_),
                     Type::Text
                 ) | (Type::Int2, Type::Int4)
+                    | (Type::Int2 | Type::Int4, Type::Int8)
             )
         {
             return Err(invalid());
@@ -142,9 +194,11 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
             | Function::RegexpSubstr,
             [Value::Text(text), Value::Text(pattern), rest @ ..],
         ) => super::text_search_fields::search::evaluate(f, text, pattern, rest),
-        (Function::Sha256, [Value::Bytes(bytes)]) => {
-            Ok(Value::Bytes(Sha256::digest(bytes).to_vec()))
-        }
+        (_, [Value::Bytes(data)]) => bytes::unary(f, data),
+        (
+            Function::GetBit | Function::SetBit | Function::GetByte | Function::SetByte,
+            [Value::Bytes(data), Value::Integer(index), new @ ..],
+        ) => bytes::access(f, data, *index, new),
         (Function::Decode, [Value::Text(text), Value::Text(format)]) => {
             if format.eq_ignore_ascii_case("hex") {
                 super::bytea::input(&format!("\\x{text}")).map(Value::Bytes)
@@ -152,8 +206,10 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
                 super::bytea::escape(text)
                     .map(Value::Bytes)
                     .map_err(|_| SqlError::new("22023", "invalid input syntax for type bytea"))
+            } else if format.eq_ignore_ascii_case("base64") {
+                bytes::decode(text).map(Value::Bytes)
             } else {
-                Err(SqlError::new("0A000", "unsupported decoding format"))
+                Err(bytes::unknown_encoding(format))
             }
         }
         (Function::Encode, [Value::Bytes(bytes), Value::Text(format)]) => {
@@ -176,8 +232,11 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
                 }
                 return Ok(Value::Text(output));
             }
+            if format.eq_ignore_ascii_case("base64") {
+                return bytes::encode(bytes).map(Value::Text);
+            }
             if !format.eq_ignore_ascii_case("hex") {
-                return Err(SqlError::new("0A000", "unsupported encoding format"));
+                return Err(bytes::unknown_encoding(format));
             }
             if bytes.len() > 16 * 1024 * 1024 {
                 return Err(SqlError::new(

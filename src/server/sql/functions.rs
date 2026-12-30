@@ -56,6 +56,16 @@ pub enum Function {
     Upper = 871,
     Md5 = 2311,
     Sha256 = 3420,
+    Sha224 = 3419,
+    Sha384 = 3421,
+    Sha512 = 3422,
+    Crc32 = 6364,
+    Crc32c = 6365,
+    GetByte = 721,
+    SetByte = 722,
+    GetBit = 723,
+    SetBit = 724,
+    BitCount = 6163,
     Encode = 1946,
     Decode = 1947,
     Substr = 877,
@@ -277,6 +287,16 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("upper", Function::Upper),
     ("md5", Function::Md5),
     ("sha256", Function::Sha256),
+    ("sha224", Function::Sha224),
+    ("sha384", Function::Sha384),
+    ("sha512", Function::Sha512),
+    ("crc32", Function::Crc32),
+    ("crc32c", Function::Crc32c),
+    ("get_byte", Function::GetByte),
+    ("set_byte", Function::SetByte),
+    ("get_bit", Function::GetBit),
+    ("set_bit", Function::SetBit),
+    ("bit_count", Function::BitCount),
     ("encode", Function::Encode),
     ("decode", Function::Decode),
     ("substr", Function::Substr),
@@ -558,6 +578,9 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        3032 => return Some("get_bit"),
+        3033 => return Some("set_bit"),
+        6162 => return Some("bit_count"),
         1698 | 2014 => return Some("position"),
         2763..=2764 => return Some("regexp_matches"),
         2765..=2766 => return Some("regexp_split_to_table"),
@@ -804,6 +827,11 @@ mod tests {
                 | Function::ColDescription
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
+                }
+                Function::BitCount => format!("SELECT {name}(NULL::bytea)"),
+                Function::GetBit | Function::GetByte => format!("SELECT {name}(NULL::bytea,NULL)"),
+                Function::SetBit | Function::SetByte => {
+                    format!("SELECT {name}(NULL::bytea,NULL,NULL)")
                 }
                 Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
                 Function::StrPos
