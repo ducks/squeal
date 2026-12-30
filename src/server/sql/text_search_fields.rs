@@ -1,4 +1,5 @@
 mod advanced;
+pub(super) use advanced::prefix;
 mod replacement;
 pub(super) mod search;
 use super::types::{Result, SqlError};

@@ -1,6 +1,7 @@
 use super::*;
 mod bitmap;
 mod covering;
+mod regex;
 use crate::sql::{order::Key, regclass::quote};
 
 struct Index<'a> {
@@ -45,6 +46,7 @@ pub(super) struct Plan<'a> {
     count_rows: bool,
     dependent_exists: bool,
     spatial: Option<gist::Probe<'a>>,
+    regex: Option<regex::Probe<'a>>,
     range: Option<gist::range::Scan<'a>>,
     window: bool,
     spatial_order: Option<&'a Bound>,
@@ -222,6 +224,7 @@ fn simple(expr: &Bound) -> bool {
             if matches!(
                 op.as_str(),
                 "<->"
+                    | "~"
                     | "~="
                     | "~<~"
                     | "~>~"
@@ -320,6 +323,7 @@ impl<'a> Plan<'a> {
             count_rows,
             dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
             spatial: None,
+            regex: None,
             range: None,
             window: query.window.is_some(),
             spatial_order: None,
@@ -343,6 +347,15 @@ impl<'a> Plan<'a> {
             || (!scans.indexscan && !scans.bitmapscan)
         {
             return Some(plan);
+        }
+        if scans.indexscan && query.window.is_none() {
+            if let [term] = plan.filters.as_slice() {
+                if let Some(probe) = regex::Probe::build(table, term) {
+                    plan.regex = Some(probe);
+                    plan.disabled = false;
+                    return Some(plan);
+                }
+            }
         }
         if scans.indexscan && plan.filters.len() <= 1 {
             if let Some(key) = query
@@ -604,6 +617,9 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(probe) = &self.regex {
+            return probe.scan(self.table, &mut emit);
+        }
         if let Some(scan) = &self.composite {
             return scan.run(self.table, context, &mut emit);
         }
@@ -866,7 +882,9 @@ impl<'a> Plan<'a> {
             )?;
             return Ok(explain::output(lines));
         }
-        let scan = if let Some(scan) = &self.range {
+        let scan = if let Some(probe) = &self.regex {
+            format!("Index Scan using {} on {target}", quote(probe.name()))
+        } else if let Some(scan) = &self.range {
             let kind = if scan.covering {
                 "Index Only Scan"
             } else {
@@ -907,6 +925,14 @@ impl<'a> Plan<'a> {
             &query.plans,
             context,
         )?;
+        if let Some(probe) = &self.regex {
+            explain::detail(
+                &mut lines,
+                depth,
+                "Index Cond",
+                &probe.condition(self.table),
+            );
+        }
         if let Some((slot, strict, ip)) = self.network {
             let key = quote(&self.table.columns[slot].name);
             let op = if strict { ">" } else { ">=" };

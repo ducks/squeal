@@ -1,0 +1,15 @@
+what = "Use anchored literal regex prefixes to narrow name-index scans, including pg_proc."
+why = "Nine EXPLAIN queries in regex.sql test selective bounds, exact matching and unsafe prefix cases."
+how = "Extract mandatory literal prefixes from the bounded regex tree. Seek sorted name positions and recheck every candidate with the full predicate."
+backup = "Fall back to row filters when anchoring, prefix or ordering cannot be proved. Never drop the regex recheck."
+[context]
+id = "508-regex-plans"
+status = "complete"
+branch = "feat/regex-plans"
+depends_on = ["503-regex-compat"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/regex/regprefix.c","src/backend/utils/adt/like_support.c","src/include/catalog/pg_proc.h","src/test/regress/sql/regex.sql"]
+acceptance = ["Compare regex.sql plans, actual function queries, predicate rechecks and catalog refresh with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/regex_compat.py"]
+evidence = ["docs/REGEX-PLANS.md"]

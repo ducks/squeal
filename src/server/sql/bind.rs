@@ -1911,7 +1911,10 @@ fn bind_scalar(
                 } else {
                     a.ty
                 };
-                a = coerce_with_context(a, Type::Text, context)?;
+                // name ~ text has its own operator. Preserve the name key.
+                if op != "~" || a.ty != Type::Name {
+                    a = coerce_with_context(a, Type::Text, context)?;
+                }
                 b = coerce_with_context(b, Type::Text, context)?;
                 if matches!(locale, Type::Collated(_)) {
                     b.ty = locale;

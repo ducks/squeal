@@ -523,7 +523,7 @@ impl Catalog {
                 Type::Scalar(super::super::discovery::Kind::OidVector),
             ),
         ];
-        Table {
+        let mut table = Table {
             tablespace: None,
             heap: None,
             unlogged: false,
@@ -600,7 +600,23 @@ impl Catalog {
             not_null_format: Some(1),
             not_null_names: Some(Default::default()),
             defaults: Default::default(),
+        };
+        // Build the leading name key with each generated pg_proc snapshot.
+        // The argument and namespace suffixes are not used for ordering.
+        let key = ordered_index::Build {
+            name: "pg_proc_proname_args_nsp_index".into(),
+            columns: vec![1],
+            order: vec![Default::default()],
+            expressions: vec![],
+            predicate: None,
+            fillfactor: None,
+        };
+        if let Ok(index) =
+            ordered_index::Definition::build(key, &table, EvaluationContext::default())
+        {
+            table.ordered_indexes.push(index);
         }
+        table
     }
 }
 
