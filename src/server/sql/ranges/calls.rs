@@ -161,7 +161,7 @@ impl Op {
         {
             return None;
         }
-        if let Some(kind) = registry.multirange_named(name) {
+        if let Some(kind) = registry.multirange_constructor(name) {
             return Some(Self::Construct(Type::MultiRange(kind)));
         }
         let kind = registry.range(registry.resolve(schema, name)?)?;

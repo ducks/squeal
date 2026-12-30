@@ -473,7 +473,16 @@ pub fn coerce_mode_with_context(
     }
     super::column_functions::validate_cast(expr.ty, target)?;
     super::regtype::validate_cast(expr.ty, target)?;
-    if matches!(target, Type::Regnamespace | Type::Registered(_))
+    // Qualified multirange names need the executing role's schema grants.
+    let schema_lookup = target == Type::Regtype
+        && matches!(&expr.kind, Kind::Literal(Value::Text(name)) if name.contains('.'))
+        && context.enums.is_some_and(|registry| {
+            registry
+                .definitions
+                .values()
+                .any(|def| def.companion_schema.is_some())
+        });
+    if (schema_lookup || matches!(target, Type::Regnamespace | Type::Registered(_)))
         && expr.ty == Type::Unknown
         && matches!(expr.kind, Kind::Literal(Value::Text(_)))
     {

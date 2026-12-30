@@ -45,6 +45,26 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
     let registry = context.enums.unwrap_or_else(|| enums::empty_registry());
     let ty = parser::parse_type_name_with_path(name, registry, context.search_path)
         .map_err(|e| type_error(name, e))?;
+    if let (Type::MultiRange(kind), Some(role), Some(names)) =
+        (ty, context.role_oid, context.relations)
+    {
+        if let Some(schema) = registry
+            .definitions
+            .get(&(kind.range().oid() as u32))
+            .and_then(|def| def.companion_schema.as_ref())
+        {
+            if !names
+                .type_schema_usage
+                .get(schema)
+                .is_some_and(|roles| roles.contains(&role))
+            {
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied for schema {schema}"),
+                ));
+            }
+        }
+    }
     Ok(ty.oid() as u32)
 }
 

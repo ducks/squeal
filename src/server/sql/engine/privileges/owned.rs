@@ -32,6 +32,26 @@ impl Catalog {
         if self.effective_role(Some(actor))?.1 {
             return Ok(());
         }
+        if let CreateRange(_, spec) = statement {
+            if let Some(schema) = spec.companion.as_ref().and_then(|c| c.schema.as_deref()) {
+                if self.namespaces.oid(schema).is_none() {
+                    return Err(SqlError::new(
+                        "3F000",
+                        format!(r#"schema "{schema}" does not exist"#),
+                    ));
+                }
+                if !self
+                    .namespaces
+                    .acls
+                    .schema_create(actor, schema, &self.namespaces)
+                {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("permission denied for schema {schema}"),
+                    ));
+                }
+            }
+        }
         if let CreateRange(
             _,
             crate::sql::parser::RangeSpec {
@@ -254,18 +274,74 @@ impl Privileges {
         schema: &str,
         n: &namespaces::Namespaces,
     ) -> bool {
+        self.schema_privilege(actor, schema, n, 2)
+    }
+
+    fn schema_privilege(
+        &self,
+        actor: u32,
+        schema: &str,
+        n: &namespaces::Namespaces,
+        flag: u8,
+    ) -> bool {
         let direct = n.oid(schema).and_then(|id| self.schema_rights.get(&id));
         actor == 10
             || n.oid(schema)
                 .is_some_and(|id| self.inherits(actor, self.schema_owner(id)))
-            || n.grants().get(schema).is_some_and(|v| v & 2 != 0)
+            || n.public_grant(schema) & flag != 0
             || direct.is_some_and(|r| {
                 r.iter()
-                    .any(|(&oid, v)| v & 2 != 0 && self.inherits(actor, oid))
+                    .any(|(&oid, v)| v & flag != 0 && self.inherits(actor, oid))
             })
     }
 }
 impl Catalog {
+    // REGTYPE input may resolve dynamically from a string after parsing.
+    pub(in crate::sql::engine) fn type_schema_usage(&self) -> BTreeMap<String, BTreeSet<u32>> {
+        let mut result = BTreeMap::new();
+        for schema in self
+            .enum_types()
+            .definitions
+            .values()
+            .filter_map(|def| def.companion_schema.as_ref())
+        {
+            result.entry(schema.clone()).or_insert_with(|| {
+                let acl = &self.namespaces.acls;
+                acl.role_oids()
+                    .into_values()
+                    .filter(|&role| acl.schema_privilege(role, schema, &self.namespaces, 1))
+                    .chain(acl.superusers())
+                    .collect()
+            });
+        }
+        result
+    }
+
+    // Only the session's parser snapshot carries role-specific lookup restrictions.
+    pub(in crate::sql) fn parser_types(
+        &self,
+        role: Option<u32>,
+    ) -> Result<crate::sql::enums::Registry> {
+        let mut types = self.enum_types().clone();
+        if let Some(actor) = role.filter(|_| !types.definitions.is_empty()) {
+            if !self.effective_role(role)?.1 {
+                for schema in types
+                    .definitions
+                    .values()
+                    .filter_map(|d| d.companion_schema.as_ref())
+                {
+                    if !self
+                        .namespaces
+                        .acls
+                        .schema_privilege(actor, schema, &self.namespaces, 1)
+                    {
+                        types.denied_schemas.insert(schema.clone());
+                    }
+                }
+            }
+        }
+        Ok(types)
+    }
     pub(super) fn change_owner(
         &mut self,
         name: &str,

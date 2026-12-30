@@ -40,6 +40,18 @@ impl Namespaces {
             name => self.entries.get(name).copied(),
         }
     }
+    pub(super) fn public_grant(&self, schema: &str) -> u8 {
+        self.public_privileges
+            .get(schema)
+            .copied()
+            .unwrap_or_else(|| {
+                u8::from(matches!(
+                    schema,
+                    "public" | "information_schema" | "pg_catalog"
+                ))
+            })
+    }
+
     pub(super) fn grants(&self) -> BTreeMap<String, u8> {
         let mut grants = BTreeMap::from([
             ("public".into(), 1),
@@ -431,6 +443,13 @@ impl Catalog {
                         format!("unacceptable schema name \"{new}\""),
                     ));
                 }
+                if let Some(registry) = self.enums.as_mut() {
+                    for def in registry.definitions.values_mut() {
+                        if def.companion_schema.as_ref() == Some(&old) {
+                            def.companion_schema = Some(new.clone());
+                        }
+                    }
+                }
                 self.namespaces.entries.remove(&old);
                 self.namespaces.entries.insert(new.clone(), oid);
                 if let Some(p) = self.namespaces.public_privileges.remove(&old) {
@@ -530,6 +549,43 @@ impl Catalog {
                 Ok("CREATE SCHEMA")
             }
             SchemaCommand::Drop(name, cascade) => {
+                if let Some(def) = self
+                    .enum_types()
+                    .definitions
+                    .values()
+                    .find(|def| def.companion_schema.as_ref() == Some(&name))
+                {
+                    if cascade {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "schema cascade through multiranges is unsupported",
+                        ));
+                    }
+                    let mut details = vec![format!(
+                        "type {} depends on schema {name}",
+                        crate::sql::regclass::quote(&def.name)
+                    )];
+                    for (table, relation) in &self.tables {
+                        for column in &relation.columns {
+                            if Some(column.ty.oid() as u32) == def.multirange_oid {
+                                details.push(format!(
+                                    "column {} of table {} depends on type {}",
+                                    crate::sql::regclass::quote(&column.name),
+                                    crate::sql::regclass::quote(crate::sql::relation::unqualified(
+                                        table
+                                    )),
+                                    def.companion_sql()
+                                ));
+                            }
+                        }
+                    }
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!("cannot drop schema {name} because other objects depend on it"),
+                    )
+                    .detail(details.join("\n"))
+                    .hint("Use DROP ... CASCADE to drop the dependent objects too."));
+                }
                 let mut children = self
                     .namespaces
                     .scoped

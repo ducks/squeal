@@ -1,0 +1,15 @@
+what = "Register an explicitly named multirange in a different user schema from its public range."
+why = "PostgreSQL checks CREATE independently for the companion namespace and supports schema-qualified type references."
+how = "Keep companion namespace identity in the type registry, consult schema grants, distinguish qualified names, and check dependencies during DDL and recovery."
+backup = "Reject unsupported namespace changes or cascades with dependents and retain the existing public representation."
+[context]
+id = "480-multirange-schema"
+status = "complete"
+branch = "feat/multirange-schema"
+depends_on = ["473-multirange-names","050-schema-grants","168-schema-roles"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare original schema grant sequence, qualified lookup, role checks, dependencies and restart with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_schema.py"]
+evidence = ["docs/MULTIRANGE-SCHEMA.md"]

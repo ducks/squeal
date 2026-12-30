@@ -94,6 +94,22 @@ struct Scope<'a> {
     path: &'a [&'a str],
 }
 impl Scope<'_> {
+    fn check_type_conflict(&self, schema: &str, name: &str, create: bool) -> Result<()> {
+        if create
+            && self
+                .catalog
+                .enum_types()
+                .multirange_in(Some(schema), name)
+                .is_some()
+        {
+            return Err(SqlError::new(
+                "42710",
+                format!(r#"type "{name}" already exists"#),
+            ));
+        }
+        Ok(())
+    }
+
     fn relation(&self, n: &mut RelationName, create: bool) -> Result<bool> {
         if let Some(schema) = n.schema.as_deref() {
             if !custom(schema)
@@ -114,6 +130,7 @@ impl Scope<'_> {
             if self.catalog.namespaces.oid(schema).is_none() && !create {
                 return Ok(false);
             }
+            self.check_type_conflict(schema, &n.name, create)?;
             n.name = self.catalog.schema_relation(schema, &n.name)?;
             n.schema = Some("public".into());
             return Ok(true);
@@ -135,6 +152,7 @@ impl Scope<'_> {
             {
                 continue;
             }
+            self.check_type_conflict(schema, &n.name, create)?;
             let key = self.catalog.schema_relation(schema, &n.name)?;
             first.get_or_insert(key.clone());
             if create || self.catalog.relation_oids.contains_key(&key) {

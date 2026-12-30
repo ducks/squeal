@@ -929,7 +929,7 @@ mod dollar_tests {
 
 #[derive(Clone, Debug)]
 pub struct RangeSpec {
-    pub companion: Option<String>,
+    pub companion: Option<RelationName>,
     pub definition: super::ranges::Definition,
     pub difference: Option<RelationName>,
 }
@@ -1235,6 +1235,17 @@ impl Parser<'_> {
             }
         }
         if let Some(schema) = schema.filter(|s| !matches!(*s, "public" | "pg_catalog")) {
+            if let Some(types) = self.enums {
+                if types.denied_schemas.contains(schema) {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("permission denied for schema {schema}"),
+                    ));
+                }
+                if let Some(kind) = types.multirange_in(Some(schema), name) {
+                    return Ok(Type::MultiRange(kind));
+                }
+            }
             return Err(SqlError::new(
                 "3F000",
                 format!("schema \"{schema}\" does not exist"),
@@ -2730,6 +2741,15 @@ impl Parser<'_> {
             Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
         } else if self.eat("(") {
             if schema != "pg_catalog" && schema != "public" {
+                if self
+                    .enums
+                    .is_some_and(|types| types.denied_schemas.contains(&schema))
+                {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("permission denied for schema {schema}"),
+                    ));
+                }
                 return Ok(ExprKind::RoutineCall(
                     RelationName::new(Some(schema), name),
                     self.arguments()?,
@@ -7770,8 +7790,13 @@ impl Parser<'_> {
                             ));
                         }
                     }
-                    name.require_public_write()?;
-                    companion.replace(name.name).is_some()
+                    if matches!(
+                        name.schema.as_deref(),
+                        Some("pg_catalog" | "information_schema" | "pg_temp")
+                    ) {
+                        return Err(SqlError::new("0A000", "unsupported multirange schema"));
+                    }
+                    companion.replace(name).is_some()
                 }
                 "canonical" => {
                     return Err(SqlError::new("0A000", "unsupported range attribute"));

@@ -143,6 +143,7 @@ impl Catalog {
                 .keys()
                 .filter_map(|n| self.namespaces.oid(n).map(|id| (n.clone(), id)))
                 .collect(),
+            type_schema_usage: self.type_schema_usage(),
             schema_grants,
             comments: self.relation_comments.clone(),
             enums: self.enum_types().clone(),

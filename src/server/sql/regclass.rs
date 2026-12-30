@@ -164,6 +164,7 @@ pub struct RelationNames {
     pub(crate) role_oids: BTreeMap<String, u32>,
     pub(crate) schema_oids: BTreeMap<String, u32>,
     pub(crate) schema_grants: BTreeMap<String, u8>,
+    pub(crate) type_schema_usage: BTreeMap<String, std::collections::BTreeSet<u32>>,
     pub(crate) indexes: std::sync::Arc<IndexDefinitions>,
     pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
     pub(crate) names: BTreeMap<String, u32>,
