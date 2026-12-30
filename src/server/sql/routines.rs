@@ -624,6 +624,7 @@ impl Signature {
             return Ok((
                 columns,
                 parser::function::ScalarBody {
+                    execute_into: false,
                     value: parser::Expr {
                         position: 1,
                         kind: parser::ExprKind::Row(fields),
@@ -638,6 +639,7 @@ impl Signature {
         Ok((
             columns,
             parser::function::ScalarBody {
+                execute_into: false,
                 value: expr,
                 notice: None,
             },
@@ -655,6 +657,7 @@ impl Signature {
         if self.result == Type::Void && self.plpgsql {
             if parser::function::empty_block(body)? {
                 return Ok(ScalarProgram {
+                    execute_into: false,
                     notice: None,
                     value: Bound {
                         ty: Type::Void,
@@ -688,6 +691,7 @@ impl Signature {
                 return Err(unsupported());
             }
             return Ok(ScalarProgram {
+                execute_into: false,
                 notice: None,
                 value: Bound {
                     ty: Type::Void,
@@ -697,6 +701,11 @@ impl Signature {
             });
         }
         let (columns, body) = self.shape(body, enums)?;
+        if body.execute_into
+            && (self.result != Type::Text || !self.outputs.is_empty() || self.setof)
+        {
+            return Err(unsupported());
+        }
         let notice = body
             .notice
             .map(|(message, arg)| {
@@ -752,6 +761,7 @@ impl Signature {
             ));
         }
         Ok(ScalarProgram {
+            execute_into: body.execute_into,
             value: bind::coerce(bound, self.result)?,
             notice,
         })
@@ -760,6 +770,7 @@ impl Signature {
 
 #[derive(Debug, Clone)]
 struct ScalarProgram {
+    execute_into: bool,
     notice: Option<(String, Bound)>,
     value: Bound,
 }
@@ -1058,7 +1069,36 @@ impl Call {
                 tx.notice(&template.replacen('%', text, 1))?;
             }
         }
-        bind::evaluate(&program.value, values, values, context)
+        if !program.execute_into {
+            return bind::evaluate(&program.value, values, values, context);
+        }
+        if context.restricted {
+            return Err(SqlError::new(
+                "0A000",
+                "dynamic SQL during maintenance is unsupported",
+            ));
+        }
+        let execute = || {
+            context.check_timeout()?;
+            let command = bind::evaluate(&program.value, values, values, context)?;
+            let Value::Text(command) = command else {
+                return Err(SqlError::new(
+                    "22004",
+                    "query string argument of EXECUTE is null",
+                ));
+            };
+            let expr = parser::function::dynamic_select(&command, context.search_path)?;
+            let bound = bind::bind_with_context(&expr, &[], BindingContext::from(context))?;
+            let value = bind::evaluate(&bound, &[], &[], context)?;
+            Ok(value
+                .wire_with_context(context)
+                .map_or(Value::Null, Value::Text))
+        };
+        match execute() {
+            // Catch data exceptions, never turn feature or resource limits into success.
+            Err(error) if error.code.starts_with("22") => Ok(Value::Text(error.message)),
+            result => result,
+        }
     }
 }
 
