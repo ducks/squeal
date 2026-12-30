@@ -23,7 +23,7 @@ def observe(port):
         check(f"LOAD '{MODULE}'")
         check(f"CREATE FUNCTION atomic_probe() RETURNS bool AS '{MODULE}', 'test_atomic_ops' LANGUAGE C")
         check("SELECT atomic_probe(), atomic_probe()")
-        check("SELECT probin FROM pg_proc WHERE proname='atomic_probe'")
+        check("SELECT probin,procost,prorows,prosupport,proowner FROM pg_proc WHERE proname='atomic_probe'")
         for name, args, output, symbol in [
             ('pack', 'bytea', 'bytea', 'test_pglz_compress'),
             ('unpack', 'bytea,int,bool', 'bytea', 'test_pglz_decompress'),

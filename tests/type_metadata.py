@@ -74,6 +74,8 @@ def extract(client):
         handlers.add(int(handler))
         ids.add(int(handler))
         output.append(f"    ({oid}, \"{name}\", {handler}, b'{kind}'),")
+    # Planner support for count and the array subscript handler.
+    ids.update((6236, 6380))
     output.extend(['];', '#[rustfmt::skip]', 'pub(super) const ROUTINES: &[Routine] = &['])
     procs = get(f"""SELECT oid,{SUPPORT} FROM pg_proc
                    WHERE oid IN ({','.join(map(str, sorted(ids)))}) AND pronamespace=11

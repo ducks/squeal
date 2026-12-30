@@ -626,4 +626,6 @@ pub(super) const ROUTINES: &[Routine] = &[
     Routine(6098, "jsonb_subscript_handler", 2281, "jsonb_subscript_handler", b'i', true, b's', false, "2281"),
     Routine(6179, "array_subscript_handler", 2281, "array_subscript_handler", b'i', true, b's', false, "2281"),
     Routine(6180, "raw_array_subscript_handler", 2281, "raw_array_subscript_handler", b'i', true, b's', false, "2281"),
+    Routine(6236, "int8inc_support", 2281, "int8inc_support", b'i', true, b's', false, "2281"),
+    Routine(6380, "array_subscript_handler_support", 2281, "array_subscript_handler_support", b'i', true, b's', false, "2281"),
 ];
