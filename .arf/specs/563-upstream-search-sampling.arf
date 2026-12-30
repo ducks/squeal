@@ -1,0 +1,15 @@
+what = "Audit the prerequisites for tstypes and tablesample and report the full pinned schedules."
+why = "A whole-file match counts only after its prerequisite closure passes."
+how = "Compare clean release core and standalone reports with milestone 558. Report contrib/btree_gin separately."
+backup = "Keep every skipped or unqualified output out of the count."
+[context]
+id = "563-upstream-search-sampling"
+status = "in_progress"
+branch = "feat/upstream-search-sampling"
+depends_on = ["558-upstream-catalog-checks","559-aggregate-ddl","560-text-search-types","561-table-sampling","562-scalar-gin"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/tstypes.sql","src/test/regress/sql/tablesample.sql","contrib/btree_gin/Makefile"]
+acceptance = ["Compare all qualified files with milestone 558 and report gaps."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600","python3 tests/scalar_gin.py target/release/squeal"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/563-upstream-search-sampling.json"]

@@ -312,6 +312,7 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         }
         "jsonpath" => "standalone: path literals and input validation over a literal array",
         "jsonpath_encoding" => "standalone: UTF8 JSONPath literals without relation dependencies",
+        "tstypes" => "standalone: text search expressions use builtins and literal inputs",
         "sanity_check" => "standalone: checks catalog invariants with no prerequisite user objects",
         "copyselect" => "standalone: creates the tables, view and data used by COPY queries",
         "numa" => "standalone: queries the built-in NUMA capability and allocations view",
@@ -335,6 +336,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if matches!(name, "create_operator" | "create_role") {
         return (
             "requires test_setup: public schema CREATE privilege for delegated roles",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "tablesample" {
+        return (
+            "requires test_setup: person and tenk1 for inheritance and lateral samples",
             vec!["test_setup".into()],
         );
     }
@@ -1120,6 +1127,8 @@ mod tests {
     #[test]
     fn fixture_audits_preserve_required_setup() {
         let prior = vec!["test_setup".to_string(), "create_index".to_string()];
+        assert!(standalone_audit("tstypes").is_some());
+        assert_eq!(dependencies("tablesample", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("errors", &prior).1, ["test_setup"]);
