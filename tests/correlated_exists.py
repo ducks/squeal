@@ -26,8 +26,9 @@ def statements():
         (SELECT 1 FROM labels l WHERE l.label = ('_' || l.label)::text) ORDER BY 1"""
     source = ROOT / '.cache/reference/postgresql-18.7/src/test/regress/sql/opr_sanity.sql'
     lines = source.read_text().splitlines()
-    # Probe registered input, output, modifier and shell procedures. Other
-    # pseudo-type descriptors remain outside the pg_type inventory.
+    # Compare the complete pinned cstring input and output checks.
+    yield "\n".join(lines[284:291])
+    yield "\n".join(lines[297:304])
     yield """SELECT p1.oid, p1.proname FROM pg_proc AS p1
         WHERE p1.oid IN (43, 2292, 2293, 2399, 2500, 2914)
           AND p1.prorettype = 'cstring'::regtype

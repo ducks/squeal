@@ -1299,8 +1299,8 @@ mod tests {
     #[test]
     fn type_rows_have_distinct_executable_or_metadata_only_identities() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 185);
-        assert_eq!(type_metadata::supplemental().len(), 42);
+        assert_eq!(types.rows.len(), 203);
+        assert_eq!(type_metadata::supplemental().len(), 60);
         let mut all = std::collections::BTreeSet::new();
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
@@ -1420,7 +1420,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'p'))
                 .count(),
-            8
+            26
         );
         for (oid, name) in [(269, "table_am_handler"), (325, "index_am_handler")] {
             let row = types

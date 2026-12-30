@@ -35,6 +35,18 @@ def statements(types, procs):
         for i in range(0, len(ids), 40):
             batch = ','.join(ids[i:i+40])
             yield relation, f'SELECT oid,{fields} FROM {relation} WHERE oid IN ({batch}) ORDER BY oid'
+    yield "pseudo", ("SELECT oid,typname,typinput,typoutput,typreceive,typsend,typlen,typelem,typarray "
+                     "FROM pg_type WHERE typtype='p' ORDER BY oid")
+    yield "pseudo", ("""SELECT '"any"'::regtype,'pg_catalog."any"'::regtype::oid,'anynonarray'::regtype,
+                        'anycompatiblenonarray'::regtype,'record[]'::regtype,'shell_in(cstring)'::regprocedure""")
+    yield "membership", ("SELECT 23::oid IN ('int4'::regtype,'text'::regtype), "
+                         "'text'::regtype NOT IN (23::oid,NULL::oid), 23::oid IN ('int4'::regtype)")
+    source = ROOT / ".cache/reference/postgresql-18.7/src/test/regress/sql/opr_sanity.sql"
+    lines = source.read_text().splitlines()
+    for line in (219, 229, 246, 256, 268):
+        sql = "\n".join(lines[line - 1:]).split(";", 1)[0]
+        assert sql.startswith("SELECT p1.oid"), (line, sql)
+        yield f"procedure {line}", sql
     yield 'range', 'SELECT rngtypid,rngcanonical,rngmultitypid FROM pg_range ORDER BY rngtypid'
     yield 'bootstrap', ("SELECT t.oid,t.typname,c.oid,c.relname,c.reltype,a.oid,a.typname "
                         "FROM pg_type t JOIN pg_class c ON c.oid=t.typrelid "
@@ -82,6 +94,8 @@ def main():
                             expected = get(ref, sql)
                             actual = get(sq, sql)
                             assert not expected[2] and expected == actual, (line, sql, expected, actual)
+                        for call in ("shell_in('x')", "anynonarray_in('x')", "internal_in('x')"):
+                            assert get(sq, f"SELECT {call}")[2], call
                         print(len(checks), 'comparisons matched PostgreSQL across',
                               len(types), 'types and', len(procs), 'support routines')
                 finally:
