@@ -2,19 +2,19 @@
 
 ## In-memory SQL compatibility
 
-At ba879437, Squeal passed **112 of 235** unchanged PostgreSQL 18.7
-files in memory. The full schedule added strings and retained
-[all 111 previous passes](../evidence/milestones/495-upstream-zoned.json).
-Reaching 202 requires 90 more files.
+At 3730c926, Squeal passed **114 of 235** unchanged PostgreSQL 18.7
+files in memory. The full schedule added encoding and regex and retained
+[all 112 previous passes](../evidence/milestones/502-upstream-strings.json).
+Reaching 202 requires 88 more files.
 
 Both engines independently passed all 85 standalone files. Squeal passed
-setup alone. The full schedule finished with pg_regress exit 1 and 121
-output mismatches. Of 114 raw matches, collate.icu.utf8 skipped its checks
+setup alone. The full schedule finished with pg_regress exit 1 and 119
+output mismatches. Of 116 raw matches, collate.icu.utf8 skipped its checks
 and select_distinct_on depends on a failed create_index. Both remain
-excluded. After prerequisite checks, nine files failed directly and
+excluded. After prerequisite checks, seven files failed directly and
 114 were blocked.
 
-The [recorded evidence](../evidence/milestones/502-upstream-strings.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/512-upstream-encoding.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,56 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Encoding and regular expressions (511)
+
+The encoding and regex files matched byte for byte. The encoding run uses
+the configured regression module to expose Rust implementations of the
+[raw datum](RAW-TEXT.md) and [wide character](WIDE-CHARACTERS.md) probes.
+The [procedural routine](SCALAR-BLOCKS.md) evaluated all 56 input rows and
+reported the conversion results. The final error cases exercise
+[Unicode diagnostics](UNICODE-DIAGNOSTICS.md).
+
+The [regex matcher](REGEX-COMPAT.md) handles lookaround and repeated
+captures with bounded work. [Prefix scans](REGEX-PLANS.md) use the leading
+name key on the generated procedure catalog and recheck the full pattern.
+The new capabilities cover a subset of PostgreSQL regular expressions,
+procedural syntax and catalog metadata.
+
+Seven files still fail directly. Counts below sum added and removed
+lines without diff headers. These counts do not measure whole-file
+passes or the effort needed to resolve a failure.
+
+| File | 502 | 512 | Remaining gaps |
+| --- | ---: | ---: | --- |
+| type_sanity | 382 | 94 | Correlated catalog queries, attribute fields, regtype arrays |
+| expressions | 304 | 189 | Numeric view descriptions, plans and custom operators |
+| stats_import | 1,088 | 1,091 | Restoring relation and attribute statistics |
+| tstypes | 1,122 | 1,122 | Nested tsquery operations and ranking |
+| opr_sanity | 1,272 | 1,280 | pg_aggregate and pg_proc columns |
+| horology | 2,482 | 2,461 | Date and timestamp input templates |
+| geometry | 4,440 | 4,440 | Geometric arithmetic and operators |
+
+The [catalog work](TYPE-SANITY.md) links 141 types to 288 supporting
+routines. [Clock and schema expressions](EXPRESSION-COMPAT.md) cover
+the first 19 statements of expressions.sql. Column suggestions added
+three lines to stats_import. The opr_sanity output changed with the
+new hints, qualified names and type metadata.
+
+Repeat the checks from milestone 502 and these checks in the Nix shell.
+
+```sh
+cargo build --bin squeal
+for t in raw_text wide_characters scalar_blocks regress_module regex_compat \
+    expression_compat type_metadata type_sanity unicode_diagnostics; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+Strict lint passed on Rust 1.86 and 1.99.1. Validation included 490 Rust
+tests (six ignored), 26 Python unit tests, 2,108 differential SQL statements
+and 205 storage tests. The unit suite includes the [regproc inventory
+correction](TYPE-SANITY.md#procedure-lookup-511) after the release build.
 
 ## Strings (501)
 
