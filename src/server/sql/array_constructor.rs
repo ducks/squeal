@@ -42,7 +42,7 @@ pub fn bind(
         let (ty, args) = bind::common_type(args, positions, "ARRAY", context)?;
         let element = match ty {
             Type::Array(element) if nested => element,
-            _ => Element::from_type(ty).ok_or_else(|| {
+            _ => Element::resolve(ty, context.enums).ok_or_else(|| {
                 SqlError::new("0A000", "array element type is not supported").at(position)
             })?,
         };

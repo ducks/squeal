@@ -5,7 +5,9 @@ pub(crate) const NUMERIC: Type = Type::MultiRange(MultiKind::Numeric);
 use super::{calls::Op, *};
 use crate::sql::int4range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum MultiKind {
     Numeric,
     Timestamp,

@@ -319,6 +319,12 @@ pub(super) fn format_type(
     let registry = context
         .enums
         .unwrap_or_else(|| super::enums::empty_registry());
+    if let Some(super::array::Element::UserMultiRange(kind, _)) = registry.enum_array(oid) {
+        return Ok(format!(
+            "{}[]",
+            format_type(kind.oid() as u32, None, context)?
+        ));
+    }
     if let Some(super::array::Element::Enum(element, _)) = registry.enum_array(oid) {
         return Ok(format!("{}[]", format_type(element, None, context)?));
     }

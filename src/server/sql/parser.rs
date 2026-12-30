@@ -1094,7 +1094,7 @@ impl Parser<'_> {
         }
         let element = match scalar {
             Type::Enum(oid) => self.enums.and_then(|r| r.array_element(oid)),
-            _ => super::array::Element::from_type(scalar),
+            _ => super::array::Element::resolve(scalar, self.enums),
         }
         .ok_or_else(|| {
             SqlError::new(
@@ -1195,6 +1195,9 @@ impl Parser<'_> {
                 .expect("resolved enum")
                 .name
                 .clone(),
+            Type::Array(super::array::Element::UserMultiRange(kind, _)) if !internal_name => {
+                self.enums.unwrap().definitions[&(kind.range().oid() as u32)].companion_name()
+            }
             Type::Array(element) if !internal_name => element.ty().name().into(),
             _ => ty.name().into(),
         };
