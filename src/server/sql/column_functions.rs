@@ -325,30 +325,28 @@ pub(super) fn format_type(
     if let Some(super::array::Element::Domain(d)) = registry.enum_array(oid) {
         return Ok(format!("{}[]", format_type(d.oid() as u32, None, context)?));
     }
-    let name = if let Some(definition) =
-        registry.definitions.get(&oid).filter(|d| d.range.is_none())
-    {
-        super::regclass::quote(&definition.name)
-    } else if let Some(super::ranges::multirange::MultiKind::Text(base)) = registry.multirange(oid)
-    {
-        super::regclass::quote(&super::enums::multirange_name(
-            &registry.definitions[&base].name,
-        ))
-    } else if registry.hstore_oid() == Some(oid) {
-        "hstore".into()
-    } else {
-        let name = if registry.vector.type_oid(Dense) == Some(oid) {
-            "vector"
-        } else if registry.vector.type_oid(Half) == Some(oid) {
-            "halfvec"
+    let name =
+        if let Some(definition) = registry.definitions.get(&oid).filter(|d| d.range.is_none()) {
+            super::regclass::quote(&definition.name)
+        } else if let Some(kind) = registry.multirange(oid) {
+            super::regclass::quote(&super::enums::multirange_name(
+                &registry.definitions[&(kind.range().oid() as u32)].name,
+            ))
+        } else if registry.hstore_oid() == Some(oid) {
+            "hstore".into()
         } else {
-            return Ok("???".into());
+            let name = if registry.vector.type_oid(Dense) == Some(oid) {
+                "vector"
+            } else if registry.vector.type_oid(Half) == Some(oid) {
+                "halfvec"
+            } else {
+                return Ok("???".into());
+            };
+            match modifier {
+                Some(n) if n > 0 => format!("{name}({n})"),
+                _ => name.into(),
+            }
         };
-        match modifier {
-            Some(n) if n > 0 => format!("{name}({n})"),
-            _ => name.into(),
-        }
-    };
     Ok(if context.search_path == super::SearchPath::Empty {
         format!("public.{name}")
     } else {

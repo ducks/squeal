@@ -13,11 +13,13 @@ pub enum MultiKind {
     Date,
     Int8,
     Text(u32),
+    User(u32, Definition),
 }
 
 impl MultiKind {
     pub fn registered(self, registry: &crate::sql::enums::Registry) -> bool {
-        !matches!(self, Self::Text(_)) || registry.multirange(self.oid() as u32) == Some(self)
+        !matches!(self, Self::Text(_) | Self::User(..))
+            || registry.multirange(self.oid() as u32) == Some(self)
     }
 
     pub fn range(self) -> Kind {
@@ -28,6 +30,7 @@ impl MultiKind {
             Self::Date => Kind::Date,
             Self::Int8 => Kind::Int8,
             Self::Text(id) => Kind::User(id, Definition::TextC),
+            Self::User(id, def) => Kind::User(id, def),
         }
     }
 
@@ -38,7 +41,7 @@ impl MultiKind {
             Self::Timestamptz => "tstzmultirange",
             Self::Date => "datemultirange",
             Self::Int8 => "int8multirange",
-            Self::Text(_) => "multirange",
+            Self::Text(_) | Self::User(..) => "multirange",
         }
     }
 
@@ -49,7 +52,7 @@ impl MultiKind {
             Self::Timestamptz => 4534,
             Self::Date => 4535,
             Self::Int8 => 4536,
-            Self::Text(id) => id.saturating_add(1) as i32,
+            Self::Text(id) | Self::User(id, _) => id.saturating_add(1) as i32,
         }
     }
 
@@ -93,9 +96,13 @@ pub(in crate::sql) fn builtin(name: &str) -> Option<Type> {
         .map(Type::MultiRange)
 }
 
-pub fn union_type(input: Type) -> Option<Type> {
+pub fn union_type(input: Type, registry: Option<&crate::sql::enums::Registry>) -> Option<Type> {
     match input {
         Type::Int4Range | Type::Int4MultiRange => Some(Type::Int4MultiRange),
+        Type::Range(kind @ Kind::User(oid, _)) => registry?
+            .multirange(oid.checked_add(1)?)
+            .filter(|k| k.range() == kind)
+            .map(Type::MultiRange),
         Type::Range(kind) => MultiKind::ALL
             .into_iter()
             .find(|k| k.range() == kind)

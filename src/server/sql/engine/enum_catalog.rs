@@ -39,6 +39,7 @@ impl Catalog {
         let registry = self.enums.as_mut().unwrap();
         let uses_type = |ty| {
             matches!(ty,Type::Range(crate::sql::ranges::Kind::User(id,_)) if id==oid)
+                || matches!(ty,Type::MultiRange(kind) if kind.range().oid() as u32 == oid)
                 || matches!(ty,Type::Enum(id)|Type::Array(Element::Enum(id,_)) if id==oid)
         };
         match change {
@@ -446,7 +447,7 @@ impl Catalog {
         let mut registry = self.enum_types().clone();
         let count = match range {
             None => 2 + labels.len(),
-            Some(super::super::ranges::Definition::TextC) => {
+            Some(definition) if definition.has_companion() => {
                 let companion = super::super::enums::multirange_name(&name);
                 if self.tables.contains_key(&companion) || self.views.contains_key(&companion) {
                     return Err(SqlError::new(

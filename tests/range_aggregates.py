@@ -32,6 +32,7 @@ def statements():
     yield ("SELECT room_id+0 AS k,range_agg(booked),range_intersect_agg(booked) "
            "FROM reservations GROUP BY room_id ORDER BY k")
     yield "CREATE TYPE letters AS RANGE (subtype=text, collation=\"C\")"
+    yield "SELECT range_agg('[a,b)'::letters)::text"
     yield "SELECT range_intersect_agg(r)::text FROM (VALUES ('[a,l]'::letters), ('[f,z]'::letters)) t(r)"
     yield "SELECT range_agg(12)"
     yield "SELECT range_intersect_agg(true)"
@@ -84,7 +85,6 @@ if __name__ == '__main__':
                 for sql, code in [
                     ("CREATE TABLE blocked (r datemultirange)", "0A000"),
                     ("CREATE TABLE blocked AS SELECT range_agg(int8range(1,2)) FROM spans", "0A000"),
-                    ("SELECT range_agg('[a,b)'::letters)", "0A000"),
                     ("SELECT range_agg(int4range(i*2,i*2+1)) FROM generate_series(1,7000) g(i)", "54000"),
                 ]:
                     events = query(client, sql)

@@ -35,6 +35,13 @@ pub enum Definition {
 }
 
 impl Definition {
+    pub fn has_companion(self) -> bool {
+        matches!(
+            self,
+            Self::TextC | Self::Int4 | Self::Int4Domain(_) | Self::Float8 | Self::Float8Diff
+        )
+    }
+
     pub fn subtype(self) -> Type {
         match self {
             Self::Int4 => Type::Int4,
