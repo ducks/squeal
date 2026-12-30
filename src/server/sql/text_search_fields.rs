@@ -1,3 +1,4 @@
+mod advanced;
 mod replacement;
 pub(super) mod search;
 use super::types::{Result, SqlError};
@@ -25,6 +26,7 @@ enum Atom {
     Literal(char),
     Dot,
     Digit,
+    Word,
     Space,
     Previous(usize),
     Class { mask: u128, negated: bool },
@@ -35,6 +37,7 @@ impl Atom {
         match self {
             Self::Literal(literal) => *literal == c,
             Self::Dot => true,
+            Self::Word => c.is_ascii_alphanumeric() || c == '_',
             Self::Digit => c.is_ascii_digit(),
             Self::Space => matches!(c, ' ' | '\t'..='\r'),
             Self::Previous(_) => unreachable!("backreference requires a replacement scan"),
@@ -325,8 +328,29 @@ fn parse_branch(
 
 pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
     if pattern.len() > MAX_PATTERN {
-        return Err(SqlError::new("54000", "regular expression too long"));
+        return Err(SqlError::new(
+            "2201B",
+            "invalid regular expression: regular expression is too complex",
+        ));
     }
+    match simple_matches(text, pattern) {
+        Err(e) if e.code == "0A000" => {
+            if text.len() > 256 * 1024 {
+                return Err(SqlError::new(
+                    "54000",
+                    "regular expression work limit exceeded",
+                ));
+            }
+            let chars: Vec<_> = text.char_indices().collect();
+            let mut hits = vec![replacement::Hit::<0>::empty(); text.len() + 1];
+            advanced::scan(pattern, &chars, Default::default(), 0, &mut hits, true)?;
+            Ok(hits.iter().any(|hit| hit.end != 0))
+        }
+        result => result,
+    }
+}
+
+fn simple_matches(text: &str, pattern: &str) -> Result<bool> {
     let mut pattern = pattern.chars().peekable();
     let Branch {
         start, end, terms, ..
@@ -382,6 +406,26 @@ pub(super) fn substring(text: &str, pattern: &str) -> Result<Option<String>> {
             "regular expression match work limit exceeded",
         ));
     }
+    match simple_substring(text, pattern) {
+        Err(e) if e.code == "0A000" => {
+            let chars: Vec<_> = text.char_indices().collect();
+            let mut hits = vec![replacement::Hit::<2>::empty(); text.len() + 1];
+            let groups = advanced::scan(pattern, &chars, Default::default(), 0, &mut hits, true)?;
+            let found = hits.into_iter().enumerate().find(|(_, hit)| hit.end != 0);
+            Ok(found.and_then(|(start, hit)| {
+                let range = if groups == 0 {
+                    Some(start..hit.end as usize - 1)
+                } else {
+                    hit.capture(0)
+                };
+                range.map(|r| text[r].to_owned())
+            }))
+        }
+        result => result,
+    }
+}
+
+fn simple_substring(text: &str, pattern: &str) -> Result<Option<String>> {
     let mut pattern = pattern.chars().peekable();
     let matcher = branch(&mut pattern)?;
     let unsupported = || SqlError::new("0A000", "unsupported substring capture shape");
@@ -442,9 +486,14 @@ pub(super) fn substring(text: &str, pattern: &str) -> Result<Option<String>> {
 
 #[test]
 fn explicit_scope_and_work_limits() {
-    for pattern in ["[[:alpha:]]", "a|b", "(x)+", r"\1", "a+?", "x{2}"] {
+    for pattern in ["[[:alpha:]]", "(?i)x"] {
         assert_eq!(matches("x", pattern).unwrap_err().code, "0A000");
     }
+    assert_eq!(matches("x", r"\1").unwrap_err().code, "2201B");
+    for pattern in ["x|b", "(x)+", "x+?", "x{1}"] {
+        assert!(matches("x", pattern).unwrap());
+    }
+    assert!(!matches("x", "x{2}").unwrap());
     assert_eq!(
         matches(&"a".repeat(8192), &"a*".repeat(1024))
             .unwrap_err()

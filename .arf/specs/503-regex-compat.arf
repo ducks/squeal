@@ -1,0 +1,15 @@
+what = "Extend regular expressions with lookaround, group iteration, capture backreferences and shortest-match preference."
+why = "The pinned regex.sql exercises constraints and variable-width expressions that the simple endpoint matcher cannot represent."
+how = "Keep the iterative path for simple patterns and add a bounded expression interpreter for the advanced cases. Track group spans per match path and deduplicate equivalent repetition states."
+backup = "Cap syntax depth, captures, work and input. Leave catalog EXPLAIN to its own slice and report unsupported dialect features."
+[context]
+id = "503-regex-compat"
+status = "complete"
+branch = "feat/regex-compat"
+depends_on = ["470-regexp-matches"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/regex/regcomp.c","src/backend/regex/regexec.c","src/backend/utils/adt/regexp.c","src/test/regress/sql/regex.sql"]
+acceptance = ["Compare regular expression predicates, captures, substring, zero-width repetition and error cases with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/regex_compat.py"]
+evidence = ["docs/REGEX-COMPAT.md"]
