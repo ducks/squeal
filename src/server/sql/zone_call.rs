@@ -83,7 +83,7 @@ fn offset(zone: TimeZone, context: EvaluationContext) -> Result<i32> {
     if zone == TimeZone::Utc {
         return Ok(0);
     }
-    if let TimeZone::Fixed(east) = zone {
+    if let Some(east) = zone.fixed_offset() {
         return Ok(east);
     }
     let instant = context

@@ -1,0 +1,15 @@
+what = "Format timestamp instants using the session zone."
+why = "The timestamptz regression exercises zone masks, fractional seconds and signed offsets."
+how = "Share calendar formatting with timestamp, obtain the local offset and abbreviation at the instant, and parse colon-delimited POSIX session offsets."
+backup = "Keep fixed numeric settings distinct. Check fractional rounding and boundary instants against the pinned server."
+[context]
+id = "474-zoned-format"
+status = "complete"
+branch = "feat/zoned-format"
+depends_on = ["469-zoned-parts"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/formatting.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare unchanged TO_CHAR queries and session changes against PostgreSQL, including fractional rounding and daylight transitions."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/zoned_format.py"]
+evidence = ["docs/ZONED-FORMAT.md"]

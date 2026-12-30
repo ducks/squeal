@@ -94,7 +94,7 @@ fn local_offset(
     {
         return Ok(east);
     }
-    if let ("", timezone::TimeZone::Fixed(east)) = (zone, context.timezone) {
+    if let ("", Some(east)) = (zone, context.timezone.fixed_offset()) {
         return Ok(east);
     }
     let tz = match zone {

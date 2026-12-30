@@ -157,16 +157,30 @@ fn historical(year: i64) -> i64 {
     if year <= 0 { 1 - year } else { year }
 }
 
-pub(super) fn timestamp(value: i64, mask: &str) -> Result<Value> {
+pub(super) fn timestamp(
+    value: i64,
+    mask: &str,
+    zone: Option<crate::sql::timezone::TimeZone>,
+) -> Result<Value> {
     if matches!(value, i64::MIN | i64::MAX) {
         return Ok(Value::Null);
     }
+    let (east, abbreviation) = match zone {
+        Some(zone) => zone.offset(value)?,
+        None => (0, String::new()),
+    };
+    let value = value
+        .checked_add(i64::from(east) * 1_000_000)
+        .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))?;
+    let sign = if east < 0 { '-' } else { '+' };
+    let hours = east.unsigned_abs() / 3600;
+    let minutes = east.unsigned_abs() / 60 % 60;
     let julian = value.div_euclid(86_400_000_000) + 2_451_545;
     let (year, month, day) = julian_to_date(julian);
     let doy = julian - date_to_julian(year, 1, 1) + 1;
     // The Thursday determines the ISO week year. Its first Monday
     // is the Monday of the week containing January 4.
-    let dow = julian % 7;
+    let dow = julian.rem_euclid(7);
     let iso_year = julian_to_date(julian + 3 - dow).0;
     let jan4 = date_to_julian(iso_year, 1, 4);
     let iso_day = julian - (jan4 - jan4.rem_euclid(7)) + 1;
@@ -236,10 +250,18 @@ pub(super) fn timestamp(value: i64, mask: &str) -> Result<Value> {
                 let n = value.rem_euclid(1_000_000) / 10_i64.pow(6 - width as u32);
                 return Ok(f.suffix(format!("{n:0width$}"), n));
             }
-            "TZ" | "FX" => return Ok(String::new()),
-            "TZH" => return Ok("+00".into()),
-            "OF" => return Ok(if f.fill { "+0" } else { "+00" }.into()),
-            "TZM" => return Ok("00".into()),
+            "FX" => return Ok(String::new()),
+            "TZ" => return Ok(f.name(&abbreviation, 0)),
+            "TZH" => return Ok(format!("{sign}{hours:02}")),
+            "TZM" => return Ok(format!("{minutes:02}")),
+            "OF" => {
+                let width = if f.fill { 0 } else { 2 };
+                let mut offset = format!("{sign}{hours:0width$}");
+                if east % 3600 != 0 {
+                    offset.push_str(&format!(":{minutes:02}"));
+                }
+                return Ok(offset);
+            }
             _ => unreachable!("unknown timestamp format token"),
         };
         let width = if f.fill { 0 } else { width };

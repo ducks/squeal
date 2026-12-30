@@ -12,6 +12,10 @@ pub enum TimeZone {
     LosAngeles,
     Named(&'static str),
     Fixed(i32), // seconds east of UTC
+    Posix {
+        east: i32,
+        sign: Option<char>,
+    },
 }
 
 const UNIX_EPOCH_MICROS: i64 = 946_684_800_000_000;
@@ -87,6 +91,21 @@ impl TimeZone {
         if name.contains('/') {
             return views::canonical(name).ok()?.map(Self::Named);
         }
+        if name.contains(':') {
+            // POSIX displacements count west. Retain the original sign
+            // (including signed zero) for SHOW and current_setting.
+            let sign = name.chars().next().filter(|c| matches!(c, '+' | '-'));
+            let digits = &name[usize::from(sign.is_some())..];
+            if digits.len() != 5 || digits.as_bytes()[2] != b':' {
+                return None;
+            }
+            let signed = format!("{}{digits}", sign.unwrap_or('+'));
+            let micros = super::timestamptz::numeric_offset(&signed).ok()?;
+            return Some(Self::Posix {
+                east: -(micros / 1_000_000) as i32,
+                sign,
+            });
+        }
         // Numeric GUC values count hours east, unlike POSIX zone strings.
         let seconds = (name.parse::<f64>().ok()? * 3600.0).trunc();
         (seconds.abs() < 16.0 * 3600.0).then_some(Self::Fixed(seconds as i32))
@@ -97,6 +116,14 @@ impl TimeZone {
             Self::Utc => "UTC".into(),
             Self::LosAngeles => "America/Los_Angeles".into(),
             Self::Named(name) => name.into(),
+            Self::Posix { east, sign } => {
+                let seconds = east.unsigned_abs();
+                let mut name = format!("{:02}:{:02}", seconds / 3600, seconds / 60 % 60);
+                if let Some(sign) = sign {
+                    name.insert(0, sign);
+                }
+                name
+            }
             Self::Fixed(east) => {
                 let label = displacement(east);
                 let sign = if east < 0 { '+' } else { '-' };
@@ -105,11 +132,18 @@ impl TimeZone {
         }
     }
 
+    pub(super) fn fixed_offset(self) -> Option<i32> {
+        match self {
+            Self::Fixed(east) | Self::Posix { east, .. } => Some(east),
+            _ => None,
+        }
+    }
+
     pub fn local_to_utc(self, value: i64) -> Result<i64> {
         if self == Self::Utc {
             return Ok(value);
         }
-        if let Self::Fixed(east) = self {
+        if let Some(east) = self.fixed_offset() {
             return value
                 .checked_sub(i64::from(east) * 1_000_000)
                 .ok_or_else(|| SqlError::new("22008", "timestamp out of range"));
@@ -141,6 +175,9 @@ impl TimeZone {
         }
         if let Self::Fixed(east) = self {
             return Ok((east, displacement(east)));
+        }
+        if let Self::Posix { east, .. } = self {
+            return Ok((east, String::new()));
         }
         let now = instant(value - cycle(value))?;
         let zone = if let Self::Named(name) = self {

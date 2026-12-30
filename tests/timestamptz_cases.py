@@ -7,6 +7,7 @@ from sequence_default_cases import success, failure
 import copy_cases
 
 VALUES = [
+    '2026-01-15 12:00:00.1234567Z',
     '4714-12-31 BC', '4714-11-23 16:00:00-08 BC', '4714-11-24 00:00:00+00 BC',
     '0001-01-01 BC', '4713-01-02 BC',
     '0100-01-01 00:00:00-07:52:58 BC', '4714-12-31 16:07:02-07:52:58 BC',
@@ -213,13 +214,13 @@ def check_protocol(reference_port, squeal_port):
         query('DROP TABLE tz_stable_rows')
         query('DROP SEQUENCE tz_stable_seq')
 
-        # Check the native UTC range and fractional input limit separately.
+        # Check the native UTC range and fractional rollover limit separately.
         # A failed insert must leave stored data unchanged.
         query("SET TimeZone='UTC'")
         query('CREATE TABLE tz_bounded (id int, value timestamptz)')
         query("INSERT INTO tz_bounded VALUES(1,'2000-01-01 00:00:00Z')")
         for value, code in [('4714-11-23 23:59:59+00 BC', '22008'),
-                            ('2026-01-15 12:00:00.1234567Z', '0A000')]:
+                            ('2026-01-15 24:00:00.0000006Z', '22008')]:
             events = copy_cases.query(clients[1], f"INSERT INTO tz_bounded VALUES(2,'{value}'::timestamptz)")
             assert copy_cases.error_code(events) == code, (value, events)
             query('SELECT COALESCE(id,NULL), COALESCE(value,NULL) FROM tz_bounded')
