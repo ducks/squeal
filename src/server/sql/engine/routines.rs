@@ -160,6 +160,7 @@ fn input_rows(catalog: &Catalog) -> Vec<Vec<Value>> {
             | Function::RegconfigIn
             | Function::RegcollationIn
             | Function::RegtypeIn
+            | Function::AclitemIn
             | Function::DateIn => (ty, 1, b's'),
             Function::TimeIn
             | Function::TimetzIn

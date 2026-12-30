@@ -1,0 +1,15 @@
+what = "Register the ACL item input codec for type discovery."
+why = "An ACL column needs its physical layout when pg_attribute is read."
+how = "Expose the scalar input routine and the related array identity."
+backup = "Compare the catalog and actual CTAS attributes to PostgreSQL."
+[context]
+id = "524-aclitem-catalog"
+status = "complete"
+branch = "feat/aclitem-catalog"
+depends_on = ["521-aclitem-input","523-composite-layout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/aclitem_input.py","make lint"]
+evidence = ["docs/ACLITEM-CATALOG.md"]

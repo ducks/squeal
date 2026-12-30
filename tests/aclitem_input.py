@@ -20,6 +20,8 @@ def statements():
         "SELECT NULL::aclitem",
         "CREATE TABLE saved_acl AS SELECT format('%I=UC/%I', 'acl_reader','acl_writer')::aclitem AS rights",
         "SELECT rights FROM saved_acl",
+        "SELECT atttypid,attlen,attbyval,attalign,attstorage FROM pg_attribute WHERE attrelid='saved_acl'::regclass AND attnum=1",
+        "SELECT typname,typinput,typelem,typarray FROM pg_type WHERE oid IN (1033,1034) ORDER BY oid",
         "SELECT format('%I=UC/%I', USER, USER)::aclitem::text = format('%I=UC/%I', USER, USER)",
         "SELECT 'acl_reader=q/acl_writer'::text::aclitem",
         "SELECT 'no_acl_role=r/acl_writer'::text::aclitem"
