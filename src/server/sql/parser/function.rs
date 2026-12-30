@@ -400,6 +400,31 @@ pub(in crate::sql) fn scalar_body(
             position: expr.position,
             kind: ExprKind::Cast(Box::new(expr), ty, None, None),
         }
+    } else if parser.eat("if") {
+        // Every branch must exit the function. A searched CASE preserves
+        // SQL NULL conditions and lazily evaluates just the selected return.
+        let mut branches = Vec::new();
+        loop {
+            let condition = parser.expr(0)?;
+            parser.expect("then")?;
+            parser.expect("return")?;
+            let value = parser.expr(0)?;
+            parser.expect(";")?;
+            branches.push((condition, value));
+            if !parser.eat("elsif") {
+                break;
+            }
+        }
+        parser.expect("else")?;
+        parser.expect("return")?;
+        let fallback = parser.expr(0)?;
+        parser.expect(";")?;
+        parser.expect("end")?;
+        parser.expect("if")?;
+        Expr {
+            position: branches[0].0.position,
+            kind: ExprKind::Case(branches, Box::new(fallback), None),
+        }
     } else {
         parser.expect("return")?;
         parser.expr(0)?

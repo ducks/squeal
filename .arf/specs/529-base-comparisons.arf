@@ -1,0 +1,15 @@
+what = "Support conditional scalar returns in user-defined PL/pgSQL comparison functions."
+why = "The expressions regression compares custom integer types with changing null semantics through nested function calls."
+how = "Bind conditional returns as typed scalar branches and evaluate only the selected expression through the routine registry."
+backup = "Reject unsupported control flow and expressions explicitly."
+[context]
+id = "529-base-comparisons"
+status = "complete"
+branch = "feat/base-comparisons"
+depends_on = ["509-scalar-blocks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_gram.y","src/test/regress/sql/expressions.sql"]
+acceptance = ["Compare nullable arguments, changing definitions, nested PL/pgSQL and SQL calls and lazy branches against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/base_comparisons.py","make lint"]
+evidence = ["docs/BASE-COMPARISONS.md"]
