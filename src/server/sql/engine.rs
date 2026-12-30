@@ -29,6 +29,7 @@ mod index_definition;
 mod join_using;
 mod lateral_values;
 mod mutation;
+mod ordered_product;
 mod predicate;
 pub(super) mod replica;
 mod series;

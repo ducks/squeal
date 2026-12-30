@@ -38,6 +38,11 @@ def observe(port):
         for op in ("!=", "<>", "<", ">", "<=", ">="):
             check("SELECT l.a,l.b FROM links l,items i,items j "
                   f"WHERE l.a=i.id AND l.b=j.id AND i.id {op} j.id ORDER BY 1,2")
+        check("SELECT i.id,j.id,t.t FROM items i,items j,tags t WHERE i.id=t.a AND j.id=t.b "
+              "AND (i.id<4 OR j.id>158) ORDER BY 1,2,3")
+        check("SELECT i.id,j.id,t.t FROM items i,items j,tags t,items k,items m "
+              "WHERE k.id=i.id AND j.id=t.b AND m.id=t.a AND t.a=k.id "
+              "AND (t.a=2 OR j.id=160) ORDER BY 1,2,3")
         check("CREATE TABLE words(id int, word text, keyname name)")
         check("INSERT INTO words SELECT i,i::text,i::text::name FROM generate_series(1,120) i")
         check("INSERT INTO words VALUES (121,'8','8'),(122,'8','8'),(123,NULL,NULL)")
@@ -66,6 +71,8 @@ if __name__ == '__main__':
             actual = observe(sq.port)
             with closing(Client(sq.port)) as client:
                 for sql in [
+                    "SELECT 1 FROM items i,items j,links l WHERE l.a=i.id AND l.b=j.id AND 1/0>0",
+                    "SELECT 1 FROM items i,items j,tags t WHERE 1/(i.id-j.id)>0 AND i.id=t.a AND j.id=t.b",
                     "SELECT 1 FROM words a,words b WHERE 1/(a.id-b.id)>0 AND a.word=b.word",
                     "SELECT 1 FROM words a,words b WHERE a.word=b.word AND 1/(a.id-b.id)>0",
                 ]:
