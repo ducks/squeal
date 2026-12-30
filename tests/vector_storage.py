@@ -105,7 +105,7 @@ class VectorStorageTest(unittest.TestCase):
                     client = NamedClient(server.port)
                     self.addCleanup(client.close)
                     self.assertEqual(rows(ok(identity)), installed)
-                    self.assertEqual(rows(ok('SELECT description FROM pg_description')), [['durable']])
+                    self.assertEqual(rows(ok('SELECT description FROM pg_description WHERE classoid=3079::oid')), [['durable']])
                     self.assertEqual(rows(ok('SELECT id,dense::text,half::text FROM vectors ORDER BY id')),
                                      [['1', '[0,-0]', '[0,-0]'], ['2', '[0,-0]', '[0,-0]']])
                     ok('INSERT INTO vectors(id) VALUES(3)')
@@ -116,7 +116,7 @@ class VectorStorageTest(unittest.TestCase):
                     client = NamedClient(server.port)
                     self.addCleanup(client.close)
                     self.assertEqual(rows(ok(identity)), installed)
-                    self.assertEqual(rows(ok('SELECT description FROM pg_description')), [])
+                    self.assertEqual(rows(ok('SELECT description FROM pg_description WHERE classoid=3079::oid')), [])
                     self.assertEqual(rows(ok('SELECT id FROM vectors ORDER BY id')), [['1'], ['2'], ['3']])
                     server.kill()
 

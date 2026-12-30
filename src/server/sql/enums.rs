@@ -342,8 +342,22 @@ impl Registry {
             .map(|d| super::ranges::Kind::User(oid, d))
     }
 
+    pub(super) fn has_extension_catalog(&self) -> bool {
+        self.hstore.is_some()
+            || self.pg_trgm.is_some()
+            || self.unaccent.is_some()
+            || self.vector.installation().is_some()
+    }
+
     pub fn bytes(&self) -> usize {
-        self.collations.keys().map(|k| k.len() + 64).sum::<usize>()
+        // Installed extensions materialize a per-catalog copy of builtin descriptions.
+        let descriptions = if self.has_extension_catalog() {
+            super::engine::builtin_description_cache_bytes()
+        } else {
+            0
+        };
+        descriptions
+            + self.collations.keys().map(|k| k.len() + 64).sum::<usize>()
             + self.base.bytes()
             + self.hstore.as_ref().map_or(0, |h| h.bytes())
             + self.pg_trgm.as_ref().map_or(0, |t| t.bytes())

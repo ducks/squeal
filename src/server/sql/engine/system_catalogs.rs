@@ -1,3 +1,4 @@
+mod descriptions;
 use super::{Column, Table, Type, Value};
 use crate::sql::aggregate_catalog;
 use crate::sql::type_metadata;
@@ -1286,6 +1287,14 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
                         Value::Text(text.clone()),
                     ]
                 })
+            }))
+            .chain(descriptions::BUILTINS.iter().map(|&(class, object, text)| {
+                vec![
+                    Value::Integer(object),
+                    Value::Integer(class),
+                    Value::Integer(0),
+                    Value::Text(text.into()),
+                ]
             }))
             .collect::<Vec<_>>()
             .into(),

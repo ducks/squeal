@@ -168,7 +168,7 @@ fn extension_comments_are_real_bounded_metadata_and_legacy_defaults() {
     .unwrap();
     assert_eq!(
         run(
-            "SELECT coalesce(description, NULL) FROM pg_description",
+            "SELECT coalesce(description, NULL) FROM pg_description WHERE classoid=3079::oid",
             &mut catalog
         )
         .unwrap()
@@ -186,19 +186,25 @@ fn extension_comments_are_real_bounded_metadata_and_legacy_defaults() {
     ] {
         run(statement, &mut catalog).unwrap();
         assert!(
-            run("SELECT * FROM pg_description", &mut catalog)
-                .unwrap()
-                .rows
-                .is_empty()
+            run(
+                "SELECT * FROM pg_description WHERE classoid=3079::oid",
+                &mut catalog
+            )
+            .unwrap()
+            .rows
+            .is_empty()
         );
         let encoded = serde_json::to_value(&catalog).unwrap();
         assert!(encoded["enums"]["hstore"]["comment"].is_null());
         let mut restored: Catalog = serde_json::from_value(encoded).unwrap();
         assert!(
-            run("SELECT * FROM pg_description", &mut restored)
-                .unwrap()
-                .rows
-                .is_empty()
+            run(
+                "SELECT * FROM pg_description WHERE classoid=3079::oid",
+                &mut restored
+            )
+            .unwrap()
+            .rows
+            .is_empty()
         );
     }
     let before = serde_json::to_vec(&catalog).unwrap();

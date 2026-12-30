@@ -138,6 +138,11 @@ pub(super) use write::{
     prepare_insert_with_context, prepare_insert_with_inferred_parameters_with_context,
 };
 
+pub(super) fn builtin_description_cache_bytes() -> usize {
+    let table = system_catalogs::table("pg_description").expect("built-in description catalog");
+    table.metadata_bytes() + table.rows.bytes()
+}
+
 pub(super) fn builtin_type_cache_bytes() -> usize {
     let types = system_catalogs::table("pg_type").expect("built-in type catalog");
     types.metadata_bytes() + types.rows.bytes()
@@ -1302,12 +1307,7 @@ fn lookup_table<'a>(
             .get_or_init(|| Box::new(catalog.routine_table())));
     }
     if name.catalog_visible() && name.name == "pg_description" {
-        if catalog.relation_comments.is_empty()
-            && catalog.enum_types().hstore.is_none()
-            && catalog.enum_types().pg_trgm.is_none()
-            && catalog.enum_types().unaccent.is_none()
-            && catalog.enum_types().vector.installation().is_none()
-        {
+        if catalog.relation_comments.is_empty() && !catalog.enum_types().has_extension_catalog() {
             return Ok(system_catalogs::table("pg_description").expect("registered static catalog"));
         }
         return Ok(catalog
@@ -1315,11 +1315,7 @@ fn lookup_table<'a>(
             .get_or_init(|| Box::new(catalog.descriptions())));
     }
     if name.catalog_visible() && name.name == "pg_extension" {
-        if catalog.enum_types().hstore.is_none()
-            && catalog.enum_types().pg_trgm.is_none()
-            && catalog.enum_types().unaccent.is_none()
-            && catalog.enum_types().vector.installation().is_none()
-        {
+        if !catalog.enum_types().has_extension_catalog() {
             return Ok(system_catalogs::table("pg_extension").expect("registered static catalog"));
         }
         return Ok(catalog
@@ -3192,6 +3188,11 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     };
     if op != "and" {
         return None;
+    }
+    // A trailing integer-literal equality is infallible. Recheck the
+    // complete ON condition for every candidate found by the earlier keys.
+    if predicate::integer_literal(b).is_some() {
+        return equality_keys(a, width);
     }
     if let Kind::In(plan) = &b.kind {
         if matches!(plan.left.kind, Kind::Column(_))

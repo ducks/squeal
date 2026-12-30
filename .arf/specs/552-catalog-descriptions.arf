@@ -1,0 +1,15 @@
+what = "Expose pinned descriptions for registered procedures and operators."
+why = "PostgreSQL validates that each builtin has a description and compares operator and routine descriptions."
+how = "Join pinned catalog metadata by class and object identity, exposing pg_proc.tableoid as a hidden source column."
+backup = "Keep unsupported descriptions absent and user comments independent."
+[context]
+id = "552-catalog-descriptions"
+status = "complete"
+branch = "feat/catalog-descriptions"
+depends_on = ["549-upstream-metadata"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare all registered procedure and operator descriptions with the pinned installation."]
+validation = ["cargo build --bin squeal && python3 tests/catalog_descriptions.py","make lint"]
+evidence = ["docs/CATALOG-DESCRIPTIONS.md"]

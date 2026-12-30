@@ -52,7 +52,7 @@ class UnaccentStorageTest(unittest.TestCase):
                     server = self.start(root)
                     self.assertEqual(self.ok(server, "SELECT oid FROM pg_extension WHERE extname='unaccent'"), identity)
                     self.assertEqual(self.ok(server, "SELECT unaccent('Hôtel Æsir')"), 'Hotel AEsir\n')
-                    self.assertEqual(self.ok(server, 'SELECT description FROM pg_description'), '')
+                    self.assertEqual(self.ok(server, 'SELECT description FROM pg_description WHERE classoid=3079::oid'), '')
                     server.kill()
 
 

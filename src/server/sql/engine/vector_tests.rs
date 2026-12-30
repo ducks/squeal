@@ -66,17 +66,23 @@ fn installation_exposes_executable_types_functions_and_comments() {
     )
     .unwrap();
     assert_eq!(
-        run("SELECT description FROM pg_description", &mut catalog)
-            .unwrap()
-            .rows,
+        run(
+            "SELECT description FROM pg_description WHERE classoid=3079::oid",
+            &mut catalog
+        )
+        .unwrap()
+        .rows,
         vec![vec![Value::Text("owned vectors".into())]]
     );
     run("COMMENT ON EXTENSION vector IS NULL", &mut catalog).unwrap();
     assert!(
-        run("SELECT description FROM pg_description", &mut catalog)
-            .unwrap()
-            .rows
-            .is_empty()
+        run(
+            "SELECT description FROM pg_description WHERE classoid=3079::oid",
+            &mut catalog
+        )
+        .unwrap()
+        .rows
+        .is_empty()
     );
     assert_eq!(
         run("CREATE EXTENSION vector", &mut catalog)
