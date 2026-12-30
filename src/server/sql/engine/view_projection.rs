@@ -175,7 +175,11 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::Series(args) | SourceKind::LateralSeries(args) => {
                 args.iter().any(bind::volatile)
             }
-            SourceKind::TableFunction(function) => function.args.iter().any(bind::volatile),
+            SourceKind::TableFunction(function) => function
+                .args
+                .iter()
+                .chain(&function.input_filter)
+                .any(bind::volatile),
             SourceKind::Inherited(..) | SourceKind::Heap(..) | SourceKind::Table(..) => false,
         }
     }

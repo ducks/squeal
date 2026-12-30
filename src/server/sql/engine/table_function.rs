@@ -6,6 +6,7 @@ use crate::sql::parser::TableFunction;
 pub(super) struct Plan {
     function: TableFunction,
     pub(super) args: Vec<Bound>,
+    pub(super) input_filter: Option<Bound>,
     width: usize,
     setof: bool,
     pub(super) lateral: bool,
@@ -82,19 +83,7 @@ pub(super) fn plan<'a>(
         }
         (TableFunction::Unnest, [expr]) => {
             let arg = bind::bind_with_context(expr, preceding, context)?;
-            let output = match arg.ty.domain_base() {
-                Type::Array(element) => element.ty(),
-                ty @ (Type::Int4MultiRange | Type::MultiRange(_)) => {
-                    crate::sql::ranges::multirange::component_type(ty)
-                }
-                _ => {
-                    return Err(SqlError::new(
-                        "42883",
-                        "unnest requires an array or multirange",
-                    ));
-                }
-            };
-            (vec![column(&alias, output)], vec![arg])
+            (vec![column(&alias, element(arg.ty)?)], vec![arg])
         }
         (TableFunction::InputErrorInfo, [input, datatype]) => (
             ["message", "detail", "hint", "sql_error_code"]
@@ -125,12 +114,91 @@ pub(super) fn plan<'a>(
         columns,
         kind: SourceKind::TableFunction(Plan {
             function,
+            input_filter: None,
             width,
             setof,
             args,
             lateral,
         }),
     })
+}
+
+pub(super) fn element(ty: Type) -> Result<Type> {
+    let ty = ty.domain_base();
+    if let Some(vector) = crate::sql::discovery::vector_element(ty) {
+        return Ok(vector.ty());
+    }
+    match ty {
+        Type::Array(element) => Ok(element.ty()),
+        Type::Int4MultiRange | Type::MultiRange(_) => {
+            Ok(crate::sql::ranges::multirange::component_type(ty))
+        }
+        _ => Err(SqlError::new(
+            "42883",
+            "unnest requires an array or multirange",
+        )),
+    }
+}
+
+// Target-list functions run together after WHERE. Their output slots are
+// private to the projection, so they cannot leak into star expansion.
+pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Result<SourcePlan<'a>> {
+    let mut columns = Vec::new();
+    for arg in &args {
+        columns.push(Column {
+            qualifier: None,
+            name: "unnest".into(),
+            ty: element(arg.ty)?,
+        });
+    }
+    Ok(SourcePlan {
+        columns,
+        kind: SourceKind::TableFunction(Plan {
+            function: TableFunction::Unnest,
+            width: args.len(),
+            args,
+            lateral: true,
+            setof: false,
+            input_filter,
+        }),
+    })
+}
+
+fn expand_arrays(
+    args: &[Bound],
+    input: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Vec<Vec<Value>>> {
+    let mut rows: Vec<Vec<Value>> = Vec::new();
+    let mut bytes = 0;
+    for (i, arg) in args.iter().enumerate() {
+        let values = match bind::evaluate(arg, input, parameters, context)? {
+            Value::Null => Vec::new(),
+            Value::Array(array) => array.values,
+            Value::Scalar(kind, text)
+                if crate::sql::discovery::vector_element(Type::Scalar(kind)).is_some() =>
+            {
+                crate::sql::discovery::vector_values(&text)?
+            }
+            value @ (Value::MultiRange(_) | Value::Int4MultiRange(_)) => {
+                crate::sql::ranges::multirange::components(value)?
+            }
+            _ => return Err(SqlError::new("XX000", "invalid unnest input")),
+        };
+        if values.len() > MAX_ROWS {
+            return Err(limit("unnest row limit exceeded"));
+        }
+        while rows.len() < values.len() {
+            bytes = write::budget(bytes, args.len() * std::mem::size_of::<Value>())?;
+            rows.push(vec![Value::Null; args.len()]);
+        }
+        for (row, value) in rows.iter_mut().zip(values) {
+            bytes = write::budget(bytes, value.bytes().saturating_sub(Value::Null.bytes()))?;
+            row[i] = value;
+        }
+    }
+    Ok(rows)
 }
 
 // Only duplicate comparisons whose operands cannot fail or change on
@@ -237,18 +305,12 @@ impl Plan {
             return Ok(rows.into_iter().map(|value| vec![value]).collect());
         }
         if matches!(self.function, TableFunction::Unnest) {
-            let values = match bind::evaluate(&args[0], input, parameters, context)? {
-                Value::Null => return Ok(Vec::new()),
-                Value::Array(array) => array.values,
-                value @ (Value::MultiRange(_) | Value::Int4MultiRange(_)) => {
-                    crate::sql::ranges::multirange::components(value)?
+            if let Some(filter) = &self.input_filter {
+                if bind::evaluate(filter, input, parameters, context)? != Value::Bool(true) {
+                    return Ok(Vec::new());
                 }
-                _ => return Err(SqlError::new("XX000", "invalid unnest input")),
-            };
-            if values.len() > MAX_ROWS {
-                return Err(limit("unnest row limit exceeded"));
             }
-            return Ok(values.into_iter().map(|item| vec![item]).collect());
+            return expand_arrays(args, input, parameters, context);
         }
 
         let failure = match (
