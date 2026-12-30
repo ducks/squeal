@@ -43,7 +43,7 @@ fn simplify(source: &mut SourcePlan<'_>) -> Vec<bool> {
             match join {
                 JoinType::Left => required[left.columns.len()..].fill(false),
                 JoinType::Full => required.fill(false),
-                JoinType::Inner => {}
+                JoinType::Inner | JoinType::Cross => {}
             }
             required
         }

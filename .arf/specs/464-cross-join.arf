@@ -1,0 +1,15 @@
+what = "Parse explicit CROSS JOIN and execute bounded Cartesian products."
+why = "The upstream interval ordering checks compare two aliases of one relation."
+how = "Bind both sides as a join with a true condition and preserve left-to-right column order."
+backup = "Reject ON and USING with CROSS JOIN and honor existing join budgets."
+[context]
+id = "464-cross-join"
+status = "complete"
+branch = "feat/cross-join"
+depends_on = ["463-interval-clock"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare aliases, empty inputs, products, nested joins and the upstream comparison query."]
+validation = ["cargo build --bin squeal && python3 tests/cross_join.py","make lint"]
+evidence = ["docs/CROSS-JOIN.md"]

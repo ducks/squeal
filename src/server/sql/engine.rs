@@ -3356,6 +3356,19 @@ fn source_rows(
                 matches!(join_type, super::parser::JoinType::Left).then_some(right.columns.len());
             let left = source_rows(left, depth + 1, parameters, context)?;
             let right = source_rows(right, depth + 1, parameters, context)?;
+            // Keep the smaller input in the inner loop for a Cartesian product.
+            // Restore SQL column order after swapping the physical inputs.
+            if matches!(join_type, super::parser::JoinType::Cross)
+                && matches!(on.kind, Kind::Literal(Value::Bool(true)))
+                && left.len() <= right.len()
+            {
+                let width = right.first().map_or(0, Vec::len);
+                let mut rows = join_rows(right, &left, None, parameters, None, context)?;
+                for row in &mut rows {
+                    row.rotate_left(width);
+                }
+                return Ok(rows);
+            }
             join_rows(left, &right, Some(on), parameters, null_columns, context)
         }
     }
