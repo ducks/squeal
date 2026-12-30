@@ -23,7 +23,13 @@ pub(super) fn bind(
 ) -> Result<Bound> {
     if matches!(
         name,
-        "make_date" | "make_interval" | "make_time" | "date_trunc" | "make_timestamp" | "date_bin"
+        "to_timestamp"
+            | "make_date"
+            | "make_interval"
+            | "make_time"
+            | "date_trunc"
+            | "make_timestamp"
+            | "date_bin"
     ) {
         return calendar::bind(name, args, position, context);
     }

@@ -689,17 +689,28 @@ fn infinite_difference(a: i64, b: i64) -> Option<Result<Value>> {
     Some(Ok(Value::Scalar(Kind::Interval, text.into())))
 }
 
-pub(super) fn age(left: Value, right: Value) -> Result<Value> {
+pub(super) fn age(left: Value, right: Value, zone: super::timezone::TimeZone) -> Result<Value> {
     use super::timestamp::{date_to_julian, julian_to_date};
-    let (a, b) = match (left, right) {
+    let (a, b, zoned) = match (left, right) {
         (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
-        (Value::Timestamp(a), Value::Timestamp(b)) => (a, b),
+        (Value::Timestamp(a), Value::Timestamp(b)) => (a, b, false),
+        (Value::Timestamptz(a), Value::Timestamptz(b)) => (a, b, true),
         _ => return Err(SqlError::new("XX000", "invalid timestamp age operands")),
     };
     if let Some(result) = infinite_difference(a, b) {
         return result;
     }
     let (early, late, sign) = if a < b { (a, b, -1_i128) } else { (b, a, 1) };
+    // Determine chronology before converting either instant across a DST fold.
+    let local = |value: i64| -> Result<i64> {
+        if !zoned {
+            return Ok(value);
+        }
+        value
+            .checked_add(i64::from(zone.offset(value)?.0) * 1_000_000)
+            .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))
+    };
+    let (early, late) = (local(early)?, local(late)?);
     let calendar = |value| {
         julian_to_date(i64::from(super::date::from_timestamp(value)) + date_to_julian(2000, 1, 1))
     };

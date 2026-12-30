@@ -544,6 +544,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/date_extract.py
 	python3 tests/timestamp_fields.py
 	python3 tests/timestamp_age.py
+	python3 tests/zoned_age_epoch.py
 	python3 tests/interval_fields.py
 	python3 tests/interval_operators.py
 	python3 tests/interval_arithmetic.py

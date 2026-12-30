@@ -2582,6 +2582,7 @@ fn bind_scalar(
                 name.as_str(),
                 "timezone"
                     | "current_setting"
+                    | "to_timestamp"
                     | "make_date"
                     | "make_interval"
                     | "make_time"
@@ -2636,20 +2637,24 @@ fn bind_scalar(
             }
             if matches!(name.as_str(), "age" | "pg_catalog.age") && matches!(args.len(), 1 | 2) {
                 let mut inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
-                if inputs
-                    .iter()
-                    .any(|arg| matches!(arg.ty, Type::Timestamp(_)))
-                    && inputs
+                if inputs.iter().all(|arg| {
+                    matches!(
+                        arg.ty,
+                        Type::Timestamp(_) | Type::Timestamptz(_) | Type::Date | Type::Unknown
+                    )
+                }) {
+                    let target = if inputs
                         .iter()
-                        .all(|arg| matches!(arg.ty, Type::Timestamp(_) | Type::Unknown))
-                {
-                    let timestamp = |arg: Bound| {
-                        if arg.ty == Type::Unknown {
-                            coerce_with_context(arg, Type::Timestamp(None), context)
-                        } else {
-                            Ok(arg)
-                        }
+                        .any(|arg| matches!(arg.ty, Type::Timestamp(_)))
+                        && !inputs
+                            .iter()
+                            .any(|arg| matches!(arg.ty, Type::Timestamptz(_)))
+                    {
+                        Type::Timestamp(None)
+                    } else {
+                        Type::Timestamptz(None)
                     };
+                    let timestamp = |arg: Bound| coerce_with_context(arg, target, context);
                     let right = timestamp(inputs.pop().expect("age argument"))?;
                     let left = if let Some(arg) = inputs.pop() {
                         timestamp(arg)?
@@ -2660,11 +2665,7 @@ fn bind_scalar(
                             ty: Type::Timestamptz(None),
                             label: "current_timestamp".into(),
                         };
-                        coerce_mode(
-                            coerce_mode(now, Type::Date, true)?,
-                            Type::Timestamp(None),
-                            true,
-                        )?
+                        coerce_mode(coerce_mode(now, Type::Date, true)?, target, true)?
                     };
                     return Ok(Bound {
                         kind: Kind::TimestampAge(Box::new(left), Box::new(right)),
@@ -4516,6 +4517,7 @@ fn evaluate_scalar(
         Kind::TimestampAge(a, b) => super::clock_types::age(
             evaluate(a, row, parameters, context)?,
             evaluate(b, row, parameters, context)?,
+            context.timezone,
         )?,
         Kind::TimePart(args, float) => super::clock_types::time_part(
             evaluate(&args[0], row, parameters, context)?,
