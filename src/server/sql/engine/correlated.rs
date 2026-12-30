@@ -274,8 +274,8 @@ pub(super) fn scalar_slot(item: &Item, slot: usize) -> bool {
     }
 }
 
-// Series arguments are evaluated before a local row exists. Capture references
-// to the outer row as typed parameters and rescan scalar or EXISTS plans per row.
+// Capture references as typed parameters for per-row scalar and EXISTS scans.
+// Inner relations shadow outer names. Series arguments have no local row yet.
 pub(super) fn outer_parameters(
     query: &mut Select,
     catalog: &Catalog,
@@ -283,9 +283,11 @@ pub(super) fn outer_parameters(
     aliases: &BTreeMap<String, String>,
     binding: BindingContext,
     offset: usize,
+    filter_scalar: bool,
 ) -> Result<Vec<(usize, Type)>> {
     if columns.is_empty()
-        || query.exists_keys != Some(0)
+        || !filter_scalar
+            && query.exists_keys != Some(0)
             && !query
                 .sources
                 .iter()
