@@ -4,7 +4,7 @@ use crate::sql::discovery::Kind as Scalar;
 
 // Four tuples share a page after the 24-byte header and four line pointers.
 // MaximumBytesPerTuple rounds the result down to an eight-byte boundary.
-const THRESHOLD: usize = ((8192 - 24 - 4 * 4) / 4) & !7;
+pub(super) const THRESHOLD: usize = ((8192 - 24 - 4 * 4) / 4) & !7;
 
 pub(super) fn storage(ty: Type) -> u8 {
     match ty.domain_base() {

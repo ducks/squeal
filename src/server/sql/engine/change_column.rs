@@ -128,6 +128,16 @@ pub(super) fn execute(
             .collect::<Vec<_>>()
             .into();
     }
+    if let Some(opts) = &mut t.options {
+        opts.external.retain(|&slot| slot != i);
+        if target.is_none() {
+            for slot in &mut opts.external {
+                if *slot > i {
+                    *slot -= 1;
+                }
+            }
+        }
+    }
     t.heap = None;
     t.null_counts = None;
     t.rebuild_indexes()?;

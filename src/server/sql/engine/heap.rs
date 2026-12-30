@@ -14,6 +14,9 @@ pub(super) struct Layout {
     pub(super) headers: BTreeMap<Tid, command_ids::Header>,
     pub(super) live: Vec<Tid>,
     tail: Tid,
+    // Last byte reserved by the append-only overflow heap, including page gaps.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    overflow: usize,
     used: usize,
     pub(super) links: Vec<(Tid, Tid)>,
 }
@@ -22,14 +25,24 @@ fn align(n: usize, bytes: usize) -> usize {
     n.next_multiple_of(bytes)
 }
 
-fn width(columns: &[Column], row: &[Value]) -> usize {
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+fn width(
+    columns: &[Column],
+    row: &[Value],
+    storage: Option<&reloptions::Storage>,
+    layout: &mut Layout,
+) -> usize {
+    let mut candidates = Vec::new();
     let bitmap = if row.contains(&Value::Null) {
         columns.len().div_ceil(8)
     } else {
         0
     };
     let mut n = align(23 + bitmap, 8);
-    for (c, v) in columns.iter().zip(row) {
+    for (i, (c, v)) in columns.iter().zip(row).enumerate() {
         if v == &Value::Null {
             continue;
         }
@@ -49,9 +62,13 @@ fn width(columns: &[Column], row: &[Value]) -> usize {
                     Value::Bytes(bytes) => bytes.len(),
                     _ => v.bytes().saturating_sub(24),
                 };
+                let external = storage.is_some_and(|opts| opts.external.contains(&i));
+                if external && len > 18 {
+                    candidates.push((len, i));
+                }
                 n = if len <= 126 {
                     n + 1 + len
-                } else if len > 2000 {
+                } else if !external && len > 2000 {
                     n + 18
                 } else {
                     align(n, 4) + 4 + len
@@ -59,10 +76,42 @@ fn width(columns: &[Column], row: &[Value]) -> usize {
             }
         }
     }
+    // TOAST activates above the heap threshold. Move the largest external
+    // attributes first until the tuple meets the relation's target.
+    if n > toast::THRESHOLD && !candidates.is_empty() {
+        let target = storage.unwrap().target();
+        candidates.sort_by_key(|&(len, i)| (std::cmp::Reverse(len), i));
+        for (len, _) in candidates {
+            if n <= target {
+                break;
+            }
+            layout.reserve_chunks(len);
+            n -= len + if len <= 126 { 1 } else { 4 } - 18;
+        }
+    }
     (align(n, 8) + 4).min(PAGE - HEADER)
 }
 
 impl Layout {
+    fn reserve_chunks(&mut self, mut len: usize) {
+        // Each chunk tuple carries the heap header, value id, sequence,
+        // varlena header and a four-byte line pointer.
+        while len != 0 {
+            let payload = len.min(toast::THRESHOLD - 36);
+            let size = align(payload + 36, 8) + 4;
+            let used = self.overflow % PAGE;
+            if used == 0 || used + size > PAGE {
+                self.overflow = align(self.overflow, PAGE) + HEADER;
+            }
+            self.overflow += size;
+            len -= payload;
+        }
+    }
+
+    pub(super) fn overflow_bytes(&self) -> usize {
+        align(self.overflow, PAGE)
+    }
+
     pub(super) fn allocated(&self) -> usize {
         if self.tail.1 == 0 {
             0
@@ -72,6 +121,7 @@ impl Layout {
     }
 
     pub(super) fn inherit_tail(&mut self, src: &Self) {
+        self.overflow = self.overflow.max(src.overflow);
         if src.tail > self.tail {
             self.tail = src.tail;
             self.used = src.used;
@@ -103,8 +153,13 @@ impl Layout {
             + self.links.len() * 16
             + self.headers.len() * 64
     }
-    pub(super) fn allocate(&mut self, columns: &[Column], row: &[Value]) -> Tid {
-        let size = width(columns, row);
+    pub(super) fn allocate(
+        &mut self,
+        columns: &[Column],
+        row: &[Value],
+        storage: Option<&reloptions::Storage>,
+    ) -> Tid {
+        let size = width(columns, row, storage, self);
         if self.used + size > PAGE - HEADER {
             self.tail = (self.tail.0 + 1, 0);
             self.used = 0;
@@ -113,9 +168,14 @@ impl Layout {
         self.tail.1 += 1;
         self.tail
     }
-    pub(super) fn append(&mut self, columns: &[Column], rows: &[Vec<Value>]) {
+    pub(super) fn append(
+        &mut self,
+        columns: &[Column],
+        rows: &[Vec<Value>],
+        storage: Option<&reloptions::Storage>,
+    ) {
         for row in rows {
-            let tid = self.allocate(columns, row);
+            let tid = self.allocate(columns, row, storage);
             self.live.push(tid)
         }
     }
@@ -124,6 +184,7 @@ impl Layout {
         let mut used = BTreeSet::new();
         if self.live.len() != rows
             || self.tail.0 >= u32::MAX - MAX_TABLE_ROWS as u32
+            || self.overflow > u32::MAX as usize * PAGE
             || self.used > PAGE - HEADER
             || self.used < usize::from(self.tail.1) * 28
             || !valid(self.tail)
@@ -143,12 +204,23 @@ impl Layout {
     }
 }
 impl Table {
+    pub(super) fn external(&self, slot: usize) -> bool {
+        self.options
+            .as_ref()
+            .is_some_and(|o| o.external.contains(&slot))
+    }
+    pub(super) fn has_external(&self) -> bool {
+        self.options
+            .as_ref()
+            .is_some_and(|o| !o.external.is_empty())
+    }
+
     pub(super) fn layout(&self) -> std::borrow::Cow<'_, Layout> {
         if let Some(layout) = &self.heap {
             return std::borrow::Cow::Borrowed(layout);
         }
         let mut layout = Layout::default();
-        layout.append(&self.columns, &self.rows);
+        layout.append(&self.columns, &self.rows, self.options.as_deref());
         std::borrow::Cow::Owned(layout)
     }
 }

@@ -961,6 +961,20 @@ impl Catalog {
             {
                 return Err(limit("invalid stored table shape"));
             }
+            if let Some(opts) = &table.options {
+                if !opts.external.is_empty()
+                    && (opts.toast_oid.is_none()
+                        || opts.external.len() > table.columns.len()
+                        || opts.external.iter().any(|&i| {
+                            !matches!(
+                                table.columns.get(i).map(|c| c.ty),
+                                Some(Type::Text | Type::Bytea)
+                            )
+                        }))
+                {
+                    return Err(limit("invalid external column storage"));
+                }
+            }
             if let Some(heap) = &table.heap {
                 heap.validate(table.rows.len())?;
             }
@@ -1524,6 +1538,7 @@ pub(super) fn execute_from(
             | Statement::DropConstraint(..)
             | Statement::NullConstraint(..)
             | Statement::ReplicaIdentity(..)
+            | Statement::ColumnStorage(..)
             | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
     ) {
@@ -1887,6 +1902,54 @@ pub(super) fn execute_from(
         }
         Statement::DatabaseAcl(exprs) => databases::replace_acl(catalog, *exprs, context),
         Statement::CatalogOptions(exprs) => reloptions::replace(catalog, *exprs, context),
+        Statement::ColumnStorage(name, column, external) => {
+            require_writable_with_path(&name, context.search_path, "table")?;
+            let table = table_with_path(catalog, &name, context.search_path)?;
+            let key = &name.name;
+            if catalog.has_children(key)
+                || catalog.partitioned(key)
+                || catalog.materialized(key)
+                || !table.parents.is_empty()
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "column storage requires an ordinary heap",
+                ));
+            }
+            let slot = table
+                .columns
+                .iter()
+                .position(|c| c.name == column)
+                .ok_or_else(|| {
+                    SqlError::new(
+                        "42703",
+                        format!("column \"{column}\" of relation \"{key}\" does not exist"),
+                    )
+                })?;
+            if !matches!(table.columns[slot].ty, Type::Text | Type::Bytea) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "column storage requires text or bytea",
+                ));
+            }
+            let mut staged = catalog.clone();
+            let t = staged.tables.get_mut(key).unwrap();
+            // Freeze the existing locations before changing the policy for new tuples.
+            if !t.rows.is_empty() && t.heap.is_none() {
+                t.heap = Some(Box::new(t.layout().into_owned()));
+            }
+            let opts = t
+                .options
+                .as_mut()
+                .ok_or_else(|| limit("missing overflow relation"))?;
+            opts.external.retain(|&i| i != slot);
+            if external {
+                opts.external.push(slot);
+            }
+            staged.validate()?;
+            *catalog = staged;
+            Ok(Output::command("ALTER TABLE"))
+        }
         Statement::StorageOptions(name, settings, reset) => {
             require_writable_with_path(&name, context.search_path, "table")?;
             table_with_path(catalog, &name, context.search_path)?;

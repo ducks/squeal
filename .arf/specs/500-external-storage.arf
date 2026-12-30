@@ -1,0 +1,15 @@
+what = "Support external text and bytea column storage and tuple target options in Squeal's heap layout."
+why = "The unchanged strings script measures overflow storage before and after truncate and threshold changes."
+how = "Record column policies in the catalog and allocate heap pointers and overflow chunks at write time. Preserve physical allocation across policy changes and clear it on truncate."
+backup = "Limit storage DDL to supported column types and ordinary heaps. Keep logical row values in the native row store."
+[context]
+id = "500-external-storage"
+status = "complete"
+branch = "feat/external-storage"
+depends_on = ["495-upstream-zoned"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/access/heaptoast.h","src/backend/access/common/reloptions.c","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare text and bytea storage, attribute metadata, threshold changes, rollback and restart."]
+validation = ["cargo build --bin squeal && python3 tests/external_storage.py && python3 tests/toast_catalog.py","make lint"]
+evidence = ["docs/EXTERNAL-STORAGE.md"]

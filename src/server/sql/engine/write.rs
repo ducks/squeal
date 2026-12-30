@@ -1061,7 +1061,7 @@ impl PreparedInsert {
                     let t = catalog.tables.get_mut(&self.target.name).unwrap();
                     let mut layout = t.layout().into_owned();
                     for row in &staged {
-                        layout.allocate(&t.columns, row);
+                        layout.allocate(&t.columns, row, t.options.as_deref());
                     }
                     t.heap = Some(Box::new(layout));
                 }
@@ -1120,9 +1120,13 @@ impl PreparedInsert {
                 idx.check_append(&candidate, table.rows.len(), exclusion_context)?;
             }
         }
-        if table.heap.is_some() {
+        let new_layout = (table.heap.is_none() && table.has_external() && !staged.is_empty())
+            .then(|| Box::new(table.layout().into_owned()));
+        if table.heap.is_some() || new_layout.is_some() {
             available = available
-                .checked_sub(staged.len() * 8)
+                .checked_sub(
+                    staged.len() * 8 + new_layout.as_deref().map_or(0, heap::Layout::bytes),
+                )
                 .ok_or_else(|| limit("tuple directory memory limit exceeded"))?;
         }
         gin_array::append(table, &staged, available)?;
@@ -1130,8 +1134,11 @@ impl PreparedInsert {
             idx.invalidate();
         }
         table.brin_indexes = brin;
+        if new_layout.is_some() {
+            table.heap = new_layout;
+        }
         if let Some(heap) = &mut table.heap {
-            heap.append(&table.columns, &staged)
+            heap.append(&table.columns, &staged, table.options.as_deref())
         }
         table.rows.extend(staged);
         ordered_index::publish(table, ordered);
@@ -1244,6 +1251,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::AddPrimaryKey(name, ..)
     | Statement::CreateIndex(_, name, ..)
     | Statement::DropIndex(name)
+    | Statement::ColumnStorage(name, ..)
     | Statement::StorageOptions(name, ..)
     | Statement::ChangeColumn(name, ..)
     | Statement::DropConstraint(name, _)
@@ -1303,6 +1311,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::DropIndex(..)
         | Statement::DatabaseAcl(..)
         | Statement::CatalogOptions(..)
+        | Statement::ColumnStorage(..)
         | Statement::StorageOptions(..)
         | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
