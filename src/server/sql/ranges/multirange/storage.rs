@@ -9,8 +9,10 @@ pub(in crate::sql) fn unsupported(ty: Type) -> bool {
 }
 
 fn supported(kind: Kind) -> bool {
-    matches!(kind, Kind::Numeric | Kind::Int8)
-        || matches!(kind, Kind::User(oid, def) if oid >= 16384 && def.has_companion())
+    matches!(
+        kind,
+        Kind::Numeric | Kind::Int8 | Kind::Date | Kind::Timestamp | Kind::Timestamptz
+    ) || matches!(kind, Kind::User(oid, def) if oid >= 16384 && def.has_companion())
 }
 
 pub(in crate::sql) fn valid(parts: &[Value], kind: Kind) -> bool {
@@ -75,9 +77,7 @@ pub(in crate::sql) fn deserialize<'de, D: Deserializer<'de>>(
     }
     let (kind, text) = match Stored::deserialize(d)? {
         Stored::Numeric(text) => (Kind::Numeric, text),
-        Stored::Tagged(kind @ (Kind::User(..) | Kind::Int8), text)
-            if supported(kind) && text != "{}" =>
-        {
+        Stored::Tagged(kind, text) if kind != Kind::Numeric && supported(kind) && text != "{}" => {
             (kind, text)
         }
         _ => return Err(serde::de::Error::custom("invalid multirange tag")),
