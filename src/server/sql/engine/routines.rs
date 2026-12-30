@@ -575,6 +575,10 @@ impl Catalog {
             ),
             ("proargmodes", Type::Array(crate::sql::array::Element::Char)),
             ("proargnames", Type::Array(crate::sql::array::Element::Text)),
+            ("proowner", Type::Oid),
+            ("procost", Type::Float4),
+            ("prorows", Type::Float4),
+            ("prosupport", Type::Regproc),
         ];
         let mut table = Table {
             tablespace: None,

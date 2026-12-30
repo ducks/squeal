@@ -18,22 +18,30 @@ def run(port, sql):
 
 
 FIELDS = """proname, prolang, provariadic, pronargdefaults, proargdefaults IS NULL,
-            probin, prosqlbody IS NOT NULL, proallargtypes, proargmodes, proargnames"""
+            probin, prosqlbody IS NOT NULL, proallargtypes, proargmodes, proargnames,
+            proowner, procost, prorows, prosupport, prosupport::oid"""
 
 
 def sanity(port):
     source = (Path(__file__).resolve().parents[1] /
               '.cache/core-reference/postgresql-18.7/src/test/regress/sql/opr_sanity.sql').read_text()
     checks = [q for q in re.findall(r"^SELECT p1.oid, p1.proname\nFROM pg_proc as p1\n[^;]*;", source, re.M | re.I)
-              if any(field in q for field in ('prosqlbody', 'proargdefaults', 'probin', 'array_length(proarg'))]
-    assert len(checks) == 10, checks
+              if any(field in q for field in ('procost', 'prosqlbody', 'proargdefaults', 'probin', 'array_length(proarg'))]
+    checks.append(source.split('-- Check for prosupport functions with the wrong signature\n', 1)[1].split(';', 1)[0])
+    assert len(checks) == 12, checks
     for q in checks:
         assert run(port, q) == [], q
 
 
 def inventory(port):
     rows = run(port, f"SELECT oid, {FIELDS} FROM pg_proc WHERE pronamespace=11")
-    return {oid: metadata for oid, *metadata in (row.split('|') for row in rows)}
+    links = run(port, """SELECT p.oid, s.oid, s.proname, s.prorettype, s.proargtypes
+                        FROM pg_proc p JOIN pg_proc s ON p.prosupport=s.oid
+                        WHERE p.oid IN (2147,2803,6179) ORDER BY p.oid""")
+    assert len(links) == 3, links
+    metadata = {oid: fields for oid, *fields in (row.split('|') for row in rows)}
+    assert len(metadata) == len(rows), 'duplicate pg_proc OID'
+    return links, metadata
 
 
 def routines(port, create):
@@ -60,7 +68,7 @@ if __name__ == '__main__':
         pg = reference(root)
         try:
             sanity(pg.port)
-            expected = inventory(pg.port)
+            links, expected = inventory(pg.port)
             user = routines(pg.port, True)
             assert len(user) == 7
         finally:
@@ -68,8 +76,9 @@ if __name__ == '__main__':
         for create in (True, False):
             sq = Server(root / 'native', root)
             try:
-                actual = inventory(sq.port)
-                assert len(actual) >= 407
+                actual_links, actual = inventory(sq.port)
+                assert actual_links == links, actual_links
+                assert len(actual) >= 688
                 for oid, row in actual.items():
                     assert row == expected[oid], (oid, row, expected[oid])
                 sanity(sq.port)

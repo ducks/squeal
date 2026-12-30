@@ -1,0 +1,15 @@
+what = "Expose procedure ownership, execution cost, row estimates and planner support OIDs."
+why = "pg_proc sanity checks inspect scalar estimates and reference support routines."
+how = "Use pinned descriptors for builtins and PostgreSQL language and set defaults for user routines."
+backup = "Keep unsupported clauses explicit and treat estimates as metadata only."
+[context]
+id = "551-procedure-costs"
+status = "complete"
+branch = "feat/procedure-costs"
+depends_on = ["549-upstream-metadata"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat","src/backend/commands/functioncmds.c","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare registered signatures and representative user routines to the pinned reference."]
+validation = ["cargo build --bin squeal && python3 tests/routine_languages.py","make lint"]
+evidence = ["docs/PROCEDURE-COSTS.md"]

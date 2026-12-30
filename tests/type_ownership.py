@@ -18,6 +18,7 @@ def observe(port, restarted=False):
             fields = [(c['name'], c['oid']) for e in events if e['tag'] == 'T' for c in e['columns']]
             seen.append((sql, fields, rows(events), code))
 
+        procedure = "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE proname='idle'"
         types = ("SELECT typname, pg_get_userbyid(typowner) FROM pg_type "
                  "WHERE typname IN ('paint','span','coords') ORDER BY typname")
         composite = ("SELECT typowner = relowner,relkind,typrelid <> t.oid "
@@ -33,24 +34,30 @@ def observe(port, restarted=False):
             check("CREATE FUNCTION idle() RETURNS void LANGUAGE plpgsql AS $$ BEGIN END; $$")
             check("RESET ROLE")
             check(types)
+            check(procedure)
             check(composite)
             check("SELECT '(1,4]'::span::text")
             check("SELECT idle()")
         else:
             check(types)
+            check(procedure)
             check(composite)
             check("BEGIN")
             check("REASSIGN OWNED BY maker TO successor")
             check(types)
+            check(procedure)
             check("ROLLBACK")
             check(types)
+            check(procedure)
             check("REASSIGN OWNED BY maker TO successor")
             check("DROP ROLE maker")
             check("DROP ROLE successor", "2BP01")
             check(types)
+            check(procedure)
             check(composite)
             check("DROP OWNED BY successor")
             check(types)
+            check(procedure)
             check(composite)
             check("SELECT idle()", "42883")
             check("DROP ROLE successor")

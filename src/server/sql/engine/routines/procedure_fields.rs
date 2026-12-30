@@ -146,4 +146,31 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
         },
         user_args,
     ));
+    // pg_proc.dat supplies builtin defaults of 1 and 0. CREATE FUNCTION
+    // uses a language-dependent default cost and estimates 1000 set rows.
+    let cost = match oid {
+        2079 | 2080 => 10.0,
+        _ if definition.is_some()
+            && !matches!(row[14], Value::Integer(INTERNAL_LANGUAGE | C_LANGUAGE)) =>
+        {
+            100.0
+        }
+        _ => 1.0,
+    };
+    let rows = match oid {
+        3425 => 10.0,
+        _ if row[11] == Value::Bool(true) => 1000.0,
+        _ => 0.0,
+    };
+    let support = match oid {
+        2147 | 2803 => 6236, // count
+        6179 => 6380,        // array_subscript_handler
+        _ => 0,
+    };
+    row.extend([
+        Value::Integer(catalog.namespaces.acls.owner_id(oid).into()),
+        Value::Float4(crate::sql::float4::Float4::new(cost)),
+        Value::Float4(crate::sql::float4::Float4::new(rows)),
+        Value::Procedure(support),
+    ]);
 }

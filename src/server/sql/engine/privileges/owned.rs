@@ -248,6 +248,7 @@ impl Catalog {
         }
         self.namespace_catalog.take();
         self.enum_type_catalog.take();
+        self.routine_catalog.take();
         Ok(())
     }
 }
