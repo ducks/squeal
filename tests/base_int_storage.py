@@ -1,0 +1,110 @@
+"""Differential tests for int4-backed base columns across restart."""
+from contextlib import closing
+from pathlib import Path
+import shutil
+import tempfile
+
+from copy_cases import error_code, query
+from search_path_reference import NamedClient, rows
+from storage import ROOT, Server, StorageTest
+from transaction_timeout_reference import reference
+
+
+def observe(port, restart):
+    observed = []
+    with closing(NamedClient(port)) as client:
+        def check(sql, code=None):
+            events = query(client, sql)
+            assert error_code(events) == code, (sql, events)
+            observed.append((sql, rows(events), code, [e['command'] for e in events if e['tag'] == 'C']))
+            return events
+
+        if not restart:
+            source = ROOT / '.cache/reference/postgresql-18.7/src/test/regress/sql/expressions.sql'
+            lines = source.read_text().splitlines()
+            check(lines[141])
+            check("CREATE TABLE incomplete (a myint)", "42704")
+            check("BEGIN")
+            check("\n".join(lines[142:144]))
+            check("\n".join(lines[144:146]))
+            for n in [150, 152, 153, 198, 199]:
+                check(lines[n - 1])
+            check("COMMIT")
+            check("INSERT INTO inttest VALUES ('-2147483648'), ('2147483647')")
+            check("INSERT INTO inttest VALUES (2)", '42804')
+            check("INSERT INTO inttest VALUES ('23'), ('2147483648')", '22003')
+            check("INSERT INTO inttest VALUES ('foo')", '22P02')
+            check("CREATE TABLE copied AS SELECT a FROM inttest")
+            check("BEGIN")
+            check("INSERT INTO inttest VALUES (123::myint)")
+            check("ROLLBACK")
+        identity = rows(check("SELECT oid FROM pg_type WHERE typname='myint'"))
+        observed.pop()  # Each server assigns its own type OID.
+        for table in ['inttest', 'copied']:
+            events = check(f"SELECT a, a::int, a::text, a IS NULL FROM {table}")
+            column = next(e['columns'][0] for e in events if e['tag'] == 'T')
+            assert identity == [[str(column['oid'])]], (identity, column)
+            assert column['length'] == 4, column
+        assert not error_code(client.parse("SELECT a FROM inttest"))
+        for target in ['S', 'P']:
+            if target == 'P':
+                assert not error_code(client.bind())
+            description = client.describe(target)
+            column = next(e['columns'][0] for e in description if e['tag'] == 'T')
+            assert identity == [[str(column['oid'])]] and column['length'] == 4, column
+        assert not error_code(client.execute())
+        client.sync()
+        check("SELECT attname, attlen, attbyval, attalign, attstorage FROM pg_attribute "
+              "WHERE attrelid='inttest'::regclass AND attnum=1")
+        check("SELECT objsubid, refobjid::regtype, deptype FROM pg_depend "
+              "WHERE classid='pg_class'::regclass AND objid='inttest'::regclass "
+              "AND refclassid='pg_type'::regclass")
+        check("DROP TYPE myint", "2BP01")
+        if restart:
+            check("DROP TABLE copied")
+            check("DROP TABLE inttest")
+            check("DROP TYPE myint CASCADE")
+            check("SELECT typname FROM pg_type WHERE typname='myint'")
+    return observed
+
+
+def check_corruption(root):
+    storage = StorageTest()
+    for label, value in [('wide', {'Integer': 2 ** 31}), ('wrong', {'Text': '0'})]:
+        damaged = root / label
+        shutil.copytree(root / 'append', damaged)
+
+        def mutate(catalog):
+            cell = catalog['tables']['inttest']['rows'][1]
+            assert cell == [{'Integer': 0}], cell
+            cell[0] = value
+
+        storage.rewrite_catalog_records(damaged, 'checkpoint', mutate)
+        storage.fails_startup(damaged, 'stored value does not match column type')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='squeal-base-int-') as temp:
+        root = Path(temp)
+        pg = reference(root)
+        try:
+            expected = observe(pg.port, False) + observe(pg.port, True)
+        finally:
+            pg.kill()
+        for layout, checkpoint in [('append', 1), ('preallocated', 1000)]:
+            actual = []
+            for restart in (False, True):
+                server = Server(root / layout, root, layout=layout, checkpoint=checkpoint)
+                try:
+                    actual.extend(observe(server.port, restart))
+                    if not restart:
+                        with closing(NamedClient(server.port)) as client:
+                            events = query(client, "DROP TYPE myint CASCADE")
+                            assert error_code(events) == '0A000', events
+                finally:
+                    server.kill()
+                if not restart and layout == 'append':
+                    check_corruption(root)
+            for left, right in zip(expected, actual, strict=True):
+                assert left == right, (left, right)
+            print(layout, len(actual), 'base storage observations matched PostgreSQL')

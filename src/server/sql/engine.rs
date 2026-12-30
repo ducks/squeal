@@ -1023,7 +1023,7 @@ impl Catalog {
             }
             let mut names = BTreeSet::new();
             for column in &table.columns {
-                if matches!(column.ty, Type::Base(_))
+                if self.enum_types().base.check_column(column.ty).is_err()
                     || super::ranges::multirange::storage::unsupported(column.ty)
                     || !self.enum_type_valid(column.ty)
                     || !column.ty.valid_numeric_modifier()
@@ -1189,7 +1189,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         }
         (Value::TsVector(v), Type::TsVector) => v.valid(),
         (Value::TsQuery(v), Type::TsQuery) => v.valid(),
-        (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
+        (Value::Integer(n), Type::Int4 | Type::Base(_)) => i32::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
         (Value::Timestamp(value), Type::Timestamp(precision)) => {
@@ -2219,12 +2219,7 @@ pub(super) fn execute_from(
                 .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
-                if matches!(ty, Type::Base(_)) {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "base types in table columns are unsupported",
-                    ));
-                }
+                catalog.enum_types().base.check_column(ty)?;
                 if matches!(
                     ty,
                     Type::Record

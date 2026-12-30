@@ -68,6 +68,37 @@ pub struct Registry {
     pub types: BTreeMap<u32, Option<Definition>>,
     pub casts: BTreeMap<u32, Cast>,
 }
+impl enums::Registry {
+    pub(crate) fn field_size(&self, ty: Type) -> i16 {
+        if matches!(ty, Type::Base(_)) {
+            if let Ok(layout) = self.base.layout(ty) {
+                return layout.size();
+            }
+        }
+        ty.size()
+    }
+}
+
+impl Layout {
+    pub(super) fn size(self) -> i16 {
+        match self {
+            Self::Text => -1,
+            Self::Int4 => 4,
+            Self::Int8 => 8,
+        }
+    }
+}
+
+// check_column restricts stored base types to the int4 layout. Projected
+// expressions may also return text and int8 layouts, resolved at Describe.
+pub(super) fn column_size(ty: Type) -> i16 {
+    if matches!(ty, Type::Base(_)) {
+        Layout::Int4.size()
+    } else {
+        ty.size()
+    }
+}
+
 impl Registry {
     pub fn empty(&self) -> bool {
         self.types.is_empty()
@@ -90,6 +121,16 @@ impl Registry {
             .iter()
             .find(|(_, c)| c.source == from && c.target == to)
             .map(|(id, c)| (*id, *c))
+    }
+    // Only completed int4 I/O types use the signed 32-bit table representation.
+    pub(super) fn check_column(&self, ty: Type) -> Result<()> {
+        if matches!(ty, Type::Base(_)) && self.layout(ty)? != Layout::Int4 {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported base type column layout",
+            ));
+        }
+        Ok(())
     }
     pub fn layout(&self, ty: Type) -> Result<Layout> {
         match ty {

@@ -437,6 +437,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/tid_ranges.py
 	python3 tests/unlogged_tables.py
 	python3 tests/create_cast.py
+	python3 tests/base_int_storage.py
 	python3 tests/enum_lifecycle.py
 	python3 tests/schema_roles.py
 	python3 tests/schema_elements.py

@@ -268,6 +268,7 @@ async fn report_settings(stream: &mut TcpStream, session: &mut sql::Session) -> 
 
 async fn description(
     stream: &mut TcpStream,
+    registry: &sql::enums::Registry,
     columns: &[sql::Column],
     formats: &[i16],
     name: &str,
@@ -285,7 +286,7 @@ async fn description(
         data.extend_from_slice(&0_i32.to_be_bytes());
         data.extend_from_slice(&0_i16.to_be_bytes());
         data.extend_from_slice(&column.ty.domain_base().oid().to_be_bytes());
-        data.extend_from_slice(&column.ty.domain_base().size().to_be_bytes());
+        data.extend_from_slice(&registry.field_size(column.ty.domain_base()).to_be_bytes());
         data.extend_from_slice(&column.ty.domain_base().typmod().to_be_bytes());
         data.extend_from_slice(&format.to_be_bytes());
     }
@@ -351,7 +352,22 @@ async fn send_reply(
                 send(stream, b't', &data).await?;
             }
             if returns_rows {
-                description(stream, &columns, &formats, name).await
+                let types;
+                let registry = if columns.iter().any(|c| matches!(c.ty, sql::Type::Base(_))) {
+                    match session.enum_registry().await {
+                        Ok(registry) => {
+                            types = registry;
+                            &types
+                        }
+                        Err(error) => {
+                            session.fail();
+                            return sql_error(stream, error, name).await;
+                        }
+                    }
+                } else {
+                    sql::enums::empty_registry()
+                };
+                description(stream, registry, &columns, &formats, name).await
             } else {
                 send(stream, b'n', &[]).await
             }
@@ -563,7 +579,14 @@ async fn simple_statement(
             };
             let formats = vec![0; output.columns.len()];
             if !output.columns.is_empty() || output.is_query {
-                description(stream, &output.columns, &formats, name).await?;
+                description(
+                    stream,
+                    &output.relations.enums,
+                    &output.columns,
+                    &formats,
+                    name,
+                )
+                .await?;
             }
             send_reply(
                 stream,
