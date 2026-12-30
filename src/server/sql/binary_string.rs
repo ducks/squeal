@@ -85,6 +85,8 @@ pub(super) fn bind(
     let (types, result) = match (f, args.as_slice()) {
         (Function::UniStr, [_]) => (vec![Type::Text], Type::Text),
         (Function::Ascii, [_]) => (vec![Type::Text], Type::Int4),
+        (Function::EncodingName, [_]) => (vec![Type::Int4], Type::Name),
+        (Function::Convert, [_, _, _]) => (vec![Type::Bytea, Type::Name, Type::Name], Type::Bytea),
         (Function::Translate, [_, _, _]) => (vec![Type::Text; 3], Type::Text),
         (Function::Lpad | Function::Rpad, [_, _] | [_, _, _]) => {
             (vec![Type::Text, Type::Int4, Type::Text], Type::Text)
@@ -206,6 +208,12 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
     match (f, args) {
         (Function::RegexpMatch | Function::RegexpSplitToArray, _) => {
             super::text_search_fields::search::scalar(f, args)
+        }
+        (Function::EncodingName, [Value::Integer(id)]) => {
+            Ok(Value::Text(super::conversion_catalog::encoding(*id).into()))
+        }
+        (Function::Convert, [Value::Bytes(data), Value::Text(src), Value::Text(dst)]) => {
+            super::conversion_catalog::convert(data, src, dst).map(Value::Bytes)
         }
         (Function::Ascii, [Value::RawText(b)]) => super::raw_text::ascii(b),
         (Function::Ascii, [Value::Text(text)]) => {

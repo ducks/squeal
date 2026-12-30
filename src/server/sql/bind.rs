@@ -3198,6 +3198,8 @@ fn bind_scalar(
                 | Function::Encode
                 | Function::Chr
                 | Function::Ascii
+                | Function::Convert
+                | Function::EncodingName
                 | Function::UniStr
                 | Function::Translate
                 | Function::Lpad

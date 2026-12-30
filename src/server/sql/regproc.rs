@@ -30,6 +30,9 @@ pub fn input(value: &str) -> Result<u32> {
             ));
         }
     };
+    if let Some(oid) = name.and_then(|n| super::conversion_catalog::lookup(n)) {
+        return Ok(oid);
+    }
     if let Some((oid, ambiguous)) = name.and_then(|n| super::aggregate_catalog::lookup(n)) {
         if ambiguous {
             return Err(SqlError::new(

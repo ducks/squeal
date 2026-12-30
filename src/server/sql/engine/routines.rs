@@ -39,6 +39,14 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
         (1398, "int2abs", Int2, &[Int2], b'i'),
         (1705, "numeric_abs", Numeric, &[Numeric], b'i'),
         (1620, "ascii", Int4, &[Text], b'i'),
+        (1597, "PG_encoding_to_char", Type::Name, &[Int4], b's'),
+        (
+            1813,
+            "pg_convert",
+            Type::Bytea,
+            &[Type::Bytea, Type::Name, Type::Name],
+            b's',
+        ),
         (6198, "unistr", Text, &[Text], b'i'),
         (878, "translate", Text, &[Text, Text, Text], b'i'),
         (873, "lpad", Text, &[Text, Int4, Text], b'i'),
@@ -637,6 +645,7 @@ impl Catalog {
                     row
                 })
                 .chain(crate::sql::aggregate_catalog::procedures())
+                .chain(crate::sql::conversion_catalog::procedures())
                 .collect::<Vec<_>>()
                 .into(),
             checks: Default::default(),

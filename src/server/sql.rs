@@ -17,6 +17,7 @@ pub(crate) mod clock;
 mod clock_types;
 mod collation;
 mod column_functions;
+mod conversion_catalog;
 pub(crate) mod copy_input;
 mod cstring;
 pub(crate) mod date;

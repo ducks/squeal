@@ -1,0 +1,15 @@
+what = "Expose pg_conversion with the linked conversion procedure inventory."
+why = "Operator sanity checks inspect conversion encodings and signatures."
+how = "Generate pinned metadata and resolve names and procedure identities."
+backup = "Leave unsupported encoding transformations explicit."
+[context]
+id = "541-conversion-catalog"
+status = "complete"
+branch = "feat/conversion-catalog"
+depends_on = ["540-upstream-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_conversion.dat","src/include/catalog/pg_proc.dat","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare conversion descriptors and linked procedure signatures with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/conversion_catalog.py","make lint"]
+evidence = ["docs/CONVERSION-CATALOG.md"]
