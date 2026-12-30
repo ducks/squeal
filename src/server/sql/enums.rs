@@ -97,7 +97,11 @@ impl Definition {
     }
 
     pub(super) fn array_name(&self) -> String {
-        let mut name = format!("_{}", self.name);
+        let mut name = if self.multirange_oid.is_some() {
+            format!("_{}", self.companion_name())
+        } else {
+            format!("_{}", self.name)
+        };
         while name.len() > MAX_NAME {
             name.pop();
         }
@@ -109,6 +113,10 @@ impl Definition {
             .range
             .is_some_and(super::ranges::Definition::has_companion)
         {
+            self.array_oid =
+                Some(oid.checked_add(2).ok_or_else(|| {
+                    SqlError::new("54000", "multirange array OID space exhausted")
+                })?);
             self.multirange_oid = Some(
                 oid.checked_add(1)
                     .ok_or_else(|| SqlError::new("54000", "range OID space exhausted"))?,
@@ -183,6 +191,14 @@ impl Registry {
         }
     }
     pub(super) fn array_element(&self, oid: u32) -> Option<super::array::Element> {
+        if let Some(def) = self.definitions.get(&oid) {
+            if let Some(mid) = def.multirange_oid {
+                return Some(super::array::Element::UserMultiRange(
+                    self.multirange(mid)?,
+                    def.array_oid?,
+                ));
+            }
+        }
         if let Some(d) = self.domain(oid) {
             return Some(super::array::Element::Domain(d));
         }
@@ -243,6 +259,9 @@ impl Registry {
     }
     pub fn valid_domain(&self, ty: Type) -> bool {
         match ty {
+            Type::Array(e @ super::array::Element::UserMultiRange(kind, _)) => {
+                self.array_element(kind.range().oid() as u32) == Some(e)
+            }
             Type::Base(id) => self.base.types.contains_key(&id),
             Type::Composite(id) => self.base.composites.contains_key(&id),
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
@@ -447,7 +466,9 @@ impl Registry {
                 return Err(invalid());
             }
             if definition.array_oid.is_some() {
-                if definition.range.is_some()
+                if (definition.range.is_some()
+                    && (definition.multirange_oid.is_none()
+                        || definition.array_oid != oid.checked_add(2)))
                     || definition.label_oids.len() != definition.labels.len()
                     || !names.insert(definition.array_name())
                 {

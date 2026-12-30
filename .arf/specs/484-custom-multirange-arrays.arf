@@ -1,0 +1,15 @@
+what = "Resolve arrays of user multiranges for stored columns and expressions."
+why = "Usage privileges on multiranges also apply through their generated arrays."
+how = "Reserve a companion array OID, resolve array elements through their registry and retain dependencies on the owning range."
+backup = "Reject unresolved array identities and unsupported binary formats explicitly."
+[context]
+id = "484-custom-multirange-arrays"
+status = "complete"
+branch = "feat/custom-multirange-arrays"
+depends_on = ["476-multirange-arrays","473-multirange-names"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/multirangetypes.sql","src/backend/commands/typecmds.c"]
+acceptance = ["Check stored columns, array expressions, catalog identities and restart against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/custom_multirange_arrays.py","make lint"]
+evidence = ["docs/CUSTOM-MULTIRANGE-ARRAYS.md"]

@@ -42,6 +42,7 @@ pub enum Element {
     Timestamp,
     Timestamptz,
     Enum(u32, u32),
+    UserMultiRange(MultiKind, u32),
     PgLsn,
     Uuid,
     Json,
@@ -150,6 +151,7 @@ impl Element {
             Self::Timestamp => Type::Timestamp(None),
             Self::Timestamptz => Type::Timestamptz(None),
             Self::Enum(oid, _) => Type::Enum(oid),
+            Self::UserMultiRange(kind, _) => Type::MultiRange(kind),
             Self::PgLsn => Type::PgLsn,
             Self::Uuid => Type::Uuid,
             Self::Json => Type::Json,
@@ -173,6 +175,14 @@ impl Element {
             Self::Inet => Type::Inet,
         }
     }
+    pub fn resolve(ty: Type, registry: Option<&super::enums::Registry>) -> Option<Self> {
+        if let Type::MultiRange(kind @ (MultiKind::User(..) | MultiKind::Text(_))) = ty {
+            let element = registry?.array_element(kind.range().oid() as u32)?;
+            return (element.ty() == ty).then_some(element);
+        }
+        Self::from_type(ty)
+    }
+
     pub fn from_type(ty: Type) -> Option<Self> {
         Some(match ty {
             Type::Int4 => Self::Int4,
@@ -224,7 +234,7 @@ impl Element {
             Self::Date => 1182,
             Self::Timestamp => 1115,
             Self::Timestamptz => 1185,
-            Self::Enum(_, oid) => oid as i32,
+            Self::Enum(_, oid) | Self::UserMultiRange(_, oid) => oid as i32,
             Self::PgLsn => 3221,
             Self::Uuid => 2951,
             Self::Json => 199,
@@ -264,6 +274,7 @@ impl Element {
             Self::Timestamp => "_timestamp",
             Self::Timestamptz => "_timestamptz",
             Self::Enum(..) => "_enum",
+            Self::UserMultiRange(..) => "_multirange",
             Self::PgLsn => "_pg_lsn",
             Self::Uuid => "_uuid",
             Self::Json => "_json",
@@ -306,6 +317,7 @@ impl Element {
             Self::Timestamp => "timestamp without time zone[]",
             Self::Timestamptz => "timestamp with time zone[]",
             Self::Enum(..) => "enum[]",
+            Self::UserMultiRange(..) => "multirange[]",
             Self::PgLsn => "pg_lsn[]",
             Self::Uuid => "uuid[]",
             Self::Json => "json[]",
@@ -1026,6 +1038,7 @@ fn require_binary(element: Element) -> Result<()> {
     if matches!(
         element,
         Element::Domain(_)
+            | Element::UserMultiRange(..)
             | Element::Scalar(_)
             | Element::Int4MultiRange
             | Element::NumMultiRange
@@ -1228,6 +1241,7 @@ fn decode_element(
         }
         Element::TsQuery => Value::TsQuery(super::tsquery::from_binary(raw)?),
         Element::Enum(..)
+        | Element::UserMultiRange(..)
         | Element::Domain(_)
         | Element::Int4MultiRange
         | Element::NumMultiRange

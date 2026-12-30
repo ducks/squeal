@@ -39,7 +39,7 @@ impl Catalog {
         let registry = self.enums.as_mut().unwrap();
         let uses_type = |ty| {
             matches!(ty,Type::Range(crate::sql::ranges::Kind::User(id,_)) if id==oid)
-                || matches!(ty,Type::MultiRange(kind) if kind.range().oid() as u32 == oid)
+                || matches!(ty,Type::MultiRange(kind) | Type::Array(Element::UserMultiRange(kind,_)) if kind.range().oid() as u32 == oid)
                 || matches!(ty,Type::Enum(id)|Type::Array(Element::Enum(id,_)) if id==oid)
         };
         match change {
@@ -456,7 +456,7 @@ impl Catalog {
                         format!("type \"{companion}\" already exists"),
                     ));
                 }
-                2
+                3
             }
             Some(_) => 1,
         };
@@ -500,7 +500,8 @@ impl Catalog {
         let def = &self.enum_types().definitions[&oid];
         let next = u64::from(oid)
             + 1
-            + u64::from(def.array_oid.is_some() || def.multirange_oid.is_some())
+            + u64::from(def.array_oid.is_some())
+            + u64::from(def.multirange_oid.is_some())
             + def.label_oids.len() as u64;
         self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(next));
         self.enum_type_catalog.take();

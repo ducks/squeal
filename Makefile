@@ -140,6 +140,7 @@ test-array-constructors:
 	cargo build --bin squeal
 	python3 tests/array_constructors.py
 	python3 tests/multirange_arrays.py
+	python3 tests/custom_multirange_arrays.py
 
 test-scalar-array:
 	cargo build --bin squeal

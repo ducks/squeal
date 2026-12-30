@@ -889,7 +889,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             rows.push(vec![
                 Value::Integer(array_oid.into()),
                 Value::Text(def.array_name()),
-                Value::Integer(oid.into()),
+                Value::Integer(def.multirange_oid.unwrap_or(oid).into()),
                 Value::Byte(b','),
                 Value::Procedure(750),
                 Value::Byte(b'b'),
