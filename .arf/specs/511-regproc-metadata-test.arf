@@ -1,0 +1,15 @@
+what = "Verify regproc lookup of real support functions after catalog expansion."
+why = "The old unknown-name test includes boolout, now a registered PostgreSQL procedure."
+how = "Check both directions of its pinned OID and retain rejection coverage for a missing name."
+backup = "Keep schema and case mismatch checks."
+[context]
+id = "511-regproc-metadata-test"
+status = "complete"
+branch = "feat/regproc-metadata-test"
+depends_on = ["505-type-sanity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat"]
+acceptance = ["Verify boolout lookup and round trip alongside the full unit suite."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/TYPE-SANITY.md"]

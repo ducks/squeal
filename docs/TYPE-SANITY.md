@@ -55,3 +55,14 @@ The script also needs implicit composite row types for relations, further
 pg_attribute and pg_class fields, a regression C routine and broader
 aclitem and regtype array support. Extension layouts and user-defined
 types without allocated support procedure OIDs remain partial.
+
+## Procedure lookup (511)
+
+The merged unit suite initially treated boolout as an unknown function.
+The pinned pg_proc.dat registers it at OID 1243. The inventory test now
+checks lookup in both directions and still rejects a missing function.
+This changes only unit expectations. Run
+`make lint && RUST_MIN_STACK=8388608 make test`.
+All 490 active Rust and 26 Python unit tests passed, with six Rust tests
+ignored. The catalog exposes support function identities independently
+of whether each function is callable.
