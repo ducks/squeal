@@ -2,8 +2,8 @@
 
 ## In-memory SQL compatibility
 
-At 2983b7cf, Squeal passed **116 of 235** unchanged PostgreSQL 18.7
-files in memory. The [qualified list](../evidence/milestones/540-upstream-catalogs.json) was unchanged.
+At 7b545bb4, Squeal passed **116 of 235** unchanged PostgreSQL 18.7
+files in memory. The [qualified list](../evidence/milestones/549-upstream-metadata.json) was unchanged.
 Reaching 202 requires 86 more files.
 
 Both engines independently passed all 85 standalone files. Squeal
@@ -12,7 +12,7 @@ passed setup alone. The full run finished with pg_regress exit 1 and
 collate.icu.utf8 skipped its checks and select_distinct_on depends on
 a failed create_index. Five files failed directly and 114 were blocked.
 
-The [recorded evidence](../evidence/milestones/549-upstream-metadata.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/558-upstream-catalog-checks.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -26,6 +26,53 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Catalog checks (558)
+
+The opr_sanity diff changed from 844 to 697 added and removed
+lines against the pinned output, measured with `diff -U0`. The file
+still fails. The other four direct failures have unchanged difference counts.
+
+The [pseudo-type inventory](PSEUDO-TYPES.md) covers input and output
+links. [Procedure costs](PROCEDURE-COSTS.md) expose planner metadata
+without implementing the planner callbacks. [Builtin descriptions](CATALOG-DESCRIPTIONS.md)
+come from the pinned catalog and are available locally.
+[Vector expansion](VECTOR-EXPANSION.md) pairs elements by position
+before [joining derived rows](DERIVED-JOIN-PROBES.md) with attribute
+and [OID operator class](OID-OPERATOR-CLASS.md) metadata.
+
+The complete schedule also exercised [range coercibility](RANGE-COERCIBILITY.md)
+that the isolated index run missed. The [inventory checks](PSEUDO-INVENTORY.md)
+now compare pseudo-types in both text and binary formats.
+
+Five added ERROR lines remain in opr_sanity, down from 18. One involves
+a correlated ARRAY expression. Two NOT EXISTS queries refer to outer
+columns inside binary_coercible. The others require amvalidate and a
+btequalimage procedure reference. The largest remaining differences are
+the lists of leakproof routines and operator family strategies. Removing
+the five errors alone would still leave missing rows.
+
+Run the release commands above and these checks in the Nix shell
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+make test-sql
+make test-storage
+cargo build --bin squeal
+for t in type_metadata type_sanity routine_languages catalog_descriptions \
+    extension_comments relation_comments init_privs correlated_exists \
+    vector_expansion multirange_unnest lateral_input_info comma_joins \
+    index_opclasses index_attribute; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+The combined checks cover 203 types, 324 support routines, 706 built-in
+procedures and 712 descriptions. All three unchanged index expansion
+queries matched. Strict lint passed on Rust 1.86 and 1.99.1. The test
+runs passed 490 Rust tests with six ignored, 26 Python tests, 2,108 SQL
+differential statements and 205 storage tests.
 
 ## Catalog metadata (549)
 
