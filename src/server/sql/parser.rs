@@ -5215,10 +5215,14 @@ impl Parser<'_> {
                 if self.eat("attribute") {
                     self.identifier()?;
                     let ty = self.datatype()?;
+                    let component = match ty {
+                        Type::MultiRange(kind) => Type::Range(kind.range()),
+                        other => other,
+                    };
                     if let Type::Range(super::ranges::Kind::User(
                         _,
                         super::ranges::Definition::Int4Composite(id, _),
-                    )) = ty
+                    )) = component
                     {
                         if self
                             .enums
