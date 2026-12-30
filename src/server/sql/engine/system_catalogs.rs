@@ -1403,8 +1403,17 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'p'))
                 .count(),
-            6
+            8
         );
+        for (oid, name) in [(269, "table_am_handler"), (325, "index_am_handler")] {
+            let row = types
+                .rows
+                .iter()
+                .find(|row| row[0] == Value::Integer(oid))
+                .unwrap();
+            assert_eq!(row[1], Value::Text(name.into()));
+            assert_eq!(row[5], Value::Byte(b'p'));
+        }
         let jsonb = types
             .rows
             .iter()
