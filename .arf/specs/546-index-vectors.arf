@@ -1,0 +1,15 @@
+what = "Expose pg_index key collations and ordering options"
+why = "Catalog checks require vectors over key columns only"
+how = "Derive metadata from indexed types and stored ordering and preserve included columns in indkey"
+backup = "Keep expression resolution bounded by the existing index descriptor"
+[context]
+id = "546-index-vectors"
+status = "complete"
+branch = "feat/index-vectors"
+depends_on = ["545-array-bounds"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/index_attribute.py","make lint"]
+evidence = ["docs/INDEX-VECTORS.md"]

@@ -6,6 +6,10 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
         .tables
         .values()
         .find(|t| t.index_names().any(|i| i == name))?;
+    index_columns(catalog, t, name)
+}
+
+fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<Vec<Column>> {
     let attrs = if let Some(i) = t.primary_key.as_ref().filter(|i| i.name == name) {
         i.columns.iter().chain(&i.include).map(|x| x + 1).collect()
     } else if let Some(i) = t.unique_indexes.iter().find(|i| i.name == name) {
@@ -136,6 +140,42 @@ fn vector(classes: impl Iterator<Item = Option<i64>>) -> Value {
         .map(|c| c.map(|n| n.to_string()))
         .collect::<Option<Vec<_>>>()
         .map_or(Value::Null, |v| Value::Scalar(OidVector, v.join(" ")))
+}
+
+pub(super) fn bootstrap_collations(rel: u32, key: &[usize]) -> Value {
+    vector(key.iter().map(|&num| {
+        crate::sql::regclass::bootstrap::ATTRIBUTES
+            .iter()
+            .find(|a| a.0 == i64::from(rel) && a.4 == num as i64)
+            .map(|a| a.9)
+    }))
+}
+
+pub(super) fn collations(catalog: &Catalog, table: &Table, index: &str, keys: &[usize]) -> Value {
+    let expressions = keys
+        .contains(&0)
+        .then(|| index_columns(catalog, table, index))
+        .flatten();
+    vector(keys.iter().enumerate().map(|(i, &num)| {
+        let column = if num == 0 {
+            expressions.as_ref()?.get(i)?
+        } else {
+            table.columns.get(num - 1)?
+        };
+        Some(system_catalogs::collation(column.ty).into())
+    }))
+}
+
+// B-tree option bits are INDOPTION_DESC and INDOPTION_NULLS_FIRST.
+// Included columns have no ordering flags or collation entries.
+pub(super) fn options(order: Option<&[crate::sql::parser::IndexOrder]>, keys: usize) -> Value {
+    let flags = (0..keys)
+        .map(|i| {
+            let key = order.and_then(|v| v.get(i)).copied().unwrap_or_default();
+            (u8::from(key.descending) | (u8::from(key.nulls_first) << 1)).to_string()
+        })
+        .collect::<Vec<_>>();
+    Value::Scalar(crate::sql::discovery::Kind::Int2Vector, flags.join(" "))
 }
 
 pub(super) fn bootstrap(rel: u32, key: &[usize]) -> Value {
