@@ -1,0 +1,15 @@
+what = "Verify the function inventory's negative radix expressions."
+why = "The inventory runs each with -1 but currently expects the generic NULL result."
+how = "Assert the PostgreSQL int4 bit patterns for all three expressions."
+backup = "Retain the separate live comparison for typed NULLs, ambiguity and wider inputs."
+[context]
+id = "501-radix-inventory"
+status = "complete"
+branch = "feat/radix-inventory"
+depends_on = ["499-integer-radix"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/strings.sql"]
+acceptance = ["Verify the complete inventory and unit suite on the combined revision."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/INTEGER-RADIX.md"]
