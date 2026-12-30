@@ -1,0 +1,15 @@
+what = "Expand multiple unnest calls in a SELECT list"
+why = "PostgreSQL expands catalog vectors together by position"
+how = "Use the lateral table function executor and null pad shorter arrays"
+backup = "Reject unsupported mixed projection shapes explicitly"
+[context]
+id = "553-vector-expansion"
+status = "complete"
+branch = "feat/vector-expansion"
+depends_on = ["549-upstream-metadata"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/vector_expansion.py","make lint"]
+evidence = ["docs/VECTOR-EXPANSION.md"]

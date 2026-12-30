@@ -3924,6 +3924,7 @@ fn prepare_select_arm<'a>(
     };
     let mut aggregates = Vec::new();
     let mut window = None;
+    let mut expansions = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
     let mut positions = Vec::new();
     for item in select.items {
@@ -4053,6 +4054,21 @@ fn prepare_select_arm<'a>(
                     bound.label = alias;
                 }
                 projections.push(bound);
+            }
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if name == "unnest" && args.len() == 1 => {
+                let arg = bind::bind_with_aliases(&args[0], &columns, &aliases, binding)?;
+                projections.push(Bound {
+                    kind: Kind::Column(columns.len() + expansions.len()),
+                    ty: table_function::element(arg.ty)?,
+                    label: alias.unwrap_or(name),
+                });
+                expansions.push(arg);
             }
             Item::Expr(expr, alias) => {
                 let mut bound = match aggregate::bind_aggregate(
@@ -4191,6 +4207,27 @@ fn prepare_select_arm<'a>(
         .as_ref()
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases, binding))
         .transpose()?;
+    if !expansions.is_empty() {
+        if columns.len() + expansions.len() > MAX_SOURCE_COLUMNS {
+            return Err(limit("unnest column limit exceeded"));
+        }
+        if plans.len() > 1
+            || !aggregates.is_empty()
+            || !group_by.is_empty()
+            || having.is_some()
+            || window.is_some()
+            || distinct_on.is_some()
+            || projections
+                .iter()
+                .any(|e| matches!(e.kind, Kind::RowNumber | Kind::Lag(_) | Kind::Txid(..)))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported unnest projection context",
+            ));
+        }
+        plans.push(table_function::targets(expansions, filter.take())?);
+    }
     let parameter_count = parameter_types.len();
     let parameter_types = if let Some(context) = inference.filter(|_| !union_arm) {
         resolve_unknown_projections(&mut projections)?;
@@ -4412,6 +4449,9 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
             }
         }
         SourceKind::TableFunction(function) => {
+            if let Some(filter) = &mut function.input_filter {
+                super::inference::finish(filter)?;
+            }
             for arg in &mut function.args {
                 super::inference::finish(arg)?;
             }
