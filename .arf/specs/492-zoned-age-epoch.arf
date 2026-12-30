@@ -1,0 +1,15 @@
+what = "Compute symbolic ages for zoned instants and convert Unix seconds to timestamptz."
+why = "The remaining PostgreSQL timestamptz checks include calendar differences and floating-point Unix input."
+how = "Use each instant's local calendar fields in chronological order and round epoch seconds on the PostgreSQL time scale."
+backup = "Return explicit range errors for NaN, invalid infinities and overflow."
+[context]
+id = "492-zoned-age-epoch"
+status = "complete"
+branch = "feat/zoned-age-epoch"
+depends_on = ["469-zoned-parts"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare unchanged age and to_timestamp cases plus finite differences across clock changes, NULL and overflow."]
+validation = ["cargo build --bin squeal && python3 tests/zoned_age_epoch.py","make lint"]
+evidence = ["docs/ZONED-AGE-EPOCH.md"]

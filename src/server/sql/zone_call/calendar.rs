@@ -7,6 +7,7 @@ const EPOCH: i64 = 2_451_545;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Function {
+    Epoch,
     MakeDate,
     MakeInterval,
     MakeTime,
@@ -33,6 +34,7 @@ pub(super) fn bind(
             clock_types::INTERVAL,
             &[Int4, Int4, Int4, Int4, Int4, Int4, Float8],
         ),
+        ("to_timestamp", [_]) => (Function::Epoch, Timestamptz(None), &[Float8]),
         ("make_date", [_, _, _]) => (Function::MakeDate, Date, &[Int4; 3]),
         ("make_timestamp", [_, _, _, _, _, _]) => (
             Function::MakeTimestamp,
@@ -361,6 +363,27 @@ pub(super) fn evaluate(
                 Float8(s),
             ],
         ) => clock_types::make_interval([*y, *m, *w, *d, *h, *min], s.get()),
+        (Function::Epoch, [Float8(input)]) => {
+            let seconds = input.get();
+            if seconds.is_nan() {
+                return Err(SqlError::new("22008", "timestamp cannot be NaN"));
+            }
+            if seconds.is_infinite() {
+                return Ok(Timestamptz(if seconds.is_sign_negative() {
+                    i64::MIN
+                } else {
+                    i64::MAX
+                }));
+            }
+            let micros = ((seconds - 946_684_800.0) * 1_000_000.0).round_ties_even() as i64;
+            if !(timestamp::MIN_TIMESTAMP..timestamp::END_TIMESTAMP).contains(&micros) {
+                return Err(SqlError::new(
+                    "22008",
+                    format!("timestamp out of range: \"{}\"", float8::render(*input, -9)),
+                ));
+            }
+            Ok(Timestamptz(micros))
+        }
         (Function::MakeDate, [Integer(y), Integer(m), Integer(d)]) => {
             Ok(Date(calendar_days(*y, *m, *d, false)? as i32))
         }
