@@ -86,6 +86,8 @@ impl Session {
         let allowed = match statement {
             Administration(
                 crate::sql::parser::Administration::Owner(..)
+                | crate::sql::parser::Administration::RangeOwner(..)
+                | crate::sql::parser::Administration::RangeUsage(..)
                 | crate::sql::parser::Administration::Operator(_)
                 | crate::sql::parser::Administration::CreateRole { .. }
                 | crate::sql::parser::Administration::RoleCommand(_)
@@ -104,7 +106,9 @@ impl Session {
                     && crate::sql::parser::function::empty_block(&body.source)?
             }
             CastDdl(ddl) => matches!(ddl.as_ref(), crate::sql::base::Ddl::Composite(..)),
-            CreateEnum(..) | CreateRange(..) => true,
+            CreateEnum(..)
+            | CreateRange(..)
+            | ChangeEnum(_, crate::sql::parser::EnumChange::Drop) => true,
             CreateSchema(_) | CreateSequence(..) | AlterDefault(..) | AlterSequenceOwner(..) => {
                 true
             }
@@ -441,7 +445,9 @@ impl Session {
             context.check_timeout()?;
             return Ok(output);
         }
+        let public = snapshot.unwrap_or(&db.catalog);
         let source = match &mut statement {
+            Statement::Create(..) => Some(public),
             Statement::CreateAs(name, ..) if name.schema.as_deref() == Some("pg_temp") => {
                 name.schema = None;
                 Some(snapshot.unwrap_or(&db.catalog))
@@ -456,13 +462,9 @@ impl Session {
             Statement::LockRows(_) => Some(None),
             _ => None,
         };
-        let result = if matches!(statement, Statement::Select(_) | Statement::Explain(..)) {
-            working.with_public_ranges(snapshot.unwrap_or(&db.catalog), |catalog| {
-                engine::execute_from(statement, catalog, context, &mut Vec::new(), source)
-            })
-        } else {
-            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)
-        };
+        let result = working.with_public_ranges(public, |catalog| {
+            engine::execute_from(statement, catalog, context, &mut Vec::new(), source)
+        });
         let output = match result {
             Ok(output) => output,
             Err(error) => {

@@ -45,6 +45,10 @@ impl Privileges {
             || self.rights.iter().any(|(id, r)| {
                 (!c.routines.definitions.contains_key(id)
                     && c.enum_types().definition(*id).is_none()
+                    && c.enum_types()
+                        .definitions
+                        .get(id)
+                        .is_none_or(|d| d.range.is_none())
                     && !c.enum_types().base.composites.contains_key(id))
                     || r.iter().any(|n| *n != 0 && !roles.contains(n))
             })

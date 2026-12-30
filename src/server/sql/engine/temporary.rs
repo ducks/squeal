@@ -11,7 +11,7 @@ pub(super) struct Temporary {
 }
 
 impl Catalog {
-    // Make range constructors visible to a temporary-table read for the
+    // Make range types visible to temporary table operations for the
     // duration of one statement. Never retain the public definitions in
     // session state after rollback or DROP TYPE.
     pub(in crate::sql) fn with_public_ranges<T>(

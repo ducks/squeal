@@ -656,6 +656,7 @@ fn type_catalog() -> Table {
                 ("typcollation", Type::Oid),
                 ("typowner", Type::Oid),
                 ("typrelid", Type::Oid),
+                ("typacl", Type::AclArray),
             ],
         ),
         rows: inputs
@@ -755,6 +756,7 @@ fn type_catalog() -> Table {
                     Value::Integer(collation(ty).into()),
                     Value::Integer(10),
                     Value::Integer(0),
+                    Value::Null,
                 ]
             })
             .collect::<Vec<_>>()
@@ -833,7 +835,15 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                     .domain(oid)
                     .map_or(0, |d| collation(d.base()).into()),
             ),
-            Value::Integer(catalog.relation_owner(oid).into()),
+            Value::Integer(
+                catalog
+                    .relation_owner(
+                        registry
+                            .multirange(oid)
+                            .map_or(oid, |kind| kind.range().oid() as u32),
+                    )
+                    .into(),
+            ),
             Value::Integer(
                 registry
                     .definitions
@@ -842,6 +852,11 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                     .unwrap_or(0)
                     .into(),
             ),
+            if kind == b'r' {
+                catalog.namespaces.acls.range_acl(oid)
+            } else {
+                Value::Null
+            },
         ]);
     };
     for (kind, name) in [
@@ -901,6 +916,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                 }),
                 Value::Integer(catalog.relation_owner(oid).into()),
                 Value::Integer(0),
+                Value::Null,
             ]);
         }
     }

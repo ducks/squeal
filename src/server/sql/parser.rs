@@ -4929,6 +4929,14 @@ impl Parser<'_> {
             if privileges == 1 && self.eat("type") {
                 let target = self.datatype()?;
                 self.expect(if grant { "to" } else { "from" })?;
+                if matches!(
+                    target,
+                    Type::Range(super::ranges::Kind::User(..)) | Type::MultiRange(_)
+                ) {
+                    return Ok(
+                        Administration::RangeUsage(target, self.identifier()?, grant).statement(),
+                    );
+                }
                 return Ok(Administration::Grant(Box::new(Grant {
                     grant,
                     object: Target::Type(target),
@@ -5197,7 +5205,15 @@ impl Parser<'_> {
                 ));
             }
             if self.eat("type") {
+                let start = self.cursor;
                 let name = self.relation_name()?;
+                if self.is("owner") {
+                    self.cursor = start;
+                    let ty = self.datatype()?;
+                    self.expect("owner")?;
+                    self.expect("to")?;
+                    return Ok(Administration::RangeOwner(ty, self.identifier()?).statement());
+                }
                 if self.eat("rename") {
                     let change = if self.eat("value") {
                         let old = self.string_literal()?;

@@ -1,0 +1,15 @@
+what = "Transfer range ownership and enforce range USAGE for multiranges and their array columns."
+why = "PostgreSQL links companion privileges and ownership to the range, including owner revocation and SET ROLE."
+how = "Use range OIDs for owner and grant metadata. Check switched-role DDL against the active catalog and report owner and ACL in pg_type."
+backup = "Reject separate multirange ownership and privileges. Keep unrelated switched-role statements restricted."
+[context]
+id = "481-multirange-owner"
+status = "complete"
+branch = "feat/multirange-owner"
+depends_on = ["264-type-ownership","462-custom-multiranges"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/backend/catalog/aclchk.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare role switches, changes of ownership, range privileges, permission failures, catalog metadata and recovery against PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/multirange_owner.py && python3 tests/type_ownership.py"]
+evidence = ["docs/MULTIRANGE-OWNER.md"]

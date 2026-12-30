@@ -102,6 +102,9 @@ impl Catalog {
                     self.check_relation_owner(actor, &name.name, "relation")?
                 }
             }
+            ChangeEnum(name, crate::sql::parser::EnumChange::Drop) => {
+                self.check_drop_range(name, actor)?;
+            }
             AlterDefault(name, ..) => self.check_relation_owner(actor, &name.name, "table")?,
             AlterSequenceOwner(name, owner) => {
                 self.check_relation_owner(actor, &name.name, "sequence")?;
@@ -194,6 +197,17 @@ impl Catalog {
             for db in self.databases.values_mut().filter(|db| db.owner == source) {
                 db.owner = target;
             }
+        }
+        let transfers = self
+            .enum_types()
+            .definitions
+            .iter()
+            .filter_map(|(&id, d)| {
+                (d.range.is_some() && self.namespaces.acls.owner_id(id) == source).then_some(id)
+            })
+            .collect::<Vec<_>>();
+        for id in transfers {
+            self.namespaces.acls.transfer_usage(id, source, target);
         }
         let acl = &mut self.namespaces.acls;
         for id in acl

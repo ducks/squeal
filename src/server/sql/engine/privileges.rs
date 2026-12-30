@@ -1,6 +1,7 @@
 use super::*;
 mod objects;
 mod owned;
+mod ranges;
 mod roles;
 mod tables;
 use crate::sql::{
