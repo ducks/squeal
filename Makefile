@@ -384,6 +384,7 @@ test-numeric-ranges:
 	python3 tests/multirange_names.py
 	python3 tests/multirange_unnest.py
 	python3 tests/multirange_storage.py
+	python3 tests/numeric_multirange_bounds.py
 	python3 tests/int4multirange_storage.py
 	python3 tests/range_aggregates.py
 	python3 tests/gist_ranges.py

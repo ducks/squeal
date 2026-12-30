@@ -65,7 +65,19 @@ impl MultiKind {
     ];
 
     pub fn input(self, text: &str, context: EvaluationContext) -> Result<Value> {
-        let parts = int4range::parse_parts(text, |part| self.range().input(part, context))?;
+        let kind = self.range();
+        // Short exponent literals may expand substantially before overlapping
+        // ranges can be merged. Bound that intermediate work separately.
+        let mut remaining = 8 * 1024 * 1024usize;
+        let parts = int4range::parse_parts(text, kind.text_limit(), |part| {
+            let value = kind.input(part, context)?;
+            if kind == Kind::Numeric {
+                remaining = remaining.checked_sub(value.bytes()).ok_or_else(|| {
+                    SqlError::new("54000", "numeric multirange expansion limit exceeded")
+                })?;
+            }
+            Ok(value)
+        })?;
         union(parts, Type::MultiRange(self))
     }
 }
@@ -133,7 +145,10 @@ fn finish(parts: Vec<Value>, output_type: Type) -> Result<Value> {
     if output_type == Type::Int4MultiRange {
         return int4range::multirange::Op::Construct.evaluate(&parts);
     }
-    if output(&parts, Default::default()).len() > int4range::MAX_INPUT {
+    let Type::MultiRange(kind) = output_type else {
+        unreachable!()
+    };
+    if output(&parts, Default::default()).len() > kind.range().text_limit() {
         return Err(SqlError::new("54000", "multirange output too long"));
     }
     Ok(Value::MultiRange(parts))
