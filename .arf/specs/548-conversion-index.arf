@@ -1,0 +1,15 @@
+what = "Register the conversion catalog OID index"
+why = "Generated relations with OIDs require indexed lookup and uniqueness checks"
+how = "Link the pinned primary key identity to the engine index registry and compare its metadata"
+backup = "Keep the generated primary descriptor as the reference for index identity"
+[context]
+id = "548-conversion-index"
+status = "complete"
+branch = "feat/conversion-index"
+depends_on = ["541-conversion-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/catalog_oid_indexes.py","make lint"]
+evidence = ["docs/CONVERSION-INDEX.md"]

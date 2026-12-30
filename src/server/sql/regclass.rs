@@ -108,6 +108,7 @@ pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
     ("pg_proc", "pg_proc_oid_index", 2690),
     ("pg_rewrite", "pg_rewrite_oid_index", 2692),
     ("pg_cast", "pg_cast_oid_index", 2660),
+    ("pg_conversion", "pg_conversion_oid_index", 2670),
     ("pg_class", "pg_class_oid_index", 2662),
     ("pg_authid", "pg_authid_oid_index", 2677),
     ("pg_am", "pg_am_oid_index", 2652),
