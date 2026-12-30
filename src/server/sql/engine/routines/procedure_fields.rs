@@ -1,0 +1,149 @@
+use super::*;
+use crate::sql::{
+    array::{Array, Dimension, Element},
+    routines::Signature,
+};
+
+fn array(element: Element, values: Vec<Value>) -> Value {
+    if values.is_empty() {
+        return Value::Null;
+    }
+    Value::Array(Box::new(Array {
+        element,
+        dimensions: vec![Dimension {
+            lower: 1,
+            length: values.len(),
+        }],
+        values,
+    }))
+}
+
+// Builtin signatures with named or OUT parameters in the pinned inventory.
+fn builtin_args(oid: u32) -> (&'static [i64], &'static [u8], &'static [&'static str]) {
+    match oid {
+        3538 => (&[], b"", &["value", "delimiter"]),
+        6211 => (
+            &[25; 6],
+            b"iioooo",
+            &[
+                "value",
+                "type_name",
+                "message",
+                "detail",
+                "hint",
+                "sql_error_code",
+            ],
+        ),
+        3423 => (
+            &[2205, 2205, 2205, 16, 23],
+            b"ioooo",
+            &["rootrelid", "relid", "parentrelid", "isleaf", "level"],
+        ),
+        3425 => (&[2205, 2205], b"io", &["partitionid", "relid"]),
+        _ => (&[], b"", &[]),
+    }
+}
+
+fn user_args(sig: &Signature) -> [Value; 3] {
+    let mut args: Vec<_> = sig
+        .args
+        .iter()
+        .map(|(name, ty)| (name.as_deref().unwrap_or_default(), *ty, b'i'))
+        .collect();
+    for output in &sig.outputs {
+        if let Some(i) = output.input {
+            args[i].2 = b'b';
+        }
+    }
+
+    for (added, output) in sig.outputs.iter().filter(|o| o.input.is_none()).enumerate() {
+        let i = output.before_input.unwrap_or(sig.args.len()) + added;
+        args.insert(
+            i,
+            (
+                output.name.as_str(),
+                output.ty,
+                if sig.setof { b't' } else { b'o' },
+            ),
+        );
+    }
+    let names = if args.iter().any(|a| !a.0.is_empty()) {
+        array(
+            Element::Text,
+            args.iter().map(|a| Value::Text(a.0.into())).collect(),
+        )
+    } else {
+        Value::Null
+    };
+    if sig.outputs.is_empty() {
+        return [Value::Null, Value::Null, names];
+    }
+    [
+        array(
+            Element::Oid,
+            args.iter()
+                .map(|a| Value::Integer(a.1.oid().into()))
+                .collect(),
+        ),
+        array(
+            Element::Char,
+            args.iter().map(|a| Value::Byte(a.2)).collect(),
+        ),
+        names,
+    ]
+}
+
+pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
+    let Value::Integer(id) = row[0] else {
+        unreachable!()
+    };
+    let oid = id as u32;
+    let definition = catalog.routines.definitions.get(&oid);
+    let sig = definition.and_then(|d| d.sql.as_ref());
+    let library = sig
+        .and_then(|s| s.module.as_deref())
+        .or_else(|| crate::sql::conversion_catalog::procedure(oid).map(|(_, library)| library))
+        .or_else(|| match &row[1] {
+            Value::Text(name) if row[14] == Value::Integer(C_LANGUAGE) => match name.as_str() {
+                "hstore_in" => Some("$libdir/hstore"),
+                "vector_in" | "halfvec_in" => Some("$libdir/vector"),
+                _ => None,
+            },
+            _ => None,
+        });
+    // As in pg_attrdef, represent a parsed expression by its SQL source.
+    let body = match oid {
+        879 => Value::Text("SELECT lpad($1, $2, ' ')".into()),
+        880 => Value::Text("SELECT rpad($1, $2, ' ')".into()),
+        _ => definition
+            .filter(|_| sig.is_some_and(|s| s.return_body))
+            .map_or(Value::Null, |d| Value::Text(d.body.clone())),
+    };
+    // Registered builtins and the supported DDL have no argument defaults.
+    row.extend([
+        Value::Integer(0),
+        Value::Null,
+        library.map_or(Value::Null, |s| Value::Text(s.into())),
+        body,
+    ]);
+    row.extend(sig.map_or_else(
+        || {
+            let (types, modes, names) = builtin_args(oid);
+            [
+                array(
+                    Element::Oid,
+                    types.iter().copied().map(Value::Integer).collect(),
+                ),
+                array(
+                    Element::Char,
+                    modes.iter().copied().map(Value::Byte).collect(),
+                ),
+                array(
+                    Element::Text,
+                    names.iter().map(|&n| Value::Text(n.into())).collect(),
+                ),
+            ]
+        },
+        user_args,
+    ));
+}

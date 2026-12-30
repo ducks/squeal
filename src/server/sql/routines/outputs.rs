@@ -27,6 +27,12 @@ impl Signature {
         }
         let mut names = std::collections::BTreeSet::new();
         for output in &self.outputs {
+            if output
+                .before_input
+                .is_some_and(|i| i > self.args.len() || output.input.is_some() || self.setof)
+            {
+                return Err(unsupported());
+            }
             self.validate_result(output.ty)?;
             let name = &output.name;
             if name.is_empty()

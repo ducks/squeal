@@ -1,0 +1,15 @@
+what = "Publish argument and implementation metadata on pg_proc."
+why = "Catalog checks inspect argument defaults, modes and binary paths."
+how = "Compare all registered builtin metadata to PostgreSQL and derive user metadata from stored routines."
+backup = "Keep unsupported procedure definitions explicit."
+[context]
+id = "542-procedure-fields"
+status = "complete"
+branch = "feat/procedure-fields"
+depends_on = ["540-upstream-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare registered signatures and representative user routines to the pinned reference."]
+validation = ["cargo build --bin squeal && python3 tests/routine_languages.py","make lint"]
+evidence = ["docs/PROCEDURE-FIELDS.md"]
