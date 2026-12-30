@@ -3054,6 +3054,8 @@ fn bind_scalar(
                 | Function::Decode
                 | Function::Encode
                 | Function::Chr
+                | Function::RegexpMatch
+                | Function::RegexpSplitToArray
                 | Function::RegexpCount
                 | Function::RegexpInstr
                 | Function::RegexpLike

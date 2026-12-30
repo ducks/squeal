@@ -19,6 +19,10 @@ pub(super) fn bind(
     };
     let (types, result) = match (f, args.as_slice()) {
         (Function::Chr, [_]) => (vec![Type::Int4], Type::Text),
+        (Function::RegexpMatch | Function::RegexpSplitToArray, [_, _] | [_, _, _]) => (
+            vec![Type::Text; args.len()],
+            Type::Array(super::array::Element::Text),
+        ),
         (Function::RegexpCount, [_, _, ..]) if args.len() <= 4 => (
             vec![Type::Text, Type::Text, Type::Int4, Type::Text],
             Type::Int4,
@@ -92,6 +96,9 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
         return Ok(Value::Null);
     }
     match (f, args) {
+        (Function::RegexpMatch | Function::RegexpSplitToArray, _) => {
+            super::text_search_fields::search::scalar(f, args)
+        }
         (Function::Chr, [Value::Integer(n)]) => {
             if *n < 0 {
                 return Err(SqlError::new("22023", "character number must be positive"));

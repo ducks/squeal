@@ -133,6 +133,47 @@ fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Bran
     parse_branch(pattern, None)
 }
 
+// Parse bounds once for atoms and groups. Reject invalid counts before
+// deciding whether the requested repetition can be represented.
+fn repetition(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<usize> {
+    let invalid = || {
+        SqlError::new(
+            "2201B",
+            "invalid regular expression: invalid repetition count(s)",
+        )
+    };
+    let unsupported = || SqlError::new("0A000", "unsupported regular expression syntax");
+    let number = |pattern: &mut std::iter::Peekable<std::str::Chars<'_>>| -> Result<usize> {
+        if !pattern.peek().is_some_and(char::is_ascii_digit) {
+            return Err(unsupported());
+        }
+        let mut n = 0;
+        while let Some(c) = pattern.next_if(char::is_ascii_digit) {
+            n = n * 10 + (c as usize - '0' as usize);
+            if n > 255 {
+                return Err(invalid());
+            }
+        }
+        Ok(n)
+    };
+    let min = number(pattern)?;
+    let max = if pattern.next_if_eq(&',').is_some() {
+        number(pattern)?
+    } else {
+        min
+    };
+    if pattern.next_if_eq(&'}').is_none() {
+        return Err(unsupported());
+    }
+    if max < min {
+        return Err(invalid());
+    }
+    if min != max {
+        return Err(unsupported());
+    }
+    Ok(min)
+}
+
 fn parse_branch(
     pattern: &mut std::iter::Peekable<std::str::Chars<'_>>,
     capture_base: Option<usize>,
@@ -158,11 +199,16 @@ fn parse_branch(
                 continue;
             }
             '(' => {
-                if pattern.peek() == Some(&'?') {
-                    return Err(unsupported());
-                }
-                groups.push((captures.len(), terms.len() + 1, Vec::new()));
-                captures.push((terms.len(), usize::MAX));
+                let group = if pattern.next_if_eq(&'?').is_some() {
+                    if capture_base.is_none() || pattern.next_if_eq(&':').is_none() {
+                        return Err(unsupported());
+                    }
+                    None
+                } else {
+                    captures.push((terms.len(), usize::MAX));
+                    Some(captures.len() - 1)
+                };
+                groups.push((group, terms.len(), terms.len() + 1, Vec::new()));
                 terms.push(Term::Boundary);
                 if capture_base.is_some() {
                     terms.push(Term::Boundary);
@@ -170,7 +216,7 @@ fn parse_branch(
                 continue;
             }
             '|' => {
-                let (_, choice, jumps) = groups.last_mut().ok_or_else(unbalanced)?;
+                let (_, _, choice, jumps) = groups.last_mut().ok_or_else(unbalanced)?;
                 terms[*choice] = Term::Choice(terms.len() + 1);
                 jumps.push(terms.len());
                 terms.push(Term::Jump(0));
@@ -179,12 +225,17 @@ fn parse_branch(
                 continue;
             }
             ')' => {
-                let (group, _, jumps) = groups.pop().ok_or_else(unbalanced)?;
+                let (group, before, _, jumps) = groups.pop().ok_or_else(unbalanced)?;
                 for jump in jumps {
                     terms[jump] = Term::Jump(terms.len());
                 }
-                let (before, _) = captures[group];
-                captures[group].1 = terms.len();
+                if let Some(index) = group {
+                    captures[index].1 = terms.len();
+                }
+                if capture_base.is_some() && pattern.next_if_eq(&'{').is_some() {
+                    repetition(pattern)?;
+                    return Err(unsupported());
+                }
                 let optional = pattern.next_if_eq(&'?').is_some();
                 if pattern.peek() == Some(&'?')
                     || (!optional && matches!(pattern.peek(), Some('+' | '*' | '{')))
@@ -248,19 +299,7 @@ fn parse_branch(
             _ => Atom::Literal(c),
         };
         if capture_base.is_some() && pattern.next_if_eq(&'{').is_some() {
-            let mut n = 0;
-            if !pattern.peek().is_some_and(char::is_ascii_digit) {
-                return Err(unsupported());
-            }
-            while let Some(c) = pattern.next_if(char::is_ascii_digit) {
-                n = n * 10 + (c as usize - '0' as usize);
-                if n > 255 {
-                    return Err(unsupported());
-                }
-            }
-            if pattern.next_if_eq(&'}').is_none() {
-                return Err(unsupported());
-            }
+            let n = repetition(pattern)?;
             replacement::expand(&mut terms, atom, n)?;
             continue;
         }

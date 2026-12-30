@@ -103,7 +103,20 @@ pub enum JoinType {
 pub enum TableFunction {
     Routine(String),
     Unnest,
+    RegexpMatches,
+    RegexpSplitToTable,
     InputErrorInfo,
+}
+
+impl TableFunction {
+    fn single_column(name: &str) -> Option<Self> {
+        match name {
+            "unnest" => Some(Self::Unnest),
+            "regexp_matches" => Some(Self::RegexpMatches),
+            "regexp_split_to_table" => Some(Self::RegexpSplitToTable),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -3316,9 +3329,8 @@ impl Parser<'_> {
         if self.eat("(") {
             if name.catalog_visible() {
                 let function = match name.name.as_str() {
-                    "unnest" => Some(TableFunction::Unnest),
                     "pg_input_error_info" => Some(TableFunction::InputErrorInfo),
-                    _ => None,
+                    other => TableFunction::single_column(other),
                 };
                 if let Some(function) = function {
                     let args = self.arguments()?;
@@ -4087,10 +4099,11 @@ impl Parser<'_> {
                 ),
             ] = items.as_mut_slice()
             {
-                if matches!(name.as_str(), "generate_series" | "unnest") {
+                let table_function = TableFunction::single_column(name);
+                if name == "generate_series" || table_function.is_some() {
                     let args = std::mem::take(args);
-                    sources.push(if name == "unnest" {
-                        Source::TableFunction(TableFunction::Unnest, args, name.clone(), Vec::new())
+                    sources.push(if let Some(function) = table_function {
+                        Source::TableFunction(function, args, name.clone(), Vec::new())
                     } else {
                         Source::Series(name.clone(), args)
                     });

@@ -31,7 +31,7 @@ syntax. Anchors inside groups, variable-width backreferences, lookaround,
 repeated groups, locale-specific folding and b, e and q flags remain
 unsupported. Equal-length paths favor consumption and then the earlier
 alternative. Ambiguous subexpression precedence may differ from PostgreSQL.
-This slice leaves set-returning expressions and split functions for later.
+See [capture arrays and splitting](REGEXP-MATCHES.md) for related functions.
 
 ## Verification
 

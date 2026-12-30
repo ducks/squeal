@@ -1,5 +1,10 @@
 use super::replacement::{Mode, scan};
-use crate::sql::{functions::Function, types::*};
+use crate::sql::{
+    array::{self, Array, Dimension, Element},
+    functions::Function,
+    parser::TableFunction,
+    types::*,
+};
 
 fn number(args: &[Value], index: usize, name: &str, default: usize) -> Result<usize> {
     let Some(Value::Integer(n)) = args.get(index) else {
@@ -63,13 +68,41 @@ pub(in crate::sql) fn evaluate(
     let nth = number(args, 1, "n", 1)?;
     let after = function == Function::RegexpInstr && number(args, 2, "endoption", 0)? == 1;
     let group = number(args, flags_index + 1, "subexpr", 0)?;
-    let mut mode = Mode {
-        first_group: group.saturating_sub(1),
-        ..Default::default()
-    };
+    let (mut mode, _, compact) = options(name, pattern, args.get(flags_index))?;
+    mode.first_group = group.saturating_sub(1);
+    let mut hits = scan::<2>(text, compact.as_deref().unwrap_or(pattern), mode, start - 1)?.hits;
+    if function == Function::RegexpCount {
+        return Ok(Value::Integer(hits.count() as i64));
+    }
+    if function == Function::RegexpLike {
+        return Ok(Value::Bool(hits.next().is_some()));
+    }
+    let range = hits.nth(nth - 1).and_then(|(offset, hit)| {
+        if group == 0 {
+            Some(offset..hit.end as usize - 1)
+        } else {
+            hit.capture(0)
+        }
+    });
+    if function == Function::RegexpSubstr {
+        return Ok(range.map_or(Value::Null, |r| Value::Text(text[r].into())));
+    }
+    let position = range.map_or(0, |r| {
+        let byte = if after { r.end } else { r.start };
+        text[..byte].chars().count() as i64 + 1
+    });
+    Ok(Value::Integer(position))
+}
+
+fn options(
+    name: &str,
+    pattern: &str,
+    flags: Option<&Value>,
+) -> Result<(Mode, bool, Option<String>)> {
+    let mut mode = Mode::default();
     let mut expand = false;
     let mut global = false;
-    if let Some(Value::Text(flags)) = args.get(flags_index) {
+    if let Some(Value::Text(flags)) = flags {
         for flag in flags.chars() {
             match flag {
                 'c' | 'i' => mode.insensitive = flag == 'i',
@@ -94,11 +127,16 @@ pub(in crate::sql) fn evaluate(
             }
         }
     }
-    if global {
-        return Err(SqlError::new(
+    if global && name != "regexp_matches" {
+        let error = SqlError::new(
             "22023",
             format!("{name}() does not support the \"global\" option"),
-        ));
+        );
+        return Err(if name == "regexp_match" {
+            error.hint("Use the regexp_matches function instead.")
+        } else {
+            error
+        });
     }
     if pattern.len() > super::MAX_PATTERN {
         return Err(SqlError::new(
@@ -107,26 +145,108 @@ pub(in crate::sql) fn evaluate(
         ));
     }
     let compact = expand.then(|| expanded(pattern));
-    let mut hits = scan::<2>(text, compact.as_deref().unwrap_or(pattern), mode, start - 1)?;
-    if function == Function::RegexpCount {
-        return Ok(Value::Integer(hits.count() as i64));
+    Ok((mode, global, compact))
+}
+
+fn capacity() -> SqlError {
+    SqlError::new(
+        "54000",
+        "regular expression result exceeds supported limits",
+    )
+}
+
+fn array(values: Vec<Value>) -> Result<Value> {
+    let result = Array {
+        dimensions: vec![Dimension {
+            lower: 1,
+            length: values.len(),
+        }],
+        element: Element::Text,
+        values,
+    };
+    if !array::valid(&result, Element::Text) {
+        return Err(capacity());
     }
-    if function == Function::RegexpLike {
-        return Ok(Value::Bool(hits.next().is_some()));
+    Ok(Value::Array(Box::new(result)))
+}
+
+const MAX_RESULTS: usize = 10_000;
+
+fn captures(name: &str, args: &[Value]) -> Result<Vec<Value>> {
+    let [Value::Text(text), Value::Text(pattern), ..] = args else {
+        return Err(SqlError::new("XX000", "invalid regexp match input"));
+    };
+    let (mode, global, compact) = options(name, pattern, args.get(2))?;
+    // Two byte offsets per capture. A bounded number of slots keeps
+    // memory proportional to the input even for deeply nested patterns.
+    const GROUPS: usize = 12;
+    let scan = scan::<{ 2 * GROUPS }>(text, compact.as_deref().unwrap_or(pattern), mode, 0)?;
+    if scan.groups > GROUPS {
+        return Err(capacity());
     }
-    let range = hits.nth(nth - 1).and_then(|(offset, hit)| {
-        if group == 0 {
-            Some(offset..hit.end as usize - 1)
-        } else {
-            hit.capture(0)
+    let mut rows = Vec::new();
+    for (start, hit) in scan.hits {
+        if rows.len() == MAX_RESULTS {
+            return Err(capacity());
         }
-    });
-    if function == Function::RegexpSubstr {
-        return Ok(range.map_or(Value::Null, |r| Value::Text(text[r].into())));
+        let values = if scan.groups == 0 {
+            vec![Value::Text(text[start..hit.end as usize - 1].into())]
+        } else {
+            (0..scan.groups)
+                .map(|n| {
+                    hit.capture(n)
+                        .map_or(Value::Null, |range| Value::Text(text[range].into()))
+                })
+                .collect()
+        };
+        rows.push(array(values)?);
+        if !global {
+            break;
+        }
     }
-    let position = range.map_or(0, |r| {
-        let byte = if after { r.end } else { r.start };
-        text[..byte].chars().count() as i64 + 1
-    });
-    Ok(Value::Integer(position))
+    Ok(rows)
+}
+
+fn split(name: &str, args: &[Value]) -> Result<Vec<Value>> {
+    let [Value::Text(text), Value::Text(pattern), ..] = args else {
+        return Err(SqlError::new("XX000", "invalid regexp split input"));
+    };
+    let (mode, _, compact) = options(name, pattern, args.get(2))?;
+    let scan = scan::<0>(text, compact.as_deref().unwrap_or(pattern), mode, 0)?;
+    let mut pieces = Vec::new();
+    let mut previous = 0;
+    for (start, hit) in scan.hits {
+        let end = hit.end as usize - 1;
+        // Ignore zero-width separators at either edge or immediately
+        // after another separator. Consuming separators may yield empty fields.
+        if start == end && (start == previous || start == text.len()) {
+            continue;
+        }
+        if pieces.len() + 1 >= MAX_RESULTS {
+            return Err(capacity());
+        }
+        pieces.push(Value::Text(text[previous..start].into()));
+        previous = end;
+    }
+    pieces.push(Value::Text(text[previous..].into()));
+    Ok(pieces)
+}
+
+pub(in crate::sql) fn scalar(function: Function, args: &[Value]) -> Result<Value> {
+    match function {
+        Function::RegexpMatch => Ok(captures("regexp_match", args)?.pop().unwrap_or(Value::Null)),
+        Function::RegexpSplitToArray => array(split("regexp_split_to_array", args)?),
+        _ => unreachable!(),
+    }
+}
+
+pub(in crate::sql) fn rows(function: &TableFunction, args: &[Value]) -> Result<Vec<Value>> {
+    if args.contains(&Value::Null) {
+        return Ok(Vec::new());
+    }
+    match function {
+        TableFunction::RegexpMatches => captures("regexp_matches", args),
+        TableFunction::RegexpSplitToTable => split("regexp_split_to_table", args),
+        _ => unreachable!(),
+    }
 }

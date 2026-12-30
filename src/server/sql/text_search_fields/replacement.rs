@@ -187,12 +187,17 @@ struct Options {
     insensitive: bool,
 }
 
+pub(super) struct Scan<I> {
+    pub(super) groups: usize,
+    pub(super) hits: I,
+}
+
 pub(super) fn scan<'a, const N: usize>(
     text: &'a str,
     pattern: &str,
     mode: Mode,
     start: usize,
-) -> Result<impl Iterator<Item = (usize, Hit<N>)> + 'a> {
+) -> Result<Scan<impl Iterator<Item = (usize, Hit<N>)> + 'a>> {
     if pattern.len() > MAX_PATTERN
         || text.len() > 256 * 1024
         || (pattern.len() + 1).saturating_mul(text.len() + 1) > MAX_STEPS
@@ -220,7 +225,7 @@ pub(super) fn scan<'a, const N: usize>(
     // Visit each character start once, including the end. This guarantees
     // progress after zero-width matches without losing the original anchors.
     let mut consumed = 0;
-    Ok(text
+    let hits = text
         .char_indices()
         .map(|c| c.0)
         .chain([text.len()])
@@ -232,7 +237,8 @@ pub(super) fn scan<'a, const N: usize>(
             }
             consumed = hit.end as usize - 1;
             Some((offset, hit))
-        }))
+        });
+    Ok(Scan { groups: base, hits })
 }
 
 fn replace<const N: usize>(
@@ -241,7 +247,7 @@ fn replace<const N: usize>(
     to: &str,
     options: Options,
 ) -> Result<String> {
-    let hits = scan::<N>(
+    let scan = scan::<N>(
         text,
         pattern,
         Mode {
@@ -253,7 +259,7 @@ fn replace<const N: usize>(
     let mut out = String::new();
     let mut copied = 0;
     let mut expansion = 0;
-    for (i, (offset, hit)) in hits.enumerate() {
+    for (i, (offset, hit)) in scan.hits.enumerate() {
         if options.occurrence != 0 && options.occurrence != i + 1 {
             continue;
         }
