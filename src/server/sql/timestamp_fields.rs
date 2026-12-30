@@ -1,20 +1,44 @@
-//! Fields of timestamps without time zone.
-use super::{clock_types::scaled_part, date, float8::Float8, numeric, types::*};
+//! Calendar and clock fields use local time. Epoch uses the original instant.
+use super::{
+    clock_types::scaled_part, date, float8::Float8, numeric, timezone::TimeZone, types::*,
+};
 
 const SECOND: i64 = 1_000_000;
 const MINUTE: i64 = 60 * SECOND;
 const DAY: i64 = 1440 * MINUTE;
 const UNIX_OFFSET: i64 = 946_684_800 * SECOND;
 
-pub(super) fn part(field: &str, timestamp: i64, float: bool) -> Result<Value> {
+pub(super) fn part(
+    field: &str,
+    timestamp: i64,
+    float: bool,
+    zone: Option<TimeZone>,
+) -> Result<Value> {
     use date::DateField::*;
     let infinite = matches!(timestamp, i64::MAX | i64::MIN);
-    let unit = date::date_field(field, true, infinite)?;
-    let day = date::from_timestamp(timestamp);
+    let ty = if zone.is_some() {
+        Type::Timestamptz(None)
+    } else {
+        Type::Timestamp(None)
+    };
+    let unit = date::date_field(field, ty, infinite)?;
     if infinite {
-        return date::calendar_part(unit, day, float);
+        return date::calendar_part(unit, date::from_timestamp(timestamp), float);
     }
-    let micros = timestamp.rem_euclid(DAY);
+    if matches!(unit, Epoch) {
+        return epoch(timestamp, float);
+    }
+    let east = match zone {
+        Some(zone) => i64::from(zone.offset(timestamp)?.0),
+        None => 0,
+    };
+    // A displayed date can be one day outside the range of a plain
+    // timestamp when an offset crosses a UTC endpoint.
+    let local = timestamp
+        .checked_add(east * SECOND)
+        .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))?;
+    let day = date::from_timestamp(local);
+    let micros = local.rem_euclid(DAY);
     let minute_micros = i128::from(micros % MINUTE);
     match unit {
         Hour => scaled_part(i128::from(micros / (60 * MINUTE)), 0, float, false),
@@ -22,7 +46,9 @@ pub(super) fn part(field: &str, timestamp: i64, float: bool) -> Result<Value> {
         Second => scaled_part(minute_micros, 6, float, false),
         Millisecond => scaled_part(minute_micros, 3, float, false),
         Microsecond => scaled_part(minute_micros, 0, float, false),
-        Epoch => epoch(timestamp, float),
+        Timezone => scaled_part(i128::from(east), 0, float, false),
+        TimezoneHour => scaled_part(i128::from(east / 3600), 0, float, false),
+        TimezoneMinute => scaled_part(i128::from(east / 60 % 60), 0, float, false),
         Julian => julian(day, micros, float),
         _ => date::calendar_part(unit, day, float),
     }

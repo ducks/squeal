@@ -1,0 +1,15 @@
+what = "Extract timestamp fields using the session zone and UTC epoch."
+why = "The timestamptz regression requires calendar, clock and offset fields including nonfinite instants."
+how = "Share timestamp field decoding and calendar arithmetic. Apply the session offset for wall-clock fields and preserve UTC for epoch."
+backup = "Handle nonfinite values before zone lookup. Use checked arithmetic at both finite boundaries."
+[context]
+id = "469-zoned-parts"
+status = "complete"
+branch = "feat/zoned-parts"
+depends_on = ["460-zoned-trunc"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare date_part and EXTRACT in the unmodified upstream queries and across zone transitions, infinities and invalid inputs."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/zoned_parts.py"]
+evidence = ["docs/ZONED-PARTS.md"]
