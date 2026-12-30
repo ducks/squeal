@@ -5,6 +5,8 @@ use super::{
 };
 use sha2::{Digest, Sha256};
 
+mod chars;
+
 pub(super) fn bind(
     f: Function,
     name: &str,
@@ -39,6 +41,12 @@ pub(super) fn bind(
         _ => f,
     };
     let (types, result) = match (f, args.as_slice()) {
+        (Function::UniStr, [_]) => (vec![Type::Text], Type::Text),
+        (Function::Ascii, [_]) => (vec![Type::Text], Type::Int4),
+        (Function::Translate, [_, _, _]) => (vec![Type::Text; 3], Type::Text),
+        (Function::Lpad | Function::Rpad, [_, _] | [_, _, _]) => {
+            (vec![Type::Text, Type::Int4, Type::Text], Type::Text)
+        }
         (Function::SplitPart, [_, _, _]) => (vec![Type::Text, Type::Text, Type::Int4], Type::Text),
         (Function::ToBin | Function::ToOct | Function::ToHex, [_]) => {
             (vec![Type::Int4], Type::Text)
@@ -146,6 +154,24 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
     match (f, args) {
         (Function::RegexpMatch | Function::RegexpSplitToArray, _) => {
             super::text_search_fields::search::scalar(f, args)
+        }
+        (Function::Ascii, [Value::Text(text)]) => {
+            Ok(Value::Integer(text.chars().next().map_or(0, |c| c as i64)))
+        }
+        (Function::UniStr, [Value::Text(text)]) => super::unicode::unistr(text).map(Value::Text),
+        (Function::Translate, [Value::Text(text), Value::Text(from), Value::Text(to)]) => {
+            chars::translate(text, from, to).map(Value::Text)
+        }
+        (
+            Function::Lpad | Function::Rpad,
+            [Value::Text(text), Value::Integer(width), rest @ ..],
+        ) => {
+            let fill = match rest {
+                [] => " ",
+                [Value::Text(fill)] => fill,
+                _ => return Err(SqlError::new("XX000", "invalid padding argument")),
+            };
+            chars::pad(text, *width, fill, f == Function::Lpad).map(Value::Text)
         }
         (Function::SplitPart, [Value::Text(text), Value::Text(separator), Value::Integer(n)]) => {
             Ok(Value::Text(split_part(text, separator, *n)?.to_owned()))

@@ -31,6 +31,11 @@ pub enum Function {
     Initcap = 872,
     Casefold = 6412,
     Position = 849,
+    Ascii = 1620,
+    UniStr = 6198,
+    Translate = 878,
+    Lpad = 873,
+    Rpad = 874,
     StrPos = 868,
     SplitPart = 2088,
     OctetLength = 1374,
@@ -258,6 +263,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("initcap", Function::Initcap),
     ("casefold", Function::Casefold),
     ("position", Function::Position),
+    ("ascii", Function::Ascii),
+    ("unistr", Function::UniStr),
+    ("translate", Function::Translate),
+    ("lpad", Function::Lpad),
+    ("rpad", Function::Rpad),
     ("strpos", Function::StrPos),
     ("split_part", Function::SplitPart),
     ("char_length", Function::CharLength),
@@ -573,6 +583,8 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         6333 => return Some("to_oct"),
         2090 => return Some("to_hex"),
         2009 => return Some("like_escape"),
+        879 => return Some("lpad"),
+        880 => return Some("rpad"),
         1698 | 2014 => return Some("position"),
         2763..=2764 => return Some("regexp_matches"),
         2765..=2766 => return Some("regexp_split_to_table"),
@@ -821,7 +833,9 @@ mod tests {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
-                Function::StrPos
+                Function::Lpad
+                | Function::Rpad
+                | Function::StrPos
                 | Function::TextRight
                 | Function::ToDate
                 | Function::ToNumber
@@ -839,7 +853,10 @@ mod tests {
                 | Function::Repeat => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
-                Function::TsRankCd | Function::Replace | Function::SplitPart => {
+                Function::Translate
+                | Function::TsRankCd
+                | Function::Replace
+                | Function::SplitPart => {
                     format!("SELECT {name}(NULL,NULL,NULL)")
                 }
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),

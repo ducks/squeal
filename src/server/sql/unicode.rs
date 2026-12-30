@@ -61,21 +61,47 @@ pub(super) fn evaluate(function: Function, args: &[Value]) -> Result<Value> {
 // Decode U& strings and identifiers. UTF-16 surrogate pairs may occur as
 // two escapes while a single six-digit escape carries a full code point.
 pub(super) fn unescape(raw: &str, position: usize, escape: char) -> Result<String> {
+    decode(raw, escape, Some(position))
+}
+
+pub(super) fn unistr(raw: &str) -> Result<String> {
+    decode(raw, '\\', None)
+}
+
+fn decode(raw: &str, escape: char, position: Option<usize>) -> Result<String> {
+    let locate = |mut error: SqlError, offset| {
+        error.position = position.map(|start| start + 3 + offset);
+        error
+    };
     let mut result = String::with_capacity(raw.len());
     let mut chars = raw.chars().enumerate().peekable();
     let mut high: Option<u32> = None;
     while let Some((offset, c)) = chars.next() {
-        let at = position + 3 + offset;
-        let invalid_pair = || SqlError::new("42601", "invalid Unicode surrogate pair").at(at);
+        let invalid_pair = || {
+            locate(
+                SqlError::new("42601", "invalid Unicode surrogate pair"),
+                offset,
+            )
+        };
         let scalar = if c != escape {
             c as u32
         } else if chars.next_if(|(_, c)| *c == escape).is_some() {
             escape as u32
         } else {
-            let width = if chars.next_if(|(_, c)| *c == '+').is_some() {
-                6
-            } else {
-                4
+            let width = match chars.peek().map(|(_, c)| *c) {
+                Some('+') => {
+                    chars.next();
+                    6
+                }
+                Some('u') if position.is_none() => {
+                    chars.next();
+                    4
+                }
+                Some('U') if position.is_none() => {
+                    chars.next();
+                    8
+                }
+                _ => 4,
             };
             let mut n = 0;
             for _ in 0..width {
@@ -83,11 +109,23 @@ pub(super) fn unescape(raw: &str, position: usize, escape: char) -> Result<Strin
                     .next()
                     .and_then(|(_, c)| c.to_digit(16))
                     .ok_or_else(|| {
-                        SqlError::new("42601", "invalid Unicode escape")
-                            .hint(r"Unicode escapes must be \XXXX or \+XXXXXX.")
-                            .at(at)
+                        let hint = if position.is_some() {
+                            r"Unicode escapes must be \XXXX or \+XXXXXX."
+                        } else {
+                            r"Unicode escapes must be \XXXX, \+XXXXXX, \uXXXX, or \UXXXXXXXX."
+                        };
+                        locate(
+                            SqlError::new("42601", "invalid Unicode escape").hint(hint),
+                            offset,
+                        )
                     })?;
                 n = n * 16 + digit;
+            }
+            if position.is_none() && !(1..=0x10ffff).contains(&n) {
+                return Err(SqlError::new(
+                    "22023",
+                    format!("invalid Unicode code point: {n:04X}"),
+                ));
             }
             n
         };
@@ -107,12 +145,19 @@ pub(super) fn unescape(raw: &str, position: usize, escape: char) -> Result<Strin
         result.push(
             char::from_u32(scalar)
                 .filter(|c| *c != '\0')
-                .ok_or_else(|| SqlError::new("42601", "invalid Unicode escape value").at(at))?,
+                .ok_or_else(|| {
+                    locate(
+                        SqlError::new("42601", "invalid Unicode escape value"),
+                        offset,
+                    )
+                })?,
         );
     }
     if high.is_some() {
-        return Err(SqlError::new("42601", "invalid Unicode surrogate pair")
-            .at(position + 3 + raw.chars().count()));
+        return Err(locate(
+            SqlError::new("42601", "invalid Unicode surrogate pair"),
+            raw.chars().count(),
+        ));
     }
     Ok(result)
 }

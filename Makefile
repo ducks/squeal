@@ -481,6 +481,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/string_overlay.py
 	python3 tests/integer_radix.py
 	python3 tests/split_part.py
+	python3 tests/string_chars.py
 	python3 tests/geometry_circles.py
 	python3 tests/parse_ident.py
 	python3 tests/synchronous_commit.py

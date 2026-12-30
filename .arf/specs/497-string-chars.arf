@@ -1,0 +1,15 @@
+what = "Decode Unicode escapes, translate and pad Unicode text, return the first code point and concatenate fixed-width character strings."
+why = "The strings regression exercises SQL text functions, surrogate diagnostics and blank-padded operands."
+how = "Bind text and integer arguments with native conversions, apply bounded Unicode-aware operations and reuse text concatenation."
+backup = "Bound output and mapping allocation. Reject malformed escapes, invalid surrogate pairs and forbidden null characters."
+[context]
+id = "497-string-chars"
+status = "complete"
+branch = "feat/string-chars"
+depends_on = ["494-split-part"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/oracle_compat.c","src/backend/utils/adt/varlena.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare unchanged calls with PostgreSQL including Unicode and padded character inputs, invalid escape diagnostics and output bounds."]
+validation = ["cargo build --bin squeal && python3 tests/string_chars.py","make lint"]
+evidence = ["docs/STRING-CHARS.md"]
