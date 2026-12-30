@@ -1,0 +1,15 @@
+what = "Resolve predefined role identities through regrole and expose pi() as a double precision constant."
+why = "The pinned core type table stores a registered monitoring role and a numeric cast of pi()."
+how = "Use the predefined identities in pg_authid.dat for role aliases and register the immutable zero-argument function in the SQL binder and procedure catalog."
+backup = "Do not grant any privileges through alias resolution. Keep unknown role and invalid argument errors explicit."
+[context]
+id = "520-core-role-pi"
+status = "complete"
+branch = "feat/core-role-pi"
+depends_on = ["513-type-array-metadata"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_authid.dat","src/include/catalog/pg_proc.dat","src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare registered role aliases, numeric casts and function calls against PostgreSQL, including restart checks."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/reg_aliases.py"]
+evidence = ["docs/CORE-ROLE-PI.md"]

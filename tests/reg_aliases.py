@@ -1,11 +1,12 @@
 """Compare registered names, role snapshots, signatures and alias I/O."""
 from contextlib import closing
 from pathlib import Path
+import re
 import tempfile
 
 from copy_cases import error_code, query
 from search_path_reference import NamedClient, rows
-from storage import Server
+from storage import ROOT, Server
 from transaction_timeout_reference import reference
 
 
@@ -49,6 +50,20 @@ def observe(port, restarted=False):
                     seen.append([e['value_hex'] for e in events if e['tag']=='D'])
                     client.sync()
             check("SELECT pg_input_is_valid('analyst','regrole')")
+            roles = ROOT / ".cache/reference/postgresql-18.7/src/include/catalog/pg_authid.dat"
+            names = re.findall(r"rolname => '(pg_\w+)'", roles.read_text())
+            assert len(names) == 16
+            for name in names:
+                check(f"SELECT '{name}'::regrole, '{name}'::regrole::oid")
+            check("SELECT oid, proname, prorettype, pronargs, provolatile, prosrc "
+                  "FROM pg_proc WHERE proname = 'pi'")
+            check("SELECT pi(1)", "42883")
+            check("SELECT 'pg_not_a_role'::regrole", "42704")
+            check("CREATE TABLE core_values AS SELECT pi()::numeric, 'pg_monitor'::regrole")
+        check("SELECT * FROM core_values")
+        check("SELECT pi(), pg_catalog.pi(), pi()::numeric, 'pi()'::regprocedure::oid")
+        check("SELECT 'pg_monitor'::regrole, to_regrole('PG_READ_ALL_DATA'), '3373'::regrole")
+        check("SELECT 'pg_monitor'::regrole::oid, 'pg_signal_autovacuum_worker'::regrole::oid")
         check("SELECT regrole('ANALYST'), to_regrole('\"Report User\"')")
         check("SELECT rolname FROM pg_roles WHERE oid = regrole('analyst')")
         check("SELECT rolname, oid::regrole FROM pg_roles WHERE rolname = 'analyst'")

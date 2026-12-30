@@ -2853,6 +2853,21 @@ fn bind_scalar(
                         .into(),
                 });
             }
+            if matches!(name.as_str(), "pi" | "pg_catalog.pi") {
+                if !args.is_empty() {
+                    return Err(
+                        SqlError::new("42883", format!("{name} requires no arguments"))
+                            .at(expr.position),
+                    );
+                }
+                return Ok(Bound {
+                    kind: Kind::Literal(Value::Float8(super::float8::Float8::new(
+                        std::f64::consts::PI,
+                    ))),
+                    ty: Type::Float8,
+                    label: "pi".into(),
+                });
+            }
             if super::functions::named(name) == Some(super::functions::Function::Random) {
                 if !args.is_empty() {
                     return Err(
