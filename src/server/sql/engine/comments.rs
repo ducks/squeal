@@ -5,15 +5,25 @@ const MAX_COMMENTS: usize = 4096;
 
 impl Catalog {
     pub(super) fn comment_bytes(&self) -> usize {
-        self.relation_comments
-            .values()
-            .map(|comments| {
-                256 + comments
-                    .values()
-                    .map(|text| (512 + text.len()) * 4)
-                    .sum::<usize>()
-            })
-            .sum()
+        // Charge the builtin rows once when the static catalog cannot be shared.
+        // The extension registry reserves them if it already needs a copy.
+        let builtin =
+            if !self.relation_comments.is_empty() && !self.enum_types().has_extension_catalog() {
+                builtin_description_cache_bytes()
+            } else {
+                0
+            };
+        builtin
+            + self
+                .relation_comments
+                .values()
+                .map(|comments| {
+                    256 + comments
+                        .values()
+                        .map(|text| (512 + text.len()) * 4)
+                        .sum::<usize>()
+                })
+                .sum::<usize>()
     }
 
     pub(super) fn validate_comments(&self) -> Result<()> {

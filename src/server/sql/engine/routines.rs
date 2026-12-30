@@ -575,6 +575,7 @@ impl Catalog {
             ),
             ("proargmodes", Type::Array(crate::sql::array::Element::Char)),
             ("proargnames", Type::Array(crate::sql::array::Element::Text)),
+            ("tableoid", Type::Oid),
         ];
         let mut table = Table {
             tablespace: None,
@@ -659,6 +660,7 @@ impl Catalog {
                 .chain(crate::sql::conversion_catalog::procedures())
                 .map(|mut row| {
                     procedure_fields::extend(self, &mut row);
+                    row.push(Value::Integer(1255));
                     row
                 })
                 .collect::<Vec<_>>()

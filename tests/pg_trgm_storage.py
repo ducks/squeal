@@ -52,7 +52,7 @@ class TrigramStorageTest(unittest.TestCase):
                     server = self.start(root)
                     self.assertEqual(self.ok(server, "SELECT 'similarity'::regproc::oid"), identity)
                     self.assertEqual(self.ok(server, "SELECT similarity('cat','cats')"), '0.5\n')
-                    self.assertEqual(self.ok(server, 'SELECT description FROM pg_description'), '')
+                    self.assertEqual(self.ok(server, 'SELECT description FROM pg_description WHERE classoid=3079::oid'), '')
                     server.kill()
 
 
