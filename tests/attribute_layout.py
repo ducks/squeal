@@ -43,6 +43,8 @@ def cases(restart):
         yield ("SELECT attname,attnum,attinhcount,attislocal,attalign,attbyval,attstorage,attlen "
                "FROM pg_attribute a JOIN pg_class c ON a.attrelid=c.oid "
                f"WHERE c.relname='{rel}' AND a.attnum>0 ORDER BY attnum")
+    yield ("SELECT c.relname, c.relnatts, t.typname FROM pg_class c "
+           "JOIN pg_type t ON t.oid=c.reltype WHERE c.relname IN ('layout_pair','pg_class') ORDER BY 1")
     yield from list(pinned())[:4]
 
 
