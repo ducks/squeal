@@ -17,6 +17,7 @@
 // AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO PROVIDE MAINTENANCE,
 // SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
+use super::ranges::multirange::MultiKind;
 use super::types::{EvaluationContext, Result, SqlError, Type, Value, cast_context};
 use std::cmp::Ordering;
 
@@ -49,6 +50,9 @@ pub enum Element {
     TsVector,
     TsQuery,
     Int4Range,
+    Int8MultiRange,
+    NumMultiRange,
+    Int4MultiRange,
     Range(super::ranges::Kind),
     Scalar(super::discovery::Kind),
     Domain(super::domains::Domain),
@@ -108,6 +112,9 @@ impl Element {
         Self::TsVector,
         Self::TsQuery,
         Self::Int4Range,
+        Self::Int8MultiRange,
+        Self::NumMultiRange,
+        Self::Int4MultiRange,
         Self::Range(super::ranges::Kind::Numeric),
         Self::Range(super::ranges::Kind::Timestamp),
         Self::Range(super::ranges::Kind::Timestamptz),
@@ -151,6 +158,9 @@ impl Element {
             Self::TsVector => Type::TsVector,
             Self::TsQuery => Type::TsQuery,
             Self::Int4Range => Type::Int4Range,
+            Self::Int8MultiRange => Type::MultiRange(MultiKind::Int8),
+            Self::NumMultiRange => Type::MultiRange(MultiKind::Numeric),
+            Self::Int4MultiRange => Type::Int4MultiRange,
             Self::Range(kind) => Type::Range(kind),
             Self::Domain(d) => Type::Domain(d),
             Self::Scalar(kind) => Type::Scalar(kind),
@@ -184,6 +194,9 @@ impl Element {
             Type::TsVector => Self::TsVector,
             Type::TsQuery => Self::TsQuery,
             Type::Int4Range => Self::Int4Range,
+            Type::MultiRange(MultiKind::Int8) => Self::Int8MultiRange,
+            Type::MultiRange(MultiKind::Numeric) => Self::NumMultiRange,
+            Type::Int4MultiRange => Self::Int4MultiRange,
             Type::Range(super::ranges::Kind::User(..)) => return None,
             Type::Range(kind) => Self::Range(kind),
             Type::Domain(d) => Self::Domain(d),
@@ -220,6 +233,9 @@ impl Element {
             Self::TsVector => 3643,
             Self::TsQuery => 3645,
             Self::Int4Range => 3905,
+            Self::Int8MultiRange => 6157,
+            Self::NumMultiRange => 6151,
+            Self::Int4MultiRange => 6150,
             Self::Range(kind) => kind.oid() + 1,
             Self::Domain(d) => d.array_oid(),
             Self::Scalar(kind) => kind.array_oid(),
@@ -256,6 +272,9 @@ impl Element {
             Self::TsVector => "_tsvector",
             Self::TsQuery => "_tsquery",
             Self::Int4Range => "_int4range",
+            Self::Int8MultiRange => "_int8multirange",
+            Self::NumMultiRange => "_nummultirange",
+            Self::Int4MultiRange => "_int4multirange",
             Self::Range(super::ranges::Kind::User(..)) => "unsupported",
             Self::Range(super::ranges::Kind::Numeric) => "_numrange",
             Self::Range(super::ranges::Kind::Timestamp) => "_tsrange",
@@ -295,6 +314,9 @@ impl Element {
             Self::TsVector => "tsvector[]",
             Self::TsQuery => "tsquery[]",
             Self::Int4Range => "int4range[]",
+            Self::Int8MultiRange => "int8multirange[]",
+            Self::NumMultiRange => "nummultirange[]",
+            Self::Int4MultiRange => "int4multirange[]",
             Self::Range(super::ranges::Kind::User(..)) => "unsupported",
             Self::Range(super::ranges::Kind::Numeric) => "numrange[]",
             Self::Range(super::ranges::Kind::Timestamp) => "tsrange[]",
@@ -936,6 +958,7 @@ pub fn heap_bytes(array: &Array) -> usize {
                         s.capacity()
                     }
                     Value::Range(v) => v.bytes(),
+                    Value::Int4MultiRange(_) | Value::MultiRange(_) => v.bytes(),
                     Value::Bytes(bytes) => bytes.capacity(),
                     Value::Jsonb(value) => super::jsonb::heap_bytes(value),
                     Value::TsVector(value) => value.bytes(),
@@ -962,6 +985,8 @@ pub fn bytes(array: &Array) -> usize {
             | Value::TsVector(_)
             | Value::TsQuery(_)
             | Value::Range(_)
+            | Value::MultiRange(_)
+            | Value::Int4MultiRange(_)
             | Value::Bits(_)
             | Value::Numeric(_) => value.bytes().saturating_mul(2).saturating_add(4),
             _ => 76,
@@ -998,7 +1023,14 @@ impl<'a> Binary<'a> {
 }
 
 fn require_binary(element: Element) -> Result<()> {
-    if matches!(element, Element::Domain(_) | Element::Scalar(_)) {
+    if matches!(
+        element,
+        Element::Domain(_)
+            | Element::Scalar(_)
+            | Element::Int4MultiRange
+            | Element::NumMultiRange
+            | Element::Int8MultiRange
+    ) {
         return Err(SqlError::new(
             "0A000",
             format!("binary {} arrays are not supported", element.ty().name()),
@@ -1197,6 +1229,9 @@ fn decode_element(
         Element::TsQuery => Value::TsQuery(super::tsquery::from_binary(raw)?),
         Element::Enum(..)
         | Element::Domain(_)
+        | Element::Int4MultiRange
+        | Element::NumMultiRange
+        | Element::Int8MultiRange
         | Element::Scalar(_)
         | Element::Numeric
         | Element::TsVector => {
