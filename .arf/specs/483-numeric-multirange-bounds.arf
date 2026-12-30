@@ -1,0 +1,15 @@
+what = "Support full-width numeric endpoints during multirange normalization and replay."
+why = "Two legal numeric endpoints can expand beyond the integer range parser's 64 KiB bound."
+how = "Bound numeric literals by the numeric digit limits and account for expansion before sorting. Use identical limits during storage replay."
+backup = "Keep integer and custom range limits intact and reject excessive aggregate expansion explicitly."
+[context]
+id = "483-numeric-multirange-bounds"
+status = "complete"
+branch = "feat/numeric-multirange-bounds"
+depends_on = ["479-upstream-multiranges"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/multirangetypes.sql","src/backend/utils/adt/numeric.c"]
+acceptance = ["Compare the upstream analyze block and expanded bounds across restart, check explicit capacity errors."]
+validation = ["cargo build --bin squeal && python3 tests/numeric_multirange_bounds.py","make lint"]
+evidence = ["docs/NUMERIC-MULTIRANGE-BOUNDS.md"]

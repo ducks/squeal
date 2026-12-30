@@ -163,8 +163,18 @@ impl Kind {
         Ok(Value::Range(Box::new(self.parse(text, context)?)))
     }
 
+    // Two signed numeric endpoints can each occupy the entire numeric
+    // digit budget. Reserve punctuation for a single-component multirange.
+    fn text_limit(self) -> usize {
+        if self == Self::Numeric {
+            2 * super::numeric::MAX_INPUT + 5
+        } else {
+            super::int4range::MAX_INPUT
+        }
+    }
+
     fn parse(self, text: &str, context: EvaluationContext) -> Result<Range> {
-        let Some(bounds) = super::int4range::parse(text)? else {
+        let Some(bounds) = super::int4range::parse(text, self.text_limit())? else {
             return Ok(Range {
                 kind: self,
                 bounds: None,

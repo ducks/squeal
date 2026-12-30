@@ -133,8 +133,8 @@ pub(super) struct Parsed {
     pub upper_inclusive: bool,
 }
 
-pub(super) fn parse(original: &str) -> Result<Option<Parsed>> {
-    if original.len() > MAX_INPUT {
+pub(super) fn parse(original: &str, limit: usize) -> Result<Option<Parsed>> {
+    if original.len() > limit {
         return Err(SqlError::new("54000", "int4range input limit exceeded"));
     }
     let bytes = original.as_bytes();
@@ -190,7 +190,7 @@ pub fn input(original: &str) -> Result<Int4Range> {
         upper,
         lower_inclusive,
         upper_inclusive,
-    }) = parse(original)?
+    }) = parse(original, MAX_INPUT)?
     else {
         return Ok(Int4Range(None));
     };
@@ -386,7 +386,8 @@ impl Int4Range {
 
 pub(super) fn parse_parts<T>(
     input_text: &str,
-    parse: impl Fn(&str) -> Result<T>,
+    limit: usize,
+    mut parse: impl FnMut(&str) -> Result<T>,
 ) -> Result<Vec<T>> {
     let invalid = || {
         SqlError::new(
@@ -394,7 +395,7 @@ pub(super) fn parse_parts<T>(
             format!("malformed multirange literal: \"{input_text}\""),
         )
     };
-    if input_text.len() > MAX_INPUT {
+    if input_text.len() > limit {
         return Err(SqlError::new("54000", "multirange input too long"));
     }
     let eof = || invalid().detail("Unexpected end of input.");
@@ -476,7 +477,7 @@ pub struct Int4MultiRange(Vec<Int4Range>);
 
 impl Int4MultiRange {
     pub(super) fn parse(text: &str) -> Result<Self> {
-        Self::new(parse_parts(text, input)?)
+        Self::new(parse_parts(text, MAX_INPUT, input)?)
     }
 
     fn new(parts: Vec<Int4Range>) -> Result<Self> {

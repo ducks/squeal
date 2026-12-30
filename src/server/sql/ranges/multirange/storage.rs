@@ -52,7 +52,7 @@ pub(in crate::sql) fn serialize<S: Serializer>(
         return Err(serde::ser::Error::custom("invalid multirange components"));
     }
     let text = output(parts, Default::default());
-    if text.len() > int4range::MAX_INPUT {
+    if text.len() > kind.text_limit() {
         return Err(serde::ser::Error::custom(
             "stored multirange exceeds input limit",
         ));
@@ -82,7 +82,7 @@ pub(in crate::sql) fn deserialize<'de, D: Deserializer<'de>>(
         }
         _ => return Err(serde::de::Error::custom("invalid multirange tag")),
     };
-    let parts = int4range::parse_parts(&text, |part| {
+    let parts = int4range::parse_parts(&text, kind.text_limit(), |part| {
         let range = Range::try_from((kind, part.to_owned()))
             .map_err(|message| SqlError::new("22P02", message))?;
         Ok(Value::Range(Box::new(range)))

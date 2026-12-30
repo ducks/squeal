@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 
 // Leave room for signs, punctuation and exponent notation in text inputs.
 // Number enforces the separate weight and scale limits on the decoded value.
-const MAX_INPUT: usize = MAX_BEFORE_DECIMAL as usize + MAX_SCALE as usize + 32;
+pub(super) const MAX_INPUT: usize = MAX_BEFORE_DECIMAL as usize + MAX_SCALE as usize + 32;
 
 // Bound costly radix conversions separately from storage and linear operations.
 fn check_work(digits: usize) -> Result<()> {
