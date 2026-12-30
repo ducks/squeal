@@ -1,4 +1,5 @@
 mod calendar;
+mod constructor;
 mod timestamp;
 use super::{
     bind::{self, Bound, Kind},
@@ -23,7 +24,13 @@ pub(super) fn bind(
 ) -> Result<Bound> {
     if matches!(
         name,
-        "make_date" | "make_interval" | "make_time" | "date_trunc" | "make_timestamp" | "date_bin"
+        "make_date"
+            | "make_interval"
+            | "make_time"
+            | "date_trunc"
+            | "make_timestamp"
+            | "make_timestamptz"
+            | "date_bin"
     ) {
         return calendar::bind(name, args, position, context);
     }

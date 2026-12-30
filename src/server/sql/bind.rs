@@ -2587,6 +2587,7 @@ fn bind_scalar(
                     | "make_time"
                     | "date_trunc"
                     | "make_timestamp"
+                    | "make_timestamptz"
                     | "date_bin"
             ) {
                 return super::zone_call::bind(

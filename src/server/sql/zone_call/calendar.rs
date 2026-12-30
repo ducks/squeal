@@ -11,6 +11,7 @@ pub enum Function {
     MakeInterval,
     MakeTime,
     MakeTimestamp,
+    MakeTimestamptz,
     Bin,
     Truncate,
     IntervalTruncate,
@@ -38,6 +39,16 @@ pub(super) fn bind(
             Function::MakeTimestamp,
             Timestamp(None),
             &[Int4, Int4, Int4, Int4, Int4, Float8],
+        ),
+        ("make_timestamptz", [_, _, _, _, _, _]) => (
+            Function::MakeTimestamptz,
+            Timestamptz(None),
+            &[Int4, Int4, Int4, Int4, Int4, Float8],
+        ),
+        ("make_timestamptz", [_, _, _, _, _, _, _]) => (
+            Function::MakeTimestamptz,
+            Timestamptz(None),
+            &[Int4, Int4, Int4, Int4, Int4, Float8, Text],
         ),
         ("date_bin", [stride, source, origin])
             if matches!(stride.ty, Unknown | Scalar(super::Scalar::Interval))
@@ -188,13 +199,12 @@ fn clock_micros(hour: i64, minute: i64, second: float8::Float8) -> Result<i64> {
     Ok(time)
 }
 
-fn make_timestamp(y: i64, m: i64, d: i64, h: i64, min: i64, s: float8::Float8) -> Result<Value> {
+fn make_timestamp(y: i64, m: i64, d: i64, h: i64, min: i64, s: float8::Float8) -> Result<i64> {
     let days = calendar_days(y, m, d, true)?;
     let time = clock_micros(h, min, s)?;
     days.checked_mul(DAY)
         .and_then(|day| day.checked_add(time))
         .filter(|v| (timestamp::MIN_TIMESTAMP..timestamp::END_TIMESTAMP).contains(v))
-        .map(Value::Timestamp)
         .ok_or_else(|| {
             let sec = float8::render(s, -9);
             SqlError::new(
@@ -369,7 +379,7 @@ pub(super) fn evaluate(
             clock_types::format_clock(clock_micros(*h, *m, *s)?.into()),
         )),
         (
-            Function::MakeTimestamp,
+            Function::MakeTimestamp | Function::MakeTimestamptz,
             [
                 Integer(y),
                 Integer(m),
@@ -377,8 +387,15 @@ pub(super) fn evaluate(
                 Integer(h),
                 Integer(min),
                 Float8(s),
+                zone @ ..,
             ],
-        ) => make_timestamp(*y, *m, *d, *h, *min, *s),
+        ) => {
+            let local = make_timestamp(*y, *m, *d, *h, *min, *s)?;
+            if function == Function::MakeTimestamp {
+                return Ok(Timestamp(local));
+            }
+            super::constructor::instant(local, zone, context).map(Timestamptz)
+        }
         (
             Function::Bin,
             [
