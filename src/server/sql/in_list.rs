@@ -6,6 +6,7 @@ pub struct Group {
     pub left_type: Type,
     pub literal_left: Option<Value>,
     pub values: Vec<Bound>,
+    pub comparison: Option<Bound>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +180,7 @@ pub fn bind(
         groups.push(Group {
             left_type,
             literal_left,
+            comparison: None,
             values,
         });
     }
@@ -194,6 +196,7 @@ pub fn bind(
         groups.push(Group {
             left_type,
             literal_left,
+            comparison: None,
             values: vec![
                 bind::coerce_with_context(arg, right_type, context)
                     .map_err(|e| e.at(arg_position))?,
@@ -202,6 +205,29 @@ pub fn bind(
     }
     if matches!(left.kind, Kind::InferredParameter(_)) && left.ty == Type::Unknown {
         left.ty = inferred_type.expect("nonempty IN list");
+    }
+    for group in &mut groups {
+        let ty = group.left_type;
+        if matches!(ty, Type::Base(_)) {
+            let operand = |i| Bound {
+                ty,
+                kind: Kind::Column(i),
+                label: "?column?".into(),
+            };
+            let comparison = super::operator::base_comparison(
+                if negate { "<>" } else { "=" },
+                operand(0),
+                operand(1),
+                context,
+                position,
+            )?;
+            if comparison.ty != Type::Bool {
+                return Err(
+                    SqlError::new("42804", "IN comparison must return boolean").at(position)
+                );
+            }
+            group.comparison = Some(comparison);
+        }
     }
     Ok(Bound {
         kind: Kind::In(Box::new(Plan {
@@ -247,6 +273,26 @@ pub fn evaluate(
         };
         // PostgreSQL evaluates every array element before testing membership.
         // Column-containing items are separate comparisons and can short-circuit.
+        if let Some(comparison) = &group.comparison {
+            // A non-strict comparison must see both operands even when either
+            // is NULL. NOT IN uses the inequality function and folds with AND.
+            let values = group
+                .values
+                .iter()
+                .map(|v| bind::evaluate(v, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            let mut pair = [left, Value::Null];
+            for value in values {
+                pair[1] = value;
+                match bind::evaluate(comparison, &pair, &[], context)? {
+                    Value::Bool(v) if v != plan.negate => return Ok(Value::Bool(v)),
+                    Value::Null => null = true,
+                    Value::Bool(_) => {}
+                    _ => return Err(SqlError::new("XX000", "invalid IN comparison result")),
+                }
+            }
+            continue;
+        }
         let mut matched = false;
         for value in &group.values {
             let right_type = value.ty;

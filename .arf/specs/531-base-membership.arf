@@ -1,0 +1,15 @@
+what = "Evaluate IN and NOT IN with the selected base-type comparison routine."
+why = "Non-strict functions may change the meaning of null arguments."
+how = "Bind the typed comparison once and fold three-valued results over the list."
+backup = "Preserve built-in comparison behavior and reject missing operators."
+[context]
+id = "531-base-membership"
+status = "complete"
+branch = "feat/base-membership"
+depends_on = ["530-base-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/expressions.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/base_operators.py","make lint"]
+evidence = ["docs/BASE-MEMBERSHIP.md"]
