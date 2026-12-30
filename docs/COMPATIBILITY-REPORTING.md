@@ -2,8 +2,8 @@
 
 ## In-memory SQL compatibility
 
-At e7a3f033, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
-files in memory. The [previous 108 files](../evidence/milestones/443-upstream-operators.json)
+At 2489c80a, Squeal passed 108 of 235 unchanged PostgreSQL 18.7
+files in memory. The [previous 108 files](../evidence/milestones/451-upstream-fields.json)
 all still pass. The four direct failures improved without adding any
 whole-file passes. Reaching 202 requires 94 more files.
 
@@ -14,7 +14,7 @@ and select_distinct_on depends on a failed create_index. Both remain excluded.
 After prerequisite checks, strings, timestamptz, interval and multirangetypes
 failed directly and 123 files were blocked.
 
-The [recorded evidence](../evidence/milestones/451-upstream-fields.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/459-upstream-intervals.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,46 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Progress on direct failures (459)
+
+The same four files failed directly. Their combined output differences
+fell from 4,893 to 3,798 added and removed lines, excluding diff headers.
+A single error can affect many later statements.
+
+| File | Lines at 451 | Lines at 459 | First remaining difference |
+| --- | ---: | ---: | --- |
+| [strings](REGEXP-REPLACEMENTS.md) | 1604 | 1487 | regexp_count |
+| [interval](INTERVAL-PARTS.md) | 472 | 127 | Dynamic PL/pgSQL execution with exception handling |
+| [timestamptz](ANCIENT-ZONES.md) | 1899 | 1875 | Three-argument date_trunc with an explicit time zone |
+| [multirangetypes](INT4MULTIRANGE-STORAGE.md) | 918 | 309 | range_agg over a user-defined text range |
+
+Interval checks cover [ISO input](ISO-INTERVAL-INPUT.md), [numeric
+construction](MAKE-INTERVAL.md) and field extraction. The timestamp range
+now starts at Julian day zero. Older binaries may reject newly stored
+instants below their former lower bound.
+
+For two extra integer multirange containment probes, PostgreSQL 18.7
+GiST and bitmap scans omitted a row returned by a sequential scan.
+Squeal returned the sequential result for all three plans. The
+[focused comparison](INT4MULTIRANGE-STORAGE.md) records this discrepancy.
+The upstream schedule ran with its original queries and scan modes.
+
+Repeat the checks from milestones 443 and 451 below and the following
+focused suites in the project Nix shell.
+
+```sh
+for t in parse_ident portal_startup epoch_interval interval_parts make_interval iso_interval_input \
+    ancient_zones regexp_replacements int4multirange_storage; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+The corrected release restored all four standalone files affected by
+the [initial tokenizer change](MAKE-INTERVAL.md). Both strict lint runs
+passed on Rust 1.86 and 1.99.1. The integrated build passed 489 Rust
+tests (six ignored), 26 Python unit tests, the focused suites, 2,107 SQL
+comparisons, protocol checks and 205 storage tests.
 
 ## Progress on direct failures (451)
 
