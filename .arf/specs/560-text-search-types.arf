@@ -1,0 +1,15 @@
+what = "Evaluate structured text search queries and vector transformations"
+why = "PostgreSQL tstypes exercises boolean query trees, phrase matches, ranking and editing"
+how = "Extend native query parsing, wire format, execution and vector functions"
+backup = "Keep explicit errors for unsupported operations"
+[context]
+id = "560-text-search-types"
+status = "complete"
+branch = "feat/text-search-types"
+depends_on = ["558-upstream-catalog-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tstypes.sql"]
+acceptance = ["Compare whole tstypes output with pinned expected output"]
+validation = ["cargo build --bin squeal", "python3 tests/query_type.py","python3 tests/query_match.py","python3 tests/query_rank.py","python3 tests/search_vector.py","python3 tests/tsvector_storage.py","make lint"]
+evidence = ["docs/TEXT-SEARCH-TYPES.md"]

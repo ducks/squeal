@@ -84,7 +84,7 @@ pub enum Kind {
     FloatMath(super::float_math::Op, Vec<Bound>),
     WidthBucket(Vec<Bound>),
     TimePart(Vec<Bound>, bool),
-    Rank(Vec<Bound>),
+    Search(super::tsvector::edit::Function, Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
     SchemaPrivilege(Vec<Bound>),
     Similar(Vec<Bound>),
@@ -265,7 +265,7 @@ pub(super) fn validate_enum_references(
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
-        | Kind::Rank(args)
+        | Kind::Search(_, args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)
         | Kind::Similar(args)
@@ -400,7 +400,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
-        | Kind::Rank(args)
+        | Kind::Search(_, args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)
         | Kind::Similar(args)
@@ -1800,6 +1800,9 @@ fn bind_scalar(
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
             let mut b = child(b_expr)?;
+            if matches!(op.as_str(), "&&" | "||" | "<->") && [a.ty, b.ty].contains(&Type::TsQuery) {
+                return super::tsvector::edit::bind(op, vec![a, b], expr.position);
+            }
             if matches!(op.as_str(), "=" | "<>" | "!=")
                 && (matches!(a.ty, Type::Base(_)) || matches!(b.ty, Type::Base(_)))
             {
@@ -2313,6 +2316,13 @@ fn bind_scalar(
                 .at(expr.position));
             }
             return Ok(input);
+        }
+        ExprKind::Call(name, args) if name == "\0prefix.!!" => {
+            return super::tsvector::edit::bind(
+                "!!",
+                args.iter().map(child).collect::<Result<_>>()?,
+                expr.position,
+            );
         }
         ExprKind::Call(name, args)
             if name.starts_with("\0prefix.") && context.search_path.public_visible(None) =>
@@ -3229,9 +3239,9 @@ fn bind_scalar(
                     }
                 });
             }
-            if named(name) == Some(Function::TsRankCd) {
+            if super::tsvector::edit::supported(name, args.len()) {
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
-                return super::tsvector::matching::bind_rank(args, expr.position);
+                return super::tsvector::edit::bind(name, args, expr.position);
             }
             if name == "json_build_object" {
                 let fields = args.iter().map(child).collect::<Result<Vec<_>>>()?;
@@ -4654,12 +4664,12 @@ fn evaluate_scalar(
             *float,
             context.timezone,
         )?,
-        Kind::Rank(args) => {
+        Kind::Search(function, args) => {
             let values = args
                 .iter()
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
-            super::tsvector::matching::rank_value(&values)?
+            super::tsvector::edit::evaluate(*function, values)?
         }
         Kind::Unicode(function, args) => {
             let values = args

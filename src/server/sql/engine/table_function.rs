@@ -83,7 +83,18 @@ pub(super) fn plan<'a>(
         }
         (TableFunction::Unnest, [expr]) => {
             let arg = bind::bind_with_context(expr, preceding, context)?;
-            (vec![column(&alias, element(arg.ty)?)], vec![arg])
+            if arg.ty == Type::TsVector {
+                (
+                    vec![
+                        column("lexeme", Type::Text),
+                        column("positions", Type::Array(crate::sql::array::Element::Int2)),
+                        column("weights", Type::Array(crate::sql::array::Element::Text)),
+                    ],
+                    vec![arg],
+                )
+            } else {
+                (vec![column(&alias, element(arg.ty)?)], vec![arg])
+            }
         }
         (TableFunction::InputErrorInfo, [input, datatype]) => (
             ["message", "detail", "hint", "sql_error_code"]
@@ -129,6 +140,7 @@ pub(super) fn element(ty: Type) -> Result<Type> {
         return Ok(vector.ty());
     }
     match ty {
+        Type::TsVector => Ok(Type::Record),
         Type::Array(element) => Ok(element.ty()),
         Type::Int4MultiRange | Type::MultiRange(_) => {
             Ok(crate::sql::ranges::multirange::component_type(ty))
@@ -176,6 +188,22 @@ fn expand_arrays(
         let values = match bind::evaluate(arg, input, parameters, context)? {
             Value::Null => Vec::new(),
             Value::Array(array) => array.values,
+            Value::TsVector(v) => crate::sql::tsvector::edit::rows(v)
+                .into_iter()
+                .map(|row| {
+                    crate::sql::record::build(
+                        [
+                            Type::Text,
+                            Type::Array(crate::sql::array::Element::Int2),
+                            Type::Array(crate::sql::array::Element::Text),
+                        ]
+                        .into_iter()
+                        .zip(row)
+                        .map(Ok),
+                        context,
+                    )
+                })
+                .collect::<Result<_>>()?,
             Value::Scalar(kind, text)
                 if crate::sql::discovery::vector_element(Type::Scalar(kind)).is_some() =>
             {
@@ -309,6 +337,13 @@ impl Plan {
                 if bind::evaluate(filter, input, parameters, context)? != Value::Bool(true) {
                     return Ok(Vec::new());
                 }
+            }
+            if args.len() == 1 && self.width == 3 && args[0].ty == Type::TsVector {
+                return match bind::evaluate(&args[0], input, parameters, context)? {
+                    Value::Null => Ok(Vec::new()),
+                    Value::TsVector(v) => Ok(crate::sql::tsvector::edit::rows(v)),
+                    _ => Err(SqlError::new("XX000", "invalid tsvector unnest input")),
+                };
             }
             return expand_arrays(args, input, parameters, context);
         }

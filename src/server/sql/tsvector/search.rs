@@ -92,7 +92,7 @@ pub(in crate::sql) fn evaluate(function: Function, left: Value, right: Value) ->
     }
 }
 
-fn checked(vector: TsVector) -> Result<TsVector> {
+pub(super) fn checked(vector: TsVector) -> Result<TsVector> {
     if vector.0.len() > MAX_LEXEMES || vector.output().len() > MAX_INPUT {
         return Err(capacity());
     }

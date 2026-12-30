@@ -1,4 +1,5 @@
 mod address;
+pub(super) mod edit;
 pub(super) mod matching;
 mod rank;
 pub(super) mod search;

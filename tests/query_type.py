@@ -44,6 +44,7 @@ def observe(port, restart=False, native=False):
             check("INSERT INTO queries VALUES (8,'a<0>b'),(9,'a<->b'),(10,'a<2>b'),(11,'a<16384>b'),"
                   "(12,'a<2>b<->c'),(13,'a<->b<2>c'),(14,'b<->a'),(15,'a<->c<2>b'),"
                   "(16,'a & b & c'),(17,'a<2>b<0>c'),(18,'a<->b<0>c')")
+            check("INSERT INTO queries VALUES (19,'alpha | (beta | gamma)'), (20,'!dark & white')")
             check("UPDATE queries SET q='a<4>b' WHERE id=10 RETURNING q")
             check("UPDATE queries SET q='basil:D' WHERE id=1 RETURNING q")
             check("BEGIN")
@@ -56,14 +57,15 @@ def observe(port, restart=False, native=False):
             for gap in ['16385', '99999999999999999999999999999']:
                 check(f"SELECT 'a<{gap}>b'::tsquery", '22023')
             check("SELECT 1::tsquery", '42846')
+            for value in ['cat | dog', '!dog', 'a <-> b & c', 'a & b <2> c', '(a & b)', '!(a&b)|c:*']:
+                check(f"SELECT '{value}'::tsquery")
+            check("SELECT 'red & fox'::tsquery || !!'grey <-> fox'::tsquery, numnode('!(red|fox)')")
             if native:
-                for value in ['cat | dog', '!dog', 'a <-> b & c', 'a & b <2> c', '(a & b)']:
-                    assert error_code(query(client, f"SELECT '{value}'::tsquery")) == '0A000'
                 assert error_code(query(client, "SELECT '" + '&'.join(['x'] * 257) + "'::tsquery")) == '54001'
             record('parse', client.parse('SELECT $1::tsquery', [3615]))
             record('describe', client.describe('S'))
             for value in ['', '   ', 'basil:*abcd', 'cats:daA*', 'x:', 'cat&dog&a:*', 'a:A & b:D & c:C & d:B',
-                          "a<->b", "a:A<00001>b:D<2>c:*C<0>d:B", "a<16384>b", "猫 <12> café:*",
+                          "!(a | b) <-> (c & d)", "a <-> b & c", "a<->b", "a:A<00001>b:D<2>c:*C<0>d:B", "a<16384>b", "猫 <12> café:*",
                           "'a<->b' <0> 'b''c'", " <-> ".join(['x'] * 256),
                           "'a b' & 'c''d' & 'cat\\\\dog'", '猫:* & café:B', r'a\&b', None]:
                 raw = value.encode() if value is not None else None
@@ -77,11 +79,11 @@ def observe(port, restart=False, native=False):
                 for raw in [b'', bytes(3), bytes(5), b'\x00\x00\x00\x01\x01\x00\x00abc']:
                     assert error_code(client.bind([raw], formats=[1])) == '22P03'
                     client.sync()
-                # Malformed distance, truncated phrase and mixed operators.
+                # Malformed distance, truncated phrase and missing operand.
                 for raw, code in [
                     (bytes.fromhex('00000003 0204 4001 0100006200 0100006100'), 'XX000'),
                     (bytes.fromhex('00000003 0204 00'), '22P03'),
-                    (bytes.fromhex('00000005 0202 0100006300 0204 0001 0100006200 0100006100'), '0A000'),
+                    (bytes.fromhex('00000004 0202 0100006300 0204 0001 0100006200'), '22P03'),
                 ]:
                     assert error_code(client.bind([raw], formats=[1])) == code
                     client.sync()

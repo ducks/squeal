@@ -1,12 +1,35 @@
 use super::*;
 use crate::sql::{
     bind::{Bound, Kind, coerce},
-    float4::Float4,
-    tsquery::{self, Term, TsQuery},
+    tsquery::{self, Node, Term, TsQuery},
 };
 
 pub(super) fn normalize(config: &str, text: &str) -> Result<TsQuery> {
-    let query = tsquery::input(text)?;
+    let mut query = tsquery::input(text)?;
+    for (i, node) in query.1.iter().enumerate().skip(1) {
+        match node {
+            Node::Word(n) if i % 2 == 1 && *n == i.div_ceil(2) => {}
+            Node::And if i % 2 == 0 => {}
+            Node::Phrase(gap) if i % 2 == 0 => query.0[i / 2].distance = Some(*gap),
+            _ => {
+                return Err(SqlError::new(
+                    "0A000",
+                    "structured to_tsquery normalization is unsupported",
+                ));
+            }
+        }
+    }
+    if query
+        .0
+        .iter()
+        .skip(1)
+        .any(|t| t.distance.is_some() != query.0[1].distance.is_some())
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "mixed to_tsquery normalization is unsupported",
+        ));
+    }
     let english = super::search::is_english(config)?;
     let conjunction = query.0.get(1).is_some_and(|term| term.distance.is_none());
     let mut terms = Vec::new();
@@ -40,45 +63,111 @@ pub(super) fn normalize(config: &str, text: &str) -> Result<TsQuery> {
     tsquery::checked(terms)
 }
 
-fn matches(vector: &TsVector, query: &TsQuery) -> bool {
-    let phrase = query.0.iter().any(|term| term.distance.is_some());
-    let mut ends = std::collections::BTreeSet::new();
-    for term in &query.0 {
-        let mut entries = vector.0.iter().filter(|entry| {
-            entry.word == term.word || (term.prefix && entry.word.starts_with(&term.word))
-        });
-        let accepts = |weight: u8| term.weights == 0 || term.weights & (1 << weight) != 0;
-        if !phrase {
-            if !entries.any(|entry| {
-                entry.positions.is_empty()
-                    || entry.positions.iter().any(|&(_, weight)| accepts(weight))
-            }) {
-                return false;
+// Positions are phrase end points. A negative operand represents the
+// complement of its finite exclusions, even beyond the last document word.
+#[derive(Default)]
+struct Match {
+    present: bool,
+    ends: std::collections::BTreeSet<u32>,
+    inverted: bool,
+    width: u32,
+    stripped: bool,
+}
+
+impl Match {
+    fn combine(self, other: Self, node: Node) -> Self {
+        // A failed alternative has no span to align. For example an
+        // absent two-word phrase must not shift a matching single word.
+        if node == Node::Or {
+            let present = self.present || other.present;
+            if !self.inverted && self.ends.is_empty() && !self.stripped {
+                return Self { present, ..other };
             }
-            continue;
-        }
-        // Retain each possible end of the phrase so far. Stripped entries
-        // have no positional evidence, even when the word itself matches.
-        let mut next = std::collections::BTreeSet::new();
-        for entry in entries {
-            for &(position, weight) in &entry.positions {
-                if accepts(weight)
-                    && term.distance.is_none_or(|gap| {
-                        position
-                            .checked_sub(gap)
-                            .is_some_and(|prev| ends.contains(&prev))
-                    })
-                {
-                    next.insert(position);
-                }
+            if !other.inverted && other.ends.is_empty() && !other.stripped {
+                return Self { present, ..self };
             }
         }
-        if next.is_empty() {
-            return false;
+        let (width, left, right) = if let Node::Phrase(gap) = node {
+            let delta = u32::from(gap) + other.width;
+            (self.width + delta, delta, 0)
+        } else {
+            let width = self.width.max(other.width);
+            (width, width - self.width, width - other.width)
+        };
+        let combine = |a, b| if node == Node::Or { a || b } else { a && b };
+        let inverted = combine(self.inverted, other.inverted);
+        let a = self
+            .ends
+            .into_iter()
+            .map(|n| n + left)
+            .collect::<std::collections::BTreeSet<_>>();
+        let b = other
+            .ends
+            .into_iter()
+            .map(|n| n + right)
+            .collect::<std::collections::BTreeSet<_>>();
+        let ends = a
+            .union(&b)
+            .copied()
+            .filter(|n| {
+                combine(
+                    a.contains(n) ^ self.inverted,
+                    b.contains(n) ^ other.inverted,
+                ) != inverted
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let stripped = self.stripped || other.stripped;
+        let present = if matches!(node, Node::Phrase(_)) {
+            !stripped && (inverted || !ends.is_empty())
+        } else {
+            combine(self.present, other.present)
+        };
+        Self {
+            present,
+            ends,
+            inverted,
+            width,
+            stripped,
         }
-        ends = next;
     }
-    !query.0.is_empty()
+}
+
+pub(super) fn matches(vector: &TsVector, query: &TsQuery) -> bool {
+    let mut stack: Vec<Match> = Vec::new();
+    for &node in &query.1 {
+        match node {
+            Node::Word(i) => {
+                let term = &query.0[i];
+                let mut m = Match::default();
+                for entry in &vector.0 {
+                    if entry.word != term.word
+                        && !(term.prefix && entry.word.starts_with(&term.word))
+                    {
+                        continue;
+                    }
+                    m.stripped |= entry.positions.is_empty();
+                    for &(pos, weight) in &entry.positions {
+                        if term.weights == 0 || term.weights & (1 << weight) != 0 {
+                            m.ends.insert(u32::from(pos));
+                        }
+                    }
+                }
+                m.present = m.stripped || !m.ends.is_empty();
+                stack.push(m);
+            }
+            Node::Not => {
+                let m = stack.last_mut().unwrap();
+                m.present = !m.present;
+                m.inverted = !m.inverted;
+            }
+            _ => {
+                let rhs = stack.pop().unwrap();
+                let lhs = stack.pop().unwrap();
+                stack.push(lhs.combine(rhs, node));
+            }
+        }
+    }
+    stack.pop().is_some_and(|m| m.present)
 }
 
 pub(in crate::sql) fn binary(op: &str, a: Bound, b: Bound, position: usize) -> Result<Bound> {
@@ -119,46 +208,4 @@ pub(in crate::sql) fn evaluate(op: &str, left: Value, right: Value) -> Result<Va
         }
         _ => Err(SqlError::new("XX000", "invalid search or bitwise operands")),
     }
-}
-
-pub(in crate::sql) fn bind_rank(args: Vec<Bound>, position: usize) -> Result<Bound> {
-    if args.len() != 3 {
-        return Err(
-            SqlError::new("0A000", "expected ts_rank_cd(vector, query, normalization)")
-                .at(position),
-        );
-    }
-    let args = args
-        .into_iter()
-        .zip([Type::TsVector, Type::TsQuery, Type::Int4])
-        .map(|(arg, target)| {
-            if arg.ty != target && arg.ty != Type::Unknown {
-                return Err(SqlError::new("42883", "unexpected ts_rank_cd argument").at(position));
-            }
-            coerce(arg, target)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Bound {
-        kind: Kind::Rank(args),
-        ty: Type::Float4,
-        label: "ts_rank_cd".into(),
-    })
-}
-
-pub(in crate::sql) fn rank_value(values: &[Value]) -> Result<Value> {
-    if values.contains(&Value::Null) {
-        return Ok(Value::Null);
-    }
-    let [
-        Value::TsVector(vector),
-        Value::TsQuery(query),
-        Value::Integer(flags),
-    ] = values
-    else {
-        return Err(SqlError::new("XX000", "invalid ts_rank_cd arguments"));
-    };
-    if query.0.iter().any(|t| t.distance.is_some()) {
-        return Err(SqlError::new("0A000", "phrase ranking is unsupported"));
-    }
-    super::rank::rank(vector, query, *flags as i32).map(|v| Value::Float4(Float4::new(v)))
 }

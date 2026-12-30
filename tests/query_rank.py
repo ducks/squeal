@@ -1,4 +1,4 @@
-"""Compare cover density for single terms and flat conjunctions with the pinned PostgreSQL reference."""
+"""Compare frequency and cover density with the pinned PostgreSQL reference."""
 from contextlib import closing
 from pathlib import Path
 import tempfile
@@ -43,6 +43,10 @@ def observe(port):
             for term in ('a & b', 'c & a & b', 'a:A & b & c', 'b & a & b'):
                 check(f"SELECT ts_rank_cd('{data}'::tsvector, '{term}'::tsquery, 0), "
                       f"ts_rank_cd('{data}'::tsvector, '{term}'::tsquery, 4)")
+        for term in ('basil | garden', 'bas:* | garden', 'garden <3> basil', 'basil <1> garden'):
+            check(f"SELECT ts_rank_cd('{vector}'::tsvector, '{term}')")
+        check("SELECT ts_rank('blue:1 red:2'::tsvector, 'blue & red'), "
+              "ts_rank('blue:1 red:2'::tsvector, 'blue | red')")
         repeated = ' & '.join(['bas:*'] * 256)
         check(f"SELECT ts_rank_cd('{vector}'::tsvector, '{repeated}'::tsquery, 32)")
         check("SELECT ts_rank_cd(to_tsvector('english','Basil garden near summer gardens'), "

@@ -364,7 +364,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
-        | Kind::Rank(args)
+        | Kind::Search(_, args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)
         | Kind::Similar(args)
