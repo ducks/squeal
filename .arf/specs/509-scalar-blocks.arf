@@ -1,0 +1,15 @@
+what = "Compile a bounded scalar PL/pgSQL block with local variables, conditionals and formatted notices."
+why = "The upstream encoding helper compares each conversion by evaluating SQL expressions over local values."
+how = "Parse declarations and branches, bind expressions against argument and local slots, and route notices through the transaction."
+backup = "Reject unsupported statements, excessive nesting and unsafe notice sizes."
+[context]
+id = "509-scalar-blocks"
+status = "complete"
+branch = "feat/scalar-blocks"
+depends_on = ["507-wide-characters"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_gram.y","src/test/regress/sql/encoding.sql"]
+acceptance = ["Compare local assignments, branch selection and formatted notices with real arguments and pinned data."]
+validation = ["cargo build --bin squeal && python3 tests/scalar_blocks.py","make lint"]
+evidence = ["docs/SCALAR-BLOCKS.md"]

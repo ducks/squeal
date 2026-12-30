@@ -8,6 +8,7 @@ mod anonymous;
 mod casts;
 mod number;
 pub(super) mod portal;
+pub(super) mod scalar_block;
 pub use administration::{
     Administration, MemberOptions, RoleCommand, RoleOptions, SchemaCommand, TableGrant,
 };
