@@ -46,7 +46,7 @@ fn width(
         if v == &Value::Null {
             continue;
         }
-        match c.ty.size() {
+        match crate::sql::base::column_size(c.ty) {
             size if size > 0 => {
                 let a = match size {
                     1 | 64 => 1,

@@ -1,0 +1,15 @@
+what = "Store, project and restore table columns of user-defined base types with int4 I/O and layout."
+why = "The pinned expressions.sql non-strict comparison tests store NULL and explicitly cast integers in a user-defined type."
+how = "Require completed definitions and verified int4 I/O, preserve type OIDs, enforce value bounds, and retain table dependencies across restart."
+backup = "Reject unsupported base layouts and unsafe drops explicitly. Keep comparison behavior separate from physical representation."
+[context]
+id = "527-base-int-storage"
+status = "complete"
+branch = "feat/base-int-storage"
+depends_on = ["526-upstream-types"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/expressions.sql","src/test/regress/sql/create_cast.sql"]
+acceptance = ["Compare typed inserts, casts, projections and drop dependencies with PostgreSQL, and verify recovery of tables and their type identities."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/base_int_storage.py && python3 tests/create_cast.py"]
+evidence = ["docs/BASE-INT-STORAGE.md"]

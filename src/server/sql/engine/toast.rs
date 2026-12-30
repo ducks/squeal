@@ -12,7 +12,7 @@ pub(super) fn storage(ty: Type) -> u8 {
         Type::Inet | Type::Scalar(Scalar::Cidr) | Type::Numeric | Type::NumericModified { .. } => {
             b'm'
         }
-        ty if ty.size() == -1 => b'x',
+        ty if crate::sql::base::column_size(ty) == -1 => b'x',
         _ => b'p',
     }
 }
@@ -32,7 +32,7 @@ fn maximum(ty: Type) -> Option<usize> {
         Type::Character(n) | Type::Varchar(Some(n)) => Some(4 + 4 * n as usize),
         Type::Bit(Some(n)) | Type::Varbit(Some(n)) => Some(8 + (n as usize).div_ceil(8)),
         Type::NumericModified { precision, .. } => Some(8 + 2 * ((usize::from(precision) + 6) / 4)),
-        ty => usize::try_from(ty.size()).ok(),
+        ty => usize::try_from(crate::sql::base::column_size(ty)).ok(),
     }
 }
 

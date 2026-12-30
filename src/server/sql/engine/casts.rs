@@ -271,6 +271,19 @@ impl Catalog {
                     .enum_types()
                     .resolve(None, &name.name)
                     .ok_or_else(unsupported)?;
+                if staged
+                    .tables
+                    .values()
+                    .any(|table| table.columns.iter().any(|c| c.ty == Type::Base(id)))
+                {
+                    if !cascade {
+                        return Err(dependent());
+                    }
+                    return Err(SqlError::new(
+                        "0A000",
+                        "dropping dependent base type columns is unsupported",
+                    ));
+                }
                 let types = staged.enums.as_mut().ok_or_else(unsupported)?;
                 types.base.types.remove(&id).ok_or_else(unsupported)?;
                 types.definitions.remove(&id);
@@ -368,6 +381,24 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
         }
     }
     if name == "pg_depend" {
+        for (name, table) in &catalog.tables {
+            let Some(&id) = catalog.relation_oids.get(name) else {
+                continue;
+            };
+            for (i, column) in table.columns.iter().enumerate() {
+                if let Type::Base(ty) = column.ty {
+                    rows.push(vec![
+                        oid(1259),
+                        oid(id),
+                        oid(i as u32 + 1),
+                        oid(1247),
+                        oid(ty),
+                        oid(0),
+                        Value::Byte(b'n'),
+                    ]);
+                }
+            }
+        }
         for (&id, o) in &catalog.routines.operators {
             for (class, obj) in std::iter::once((2615, 2200)).chain(
                 [o.code, o.planner[0], o.planner[1]]
