@@ -88,7 +88,10 @@ impl Catalog {
                 || self.relation_oids.values().any(|v| *v == oid)
                 || self.routines.definitions.contains_key(&oid)
                 || types.definitions.iter().any(|(id, d)| {
-                    *id == oid || d.array_oid == Some(oid) || d.label_oids.contains(&oid)
+                    *id == oid
+                        || d.array_oid == Some(oid)
+                        || d.range_array_oid == Some(oid)
+                        || d.label_oids.contains(&oid)
                 })
                 || reg.find(cast.source, cast.target) != Some((oid, cast))
             {
@@ -301,6 +304,7 @@ impl Catalog {
             }
         };
         staged.column_catalogs = Default::default();
+        staged.class_catalog.take();
         staged.enum_type_catalog.take();
         staged.routine_catalog.take();
         staged.routines.invalidate();

@@ -189,6 +189,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Integer(super::column_catalogs::attribute_count(
                 catalog, name, oid, kind,
             )),
+            Value::Integer(type_metadata::row_type(oid).into()),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -292,6 +293,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relhassubclass", Type::Bool),
                 ("relpartbound", Type::PgNodeTree),
                 ("relnatts", Type::Int2),
+                ("reltype", Type::Oid),
             ],
         ),
         rows: builtins
@@ -305,6 +307,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     .filter_map(|(&oid, d)| {
                         let mut values = row(&d.name, d.relation?, 2200, b'c', None);
                         values[21] = Value::Integer(catalog.relation_owner(oid).into());
+                        values[24] = Value::Integer(oid.into());
                         Some(values)
                     }),
             )
@@ -630,21 +633,12 @@ fn builtin_array(ty: Type) -> i32 {
     if let Some(element) = super::super::array::Element::from_element_oid(ty.oid().into()) {
         return element.oid();
     }
-    match ty.oid() {
-        24 => 1008,
-        1790 => 2201,
-        1266 => 1270,
-        2202..=2206 => ty.oid() + 5,
-        2275 => 1263,
-        2970 => 2949,
-        3734 | 3769 | 4089 | 4096 | 4191 => ty.oid() + 1,
-        _ => 0,
-    }
+    type_metadata::array_oid(ty.oid() as u32) as i32
 }
 
 fn type_catalog() -> Table {
-    let mut inputs: Vec<_> = super::super::functions::input_functions().collect();
-    inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
+    let inputs = super::super::functions::input_functions();
+
     Table {
         tablespace: None,
         heap: None,
@@ -695,117 +689,139 @@ fn type_catalog() -> Table {
             ]
             .concat(),
         ),
-        rows: inputs
-            .into_iter()
-            .map(|(ty, input)| {
-                let kind = match ty {
-                    Type::Composite(_) => b'c',
-                    Type::Domain(_) => b'd',
-                    Type::Any
-                    | Type::Record
-                    | Type::Internal
-                    | Type::Void
-                    | Type::Cstring
-                    | Type::AnyArray
-                    | Type::AnyRange
-                    | Type::AnyCompatible
-                    | Type::AnyCompatibleArray
-                    | Type::AnyCompatibleRange
-                    | Type::AnyMultiRange
-                    | Type::AnyCompatibleMultiRange
-                    | Type::AnyElement
-                    | Type::AnyEnum => b'p',
-                    Type::Base(_) | Type::Collated(_) => b'b',
-                    Type::Enum(_) => b'e',
-                    Type::Int4Range | Type::Range(_) => b'r',
-                    Type::Int4MultiRange | Type::MultiRange(_) => b'm',
-                    Type::RefCursor | Type::AclItem => b'b',
-                    Type::Bool
-                    | Type::RegtypeArray
-                    | Type::AclArray
-                    | Type::PgNodeTree
-                    | Type::Json
-                    | Type::Jsonb
-                    | Type::Character(_)
-                    | Type::Timetz(_)
-                    | Type::TimeModified(_)
-                    | Type::IntervalModified(_)
-                    | Type::Scalar(_)
-                    | Type::Bit(_)
-                    | Type::Varbit(_)
-                    | Type::Bytea
-                    | Type::Date
-                    | Type::Inet
-                    | Type::Char
-                    | Type::Name
-                    | Type::Int2
-                    | Type::Int4
-                    | Type::Int8
-                    | Type::Float4
-                    | Type::Float8
-                    | Type::Numeric
-                    | Type::NumericModified { .. }
-                    | Type::TsVector
-                    | Type::TsQuery
-                    | Type::Halfvec(_)
-                    | Type::Vector(_)
-                    | Type::Hstore(_)
-                    | Type::TxidSnapshot
-                    | Type::PgLsn
-                    | Type::Uuid
-                    | Type::Oid
-                    | Type::Regproc
-                    | Type::Regclass
-                    | Type::Registered(_)
-                    | Type::Regnamespace
-                    | Type::Regtype
-                    | Type::Text => b'b',
-                    Type::Varchar(_)
-                    | Type::Timestamp(_)
-                    | Type::Timestamptz(_)
-                    | Type::Array(_) => b'b',
-                    Type::Unknown => unreachable!("unknown has no registered input function"),
-                };
+        rows: {
+            let mut rows = inputs
+                .map(|(ty, input)| {
+                    let kind = match ty {
+                        Type::Composite(_) => b'c',
+                        Type::Domain(_) => b'd',
+                        Type::Any
+                        | Type::Record
+                        | Type::Internal
+                        | Type::Void
+                        | Type::Cstring
+                        | Type::AnyArray
+                        | Type::AnyRange
+                        | Type::AnyCompatible
+                        | Type::AnyCompatibleArray
+                        | Type::AnyCompatibleRange
+                        | Type::AnyMultiRange
+                        | Type::AnyCompatibleMultiRange
+                        | Type::AnyElement
+                        | Type::AnyEnum => b'p',
+                        Type::Base(_) | Type::Collated(_) => b'b',
+                        Type::Enum(_) => b'e',
+                        Type::Int4Range | Type::Range(_) => b'r',
+                        Type::Int4MultiRange | Type::MultiRange(_) => b'm',
+                        Type::RefCursor | Type::AclItem => b'b',
+                        Type::Bool
+                        | Type::RegtypeArray
+                        | Type::AclArray
+                        | Type::PgNodeTree
+                        | Type::Json
+                        | Type::Jsonb
+                        | Type::Character(_)
+                        | Type::Timetz(_)
+                        | Type::TimeModified(_)
+                        | Type::IntervalModified(_)
+                        | Type::Scalar(_)
+                        | Type::Bit(_)
+                        | Type::Varbit(_)
+                        | Type::Bytea
+                        | Type::Date
+                        | Type::Inet
+                        | Type::Char
+                        | Type::Name
+                        | Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Float4
+                        | Type::Float8
+                        | Type::Numeric
+                        | Type::NumericModified { .. }
+                        | Type::TsVector
+                        | Type::TsQuery
+                        | Type::Halfvec(_)
+                        | Type::Vector(_)
+                        | Type::Hstore(_)
+                        | Type::TxidSnapshot
+                        | Type::PgLsn
+                        | Type::Uuid
+                        | Type::Oid
+                        | Type::Regproc
+                        | Type::Regclass
+                        | Type::Registered(_)
+                        | Type::Regnamespace
+                        | Type::Regtype
+                        | Type::Text => b'b',
+                        Type::Varchar(_)
+                        | Type::Timestamp(_)
+                        | Type::Timestamptz(_)
+                        | Type::Array(_) => b'b',
+                        Type::Unknown => unreachable!("unknown has no registered input function"),
+                    };
+                    let mut row = vec![
+                        Value::Integer(ty.oid() as i64),
+                        Value::Text(ty.name().into()),
+                        Value::Integer(i64::from(match ty {
+                            Type::Name => Type::Char.oid(),
+                            Type::Scalar(scalar) => scalar.element_oid(),
+                            Type::Array(element) => element.ty().oid(),
+                            _ => 0,
+                        })),
+                        Value::Byte(match ty {
+                            Type::Scalar(scalar)
+                            | Type::Array(super::super::array::Element::Scalar(scalar)) => {
+                                scalar.delimiter()
+                            }
+                            _ => b',',
+                        }),
+                        Value::Procedure(input as u32),
+                        Value::Byte(kind),
+                        Value::Integer(if let Type::Domain(d) = ty {
+                            d.base().oid() as i64
+                        } else {
+                            0
+                        }),
+                        Value::Integer(collation(ty).into()),
+                        Value::Integer(10),
+                        Value::Integer(0),
+                        Value::Null,
+                        Value::Integer(if super::super::regtype::information_schema(ty) {
+                            12423
+                        } else {
+                            11
+                        }),
+                        Value::Integer(ty.size().into()),
+                        Value::Integer(builtin_array(ty).into()),
+                    ];
+                    type_metadata::append_builtin(&mut row, ty.oid() as u32);
+                    row
+                })
+                .collect::<Vec<_>>();
+            for ty in type_metadata::supplemental() {
                 let mut row = vec![
-                    Value::Integer(ty.oid() as i64),
-                    Value::Text(ty.name().into()),
-                    Value::Integer(i64::from(match ty {
-                        Type::Name => Type::Char.oid(),
-                        Type::Scalar(scalar) => scalar.element_oid(),
-                        Type::Array(element) => element.ty().oid(),
-                        _ => 0,
-                    })),
-                    Value::Byte(match ty {
-                        Type::Scalar(scalar)
-                        | Type::Array(super::super::array::Element::Scalar(scalar)) => {
-                            scalar.delimiter()
-                        }
-                        _ => b',',
-                    }),
-                    Value::Procedure(input as u32),
-                    Value::Byte(kind),
-                    Value::Integer(if let Type::Domain(d) = ty {
-                        d.base().oid() as i64
-                    } else {
-                        0
-                    }),
-                    Value::Integer(collation(ty).into()),
-                    Value::Integer(10),
+                    Value::Integer(ty.oid.into()),
+                    Value::Text(ty.name.into()),
+                    Value::Integer(ty.element.into()),
+                    Value::Byte(b','),
+                    Value::Procedure(ty.input),
+                    Value::Byte(ty.kind),
                     Value::Integer(0),
+                    Value::Integer(ty.collation.into()),
+                    Value::Integer(10),
+                    Value::Integer(ty.relation.into()),
                     Value::Null,
-                    Value::Integer(if super::super::regtype::information_schema(ty) {
-                        12423
-                    } else {
-                        11
-                    }),
-                    Value::Integer(ty.size().into()),
-                    Value::Integer(builtin_array(ty).into()),
+                    Value::Integer(11),
+                    Value::Integer(-1),
+                    Value::Integer(ty.array.into()),
                 ];
-                type_metadata::append_builtin(&mut row, ty.oid() as u32);
-                row
-            })
-            .collect::<Vec<_>>()
-            .into(),
+                type_metadata::append_builtin(&mut row, ty.oid);
+                rows.push(row);
+            }
+            rows.sort_unstable_by(|a, b| a[0].cmp(&b[0]));
+            rows.into()
+        },
     }
 }
 
@@ -922,7 +938,15 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             b'r' => None,
             _ => registry.definitions.get(&oid),
         };
-        let array = definition.and_then(|d| d.array_oid).unwrap_or(0);
+        let array = if kind == b'r' {
+            registry
+                .definitions
+                .get(&oid)
+                .and_then(|d| d.range_array_oid)
+        } else {
+            definition.and_then(|d| d.array_oid)
+        }
+        .unwrap_or(0);
         let mut row = vec![
             Value::Integer(oid.into()),
             Value::Text(name.into()),
@@ -1006,11 +1030,25 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
         );
     }
     for (&oid, def) in &registry.definitions {
-        if let Some(array_oid) = def.array_oid {
+        for (array_oid, is_range) in def
+            .array_oid
+            .map(|id| (id, false))
+            .into_iter()
+            .chain(def.range_array_oid.map(|id| (id, true)))
+        {
+            let (array_name, element, schema) = if is_range {
+                (def.range_array_name(), oid, None)
+            } else {
+                (
+                    def.array_name(),
+                    def.multirange_oid.unwrap_or(oid),
+                    def.companion_schema.as_deref(),
+                )
+            };
             let mut row = vec![
                 Value::Integer(array_oid.into()),
-                Value::Text(def.array_name()),
-                Value::Integer(def.multirange_oid.unwrap_or(oid).into()),
+                Value::Text(array_name),
+                Value::Integer(element.into()),
                 Value::Byte(b','),
                 Value::Procedure(750),
                 Value::Byte(b'b'),
@@ -1023,7 +1061,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                 Value::Integer(catalog.relation_owner(oid).into()),
                 Value::Integer(0),
                 Value::Null,
-                namespace(def.companion_schema.as_deref()),
+                namespace(schema),
                 Value::Integer(-1),
                 Value::Integer(0),
             ];
@@ -1227,9 +1265,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn type_rows_are_backed_by_executable_input_functions() {
+    fn type_rows_have_distinct_executable_or_metadata_only_identities() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 141);
+        assert_eq!(types.rows.len(), 181);
+        assert_eq!(type_metadata::supplemental().len(), 39);
+        let mut all = std::collections::BTreeSet::new();
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -1238,6 +1278,19 @@ mod tests {
             let Value::Procedure(input_oid) = row[4] else {
                 panic!("invalid input OID")
             };
+            assert!(all.insert(oid));
+            if let Some(extra) = type_metadata::identity(oid as u32) {
+                assert_eq!(input_oid, extra.input);
+                assert_eq!(row[1], Value::Text(extra.name.into()));
+                assert!(super::super::super::functions::name_for_oid(input_oid).is_some());
+                if extra.relation != 0 {
+                    assert_eq!(
+                        crate::sql::regclass::catalog_oid(extra.name),
+                        Some(extra.relation)
+                    );
+                }
+                continue;
+            }
             assert!(seen.insert(oid));
             let (ty, _) = super::super::super::functions::input_functions()
                 .find(|(ty, function)| *function as u32 == input_oid && ty.oid() as i64 == oid)
@@ -1284,15 +1337,22 @@ mod tests {
                 790, 791, 829, 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1011,
                 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040,
                 1041, 1042, 1043, 1082, 1083, 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231,
-                1266, 1560, 1561, 1562, 1563, 1700, 1790, 2202, 2203, 2204, 2205, 2206, 2275, 2276,
-                2277, 2283, 2950, 2951, 2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769,
-                3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926,
-                3927, 4072, 4073, 4089, 4096, 4191, 5038, 5039, 5069, 6150, 6151, 6157, 12436,
-                12437, 12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
+                1266, 1560, 1561, 1562, 1563, 1700, 1790, 2202, 2203, 2204, 2205, 2206, 2211, 2275,
+                2276, 2277, 2283, 2950, 2951, 2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734,
+                3769, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913,
+                3926, 3927, 4072, 4073, 4089, 4096, 4191, 5038, 5039, 5069, 6150, 6151, 6157,
+                12436, 12437, 12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
         );
+        for row in &types.rows {
+            if row[13] != Value::Integer(0) {
+                assert!(types.rows.iter().any(|other| other[0] == row[13]
+                    && other[2] == row[0]
+                    && other[4] == Value::Procedure(750)));
+            }
+        }
         let name = types
             .rows
             .iter()
@@ -1311,7 +1371,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            124
+            154
         );
         assert_eq!(
             types

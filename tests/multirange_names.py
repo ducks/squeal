@@ -30,6 +30,8 @@ def observe(port, restart):
             for n in [676, 677, 678, 679, 680, 681, 689, 691, 693, 695, 696, 697, 698, 700, 701]:
                 code = {677: '42710', 680: '42710', 689: '42710', 695: '42883', 696: '22000'}.get(n)
                 check(lines[n - 1], code, True)
+                if n == 693:
+                    check("SELECT typname FROM pg_type WHERE oid='textrange1[]'::regtype")
             check('BEGIN')
             check('CREATE TYPE span AS RANGE (subtype=int, multirange_type_name=bands)')
             check('SELECT bands(span(1,4))')

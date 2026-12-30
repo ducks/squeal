@@ -365,7 +365,7 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
     let positions: &[i16] = match name {
         "pg_class" => &[
             1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6, 23, 34,
-            19,
+            19, 4,
         ],
         "pg_attribute" => &[
             1, 2, 3, 4, 5, 7, 6, 12, 13, 15, 16, 17, 20, 22, 10, 21, 11, 19, 18, 9, 8,

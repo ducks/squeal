@@ -54,6 +54,13 @@ pub struct Definition {
     pub relation: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_oid: Option<u32>,
+    // Older catalogs only reserved an array for the multirange.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range_array_oid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    range_array_override: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    companion_array_suffix: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multirange_oid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,19 +115,36 @@ impl Definition {
         )
     }
 
-    pub(super) fn array_name(&self) -> String {
-        let mut name = if self.multirange_oid.is_some() {
-            format!("_{}", self.companion_name())
-        } else {
-            format!("_{}", self.name)
-        };
-        while name.len() > MAX_NAME {
+    fn array_identifier(base: &str, n: Option<u32>) -> String {
+        let suffix = n.map(|n| format!("_{n}")).unwrap_or_default();
+        let mut name = format!("_{base}");
+        while name.len() + suffix.len() > MAX_NAME {
             name.pop();
         }
-        name
+        name + &suffix
+    }
+
+    pub(super) fn range_array_name(&self) -> String {
+        self.range_array_override
+            .clone()
+            .unwrap_or_else(|| Self::array_identifier(&self.name, None))
+    }
+
+    pub(super) fn array_name(&self) -> String {
+        if self.multirange_oid.is_none() {
+            return self.range_array_name();
+        }
+        Self::array_identifier(&self.companion_name(), self.companion_array_suffix)
     }
 
     pub(super) fn assign_ids(&mut self, oid: u32) -> Result<()> {
+        if let Some(range) = self.range {
+            let offset = if range.has_companion() { 3 } else { 1 };
+            self.range_array_oid = Some(
+                oid.checked_add(offset)
+                    .ok_or_else(|| SqlError::new("54000", "range array OID space exhausted"))?,
+            );
+        }
         if self
             .range
             .is_some_and(super::ranges::Definition::has_companion)
@@ -332,6 +356,10 @@ impl Registry {
                     272 + definition.name.len()
                         + definition.companion_schema.as_ref().map_or(0, String::len)
                         + definition.companion.as_ref().map_or(0, String::len)
+                        + definition
+                            .range_array_override
+                            .as_ref()
+                            .map_or(0, String::len)
                         + definition.order_bytes()
                         + definition.label_oids.len() * 4
                         + definition
@@ -499,6 +527,26 @@ impl Registry {
             {
                 return Err(invalid());
             }
+            if definition.range_array_override.as_ref().is_some_and(|s| {
+                !s.starts_with('_')
+                    || s.len() > MAX_NAME
+                    || s.contains('\0')
+                    || definition.range_array_oid.is_none()
+            }) || definition
+                .companion_array_suffix
+                .is_some_and(|n| n == 0 || definition.multirange_oid.is_none())
+            {
+                return Err(invalid());
+            }
+            if let Some(id) = definition.range_array_oid {
+                let range = definition.range.ok_or_else(invalid)?;
+                let offset = if range.has_companion() { 3 } else { 1 };
+                if oid.checked_add(offset) != Some(id)
+                    || !names.insert(definition.range_array_name())
+                {
+                    return Err(invalid());
+                }
+            }
             if definition.array_oid.is_some() {
                 if (definition.range.is_some()
                     && (definition.multirange_oid.is_none()
@@ -550,6 +598,7 @@ impl Registry {
                 .array_oid
                 .into_iter()
                 .chain(definition.multirange_oid)
+                .chain(definition.range_array_oid)
                 .chain(definition.label_oids.iter().copied())
                 .chain(definition.relation)
             {
@@ -740,6 +789,9 @@ impl Registry {
                 pending: BTreeSet::new(),
                 relation: None,
                 array_oid: None,
+                range_array_oid: None,
+                range_array_override: None,
+                companion_array_suffix: None,
                 multirange_oid: None,
                 companion: supplied,
                 companion_schema: schema,
@@ -749,7 +801,59 @@ impl Registry {
                 range,
             },
         );
+        self.reserve_range_arrays(oid);
         Ok(())
+    }
+
+    // A user-supplied name can displace an automatically named array.
+    // Preserve the chosen name even when that user type is dropped.
+    fn reserve_range_arrays(&mut self, oid: u32) {
+        let mut used = BTreeSet::new();
+        for (&id, d) in &self.definitions {
+            used.insert(d.name.clone());
+            if d.companion_schema.is_none() {
+                if d.range
+                    .is_some_and(super::ranges::Definition::has_companion)
+                {
+                    used.insert(d.companion_name());
+                }
+                if id != oid && d.array_oid.is_some() {
+                    used.insert(d.array_name());
+                }
+            }
+        }
+        let mut displaced = Vec::new();
+        for (&id, d) in &mut self.definitions {
+            if id != oid && d.range_array_oid.is_some() && !used.insert(d.range_array_name()) {
+                displaced.push(d);
+            }
+        }
+        for d in displaced {
+            let old = d.range_array_name();
+            d.range_array_override = Some(Self::free_array(&mut used, &old).0);
+        }
+        let new = self.definitions.get_mut(&oid).expect("new type");
+        if let Some(range) = new.range {
+            let (name, suffix) = Self::free_array(&mut used, &new.name);
+            if suffix.is_some() {
+                new.range_array_override = Some(name);
+            }
+            if range.has_companion() && new.companion_schema.is_none() {
+                new.companion_array_suffix = Self::free_array(&mut used, &new.companion_name()).1;
+            }
+        }
+    }
+
+    fn free_array(used: &mut BTreeSet<String>, base: &str) -> (String, Option<u32>) {
+        let mut n = 0;
+        loop {
+            let suffix = (n > 0).then_some(n);
+            let name = Definition::array_identifier(base, suffix);
+            if used.insert(name.clone()) {
+                return (name, suffix);
+            }
+            n += 1;
+        }
     }
 }
 
@@ -992,6 +1096,9 @@ mod tests {
                 pending: BTreeSet::new(),
                 relation: None,
                 array_oid: None,
+                range_array_oid: None,
+                range_array_override: None,
+                companion_array_suffix: None,
                 multirange_oid: None,
                 companion: None,
                 companion_schema: None,
@@ -1016,6 +1123,9 @@ mod tests {
                 pending: BTreeSet::new(),
                 relation: None,
                 array_oid: None,
+                range_array_oid: None,
+                range_array_override: None,
+                companion_array_suffix: None,
                 multirange_oid: None,
                 companion: None,
                 companion_schema: None,

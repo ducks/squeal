@@ -14,11 +14,11 @@ from type_metadata import FIELDS, SUPPORT, TARGET
 def pinned():
     source = ROOT / '.cache/reference/postgresql-18.7/src/test/regress/sql/type_sanity.sql'
     text = source.read_text()
-    # The remaining array inventory, correlation and three-way join gaps are
+    # The remaining correlation and three-way join gaps are
     # documented separately. This slice covers type, class and range metadata.
     for match in re.finditer(r'^SELECT\b[^;]*;', text, re.M):
         line = text.count('\n', 0, match.start()) + 1
-        if (line <= 394 or 452 <= line <= 490) and line not in (63, 73, 208):
+        if (line <= 394 or 452 <= line <= 490) and line not in (63, 208):
             yield line, match[0]
 
 
@@ -36,17 +36,31 @@ def statements(types, procs):
             batch = ','.join(ids[i:i+40])
             yield relation, f'SELECT oid,{fields} FROM {relation} WHERE oid IN ({batch}) ORDER BY oid'
     yield 'range', 'SELECT rngtypid,rngcanonical,rngmultitypid FROM pg_range ORDER BY rngtypid'
+    yield 'bootstrap', ("SELECT t.oid,t.typname,c.oid,c.relname,c.reltype,a.oid,a.typname "
+                        "FROM pg_type t JOIN pg_class c ON c.oid=t.typrelid "
+                        "JOIN pg_type a ON a.oid=t.typarray "
+                        "WHERE c.oid IN (1247,1249,1255,1259) ORDER BY t.oid")
+    yield 'internal', ("SELECT oid,typname FROM pg_type WHERE typtype='b' AND "
+                       "typarray=0 AND typelem=0 ORDER BY oid")
+    yield 'multi', ("SELECT r.rngtypid,t.typname,a.typname FROM pg_range r "
+                    "JOIN pg_type t ON r.rngmultitypid=t.oid JOIN pg_type a ON t.typarray=a.oid "
+                    "ORDER BY r.rngtypid")
+    yield 'aliases', ("SELECT 'pg_class'::regtype,'pg_type[]'::regtype,'pg_catalog._pg_proc'::regtype,"
+                      "'regtype[]'::regtype,'pg_dependencies'::regtype,'pg_node_tree'::regtype,"
+                      "'pg_brin_minmax_multi_summary'::regtype,'gtsvector'::regtype,'xml'::regtype")
     yield 'enum', "CREATE TYPE mood AS ENUM ('a','b')"
     yield 'domain', "CREATE DOMAIN number_d AS int4"
     yield 'domain', "CREATE DOMAIN mood_d AS mood CHECK (VALUE IN ('a','b'))"
     yield 'range', "CREATE TYPE rating AS RANGE (subtype = int4)"
+    yield from pinned()
     yield 'composite', "CREATE TYPE coords AS (x int, y int)"
     yield 'custom', (f"SELECT typname,{FIELDS} FROM pg_type "
                      "WHERE typname IN ('mood','number_d','mood_d','rating','rating_multirange','coords','_coords','_rating_multirange','_mood','_number_d') ORDER BY typname")
     yield 'custom', ("SELECT t.typname,m.typname,r.rngcanonical FROM pg_range r "
                      "JOIN pg_type t ON r.rngtypid=t.oid JOIN pg_type m ON m.oid=r.rngmultitypid "
                      "WHERE t.typname='rating'")
-    yield from pinned()
+    yield 'custom', ("SELECT t.typname,t.oid=c.reltype FROM pg_type t "
+                     "JOIN pg_class c ON c.oid=t.typrelid WHERE t.typname='coords'")
 
 
 def main():
@@ -57,13 +71,13 @@ def main():
             with closing(NamedClient(native.port)) as sq:
                 types = [r[0] for r in get(sq, 'SELECT oid FROM pg_type ORDER BY oid')[1]]
                 procs = re.findall(r'Routine\((\d+),', TARGET.read_text())
-                assert len(types) == len(set(types)) >= 141
-                assert len(procs) == len(set(procs)) >= 288
+                assert len(types) == len(set(types)) >= 181
+                assert len(procs) == len(set(procs)) >= 295
                 pg = reference(base)
                 try:
                     with closing(NamedClient(pg.port)) as ref:
                         checks = list(statements(types, procs))
-                        assert sum(isinstance(line, int) for line, _ in checks) == 52
+                        assert sum(isinstance(line, int) for line, _ in checks) == 53
                         for line, sql in checks:
                             expected = get(ref, sql)
                             actual = get(sq, sql)
