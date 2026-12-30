@@ -455,6 +455,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/publication_catalogs.py
 	python3 tests/text_regression.py
 	python3 tests/operator_links.py
+	python3 tests/operator_kinds.py
 	python3 tests/float4_arithmetic.py
 	python3 tests/values_cte.py
 	python3 tests/hash_indexes.py

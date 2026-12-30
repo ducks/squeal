@@ -1,0 +1,15 @@
+what = "Expose operator kind, namespace and relation identity in pg_operator."
+why = "Catalog clients must distinguish unary prefix and binary signatures and follow commutator and negator OIDs."
+how = "Project the pinned column layout from supported built-in comparisons and registered operators, including forward links."
+backup = "Check positive catalog reads, visible columns and linked operators on both servers."
+[context]
+id = "536-operator-kinds"
+status = "complete"
+branch = "feat/operator-kinds"
+depends_on = ["165-operator-links","251-create-operator","530-base-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_operator.h","src/include/catalog/pg_operator.dat","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare the operator signatures and sanity queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/operator_kinds.py","make lint"]
+evidence = ["docs/OPERATOR-KINDS.md"]

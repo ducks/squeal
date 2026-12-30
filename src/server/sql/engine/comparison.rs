@@ -76,21 +76,25 @@ pub(super) fn table(catalog: &Catalog) -> Table {
     let fields = [
         ("oid", Type::Oid),
         ("oprname", Type::Name),
+        ("oprnamespace", Type::Oid),
+        ("oprowner", Type::Oid),
+        ("oprkind", Type::Char),
+        ("oprcanmerge", Type::Bool),
+        ("oprcanhash", Type::Bool),
         ("oprleft", Type::Oid),
         ("oprright", Type::Oid),
+        ("oprresult", Type::Oid),
         ("oprcom", Type::Oid),
         ("oprnegate", Type::Oid),
         ("oprcode", Type::Regproc),
         ("oprrest", Type::Regproc),
         ("oprjoin", Type::Regproc),
-        ("oprcanmerge", Type::Bool),
-        ("oprcanhash", Type::Bool),
-        ("oprresult", Type::Oid),
-        ("oprowner", Type::Oid),
+        ("tableoid", Type::Oid),
         ("ctid", crate::sql::tid::TYPE),
     ];
     // Built-in bigint comparisons from pg_operator.dat share the catalog
     // with comparisons added through CREATE OPERATOR.
+    let table_oid = Value::Integer(2617);
     let builtin = [
         (410, "=", 410, 411, 467, 101, 105),
         (411, "<>", 411, 410, 468, 102, 106),
@@ -119,17 +123,20 @@ pub(super) fn table(catalog: &Catalog) -> Table {
                 vec![
                     Value::Integer(id.into()),
                     Value::Text(name.into()),
+                    Value::Integer(if id < 16384 { 11 } else { 2200 }),
+                    Value::Integer(10),
+                    Value::Byte(b'b'),
+                    Value::Bool(id == 410),
+                    Value::Bool(id == 410),
                     Value::Integer(20),
                     Value::Integer(20),
+                    Value::Integer(16),
                     Value::Integer(commutator.into()),
                     Value::Integer(negator.into()),
                     Value::Procedure(code),
                     Value::Procedure(restrict),
                     Value::Procedure(join),
-                    Value::Bool(id == 410),
-                    Value::Bool(id == 410),
-                    Value::Integer(16),
-                    Value::Integer(10),
+                    table_oid.clone(),
                     Value::Tid(0, (i + 1) as u16),
                 ]
             },
@@ -137,24 +144,24 @@ pub(super) fn table(catalog: &Catalog) -> Table {
         .collect();
     for (&id, o) in &catalog.routines.operators {
         let oid = |v: u32| Value::Integer(v.into());
+        let prefix = o.args[0] == Type::Unknown;
         rows.push(vec![
             oid(id),
             Value::Text(o.name.clone()),
-            oid(if o.args[0] == Type::Unknown {
-                0
-            } else {
-                o.args[0].oid() as u32
-            }),
+            oid(2200),
+            oid(o.owner),
+            Value::Byte(if prefix { b'l' } else { b'b' }),
+            Value::Bool(o.merges),
+            Value::Bool(o.hashes),
+            oid(if prefix { 0 } else { o.args[0].oid() as u32 }),
             oid(o.args[1].oid() as u32),
+            oid(o.result(&catalog.routines).map_or(0, |t| t.oid() as u32)),
             oid(o.links[0]),
             oid(o.links[1]),
             Value::Procedure(o.code),
             Value::Procedure(o.planner[0]),
             Value::Procedure(o.planner[1]),
-            Value::Bool(o.merges),
-            Value::Bool(o.hashes),
-            oid(o.result(&catalog.routines).map_or(0, |t| t.oid() as u32)),
-            oid(o.owner),
+            table_oid.clone(),
             Value::Tid(0, (rows.len() + 1) as u16),
         ]);
     }
