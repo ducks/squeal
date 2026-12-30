@@ -1,0 +1,15 @@
+what = "Expose pg_aggregate and its pg_proc links for builtin aggregate signatures."
+why = "Catalog inspection needs typed transition, final and moving aggregate descriptors."
+how = "Generate versioned catalog descriptors from PostgreSQL 18.7 and join through procedure identities."
+backup = "Keep metadata separate from executable aggregate support and reject unsupported calls."
+[context]
+id = "535-aggregate-catalog"
+status = "complete"
+branch = "feat/aggregate-catalog"
+depends_on = ["533-routine-languages"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_aggregate.dat","src/include/catalog/pg_proc.dat"]
+acceptance = ["Compare aggregate descriptors, support functions and catalog links against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/aggregate_catalog.py","make lint"]
+evidence = ["docs/AGGREGATE-CATALOG.md"]

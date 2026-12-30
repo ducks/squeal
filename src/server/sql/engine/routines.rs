@@ -634,6 +634,7 @@ impl Catalog {
                     row.push(Value::Integer(0));
                     row
                 })
+                .chain(crate::sql::aggregate_catalog::procedures())
                 .collect::<Vec<_>>()
                 .into(),
             checks: Default::default(),

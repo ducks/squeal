@@ -1,4 +1,5 @@
 use super::{Column, Table, Type, Value};
+use crate::sql::aggregate_catalog;
 use crate::sql::type_metadata;
 use std::sync::OnceLock;
 
@@ -354,6 +355,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         return Some(view);
     }
     static PUBLICATIONS: OnceLock<Table> = OnceLock::new();
+    static AGGREGATES: OnceLock<Table> = OnceLock::new();
     static PUBLICATION_NAMESPACES: OnceLock<Table> = OnceLock::new();
     static PUBLICATION_RELATIONS: OnceLock<Table> = OnceLock::new();
     static ACCESS_METHODS: OnceLock<Table> = OnceLock::new();
@@ -363,6 +365,13 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     static EXTENSIONS: OnceLock<Table> = OnceLock::new();
     static DESCRIPTIONS: OnceLock<Table> = OnceLock::new();
     match name {
+        "pg_aggregate" => Some(AGGREGATES.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_aggregate",
+                aggregate_catalog::FIELDS,
+                aggregate_catalog::rows(),
+            )
+        })),
         "pg_publication" => Some(PUBLICATIONS.get_or_init(|| {
             super::column_catalogs::relation(
                 "pg_publication",

@@ -1,5 +1,6 @@
 mod acl_functions;
 mod address_money;
+mod aggregate_catalog;
 pub(crate) mod array;
 mod array_cast;
 mod array_constructor;
