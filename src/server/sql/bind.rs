@@ -2502,12 +2502,11 @@ fn bind_scalar(
                 name.as_str(),
                 "get_bit" | "set_bit" | "bit_count" | "overlay" | "substring"
             ) {
-                return super::bits::bind(
-                    name,
-                    args.iter().map(child).collect::<Result<_>>()?,
-                    expr.position,
-                    context,
-                );
+                let bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                if name == "overlay" && !bound.iter().take(2).any(|a| a.ty.is_bits()) {
+                    return super::binary_string::bind(Function::Overlay, name, bound, context);
+                }
+                return super::bits::bind(name, bound, expr.position, context);
             }
             if let Some(f) = super::txid::Function::named(name) {
                 return f.bind(

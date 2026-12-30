@@ -1,0 +1,15 @@
+what = "Implement text and bytea overlay with SQL placement syntax."
+why = "Seven upstream strings cases currently require bit operands."
+how = "Bind non-bit operands to text or bytea and splice by character or byte positions. Support escape encoding of binary results."
+backup = "Reject invalid starts, integer overflow and incompatible operands."
+[context]
+id = "493-string-overlay"
+status = "complete"
+branch = "feat/string-overlay"
+depends_on = ["488-upstream-companions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/backend/utils/adt/encode.c","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare unchanged overlay cases plus Unicode, NULL, negative length and overflow."]
+validation = ["cargo build --bin squeal && python3 tests/string_overlay.py","make lint"]
+evidence = ["docs/STRING-OVERLAY.md"]

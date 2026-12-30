@@ -54,6 +54,18 @@ pub(super) fn bind(
         (Function::Sha256, [_]) => (vec![Type::Bytea], Type::Bytea),
         (Function::Decode, [_, _]) => (vec![Type::Text, Type::Text], Type::Bytea),
         (Function::Encode, [_, _]) => (vec![Type::Bytea, Type::Text], Type::Text),
+        (Function::Overlay, [a, b, _] | [a, b, _, _]) => {
+            let ty = if a.ty == Type::Bytea || b.ty == Type::Bytea {
+                Type::Bytea
+            } else {
+                Type::Text
+            };
+            let mut types = vec![ty, ty, Type::Int4];
+            if args.len() == 4 {
+                types.push(Type::Int4);
+            }
+            (types, ty)
+        }
         (Function::Substr, [a, _] | [a, _, _]) => {
             let ty = if a.ty == Type::Bytea {
                 Type::Bytea
@@ -141,11 +153,27 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
             }
         }
         (Function::Encode, [Value::Bytes(bytes), Value::Text(format)]) => {
+            if format.eq_ignore_ascii_case("escape") {
+                use std::fmt::Write;
+                // Unlike bytea_output, encode preserves nonzero ASCII controls.
+                let mut output = String::new();
+                for &byte in bytes {
+                    match byte {
+                        0 | 128.. => write!(output, "\\{byte:03o}").expect("String write"),
+                        b'\\' => output.push_str("\\\\"),
+                        _ => output.push(char::from(byte)),
+                    }
+                    if output.len() > 32 * 1024 * 1024 {
+                        return Err(SqlError::new(
+                            "54000",
+                            "encoded result exceeds 32 MiB limit",
+                        ));
+                    }
+                }
+                return Ok(Value::Text(output));
+            }
             if !format.eq_ignore_ascii_case("hex") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "only hexadecimal encoding is supported",
-                ));
+                return Err(SqlError::new("0A000", "unsupported encoding format"));
             }
             if bytes.len() > 16 * 1024 * 1024 {
                 return Err(SqlError::new(
@@ -156,6 +184,52 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
             let mut hex = super::bytea::output(bytes, false);
             hex.drain(..2);
             Ok(Value::Text(hex))
+        }
+        (Function::Overlay, [a, b, Value::Integer(start), rest @ ..]) => {
+            if *start <= 0 {
+                return Err(SqlError::new(
+                    "22011",
+                    "negative substring length not allowed",
+                ));
+            }
+            let from = (*start - 1) as usize;
+            // A negative length moves the suffix backwards, even into the prefix.
+            let suffix = |default: usize| -> Result<usize> {
+                let length = match rest {
+                    [] => default as i64,
+                    [Value::Integer(n)] => *n,
+                    _ => return Err(SqlError::new("XX000", "invalid overlay length")),
+                };
+                let end = start + length;
+                if end > i64::from(i32::MAX) {
+                    return Err(SqlError::new("22003", "integer out of range"));
+                }
+                Ok((end - 1).max(0) as usize)
+            };
+            match (a, b) {
+                (Value::Text(text), Value::Text(insert)) => {
+                    let to = suffix(insert.chars().count())?;
+                    Ok(Value::Text(
+                        text.chars()
+                            .take(from)
+                            .chain(insert.chars())
+                            .chain(text.chars().skip(to))
+                            .collect(),
+                    ))
+                }
+                (Value::Bytes(bytes), Value::Bytes(insert)) => {
+                    let to = suffix(insert.len())?;
+                    Ok(Value::Bytes(
+                        [
+                            &bytes[..from.min(bytes.len())],
+                            insert,
+                            &bytes[to.min(bytes.len())..],
+                        ]
+                        .concat(),
+                    ))
+                }
+                _ => Err(SqlError::new("XX000", "invalid overlay operands")),
+            }
         }
         (Function::Substr, [value, Value::Integer(start), rest @ ..]) => {
             // SQL start positions below one still consume the missing prefix.
