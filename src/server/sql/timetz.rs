@@ -141,6 +141,9 @@ pub fn input(original: &str, p: Option<u8>, context: EvaluationContext) -> Resul
     if original.len() > 1024 {
         return Err(SqlError::new("54000", "time input limit exceeded"));
     }
+    if original.trim_ascii().eq_ignore_ascii_case("now") {
+        return current(context)?.round(p);
+    }
     let parsed = clock_types::time::parse_parts(original, "time with time zone")?;
     let micros = parsed.micros as i64;
     let east = match parsed.offset {
@@ -205,9 +208,7 @@ pub(super) fn from_instant(
         Value::Timestamptz(v) => v,
         _ => return Err(SqlError::new("XX000", "invalid timestamp conversion")),
     };
-    let east = context.timezone.offset(instant)?.0;
-    // Reduce before adding the displacement to avoid overflowing at the timestamp boundary.
-    let micros = (instant.rem_euclid(DAY) + i64::from(east) * SECOND).rem_euclid(DAY);
+    let TimeTz { micros, east } = local_clock(instant, context.timezone)?;
     if let Type::Timetz(p) = target {
         return Ok(Value::Timetz(TimeTz { micros, east }.round(p)?));
     }
@@ -216,4 +217,18 @@ pub(super) fn from_instant(
         super::discovery::Kind::Time,
         clock_types::format_clock(i128::from(micros)),
     ))
+}
+
+pub(super) fn current(context: EvaluationContext) -> Result<TimeTz> {
+    let instant = context
+        .transaction_timestamp
+        .ok_or_else(|| SqlError::new("0A000", "relative time requires transaction time"))?;
+    local_clock(instant, context.timezone)
+}
+
+fn local_clock(instant: i64, zone: timezone::TimeZone) -> Result<TimeTz> {
+    let east = zone.offset(instant)?.0;
+    // Reduce before adding the displacement to avoid overflowing at the timestamp boundary.
+    let micros = (instant.rem_euclid(DAY) + i64::from(east) * SECOND).rem_euclid(DAY);
+    Ok(TimeTz { micros, east })
 }

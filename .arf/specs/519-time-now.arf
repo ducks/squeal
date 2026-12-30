@@ -1,0 +1,15 @@
+what = "Resolve the now input keyword in time and time with time zone casts."
+why = "The core type creation statement in type_sanity.sql uses the transaction clock for both types."
+how = "Convert transaction instants using the current session zone and existing clock rounding in the typed input path."
+backup = "Keep explicit errors when transaction time is unavailable. Preserve ordinary clock literal parsing."
+[context]
+id = "519-time-now"
+status = "complete"
+branch = "feat/time-now"
+depends_on = ["504-expression-compat","432-relative-dates"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare time and timetz casts, explicit precision and CTAS in multiple time zones against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/time_now.py","make lint"]
+evidence = ["docs/TIME-NOW.md"]

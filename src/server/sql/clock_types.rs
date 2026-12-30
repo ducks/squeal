@@ -513,7 +513,12 @@ pub(super) fn valid_modifier(m: i32) -> bool {
     ) && (precision == 0xffff || (mask & 0x1000 != 0 && precision <= 6))
 }
 
-pub(super) fn parse(kind: Kind, text: &str, typmod: i32, standard: bool) -> Result<String> {
+pub(super) fn parse(
+    kind: Kind,
+    text: &str,
+    typmod: i32,
+    context: EvaluationContext,
+) -> Result<String> {
     if text.len() > 1024 {
         return Err(SqlError::new(
             "54000",
@@ -521,7 +526,12 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32, standard: bool) -> Resu
         ));
     }
     if kind == Kind::Time {
-        return Ok(format_clock(rounded(time::parse(text)?, typmod)?));
+        let micros = if text.trim_ascii().eq_ignore_ascii_case("now") {
+            i128::from(super::timetz::current(context)?.micros)
+        } else {
+            time::parse(text)?
+        };
+        return Ok(format_clock(rounded(micros, typmod)?));
     }
     let input_error = |err: SqlError| match err.code {
         "22007" => SqlError::new(
@@ -546,7 +556,8 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32, standard: bool) -> Resu
                 return Err(unsupported());
             }
             let mask = if typmod < 0 { 0x7fff } else { typmod >> 16 };
-            let mut v = Interval::read_fields(&text, mask, standard).map_err(input_error)?;
+            let mut v = Interval::read_fields(&text, mask, context.standard_interval)
+                .map_err(input_error)?;
             // PostgreSQL reserves the two simultaneous component extrema for
             // infinity. A single field at its limit is still finite.
             match (
