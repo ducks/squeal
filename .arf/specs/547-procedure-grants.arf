@@ -1,0 +1,15 @@
+what = "Resolve procedure attribute numbers for column privileges"
+why = "Adding pg_proc fields exposed a stale grant mapping in init_privs"
+how = "Read attribute numbers by name from the generated PostgreSQL bootstrap catalog"
+backup = "Reject unmapped columns and preserve user-table numbering"
+[context]
+id = "547-procedure-grants"
+status = "complete"
+branch = "feat/procedure-grants"
+depends_on = ["542-procedure-fields"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/init_privs.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/init_privs.py","make lint"]
+evidence = ["docs/PROCEDURE-GRANTS.md"]
