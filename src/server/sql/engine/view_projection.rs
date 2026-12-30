@@ -31,6 +31,7 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     if has_view
         && plan.plans.iter().any(|source| {
             matches!(source.kind, SourceKind::LateralValues(_))
+                || matches!(&source.kind, SourceKind::Sample(plan) if plan.projection!=sample::Projection::Direct)
                 || matches!(&source.kind, SourceKind::TableFunction(function) if function.lateral)
         })
     {
@@ -171,7 +172,9 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
-            SourceKind::PartitionLookup(..) => true,
+            SourceKind::FullUsing(..)
+            | SourceKind::Sample(..)
+            | SourceKind::PartitionLookup(..) => true,
             SourceKind::Series(args) | SourceKind::LateralSeries(args) => {
                 args.iter().any(bind::volatile)
             }

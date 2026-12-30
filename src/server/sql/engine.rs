@@ -32,6 +32,8 @@ mod mutation;
 mod ordered_product;
 mod predicate;
 pub(super) mod replica;
+mod sample;
+mod sample_group;
 mod series;
 mod series_plan;
 mod server_views;
@@ -479,7 +481,7 @@ pub(super) fn collect_query_sources<'a>(
             return Err(limit("join nesting limit exceeded"));
         }
         match source {
-            Source::Table(name, _) | Source::Only(name, _) => {
+            Source::Sample(name, ..) | Source::Table(name, _) | Source::Only(name, _) => {
                 names.insert(name);
             }
             Source::Working(_) => {}
@@ -2712,6 +2714,8 @@ struct SourcePlan<'a> {
 enum SourceKind<'a> {
     Table(&'a Table, String),
     Heap(&'a Table, String, Option<Box<tid_plan::Count>>),
+    Sample(Box<sample::Plan<'a>>),
+    FullUsing(Box<SourcePlan<'a>>, Box<SourcePlan<'a>>, usize, usize),
     Inherited(Vec<inheritance::Part<'a>>),
     View(Box<PreparedSelect<'a>>),
     Derived(Box<PreparedSelect<'a>>, bool),
@@ -2893,6 +2897,19 @@ fn bind_source_columns<'a>(
         Source::Derived(query, alias, mode, labels) => {
             bind_derived(*query, alias, mode, labels, catalog, qualifiers, context)
         }
+        Source::Sample(name, alias, method, args) => {
+            let mut plan = bind_source(
+                Source::Table(name.clone(), alias),
+                catalog,
+                qualifiers,
+                aliases,
+                originals,
+                depth + 1,
+                context,
+            )?;
+            plan.kind = sample::bind(plan.kind, &name, method, args, &[], context, catalog)?;
+            Ok(plan)
+        }
         Source::Table(name, alias) | Source::Only(name, alias) => {
             let (columns, kind) =
                 if name.catalog_visible() && name.name == super::regclass::NUMA_VIEW {
@@ -3036,6 +3053,7 @@ fn bind_join_columns<'a>(
     columns.extend(right.columns.clone());
     let split = visible.len();
     visible.extend(right_visible.into_iter().map(|i| i + left.columns.len()));
+    let full_using = on.is_none() && matches!(join_type, super::parser::JoinType::Full);
     let on = if let Some(expr) = on {
         bind::join_condition(
             &expr,
@@ -3051,6 +3069,38 @@ fn bind_join_columns<'a>(
     } else {
         join_using::bind(keys.as_deref(), &columns, &mut visible, split, context)?
     };
+    if full_using {
+        let Some((l, r)) = equality_pair(&on, left.columns.len()) else {
+            return Err(SqlError::new(
+                "0A000",
+                "FULL JOIN USING requires a single integer key",
+            ));
+        };
+        if !matches!(left.kind, SourceKind::Derived(_, false))
+            || !matches!(right.kind, SourceKind::Derived(_, false))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "FULL JOIN USING requires derived inputs",
+            ));
+        }
+        if columns.len() == MAX_SOURCE_COLUMNS {
+            return Err(limit("join column limit exceeded"));
+        }
+        // The unqualified key is coalesced. Both original keys remain addressable.
+        visible[0] = columns.len();
+        columns.push(Column {
+            qualifier: None,
+            ..columns[l].clone()
+        });
+        return Ok((
+            SourcePlan {
+                columns,
+                kind: SourceKind::FullUsing(Box::new(left), Box::new(right), l, r),
+            },
+            visible,
+        ));
+    }
     if matches!(join_type, super::parser::JoinType::Full)
         && (!matches!(left.kind, SourceKind::Table(..))
             || !matches!(right.kind, SourceKind::Table(..))
@@ -3429,7 +3479,9 @@ fn source_rows(
     match &plan.kind {
         SourceKind::Table(table, _) => Ok(table.rows.to_vec()),
         SourceKind::Heap(table, _, count) => Ok(heap::rows(table, count.as_deref())),
+        SourceKind::Sample(sample) => sample.rows(&[], parameters, context),
         SourceKind::Inherited(parts) => inheritance::rows(parts),
+        SourceKind::FullUsing(a, b, l, r) => join_using::full(a, b, *l, *r, parameters, context),
         SourceKind::Recursive(plan) => plan.rows(parameters, context),
         SourceKind::Working => Ok(context
             .working_rows
@@ -3586,6 +3638,12 @@ fn scan_rows<'a>(
             rows = function.expand(rows, parameters, context)?;
             continue;
         }
+        if let SourceKind::Sample(sample) = &plan.kind {
+            if sample.projection != sample::Projection::Direct {
+                rows = sample.expand(rows, parameters, context)?;
+                continue;
+            }
+        }
         if let SourceKind::LateralValues(values) = &plan.kind {
             rows = lateral_values::expand(values, rows, parameters, context)?;
             continue;
@@ -3729,6 +3787,27 @@ fn prepare_select_arm<'a>(
             Source::TableFunction(function, args, alias, labels) => {
                 add_qualifier(&mut qualifiers, &alias)?;
                 let plan = table_function::plan(function, args, alias, labels, &columns, binding)?;
+                let indices = (0..plan.columns.len()).collect();
+                (plan, indices)
+            }
+            Source::Derived(query, alias, super::parser::DerivedMode::Lateral, labels)
+                if matches!(query.sources.as_slice(), [Source::Sample(..)])
+                    && !columns.is_empty() =>
+            {
+                if let Some(alias) = &alias {
+                    add_qualifier(&mut qualifiers, alias)?;
+                }
+                let plan = sample::lateral(
+                    *query,
+                    alias,
+                    labels,
+                    &columns,
+                    BindingContext {
+                        visible_columns: Some(&visible),
+                        ..binding
+                    },
+                    catalog,
+                )?;
                 let indices = (0..plan.columns.len()).collect();
                 (plan, indices)
             }
@@ -4449,6 +4528,11 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         }
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
+        SourceKind::Sample(sample) => sample.finish()?,
+        SourceKind::FullUsing(a, b, ..) => {
+            finish_source_inference(a)?;
+            finish_source_inference(b)?;
+        }
         SourceKind::PartitionLookup(arg, ..) => super::inference::finish(arg)?,
         SourceKind::LateralValues(rows) => {
             for expr in rows.iter_mut().flatten() {

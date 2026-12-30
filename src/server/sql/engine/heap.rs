@@ -160,7 +160,8 @@ impl Layout {
         storage: Option<&reloptions::Storage>,
     ) -> Tid {
         let size = width(columns, row, storage, self);
-        if self.used + size > PAGE - HEADER {
+        let reserve = storage.map_or(0, |o| PAGE * (100 - o.fillfactor()) / 100);
+        if self.used != 0 && self.used + size + reserve > PAGE - HEADER {
             self.tail = (self.tail.0 + 1, 0);
             self.used = 0;
         }

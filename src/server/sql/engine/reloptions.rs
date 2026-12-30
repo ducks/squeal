@@ -10,6 +10,13 @@ pub(super) struct Storage {
 }
 
 impl Storage {
+    pub(super) fn fillfactor(&self) -> usize {
+        self.main
+            .iter()
+            .find_map(|v| integer_option(v.strip_prefix("fillfactor=")?))
+            .filter(|n| (10..=100).contains(n))
+            .unwrap_or(100) as usize
+    }
     pub(super) fn target(&self) -> usize {
         self.main
             .iter()
@@ -163,6 +170,12 @@ pub(super) fn apply(
         opts.toast.clear();
     }
     let t = catalog.tables.get_mut(name).unwrap();
+    if t.heap.is_none()
+        && !t.rows.is_empty()
+        && t.options.as_deref().map_or(100, Storage::fillfactor) != opts.fillfactor()
+    {
+        t.heap = Some(Box::new(t.layout().into_owned()));
+    }
     t.autovacuum_disabled = false;
     t.options = (!opts.main.is_empty() || opts.toast_oid.is_some()).then(|| Box::new(opts));
     catalog.class_catalog.take();
@@ -232,6 +245,9 @@ pub(super) fn replace(
             ));
         };
         t.autovacuum_disabled = false;
+        if t.heap.is_none() && !t.rows.is_empty() {
+            t.heap = Some(Box::new(t.layout().into_owned()));
+        }
         let options = t.options.get_or_insert_with(Default::default);
         options.main.clone_from(&values);
         count += 1;

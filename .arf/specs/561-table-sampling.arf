@@ -1,0 +1,15 @@
+what = "Sample native heap pages or individual tuples using SYSTEM and BERNOULLI."
+why = "The PostgreSQL tablesample regression currently fails at FROM parsing."
+how = "Bind percentage and repeatability arguments, hash logical tuple addresses at scan time and compare with the pinned reference."
+backup = "Reject unimplemented relation kinds and report remaining upstream differences."
+[context]
+id = "561-table-sampling"
+status = "complete"
+branch = "feat/table-sampling"
+depends_on = ["558-upstream-catalog-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tablesample.sql", "src/backend/access/tablesample", "src/backend/executor/nodeSamplescan.c"]
+acceptance = ["Match repeatable samples on a fresh heap and check edge cases with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/table_sampling.py", "make lint"]
+evidence = ["docs/TABLE-SAMPLING.md"]

@@ -26,7 +26,9 @@ impl Sources {
 
     fn source(&mut self, session: &Session, source: &mut Source) {
         match source {
-            Source::Table(name, _) | Source::Only(name, _) => self.table(session, name),
+            Source::Sample(name, ..) | Source::Table(name, _) | Source::Only(name, _) => {
+                self.table(session, name)
+            }
             Source::Join(left, right, ..) | Source::Using(left, right, ..) => {
                 self.source(session, left);
                 self.source(session, right);

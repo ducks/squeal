@@ -104,7 +104,9 @@ fn sources(
     visit: &mut impl FnMut(&mut RelationName, &mut Option<String>) -> Result<()>,
 ) -> Result<()> {
     match source {
-        Source::Table(name, alias) | Source::Only(name, alias) => visit(name, alias),
+        Source::Sample(name, alias, ..)
+        | Source::Table(name, alias)
+        | Source::Only(name, alias) => visit(name, alias),
         Source::Join(a, b, _, _) => {
             sources(a, visit)?;
             sources(b, visit)
@@ -130,6 +132,11 @@ fn source_expressions(
     source: &mut Source,
     visit: &mut impl FnMut(&mut Expr) -> Result<()>,
 ) -> Result<()> {
+    if let Source::Sample(_, _, _, args) = source {
+        for arg in args {
+            expressions(arg, visit)?;
+        }
+    }
     if let Source::Join(a, b, on, _) = source {
         source_expressions(a, visit)?;
         source_expressions(b, visit)?;

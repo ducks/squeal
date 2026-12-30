@@ -69,6 +69,24 @@ pub(super) fn render(
         [] => (&[], String::new()),
         // Attribute slots are unambiguous in a single-source projection.
         // Use the relation's current name even after an identity-preserving rename.
+        [Source::Sample(name, Some(_), method, args)]
+            if context.search_path.public_visible(None) =>
+        {
+            let table = catalog.tables.get(&name.name).ok_or_else(unsupported)?;
+            let mut from = format!(
+                "\n   FROM {} TABLESAMPLE {} ({})",
+                quote(&name.name),
+                method.name(),
+                expression(args.first().ok_or_else(unsupported)?, &[], context)?
+            );
+            if let Some(seed) = args.get(1) {
+                from.push_str(&format!(
+                    " REPEATABLE ({})",
+                    expression(seed, &[], context)?
+                ));
+            }
+            (&table.columns, from)
+        }
         [Source::Table(name, Some(_))] if context.search_path.public_visible(None) => {
             let table = catalog.tables.get(&name.name).ok_or_else(unsupported)?;
             (&table.columns, format!("\n   FROM {}", quote(&name.name)))
@@ -121,6 +139,10 @@ pub(super) fn render(
 fn expression(expr: &Expr, columns: &[Column], context: BindingContext) -> Result<String> {
     let render = |child| expression(child, columns, context);
     match &expr.kind {
+        ExprKind::Literal(Value::Integer(n), Type::Int4) => Ok(n.to_string()),
+        ExprKind::Binary(op, left, right) if matches!(op.as_str(), "+" | "-" | "*" | "/") => {
+            Ok(format!("({} {op} {})", render(left)?, render(right)?))
+        }
         ExprKind::Attribute(_, i, _) => Ok(quote(&columns.get(*i).ok_or_else(unsupported)?.name)),
         ExprKind::Cast(arg, ty, ..)
             if ty.is_numeric() || ty.base_type() == Type::Scalar(Scalar::Bpchar) =>
