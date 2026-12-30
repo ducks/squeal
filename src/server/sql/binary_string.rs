@@ -207,6 +207,7 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
         (Function::RegexpMatch | Function::RegexpSplitToArray, _) => {
             super::text_search_fields::search::scalar(f, args)
         }
+        (Function::Ascii, [Value::RawText(b)]) => super::raw_text::ascii(b),
         (Function::Ascii, [Value::Text(text)]) => {
             Ok(Value::Integer(text.chars().next().map_or(0, |c| c as i64)))
         }
@@ -384,6 +385,7 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
             };
             let skip = (from - 1) as usize;
             match value {
+                Value::RawText(b) => super::raw_text::slice(b, skip, count),
                 Value::Text(text) => Ok(Value::Text(text.chars().skip(skip).take(count).collect())),
                 Value::Bytes(bytes) => Ok(Value::Bytes(
                     bytes.iter().skip(skip).take(count).copied().collect(),

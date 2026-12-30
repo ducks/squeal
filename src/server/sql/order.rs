@@ -14,6 +14,8 @@ pub(super) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
         (Value::Scalar(Interval, a), Value::Scalar(Interval, b)) => {
             super::clock_types::compare(a, b)
         }
+        (Value::RawText(a), Value::Text(b)) => a.as_slice().cmp(b.as_bytes()),
+        (Value::Text(a), Value::RawText(b)) => a.as_bytes().cmp(b),
         (Value::Null, Value::Null) => Ordering::Equal,
         (
             Value::Scalar(super::discovery::Kind::Money, a),

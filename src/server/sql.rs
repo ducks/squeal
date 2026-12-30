@@ -82,6 +82,7 @@ mod prepared;
 mod prepared_statement_tests;
 mod product;
 pub(crate) mod ranges;
+mod raw_text;
 pub(crate) mod record;
 pub(crate) mod reg_alias;
 pub mod regclass;

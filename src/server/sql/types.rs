@@ -841,6 +841,7 @@ pub enum Value {
     Range(Box<super::ranges::Range>),
     #[serde(with = "super::ranges::multirange::storage")]
     MultiRange(Vec<Value>),
+    RawText(Vec<u8>),
     Bytes(Vec<u8>),
     Date(i32),
     Inet(super::inet::Inet),
@@ -860,6 +861,7 @@ impl Value {
             Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
             Self::Jsonb(v) => Some(super::jsonb::output(v)),
+            Self::RawText(v) => Some(String::from_utf8_lossy(v).into_owned()),
             Self::Bytes(v) => Some(super::bytea::output(v, context.bytea_escape)),
             Self::Date(v) => Some(super::date::output(*v, context.postgres_date_style)),
             Self::Null => None,
@@ -922,7 +924,7 @@ impl Value {
             }
             Self::Jsonb(value) => super::jsonb::bytes(value),
             // Charge the worst-case escape representation as well as retained bytes.
-            Self::Bytes(v) => v.len() * 4 + 24,
+            Self::RawText(v) | Self::Bytes(v) => v.len() * 4 + 24,
             Self::Scalar(_, s) | Self::Bits(s) | Self::Text(s) | Self::Json(s) => s.len() + 24,
             Self::Inet(_) => 72,
             Self::Enum(v) => v.bytes(),
@@ -1368,6 +1370,7 @@ pub fn cast_context(
         (Value::Byte(value), Type::Text) => Value::Text(super::char_type::output(value)),
         (value, Type::Name) => {
             let mut text = match value {
+                Value::RawText(b) => super::encoding::convert(&b, "UTF8")?,
                 Value::Tid(b, o) => format!("({b},{o})"),
                 Value::Array(value) => super::array::output(&value, context),
                 Value::Inet(value) => value.output(false),

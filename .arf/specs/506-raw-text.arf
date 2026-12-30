@@ -1,0 +1,15 @@
+what = "Support length-delimited malformed text for pinned corruption probes."
+why = "The regression extension constructs arbitrary text datums including truncated UTF-8 and NUL."
+how = "Keep unverified bytes separate from Rust strings. Implement byte/text retyping and multibyte length exports, then consume bytes according to each operation's bounds."
+backup = "Only the configured extension can construct raw text. Preserve normal input validation."
+[context]
+id = "506-raw-text"
+status = "complete"
+branch = "feat/raw-text"
+depends_on = ["502-upstream-strings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/regress.c","src/test/regress/sql/encoding.sql","src/common/wchar.c"]
+acceptance = ["Compare truncated and embedded zero cases against the pinned reference including byte round trips and error fields."]
+validation = ["cargo build --bin squeal && python3 tests/raw_text.py","make lint"]
+evidence = ["docs/RAW-TEXT.md"]
