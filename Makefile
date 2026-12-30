@@ -95,6 +95,7 @@ test-unique-indexes:
 	python3 tests/relative_dates.py
 	python3 tests/timestamp_at_zone.py
 	python3 tests/extended_zones.py
+	python3 tests/ancient_zones.py
 	python3 tests/fixed_timezone.py
 	python3 tests/session_sleep.py
 	python3 tests/jsonb_field_text.py

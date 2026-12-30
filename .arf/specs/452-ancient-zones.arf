@@ -1,0 +1,15 @@
+what = "Support the earliest PostgreSQL timestamptz instants including zone offsets crossing Julian day zero."
+why = "A local clock before midnight at the start of Julian day zero can represent a valid UTC instant."
+how = "Validate the decoded wall clock after applying its zone and support local display on the preceding day."
+backup = "Retain strict timestamp, date, typed wire and persistent UTC bounds."
+[context]
+id = "452-ancient-zones"
+status = "complete"
+branch = "feat/ancient-zones"
+depends_on = ["446-extended-zones"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare BC literals, offsets, diagnostics, recovery and rendered local times against PostgreSQL near the UTC boundary."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/ancient_zones.py"]
+evidence = ["docs/ANCIENT-ZONES.md"]

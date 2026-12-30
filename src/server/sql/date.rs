@@ -16,6 +16,16 @@ pub fn input(original: &str) -> Result<i32> {
 }
 
 pub fn input_with_context(original: &str, context: EvaluationContext) -> Result<i32> {
+    decode_day(original, context, MIN)
+}
+
+/// A local day immediately before Julian day zero can still map into
+/// the finite UTC domain. This intermediate day is never a stored date.
+pub(super) fn zoned_input_day(original: &str, context: EvaluationContext) -> Result<i32> {
+    decode_day(original, context, MIN - 1)
+}
+
+fn decode_day(original: &str, context: EvaluationContext, first_day: i32) -> Result<i32> {
     let space = |c| matches!(c, ' ' | '\t'..='\r');
     let mut text = original.trim_matches(space);
     match text.to_ascii_lowercase().as_str() {
@@ -96,7 +106,7 @@ pub fn input_with_context(original: &str, context: EvaluationContext) -> Result<
         return Err(field());
     }
     let value = super::timestamp::date_to_julian(year, month, day) - EPOCH;
-    if !(MIN as i64..END as i64).contains(&value) {
+    if !(i64::from(first_day)..END as i64).contains(&value) {
         return Err(range());
     }
     Ok(value as i32)

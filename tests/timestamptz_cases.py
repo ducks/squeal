@@ -7,6 +7,7 @@ from sequence_default_cases import success, failure
 import copy_cases
 
 VALUES = [
+    '4714-12-31 BC', '4714-11-23 16:00:00-08 BC', '4714-11-24 00:00:00+00 BC',
     '0001-01-01 BC', '4713-01-02 BC',
     '0100-01-01 00:00:00-07:52:58 BC', '4714-12-31 16:07:02-07:52:58 BC',
     '2000-01-01', '1970-01-01 00:00:00Z', '0001-01-01 12:00:00Z',
@@ -130,6 +131,8 @@ def check_protocol(reference_port, squeal_port):
             for binary in [0, 1]:
                 for result_binary in [0, 1]:
                     values = [None, struct.pack('!q', 0), struct.pack('!q', -1), struct.pack('!q', 9223372036854775807)] if binary else [None, b'2026-01-15 12:00:00', b'2026-03-08 02:30:00', b'infinity']
+                    values.append(struct.pack('!q', -211_813_488_000_000_000) if binary
+                                  else b'4714-11-23 16:00:00-08 BC')
                     for value in values:
                         results = [observe(c, 'SELECT $1', [1184], [value], [binary], [result_binary]) for c in clients]
                         assert results[0] == results[1], (zone, binary, result_binary, value, results)
@@ -139,6 +142,7 @@ def check_protocol(reference_port, squeal_port):
             ('SELECT $1', [1184], [b'\0' * 7], [1]),
             ('SELECT $1', [1184], [b'\0' * 9], [1]),
             ('SELECT $1', [1184], [b'2026-02-30'], [0]),
+            ('SELECT $1', [1184], [struct.pack('!q', -211_813_488_000_000_001)], [1]),
             ('SELECT $1::timestamptz', [25], [b'2026-02-30'], [0]),
         ]:
             results = [observe(c, sql, oids, values, formats) for c in clients]
@@ -209,14 +213,15 @@ def check_protocol(reference_port, squeal_port):
         query('DROP TABLE tz_stable_rows')
         query('DROP SEQUENCE tz_stable_seq')
 
-        # Explicit bounds: valid PostgreSQL inputs outside this slice receive
-        # no parity credit. A failed insert must leave stored data unchanged.
+        # Check the native UTC range and fractional input limit separately.
+        # A failed insert must leave stored data unchanged.
         query("SET TimeZone='UTC'")
         query('CREATE TABLE tz_bounded (id int, value timestamptz)')
         query("INSERT INTO tz_bounded VALUES(1,'2000-01-01 00:00:00Z')")
-        for value in ['4714-12-31 BC', '2026-01-15 12:00:00.1234567Z']:
+        for value, code in [('4714-11-23 23:59:59+00 BC', '22008'),
+                            ('2026-01-15 12:00:00.1234567Z', '0A000')]:
             events = copy_cases.query(clients[1], f"INSERT INTO tz_bounded VALUES(2,'{value}'::timestamptz)")
-            assert copy_cases.error_code(events) == '0A000', (value, events)
+            assert copy_cases.error_code(events) == code, (value, events)
             query('SELECT COALESCE(id,NULL), COALESCE(value,NULL) FROM tz_bounded')
         for expression in [
             "'2000-01-01 00:00:00Z'",

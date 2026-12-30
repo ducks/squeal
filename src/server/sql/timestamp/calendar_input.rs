@@ -97,6 +97,7 @@ pub(in crate::sql) fn decode(
         } else if word.starts_with(['-', '+'])
             || (i > 0
                 && (i + 1 == tokens.len()
+                    || zoned && matches!(tokens.get(i + 1), Some(&"BC" | &"AD"))
                     || zoned
                         && clock.is_some()
                         && tokens.get(i + 1).is_some_and(|year| {
@@ -164,7 +165,12 @@ pub(in crate::sql) fn decode(
     {
         calendar = format!("{}-{}-{}", &calendar[..2], &calendar[2..5], &calendar[5..]);
     }
-    let date = date::input_with_context(&calendar, context).map_err(|e| match e.code {
+    let date = if zoned {
+        date::zoned_input_day(&calendar, context)
+    } else {
+        date::input_with_context(&calendar, context)
+    }
+    .map_err(|e| match e.code {
         "22008" if e.message.starts_with("date out of range") => range(),
         "22008" => SqlError {
             hint: e.hint,
@@ -177,11 +183,22 @@ pub(in crate::sql) fn decode(
         return Err(syntax());
     }
     let finish = |micros| {
-        let local = combine(date, micros, range)?;
+        let local = i64::from(date)
+            .checked_mul(DAY)
+            .and_then(|v| v.checked_add(micros))
+            .ok_or_else(range)?;
         if zoned {
+            // Permit one day's displacement at either end while resolving
+            // the wall time. The resulting instant must satisfy UTC bounds.
+            if !(MIN_TIMESTAMP - DAY..END_TIMESTAMP + DAY).contains(&local) {
+                return Err(range());
+            }
             timestamptz::interpret(local, zone, context)
-        } else {
+                .map_err(|e| if e.code == "22008" { range() } else { e })
+        } else if (MIN_TIMESTAMP..END_TIMESTAMP).contains(&local) {
             Ok(local)
+        } else {
+            Err(range())
         }
     };
     let mut time = clock.map(str::to_owned);
@@ -215,14 +232,6 @@ pub(in crate::sql) fn decode(
     }
     let micros = adjust(parse_time(time.as_deref(), syntax, field)?, meridian, field)?;
     finish(micros)
-}
-
-fn combine(date: i32, micros: i64, range: impl Fn() -> SqlError) -> Result<i64> {
-    i64::from(date)
-        .checked_mul(DAY)
-        .and_then(|v| v.checked_add(micros))
-        .filter(|v| (MIN_TIMESTAMP..END_TIMESTAMP).contains(v))
-        .ok_or_else(range)
 }
 
 fn adjust(mut time: i64, meridian: Option<&str>, field: impl Fn() -> SqlError) -> Result<i64> {
