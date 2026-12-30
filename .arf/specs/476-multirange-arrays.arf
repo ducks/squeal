@@ -1,0 +1,15 @@
+what = "Construct and persist arrays of integer and numeric multiranges."
+why = "Multirange values cannot currently be used as array elements in expressions or tables."
+how = "Register pinned array identities and validate ordered canonical components on replay, including bigint bounds."
+backup = "Reject unsupported element encodings and custom multirange arrays explicitly."
+[context]
+id = "476-multirange-arrays"
+status = "complete"
+branch = "feat/multirange-arrays"
+depends_on = ["472-multirange-polymorphism"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_type.dat","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Check array expressions, typed literals, tables, and rows after restart against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_arrays.py","make lint"]
+evidence = ["docs/MULTIRANGE-ARRAYS.md"]
