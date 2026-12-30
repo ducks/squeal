@@ -148,7 +148,15 @@ pub(in crate::sql) fn compile(body: &str, sig: &Signature) -> Result<Option<Prog
         end(&mut p)?;
         return Ok(Some(Program::Open(block, result, sig.volatility == b'v')));
     }
-    if !p.eat("begin") || !p.eat("if") {
+    // Scalar IF ... THEN RETURN functions need the normal type registry
+    // when parsing conditions. Only probe dynamic cursor programs here.
+    if !p.eat("begin")
+        || !p.eat("if")
+        || !p
+            .tokens
+            .iter()
+            .any(|token| matches!(&token.kind, TokenKind::Word(word) if word == "execute"))
+    {
         return Ok(None);
     }
     p.memberships = Some(vec![]);
