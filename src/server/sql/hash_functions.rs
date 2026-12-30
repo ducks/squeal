@@ -143,9 +143,7 @@ pub(super) fn evaluate(
         Value::PgLsn(i) => int(i as i64, seed),
         Value::Byte(i) => int(i as i8 as i64, seed),
         Value::Text(s) if args[0].ty == Type::AclItem => acl(&s, seed, ctx)?,
-        Value::Text(s) if args[0].ty == Type::Int4MultiRange => {
-            super::int4range::multi_hash(&s, seed)?
-        }
+        Value::Int4MultiRange(m) => m.hash(seed),
         Value::Text(s) => lookup(
             if trim { s.trim_end_matches(' ') } else { &s }.as_bytes(),
             seed,

@@ -5,7 +5,7 @@ use super::*;
 use serde::{Deserialize, Deserializer, Serializer};
 
 pub(in crate::sql) fn unsupported(ty: Type) -> bool {
-    matches!(ty, Type::Int4MultiRange | Type::MultiRange(_)) && ty != NUMERIC
+    matches!(ty, Type::MultiRange(_)) && ty != NUMERIC
 }
 
 pub(in crate::sql) fn valid(parts: &[Value]) -> bool {

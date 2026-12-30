@@ -217,7 +217,7 @@ impl Plan {
             let values = match bind::evaluate(&args[0], input, parameters, context)? {
                 Value::Null => return Ok(Vec::new()),
                 Value::Array(array) => array.values,
-                value @ (Value::MultiRange(_) | Value::Text(_)) => {
+                value @ (Value::MultiRange(_) | Value::Int4MultiRange(_)) => {
                     crate::sql::ranges::multirange::components(value)?
                 }
                 _ => return Err(SqlError::new("XX000", "invalid unnest input")),

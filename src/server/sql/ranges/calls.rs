@@ -433,9 +433,11 @@ impl Op {
                 let integer;
                 let parts = match &args[0] {
                     Value::MultiRange(parts) => parts.as_slice(),
-                    Value::Text(text) => {
-                        integer = int4range::multi(text)?
-                            .into_iter()
+                    Value::Int4MultiRange(m) => {
+                        integer = m
+                            .parts()
+                            .iter()
+                            .copied()
                             .map(Value::Int4Range)
                             .collect::<Vec<_>>();
                         &integer

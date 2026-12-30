@@ -384,10 +384,6 @@ impl Int4Range {
     }
 }
 
-pub(super) fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
-    parse_parts(input_text, input).map(normalize)
-}
-
 pub(super) fn parse_parts<T>(
     input_text: &str,
     parse: impl Fn(&str) -> Result<T>,
@@ -472,13 +468,52 @@ fn normalize(mut parts: Vec<Int4Range>) -> Vec<Int4Range> {
     }
     merged
 }
-pub(super) fn multi_hash(text: &str, seed: u64) -> Result<u64> {
-    Ok(multi(text)?
-        .iter()
-        .fold(1u64, |h, r| h.wrapping_mul(31).wrapping_add(r.hash(seed))))
+// The private vector is always nonempty per component, sorted and separated
+// by gaps. Lexicographic order then compares PostgreSQL range bounds.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Int4MultiRange(Vec<Int4Range>);
+
+impl Int4MultiRange {
+    pub(super) fn parse(text: &str) -> Result<Self> {
+        Self::new(parse_parts(text, input)?)
+    }
+
+    fn new(parts: Vec<Int4Range>) -> Result<Self> {
+        let parts = normalize(parts);
+        render(&parts)?;
+        Ok(Self(parts))
+    }
+
+    pub fn parts(&self) -> &[Int4Range] {
+        &self.0
+    }
+    pub(super) fn bytes(&self) -> usize {
+        self.0.capacity() * std::mem::size_of::<Int4Range>()
+    }
+    pub(super) fn output(&self) -> String {
+        render(&self.0).expect("validated multirange size")
+    }
+    pub(super) fn hash(&self, seed: u64) -> u64 {
+        self.0
+            .iter()
+            .fold(1u64, |h, r| h.wrapping_mul(31).wrapping_add(r.hash(seed)))
+    }
 }
-pub(super) fn multi_output(text: &str) -> Result<String> {
-    render(&multi(text)?)
+impl TryFrom<String> for Int4MultiRange {
+    type Error = String;
+    fn try_from(text: String) -> std::result::Result<Self, String> {
+        let parsed = Self::parse(&text).map_err(|e| e.message)?;
+        if parsed.output() != text {
+            return Err("noncanonical stored int4multirange".into());
+        }
+        Ok(parsed)
+    }
+}
+impl From<Int4MultiRange> for String {
+    fn from(value: Int4MultiRange) -> Self {
+        value.output()
+    }
 }
 
 fn render(parts: &[Int4Range]) -> Result<String> {
@@ -499,6 +534,29 @@ fn render(parts: &[Int4Range]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn int4multirange_storage_checks_canonical_text() {
+        let value = Int4MultiRange::parse("{[10,12],[1,3),[3,5),empty}").unwrap();
+        assert_eq!(value.output(), "{[1,5),[10,13)}");
+        let stored = serde_json::to_string(&value).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Int4MultiRange>(&stored).unwrap(),
+            value
+        );
+        for text in [
+            "{empty}",
+            "{[1,2),[2,3)}",
+            "{[1,3),[2,5)}",
+            "{[4,5),[1,2)}",
+            "{[1,2]}",
+            "{[1,2)",
+            "{[1,2147483647]}",
+        ] {
+            assert!(Int4MultiRange::try_from(text.to_owned()).is_err(), "{text}");
+        }
+        assert!(Int4MultiRange::try_from(" ".repeat(MAX_INPUT + 1)).is_err());
+    }
 
     #[test]
     fn parsing_canonicalization_and_ordering() {
