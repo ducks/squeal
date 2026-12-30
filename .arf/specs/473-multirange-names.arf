@@ -1,0 +1,15 @@
+what = "Accept explicit names for supported range companions in public."
+why = "PostgreSQL allows distinct named multiranges with the same subtype."
+how = "Keep an optional companion name alongside its OID and consult it consistently for binding, display, validation and name conflicts."
+backup = "Preserve implicit names on old records and reject unsupported schemas and subtypes."
+[context]
+id = "473-multirange-names"
+status = "complete"
+branch = "feat/multirange-names"
+depends_on = ["462-custom-multiranges","471-multirange-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare public manual naming, conflicts, constructor dispatch, catalog visibility and restart with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_names.py"]
+evidence = ["docs/MULTIRANGE-NAMES.md"]

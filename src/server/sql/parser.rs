@@ -929,6 +929,7 @@ mod dollar_tests {
 
 #[derive(Clone, Debug)]
 pub struct RangeSpec {
+    pub companion: Option<String>,
     pub definition: super::ranges::Definition,
     pub difference: Option<RelationName>,
 }
@@ -7699,6 +7700,7 @@ impl Parser<'_> {
         use super::ranges::Definition;
         self.expect("(")?;
         let mut subtype = None;
+        let mut companion = None;
         let mut diff = None;
         let mut collation = None;
         let mut opclass = None;
@@ -7710,7 +7712,45 @@ impl Parser<'_> {
                 "subtype_diff" => diff.replace(self.relation_name()?).is_some(),
                 "collation" => collation.replace(self.relation_name()?).is_some(),
                 "subtype_opclass" => opclass.replace(self.relation_name()?).is_some(),
-                "canonical" | "multirange_type_name" => {
+                "multirange_type_name" => {
+                    let quoted = matches!(
+                        self.tokens.get(self.cursor).map(|token| &token.kind),
+                        Some(TokenKind::Quoted(_))
+                    );
+                    let name = self.relation_name()?;
+                    // SQL type keywords resolve to a catalog name even in a
+                    // type option. Ordinary identifiers such as int4 and date
+                    // can instead name a newly created public type.
+                    let keyword = name.schema.is_none()
+                        && !quoted
+                        && matches!(
+                            name.name.as_str(),
+                            "int"
+                                | "integer"
+                                | "smallint"
+                                | "bigint"
+                                | "real"
+                                | "decimal"
+                                | "numeric"
+                                | "boolean"
+                                | "varchar"
+                                | "bit"
+                                | "timestamp"
+                                | "time"
+                                | "interval"
+                        );
+                    if keyword || name.schema.as_deref() == Some("pg_catalog") {
+                        if let Ok(builtin) = Type::named(&name.name) {
+                            return Err(SqlError::new(
+                                "42710",
+                                format!(r#"type "{}" already exists"#, builtin.name()),
+                            ));
+                        }
+                    }
+                    name.require_public_write()?;
+                    companion.replace(name.name).is_some()
+                }
+                "canonical" => {
                     return Err(SqlError::new("0A000", "unsupported range attribute"));
                 }
                 _ => {
@@ -7799,7 +7839,11 @@ impl Parser<'_> {
                 "unsupported range subtype or collation",
             )),
         }?;
+        if companion.is_some() && !definition.has_companion() {
+            return Err(SqlError::new("0A000", "unsupported multirange subtype"));
+        }
         Ok(RangeSpec {
+            companion,
             definition,
             difference: diff,
         })

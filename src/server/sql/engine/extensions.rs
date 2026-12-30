@@ -45,6 +45,7 @@ impl Catalog {
         }
         if name == "hstore"
             && (self.tables.contains_key("hstore")
+                || self.enum_types().multirange_named("hstore").is_some()
                 || self
                     .enum_types()
                     .resolve(Some("public"), "hstore")
@@ -59,6 +60,7 @@ impl Catalog {
                 if self.tables.contains_key(ty)
                     || self.sequences.contains_key(ty)
                     || self.enum_types().resolve(Some("public"), ty).is_some()
+                    || self.enum_types().multirange_named(ty).is_some()
                 {
                     return Err(SqlError::new(
                         "42710",
