@@ -1,0 +1,15 @@
+what = "Compare procedure references and OIDs in membership subqueries."
+why = "opr_sanity correlates pg_proc with pg_type and pg_aggregate using regproc and oid."
+how = "Coerce probes to catalog reference identities, resolve support signatures and preserve SQL null behavior."
+backup = "Retain explicit errors for unsupported membership pairs."
+[context]
+id = "543-catalog-membership"
+status = "complete"
+branch = "feat/catalog-membership"
+depends_on = ["540-upstream-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported catalog subqueries and null cases with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/correlated_exists.py","make lint"]
+evidence = ["docs/CATALOG-MEMBERSHIP.md"]

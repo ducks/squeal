@@ -132,8 +132,25 @@ pub(in super::super) fn bind(
     let target = output.domain_base().string_cast_type().base_type();
     let input = needle.ty.domain_base().string_cast_type().base_type();
     let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
-    if matches!(target, Type::Regclass | Type::Oid)
-        && matches!(input, Type::Regclass | Type::Oid | Type::Unknown)
+    // Materialized sets and correlation keys retain their output Value variant.
+    // Cast the probe to that variant so catalog identities compare by OID.
+    let reference = |ty| {
+        matches!(
+            ty,
+            Type::Regclass
+                | Type::Regproc
+                | Type::Regtype
+                | Type::Regnamespace
+                | Type::Registered(_)
+        )
+    };
+    // An untyped subquery probe resolves via the OID equality operator.
+    if input == Type::Unknown && reference(target) {
+        let oid = bind::coerce_with_context(needle, Type::Oid, context)?;
+        return bind::coerce_with_context(oid, target, context);
+    }
+    if (target == Type::Oid && reference(input))
+        || ((target == Type::Oid || reference(target)) && (input == target || input == Type::Oid))
     {
         return bind::coerce_with_context(needle, target, context);
     }

@@ -116,6 +116,11 @@ impl Alias {
         let builtins = matches!(schema, "" | "pg_catalog");
         if self == Self::Procedure {
             if builtins {
+                for (id, proc_name, types) in super::type_metadata::signatures() {
+                    if name == proc_name && types.eq(args.iter().copied()) {
+                        return Ok(id);
+                    }
+                }
                 if let Some((id, _, _)) = procedures().find(|(_, n, t)| {
                     name == *n && t.iter().map(|x| x.oid() as u32).eq(args.iter().copied())
                 }) {
@@ -196,6 +201,13 @@ impl Alias {
                 return super::regclass::quote(name);
             }
         } else if self == Self::Procedure {
+            if let Some((_, name, args)) = super::type_metadata::signatures().find(|p| p.0 == oid) {
+                let types = args
+                    .map(|id| super::regtype::output(id, c))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                return format!("{}({types})", super::regclass::quote(name));
+            }
             let format = |name: &str, types: &[Type]| {
                 format!(
                     "{}({})",
@@ -252,17 +264,6 @@ fn procedures() -> impl Iterator<Item = (u32, &'static str, &'static [Type])> {
         .iter()
         .map(|&(id, _, _, args, _)| (id, super::functions::name_for_oid(id).unwrap(), args))
         .chain([(super::functions::Function::Now as u32, "now", &[][..])])
-        .chain(
-            super::type_metadata::ACCESS_METHODS
-                .iter()
-                .map(|&(_, _, id, _)| {
-                    (
-                        id,
-                        super::type_metadata::name(id).expect("registered access method handler"),
-                        &[Type::Internal][..],
-                    )
-                }),
-        )
 }
 
 // PostgreSQL 18.7 pg_authid.dat. These names can be referenced by OID
