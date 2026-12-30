@@ -1,0 +1,15 @@
+what = "Implement bounded server-encoding wide character conversion exports in Rust."
+why = "The pinned encoding checks exercise conversions on incomplete and noncanonical sequences."
+how = "Use byte-length rules for each family and signed int4 array transport. Preserve truncation without treating arbitrary bytes as valid UTF-8."
+backup = "Reject unsupported client-only conversion requests and oversized arrays."
+[context]
+id = "507-wide-characters"
+status = "complete"
+branch = "feat/wide-characters"
+depends_on = ["506-raw-text"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/regress.c","src/test/regress/sql/encoding.sql","src/common/wchar.c","src/include/mb/pg_wchar.h"]
+acceptance = ["Compare wide units and converted bytes for the complete upstream input set."]
+validation = ["cargo build --bin squeal && python3 tests/wide_characters.py","make lint"]
+evidence = ["docs/WIDE-CHARACTERS.md"]
