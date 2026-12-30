@@ -73,7 +73,10 @@ impl Catalog {
                 return Err(invalid());
             }
             if let Some(def) = def {
-                for (oid, input) in [(def.input, true), (def.output, false)] {
+                for (oid, input) in [
+                    (def.input, base::Internal::Input),
+                    (def.output, base::Internal::Output),
+                ] {
                     let f = self.routines.definitions.get(&oid).ok_or_else(invalid)?;
                     let sig = f.sql.as_ref().ok_or_else(invalid)?;
                     if !sig.internal || base::internal(&f.body, sig)? != (id, def.layout, input) {
@@ -162,7 +165,7 @@ impl Catalog {
                     .ok_or_else(invalid)?
                     .is_none()
                 {
-                    notices.push(if input {
+                    notices.push(if input == base::Internal::Input {
                         SqlError::new("42809", format!("return type {ty} is only a shell"))
                     } else {
                         SqlError::new("42809", format!("argument type {ty} is only a shell"))
@@ -271,6 +274,9 @@ impl Catalog {
                     .enum_types()
                     .resolve(None, &name.name)
                     .ok_or_else(unsupported)?;
+                if staged.has_default_hash_class(Type::Base(id)) {
+                    return Err(dependent());
+                }
                 let types = staged.enums.as_mut().ok_or_else(unsupported)?;
                 types.base.types.remove(&id).ok_or_else(unsupported)?;
                 types.definitions.remove(&id);

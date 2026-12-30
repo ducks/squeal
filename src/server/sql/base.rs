@@ -119,14 +119,23 @@ pub fn name(ty: Type, types: &enums::Registry) -> String {
     ty.display_name().to_owned()
 }
 
-pub fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, Layout, bool)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Internal {
+    Input,
+    Output,
+    HashInt4,
+}
+
+pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, Layout, Internal)> {
     let invalid = || {
         SqlError::new(
             "0A000",
-            "internal function requires strict immutable base type I/O",
+            "unsupported internal base type function or signature",
         )
     };
     if !sig.strict
+        || sig.setof
+        || !sig.outputs.is_empty()
         || sig.volatility != b'i'
         || sig.module.is_some()
         || sig.plpgsql
@@ -136,12 +145,13 @@ pub fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, Layout, b
         return Err(invalid());
     }
     match (body, sig.types().as_slice(), sig.result) {
-        ("textin", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Text, true)),
-        ("textout", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Text, false)),
-        ("int8in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int8, true)),
-        ("int8out", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Int8, false)),
-        ("int4in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int4, true)),
-        ("int4out", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Int4, false)),
+        ("textin", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Text, Internal::Input)),
+        ("textout", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Text, Internal::Output)),
+        ("int8in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int8, Internal::Input)),
+        ("int8out", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Int8, Internal::Output)),
+        ("int4in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int4, Internal::Input)),
+        ("hashint4", [Type::Base(oid)], Type::Int4) => Ok((*oid, Layout::Int4, Internal::HashInt4)),
+        ("int4out", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Int4, Internal::Output)),
         _ => Err(invalid()),
     }
 }
@@ -160,7 +170,7 @@ pub fn invoke(
     values: &[Value],
     context: EvaluationContext,
 ) -> Result<Value> {
-    let (id, layout, is_input) = internal(body, sig)?;
+    let (id, layout, operation) = internal(body, sig)?;
     let registry = &context
         .enums
         .ok_or_else(|| SqlError::new("42704", "missing type registry"))?
@@ -168,9 +178,12 @@ pub fn invoke(
     if registry.layout(Type::Base(id))? != layout {
         return Err(SqlError::new("42804", "wrong I/O layout"));
     }
-    match (is_input, values) {
-        (true, [Value::Text(text)]) => input(layout, text.clone()),
-        (false, [v]) => Ok(Value::Text(
+    match (operation, values) {
+        (Internal::HashInt4, [Value::Integer(n)]) if i32::try_from(*n).is_ok() => Ok(
+            Value::Integer(i64::from(super::hash_functions::int(*n, 0) as i32)),
+        ),
+        (Internal::Input, [Value::Text(text)]) => input(layout, text.clone()),
+        (Internal::Output, [v]) => Ok(Value::Text(
             v.wire_with_context(context)
                 .ok_or_else(|| SqlError::new("XX000", "invalid output value"))?,
         )),

@@ -9,6 +9,11 @@ pub(super) struct Definition {
     oid: u32,
     family: u32,
     operator_entry: u32,
+    // A default base-type class owns a required slot 1 procedure and
+    // references a user-defined operator. The seeded classes predate this
+    // field and retain their optional slot 2 procedure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_operator: Option<u32>,
     support: Option<Support>,
     namespace: u32,
     schema: String,
@@ -23,15 +28,55 @@ struct Support {
 }
 
 impl Catalog {
-    pub(super) fn has_hash_support(&self, oid: u32, ty: Type) -> bool {
+    pub(super) fn has_default_hash_class(&self, input: Type) -> bool {
         self.hash_classes
             .iter()
-            .any(|d| d.input == ty && d.support.is_some_and(|s| s.function == oid))
+            .any(|d| d.input == input && d.base_operator.is_some())
+    }
+    pub(super) fn hash_operator_dependency(&self, oid: u32) -> bool {
+        self.hash_classes
+            .iter()
+            .any(|d| d.base_operator == Some(oid))
+    }
+    pub(super) fn hash_function_dependency(&self, oid: u32) -> bool {
+        self.hash_classes
+            .iter()
+            .any(|d| d.base_operator.is_some() && d.support.is_some_and(|s| s.function == oid))
+    }
+    fn hash_equality(&self, input: Type, symbol: &str) -> Result<u32> {
+        let ty = crate::sql::base::name(input, self.enum_types());
+        let (&id, operator) = self
+            .routines
+            .operators
+            .iter()
+            .find(|(_, op)| op.name == symbol && op.args == [input, input] && op.code != 0)
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42883",
+                    format!("operator does not exist: {ty} {symbol} {ty}"),
+                )
+            })?;
+        if operator.result(&self.routines) != Some(Type::Bool) {
+            return Err(SqlError::new(
+                "42P17",
+                "index search operators must return boolean",
+            ));
+        }
+        Ok(id)
+    }
+    pub(super) fn has_hash_support(&self, oid: u32, ty: Type) -> bool {
+        self.hash_classes.iter().any(|d| {
+            d.base_operator.is_none()
+                && d.input == ty
+                && d.support.is_some_and(|s| s.function == oid)
+        })
     }
     pub(super) fn hash_support(&self, op: &str, ty: Type) -> Option<u32> {
         self.hash_classes
             .iter()
-            .find(|d| d.name == op && d.schema == "public" && d.input == ty)?
+            .find(|d| {
+                d.base_operator.is_none() && d.name == op && d.schema == "public" && d.input == ty
+            })?
             .support
             .map(|s| s.function)
     }
@@ -40,6 +85,7 @@ impl Catalog {
         name: RelationName,
         input: Type,
         function: RelationName,
+        strategy: Option<String>,
         path: super::super::SearchPath,
     ) -> Result<()> {
         let schema = self.function_schema(&name, path)?;
@@ -57,13 +103,44 @@ impl Catalog {
                 ),
             ));
         }
+        let ty = crate::sql::base::name(input, self.enum_types());
+        let base_operator = if let Some(symbol) = strategy {
+            if let Some(existing) = self
+                .hash_classes
+                .iter()
+                .find(|d| d.input == input && d.base_operator.is_some())
+            {
+                return Err(SqlError::new(
+                    "42710",
+                    format!(
+                        "could not make operator class \"{}\" be default for type {ty}",
+                        name.name
+                    ),
+                )
+                .detail(format!(
+                    "Operator class \"{}\" already is the default.",
+                    existing.name
+                )));
+            }
+            if self.enum_types().base.layout(input)? != crate::sql::base::Layout::Int4 {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only int4-layout base types support default hash classes",
+                ));
+            }
+            Some(self.hash_equality(input, &symbol)?)
+        } else {
+            None
+        };
+        let (args, result, seed) = if base_operator.is_some() {
+            (vec![input], Type::Int4, "")
+        } else {
+            (vec![input, Type::Int8], Type::Int8, ", bigint")
+        };
         let missing = || {
             SqlError::new(
                 "42883",
-                format!(
-                    "function {function}({}, bigint) does not exist",
-                    input.display_name()
-                ),
+                format!("function {function}({ty}{seed}) does not exist"),
             )
         };
         let function_schema = function
@@ -76,23 +153,29 @@ impl Catalog {
             .definitions
             .iter()
             .find(|(_, d)| {
-                d.schema == function_schema
-                    && d.name == function.name
-                    && d.types() == [input, Type::Int8]
+                d.schema == function_schema && d.name == function.name && d.types() == args
             })
             .ok_or_else(missing)?;
         if !definition
             .sql
             .as_ref()
-            .is_some_and(|sig| sig.result == Type::Int8)
+            .is_some_and(|sig| !sig.setof && sig.result == result)
         {
-            return Err(SqlError::new("42P17", "hash function 2 must return bigint"));
+            return Err(SqlError::new(
+                "42P17",
+                if base_operator.is_some() {
+                    "hash function 1 must return integer"
+                } else {
+                    "hash function 2 must return bigint"
+                },
+            ));
         }
         let mut candidate = self.clone();
         let class = Definition {
             oid: candidate.reserve_relation_oid()?,
             family: candidate.reserve_relation_oid()?,
             operator_entry: candidate.reserve_relation_oid()?,
+            base_operator,
             support: Some(Support {
                 oid: candidate.reserve_relation_oid()?,
                 function: oid,
@@ -120,11 +203,42 @@ impl Catalog {
         }
     }
 
+    fn valid_hash_members(&self, class: &Definition, defaults: &mut BTreeSet<u32>) -> bool {
+        let signature = class
+            .support
+            .and_then(|s| self.routines.definitions.get(&s.function)?.sql.as_ref());
+        match (class.input, class.base_operator) {
+            (Type::Base(id), Some(oid)) => {
+                defaults.insert(id)
+                    && self.enum_types().base.layout(class.input)
+                        == Ok(crate::sql::base::Layout::Int4)
+                    && self.routines.operators.get(&oid).is_some_and(|op| {
+                        op.args == [class.input, class.input]
+                            && op.code != 0
+                            && op.result(&self.routines) == Some(Type::Bool)
+                    })
+                    && signature.is_some_and(|sig| {
+                        !sig.setof && sig.result == Type::Int4 && sig.types() == [class.input]
+                    })
+            }
+            (Type::Int4 | Type::Text, None) => {
+                class.support.is_none()
+                    || signature.is_some_and(|sig| {
+                        !sig.setof
+                            && sig.result == Type::Int8
+                            && sig.types() == [class.input, Type::Int8]
+                    })
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn validate_hash_classes(&self) -> Result<()> {
         if self.hash_classes.len() > MAX_CLASSES {
             return Err(limit("too many hash operator classes"));
         }
         let mut names = BTreeSet::new();
+        let mut defaults = BTreeSet::new();
         let mut ids = BTreeSet::new();
         for class in &self.hash_classes {
             if class.name.is_empty()
@@ -133,18 +247,7 @@ impl Catalog {
                 || class.schema == "pg_catalog"
                 || self.namespaces.oid(&class.schema) != Some(class.namespace)
                 || !names.insert((&class.name, class.namespace))
-                || !matches!(class.input, Type::Int4 | Type::Text)
-                || class.support.is_some_and(|support| {
-                    !self
-                        .routines
-                        .definitions
-                        .get(&support.function)
-                        .is_some_and(|d| {
-                            d.sql.as_ref().is_some_and(|s| {
-                                s.result == Type::Int8 && s.types() == [class.input, Type::Int8]
-                            })
-                        })
-                })
+                || !self.valid_hash_members(class, &mut defaults)
             {
                 return Err(limit(
                     "invalid stored hash operator class or support function",
@@ -157,6 +260,8 @@ impl Catalog {
                 if u64::from(id) < relation_identity::FIRST_USER_OID
                     || !ids.insert(id)
                     || self.routines.definitions.contains_key(&id)
+                    || self.routines.operators.contains_key(&id)
+                    || self.enum_types().base.casts.contains_key(&id)
                     || !self.available_user_oid(&id)
                 {
                     return Err(limit("invalid stored hash operator class identity"));
@@ -225,7 +330,7 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
                     oid(class.namespace),
                     family,
                     oid(input),
-                    Value::Bool(false),
+                    Value::Bool(class.base_operator.is_some()),
                     oid(0),
                 ],
                 "pg_opfamily" => vec![
@@ -241,7 +346,11 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
                     oid(input),
                     Value::Integer(1),
                     Value::Byte(b's'),
-                    oid(if class.input == Type::Int4 { 96 } else { 98 }),
+                    oid(class.base_operator.unwrap_or(if class.input == Type::Int4 {
+                        96
+                    } else {
+                        98
+                    })),
                     oid(HASH_AM),
                     oid(0),
                 ],
@@ -250,7 +359,7 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
                     family,
                     oid(input),
                     oid(input),
-                    Value::Integer(2),
+                    Value::Integer(if class.base_operator.is_some() { 1 } else { 2 }),
                     Value::Procedure(class.support?.function),
                 ],
                 _ => unreachable!(),

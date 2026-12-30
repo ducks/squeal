@@ -102,6 +102,12 @@ impl Catalog {
             }
             Action::Drop => {
                 let id = existing.ok_or_else(missing)?;
+                if self.hash_operator_dependency(id) {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        "cannot drop operator because a hash operator class depends on it",
+                    ));
+                }
                 self.routines.operators.remove(&id);
                 for op in self.routines.operators.values_mut() {
                     for link in &mut op.links {

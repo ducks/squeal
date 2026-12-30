@@ -1,0 +1,15 @@
+what = "Allow strict immutable hashint4 wrappers on int4-compatible user base types and register default hash classes."
+why = "The pinned expressions.sql registers a hash support routine before completing its shell type, then associates it with a user equality operator."
+how = "Validate the internal signature and physical type layout, reuse integer hashing, and persist resolved operator, function and family identities for catalog scans."
+backup = "Require one matching binary boolean strategy and a valid support procedure. Keep extended hash classes and partition support separate."
+[context]
+id = "528-base-hash-class"
+status = "complete"
+branch = "feat/base-hash-class"
+depends_on = ["049-hash-opclasses","162-create-cast","286-hash-functions","530-base-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/opclasscmds.c","src/backend/access/hash/hashvalidate.c","src/backend/access/hash/hashfunc.c","src/test/regress/sql/expressions.sql"]
+acceptance = ["Compare shell registration, hashing, linked catalogs, duplicate/default checks, rollback and restart with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/base_hash_class.py","make lint"]
+evidence = ["docs/BASE-HASH-CLASS.md"]

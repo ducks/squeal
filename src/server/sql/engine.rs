@@ -1637,8 +1637,8 @@ pub(super) fn execute_from(
             triggers::drop_trigger(catalog, name, relation, context.search_path)?;
             Ok(Output::command("DROP TRIGGER"))
         }
-        Statement::CreateHashClass(name, input, function) => {
-            catalog.create_hash_class(name, input, function, context.search_path)?;
+        Statement::CreateHashClass(name, input, function, strategy) => {
+            catalog.create_hash_class(name, input, function, strategy, context.search_path)?;
             Ok(Output::command("CREATE OPERATOR CLASS"))
         }
         Statement::CreateFunction(name, body, replace) => {

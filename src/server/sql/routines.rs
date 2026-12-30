@@ -272,7 +272,16 @@ impl Registry {
                     sql.set_source(&definition.body, enums)?;
                 } else if sql.internal {
                     if !super::operator::support(definition) {
-                        super::base::internal(&definition.body, sql)?;
+                        let (id, layout, operation) = super::base::internal(&definition.body, sql)?;
+                        if operation == super::base::Internal::HashInt4
+                            && !matches!(enums.base.types.get(&id), Some(None))
+                            && enums.base.layout(Type::Base(id))? != layout
+                        {
+                            return Err(SqlError::new(
+                                "42804",
+                                "hashint4 requires a four-byte integer layout",
+                            ));
+                        }
                     }
                 } else if let Some(path) = &sql.module {
                     super::regress_module::validate(path, &definition.body, sql)?;
