@@ -57,7 +57,8 @@ evaluation. It therefore suppresses runtime ON errors, while an invalid column
 or nonboolean ON expression still fails. This is distinct from nonzero pagination,
 which operates on materialized and filtered join results.
 
-RIGHT/FULL joins, CROSS JOIN syntax, NATURAL, USING,
+See [explicit CROSS JOIN](CROSS-JOIN.md) for Cartesian products.
+RIGHT/FULL joins, NATURAL, USING,
 LATERAL and join-tree aliases remain unsupported in this
 slice. [Derived tables](DERIVED-TABLES.md) support uncorrelated SELECT inputs.
 Row order without ORDER BY is not a contract.

@@ -76,12 +76,14 @@ fn wide_snapshot_budget_is_exact_and_join_width_is_independent() {
             .code,
         "54000"
     );
-    assert!(
+    assert_eq!(
         run(
-            "SELECT a.c0 FROM wide AS a CROSS JOIN wide AS b",
+            "SELECT a.c0, b.c84 FROM wide AS a CROSS JOIN wide AS b",
             &mut catalog
         )
-        .is_err()
+        .unwrap()
+        .rows,
+        [vec![Value::Integer(0), Value::Integer(84)]]
     );
 }
 
@@ -96,6 +98,7 @@ fn wide_join_limits_remain_independent_of_projection_and_row_budgets() {
     run("CREATE TABLE extra (n int)", &mut catalog).unwrap();
     for sources in [
         "wide a,wide b,wide c,wide d",
+        "wide a CROSS JOIN wide b CROSS JOIN wide c CROSS JOIN wide d",
         "wide a JOIN wide b ON true JOIN wide c ON true JOIN wide d ON true",
     ] {
         let sql = format!("SELECT a.c0,d.c127 FROM {sources}");
@@ -114,7 +117,7 @@ fn wide_join_limits_remain_independent_of_projection_and_row_budgets() {
                 .code,
             "54000"
         );
-        for suffix in [",extra e", " JOIN extra e ON true"] {
+        for suffix in [",extra e", " JOIN extra e ON true", " CROSS JOIN extra e"] {
             assert_eq!(
                 run(
                     &format!("SELECT 1 FROM {sources}{suffix} LIMIT 0"),
