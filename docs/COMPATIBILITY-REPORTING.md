@@ -2,17 +2,29 @@
 
 ## In-memory SQL compatibility
 
-At 7b545bb4, Squeal passed **116 of 235** unchanged PostgreSQL 18.7
-files in memory. The [qualified list](../evidence/milestones/549-upstream-metadata.json) was unchanged.
-Reaching 202 requires 86 more files.
+At 474c3b42, Squeal passed **118 of 235** unchanged PostgreSQL 18.7
+files in memory. [Text search](TEXT-SEARCH-TYPES.md) and
+[table sampling](TABLE-SAMPLING.md) added two passes since
+[milestone 558](../evidence/milestones/558-upstream-catalog-checks.json).
+Reaching 202 requires 84 more files.
 
-Both engines independently passed all 85 standalone files. Squeal
-passed setup alone. The full run finished with pg_regress exit 1 and
-117 output mismatches. Two of the 118 raw matches are excluded.
+Both engines independently passed all 86 standalone files, including
+tstypes. Squeal passed setup alone. The tablesample file uses person and
+tenk1 from test_setup. The full run finished with pg_regress exit 1 and
+115 output mismatches. Two of the 120 raw matches are excluded.
 collate.icu.utf8 skipped its checks and select_distinct_on depends on
-a failed create_index. Five files failed directly and 114 were blocked.
+a failed create_index. 4 files failed directly and 113 were blocked.
 
-The [recorded evidence](../evidence/milestones/558-upstream-catalog-checks.json) includes the commands, complete pass lists,
+The separate [btree_gin suite](SCALAR-GIN.md) went from 0 to 28 of 30
+unchanged contrib files. Both release binary hashes match their respective
+core reports. The PostgreSQL reference passed all 30 on both runs.
+Neither contrib nor reference results contribute to the 118 core passes.
+[Aggregate validation](AGGREGATE-DDL.md) improved diagnostics while
+create_aggregate still differs.
+The first integrated run dropped a bpchar cast in verbose EXPLAIN.
+Restoring the qualified cast brought expressions back to an exact match.
+
+The [recorded evidence](../evidence/milestones/563-upstream-search-sampling.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 

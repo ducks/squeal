@@ -340,7 +340,8 @@ pub(super) fn typed_expression(
         }
         Kind::Literal(Value::Bool(b)) => b.to_string(),
         Kind::Cast(inner, _)
-            if matches!(inner.ty, Type::Character(_))
+            if !qualify
+                && matches!(inner.ty, Type::Character(_))
                 && expr.ty == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
                 && matches!(inner.kind, Kind::Column(_)) =>
         {
