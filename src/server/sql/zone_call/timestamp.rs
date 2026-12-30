@@ -38,29 +38,34 @@ pub(super) fn evaluate(values: &[Value], ctx: EvaluationContext) -> Result<Value
         [Value::Scalar(Scalar::Interval, text)] => {
             TimeZone::Fixed(clock_types::timestamp_zone_offset(text)?)
         }
-        [Value::Text(name)] => match resolve(name, ctx) {
-            Some(zone) => zone,
-            None => match input {
-                Value::Timestamp(t) => {
-                    let utc = views::local_to_utc(name, *t)?;
-                    timestamptz::validate_input(utc)?;
-                    return Ok(Value::Timestamptz(utc));
+        [Value::Text(name)] => {
+            if let Some(key) = views::session_abbrev(ctx.timezone, name)? {
+                let utc = match input {
+                    Value::Timestamp(t) => ctx.timezone.local_to_utc(*t)?,
+                    Value::Timestamptz(t) => *t,
+                    _ => return Err(invalid()),
+                };
+                TimeZone::Fixed(views::offset_for(key, utc, Some(name))?)
+            } else {
+                match resolve(name, ctx) {
+                    Some(zone) => zone,
+                    None => match input {
+                        Value::Timestamp(t) => {
+                            let utc = views::local_to_utc(name, *t)?;
+                            timestamptz::validate_input(utc)?;
+                            return Ok(Value::Timestamptz(utc));
+                        }
+                        Value::Timestamptz(t) => TimeZone::Fixed(views::offset_at(name, *t)?),
+                        _ => return Err(invalid()),
+                    },
                 }
-                Value::Timestamptz(t) => TimeZone::Fixed(views::offset_at(name, *t)?),
-                _ => return Err(invalid()),
-            },
-        },
+            }
+        }
         _ => return Err(invalid()),
     };
     match input {
         Value::Timestamp(t) => Ok(Value::Timestamptz(timestamptz::from_timestamp(*t, zone)?)),
-        Value::Timestamptz(t) => {
-            let local = timestamptz::to_timestamp(*t, zone)?;
-            if !crate::sql::timestamp::valid_input(local) {
-                return Err(SqlError::new("22008", "timestamp out of range"));
-            }
-            Ok(Value::Timestamp(local))
-        }
+        Value::Timestamptz(t) => Ok(Value::Timestamp(timestamptz::to_timestamp(*t, zone)?)),
         _ => Err(invalid()),
     }
 }

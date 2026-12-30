@@ -75,7 +75,7 @@ pub(super) fn decode(
         return Ok(super::super::timestamp::julian_to_date(j + n - 1));
     }
     let (year, month, day) =
-        if matches!(text.len(), 6 | 8) && text.bytes().all(|c| c.is_ascii_digit()) {
+        if matches!(text.len(), 6 | 8..=11) && text.bytes().all(|c| c.is_ascii_digit()) {
             let split = text.len() - 4;
             (
                 &text[..split],

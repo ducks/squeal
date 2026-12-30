@@ -234,7 +234,10 @@ class SettingsWireTest(unittest.TestCase):
 
     def test_unsupported_behavior_is_rejected_without_changing_settings(self):
         sock = self.connect()
-        for sql in ["SET TimeZone = 'Europe/Paris'", 'SET search_path = another_schema, third_schema, public']:
+        self.command(sock, "SET TimeZone = 'Europe/Paris'")
+        self.show(sock, 'TimeZone', 'Europe/Paris')
+        self.command(sock, 'RESET TimeZone')
+        for sql in ["SET TimeZone = 'Europe/NoSuchCity'", 'SET search_path = another_schema, third_schema, public']:
             with self.subTest(sql=sql):
                 self.error(self.simple(sock, sql), '0A000')
         self.show(sock, 'standard_conforming_strings', 'on')

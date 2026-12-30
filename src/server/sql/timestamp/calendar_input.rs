@@ -3,7 +3,7 @@
 use super::*;
 use crate::sql::{date, timestamptz, timetz, timezone};
 
-fn validate_zone(zone: &str, original: &str) -> Result<()> {
+fn validate_zone(zone: &str, original: &str, context: EvaluationContext) -> Result<()> {
     if zone.is_empty() {
         return Ok(());
     }
@@ -30,6 +30,7 @@ fn validate_zone(zone: &str, original: &str) -> Result<()> {
     if matches!(zone, "Z" | "ZULU" | "UTC" | "GMT")
         || timetz::fixed_offset(zone).is_some()
         || timezone::views::dynamic_zone(zone).is_some()
+        || timezone::views::session_abbrev(context.timezone, zone)?.is_some()
         || timezone::views::known(zone)?
     {
         return Ok(());
@@ -107,6 +108,7 @@ pub(in crate::sql) fn decode(
                     || word.contains(['+', '-'])
                     || timetz::fixed_offset(word).is_some()
                     || timezone::views::dynamic_zone(word).is_some()
+                    || timezone::views::session_abbrev(context.timezone, word)?.is_some()
                     || matches!(word, "ZULU" | "GMT" | "UTC" | "Z")))
         {
             if !zone.is_empty() {
@@ -114,7 +116,9 @@ pub(in crate::sql) fn decode(
             }
             zone = word;
         } else if word.contains(':')
-            || (i > 0 && word.len() == 6 && word.bytes().all(|b| b.is_ascii_digit()))
+            // A compact six-digit time is only possible after a complete
+            // date. Otherwise the field may be a six-digit year.
+            || (i > 0 && clock.is_none() && dates.len()!=2 && word.len() == 6 && word.bytes().all(|b| b.is_ascii_digit()))
         {
             let mut time = word;
             if let Some(n) = word.find(['+', '-', 'Z']) {
@@ -136,7 +140,7 @@ pub(in crate::sql) fn decode(
             dates.push(word);
         }
     }
-    validate_zone(zone, original)?;
+    validate_zone(zone, original, context)?;
     let mut calendar = dates.join(" ");
     if zoned && calendar == "NOW" {
         if clock.is_some() || meridian.is_some() || !zone.is_empty() {

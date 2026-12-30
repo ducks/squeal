@@ -1,0 +1,15 @@
+what = "Extend finite zoned timestamps and resolve historical abbreviations in a session zone."
+why = "PostgreSQL applies repeating future transitions beyond the host calendar range and interprets zone abbreviations in session context."
+how = "Map future dates into equivalent Gregorian years only for offset lookup. Use pinned TZif data to evaluate named session zones and their local abbreviations."
+backup = "Keep explicit finite timestamp limits and validate persisted instants, including extreme offsets."
+[context]
+id = "446-extended-zones"
+status = "complete"
+branch = "feat/extended-zones"
+depends_on = ["437-timestamp-at-zone"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare Helsinki far-future timestamps, historical local mean times, error fields and bounds with PostgreSQL where supported."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/extended_zones.py"]
+evidence = ["docs/EXTENDED-ZONES.md"]
