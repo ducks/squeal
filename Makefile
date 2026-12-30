@@ -550,6 +550,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/simple_batch.py
 	python3 tests/copy_stdout.py
 	python3 tests/json_encoding.py
+	python3 tests/unicode_diagnostics.py
 	python3 tests/jsonpath_encoding.py
 	python3 tests/jsonpath_grammar.py
 	python3 tests/date_extract.py

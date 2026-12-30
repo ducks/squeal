@@ -1,0 +1,15 @@
+what = "Provide spelling hints for missing visible columns and JSON syntax context for invalid Unicode tokens."
+why = "The final encoding.sql statements exercise character distance and byte-bounded rendering of non-ASCII errors."
+how = "Use bounded edit distance on decoded identifiers and share the existing JSON context renderer for lexer failures."
+backup = "Suppress ambiguous suggestions and preserve source locations and SQLSTATEs."
+[context]
+id = "510-unicode-diagnostics"
+status = "complete"
+branch = "feat/unicode-diagnostics"
+depends_on = ["071-json-encoding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_relation.c","src/backend/utils/adt/jsonfuncs.c","src/test/regress/sql/encoding.sql"]
+acceptance = ["Compare pinned queries and additional typo, tie, multi-line, and multibyte cases on both servers."]
+validation = ["cargo build --bin squeal && python3 tests/unicode_diagnostics.py","make lint"]
+evidence = ["docs/UNICODE-DIAGNOSTICS.md"]

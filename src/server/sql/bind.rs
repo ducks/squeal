@@ -1,3 +1,4 @@
+mod column_hint;
 use super::parser::{Expr, ExprKind};
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1589,10 +1590,13 @@ fn bind_scalar(
                         });
                     }
                 }
-                return Err(
-                    SqlError::new("42703", format!("column \"{name}\" does not exist"))
-                        .at(expr.position),
-                );
+                return Err(column_hint::missing(
+                    columns,
+                    context.visible_columns,
+                    qualifier.as_deref(),
+                    name,
+                )
+                .at(expr.position));
             };
             (Kind::Column(*index), column.ty, name.clone())
         }
