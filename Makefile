@@ -596,6 +596,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/string_ends.py
 	python3 tests/tablespaces.py
 	python3 tests/hash_opclasses.py
+	python3 tests/base_hash_class.py
 	python3 tests/user_ranges.py
 	python3 tests/range_subtypes.py
 	python3 tests/composite_ranges.py

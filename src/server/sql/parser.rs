@@ -467,7 +467,7 @@ pub enum Statement {
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
-    CreateHashClass(RelationName, Type, RelationName),
+    CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
     DropFunction(RelationName, Option<Vec<Type>>),
@@ -7975,24 +7975,24 @@ impl Parser<'_> {
     fn hash_class(&mut self) -> Result<Statement> {
         self.expect("class")?;
         let name = self.relation_name()?;
-        if self.is("default") {
-            return Err(SqlError::new(
-                "0A000",
-                "default operator classes are unsupported",
-            ));
-        }
+        let default = self.eat("default");
         self.expect("for")?;
         self.expect("type")?;
         let input = self.datatype()?;
         self.expect("using")?;
-        if !self.eat("hash") || !matches!(input, Type::Int4 | Type::Text) {
+        if !self.eat("hash")
+            || !matches!(
+                (default, input),
+                (false, Type::Int4 | Type::Text) | (true, Type::Base(_))
+            )
+        {
             return Err(SqlError::new(
                 "0A000",
-                "expected an int4 or text hash operator class",
+                "unsupported hash operator class input or default",
             ));
         }
         self.expect("as")?;
-        let mut equality = false;
+        let mut equality = None;
         let mut function = None;
         loop {
             let operator = self.eat("operator");
@@ -8007,13 +8007,14 @@ impl Parser<'_> {
                 .map_err(|_| self.fail("invalid member number"))?;
             self.cursor += 1;
             if operator {
-                if number != 1 || equality {
+                if number != 1 || equality.is_some() {
                     return Err(SqlError::new(
                         "42P17",
                         "invalid or duplicate hash operator number",
                     ));
                 }
-                if !self.eat("=") {
+                let symbol = self.operator_name()?;
+                if !default && symbol != "=" {
                     return Err(SqlError::new("0A000", "only hash equality is supported"));
                 }
                 if self.eat("(") {
@@ -8028,7 +8029,22 @@ impl Parser<'_> {
                         ));
                     }
                 }
-                equality = true;
+                equality = Some(symbol);
+            } else if default {
+                if number != 1 || function.is_some() {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "expected one hash support function 1",
+                    ));
+                }
+                function = Some(self.relation_name()?);
+                self.expect("(")?;
+                if self.datatype()? != input || !self.eat(")") {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "hash function 1 must accept the class input",
+                    ));
+                }
             } else {
                 if matches!(number, 1 | 3) {
                     return Err(SqlError::new(
@@ -8065,10 +8081,15 @@ impl Parser<'_> {
             }
         }
         match (equality, function) {
-            (true, Some(function)) => Ok(Statement::CreateHashClass(name, input, function)),
+            (Some(symbol), Some(function)) => Ok(Statement::CreateHashClass(
+                name,
+                input,
+                function,
+                default.then_some(symbol),
+            )),
             _ => Err(SqlError::new(
                 "0A000",
-                "expected equality and extended hash function",
+                "expected equality and hash support function",
             )),
         }
     }

@@ -483,6 +483,7 @@ impl Catalog {
                     .iter()
                     .any(|i| i.routine.as_ref().is_some_and(|r| r.references(oid)))
             })
+            || self.hash_function_dependency(oid)
             || self.events.references(oid)
         {
             return Err(SqlError::new(
