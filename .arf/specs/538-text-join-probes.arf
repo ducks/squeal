@@ -1,0 +1,15 @@
+what = "Probe text and name equality after simple integer comparisons."
+why = "Procedure self joins compare OIDs before matching names or implementation symbols."
+how = "Borrow string keys in the bounded join index and retain the original filter."
+backup = "Keep null, work and memory guards and stop at potentially fallible predicates."
+[context]
+id = "538-text-join-probes"
+status = "complete"
+branch = "feat/text-join-probes"
+depends_on = ["534-upstream-expressions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/comma_joins.py","make lint"]
+evidence = ["docs/TEXT-JOIN-PROBES.md"]
