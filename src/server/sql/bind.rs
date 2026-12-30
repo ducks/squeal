@@ -486,7 +486,11 @@ pub fn coerce_mode_with_context(
                 .values()
                 .any(|def| def.companion_schema.is_some())
         });
-    if (schema_lookup || matches!(target, Type::Regnamespace | Type::Registered(_)))
+    if (schema_lookup
+        || matches!(
+            target,
+            Type::AclItem | Type::Regnamespace | Type::Registered(_)
+        ))
         && expr.ty == Type::Unknown
         && matches!(expr.kind, Kind::Literal(Value::Text(_)))
     {
@@ -2626,6 +2630,17 @@ fn bind_scalar(
                     result.label = name.clone();
                     return Ok(result);
                 }
+            }
+            if matches!(
+                name.as_str(),
+                "\0user" | "\0current_user" | "\0current_role"
+            ) && args.is_empty()
+            {
+                return Ok(Bound {
+                    label: name[1..].into(),
+                    ty: Type::Name,
+                    kind: Kind::Zone(super::zone_call::Operation::CurrentUser, vec![]),
+                });
             }
             if name == "array_eq" && args.len() == 2 {
                 return array_eq(args, expr.position, context, child);

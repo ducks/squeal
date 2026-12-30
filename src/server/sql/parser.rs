@@ -1976,6 +1976,11 @@ impl Parser<'_> {
                     ExprKind::Array(self.array_elements(0)?, None)
                 }
             }
+            TokenKind::Word(s)
+                if matches!(s.as_str(), "user" | "current_user" | "current_role") =>
+            {
+                ExprKind::Call(format!("\0{s}"), vec![])
+            }
             TokenKind::Word(s) if s == "current_date" => ExprKind::Cast(
                 Box::new(Expr {
                     kind: ExprKind::CurrentTimestamp(None),
