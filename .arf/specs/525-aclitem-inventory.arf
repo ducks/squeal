@@ -1,0 +1,15 @@
+what = "Verify both ACL identities in the base-type inventory."
+why = "The old base-type total predates ACL input support."
+how = "Assert the pinned ACL type OIDs and kind alongside the updated count."
+backup = "Retain the inventory and uniqueness checks."
+[context]
+id = "525-aclitem-inventory"
+status = "complete"
+branch = "feat/aclitem-inventory"
+depends_on = ["524-aclitem-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["RUST_MIN_STACK=8388608 make test","make lint"]
+evidence = ["docs/ACLITEM-INVENTORY.md"]
