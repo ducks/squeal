@@ -8,9 +8,10 @@ an instant, not the original input zone or offset.
 ## Supported boundary
 
 - Finite instants from 4713-01-01 BC 00:00:00 UTC through
-  11198-12-31 23:59:59.999999 UTC, plus positive and negative infinity.
+  294276-12-31 23:59:59.999999 UTC, plus positive and negative infinity.
+  See [extended zone support](EXTENDED-ZONES.md) for the current boundary.
 - Numeric ISO dates and times, at most six fractional digits, optional numeric
-  offsets, `Z`, `UTC`, `America/Los_Angeles`, and the `epoch` literal.
+  offsets, `Z`, `UTC`, bundled regional zones, and the `epoch` literal.
 - Precision 0 through 6, comparisons, ordering, DISTINCT, conditional expressions,
   INSERT, text COPY, and casts involving timestamp, date and strings.
 - ISO and Postgres DateStyle output with the session offset or abbreviation.
@@ -18,10 +19,9 @@ an instant, not the original input zone or offset.
 - Real `timestamptz_in(cstring, oid, integer)` registration, parameter validation,
   and checked WAL/checkpoint recovery.
 
-PostgreSQL accepts a wider finite range. Squeal reports `0A000` for otherwise
-valid values outside this slice, including rounding beyond its upper bound.
-Invalid PostgreSQL binary timestamp ranges report `22008`. The supported finite
-domain guarantees all stored values can be rendered in both supported zones.
+PostgreSQL accepts earlier finite instants. Squeal reports `0A000` for otherwise
+valid values below the supported UTC lower bound. Invalid PostgreSQL binary
+timestamp ranges and rounding to the exclusive upper endpoint report `22008`.
 Unsupported syntax is not a compatibility pass. Invalid-input diagnostics are
 qualified separately by SQLSTATE where messages differ.
 

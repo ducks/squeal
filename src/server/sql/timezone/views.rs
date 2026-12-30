@@ -11,6 +11,7 @@ type Zones = BTreeMap<&'static str, Entry>;
 struct Entry {
     recorded: Zone,
     tail: Option<(i64, Zone)>,
+    abbrevs: OnceLock<std::collections::BTreeSet<String>>,
 }
 impl Entry {
     fn at(&self, now: Timestamp) -> &Zone {
@@ -24,6 +25,7 @@ impl Entry {
             return Ok(Self {
                 recorded,
                 tail: None,
+                abbrevs: OnceLock::new(),
             });
         }
         // A boundary disagreement can make Jiff reject a valid TZif file.
@@ -39,12 +41,43 @@ impl Entry {
         Ok(Self {
             recorded,
             tail: Some((end, rule)),
+            abbrevs: OnceLock::new(),
         })
     }
 }
 
 pub(in crate::sql) fn known(name: &str) -> Result<bool> {
-    Ok(zones()?.keys().any(|zone| zone.eq_ignore_ascii_case(name)))
+    Ok(canonical(name)?.is_some())
+}
+
+pub(super) fn canonical(name: &str) -> Result<Option<&'static str>> {
+    Ok(zones()?
+        .keys()
+        .copied()
+        .find(|zone| zone.eq_ignore_ascii_case(name)))
+}
+
+pub(super) fn at(name: &str, now: Timestamp) -> Result<&'static Zone> {
+    Ok(lookup(name)?.at(now))
+}
+
+pub(in crate::sql) fn session_abbrev(zone: TimeZone, name: &str) -> Result<Option<&'static str>> {
+    if name.is_empty() || name.len() > 10 || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Ok(None);
+    }
+    let key = match zone {
+        TimeZone::LosAngeles => "America/Los_Angeles",
+        TimeZone::Named(key) => key,
+        _ => return Ok(None),
+    };
+    let entry = lookup(key)?;
+    // Include both the initial offset and historical abbreviations, even
+    // those no longer used in the zone's modern rules.
+    let abbrevs = entry.abbrevs.get_or_init(|| {
+        let cutoff = Timestamp::from_second(13_569_465_600).unwrap(); // 2400-01-01 UTC
+        meanings(&entry.recorded, cutoff).into_keys().collect()
+    });
+    Ok(abbrevs.contains(&name.to_ascii_uppercase()).then_some(key))
 }
 
 pub(in crate::sql) fn dynamic_zone(name: &str) -> Option<&'static str> {
@@ -69,6 +102,9 @@ pub(in crate::sql) fn dynamic_zone(name: &str) -> Option<&'static str> {
 
 fn lookup(name: &str) -> Result<&'static Entry> {
     let key = dynamic_zone(name).unwrap_or(name);
+    if let Some(entry) = zones()?.get(key) {
+        return Ok(entry);
+    }
     zones()?
         .iter()
         .find_map(|(n, entry)| n.eq_ignore_ascii_case(key).then_some(entry))
@@ -76,11 +112,15 @@ fn lookup(name: &str) -> Result<&'static Entry> {
 }
 
 pub(in crate::sql) fn offset_at(name: &str, value: i64) -> Result<i32> {
-    let now = instant(value)?;
+    offset_for(name, value, dynamic_zone(name).map(|_| name))
+}
+
+pub(in crate::sql) fn offset_for(name: &str, value: i64, abbrev: Option<&str>) -> Result<i32> {
+    let now = instant(value - cycle(value))?;
     let entry = lookup(name)?;
     let zone = entry.at(now);
     let current = zone.to_offset_info(now);
-    if dynamic_zone(name).is_some() && !current.abbreviation().eq_ignore_ascii_case(name) {
+    if let Some(name) = abbrev.filter(|abbr| !current.abbreviation().eq_ignore_ascii_case(abbr)) {
         // Prefer the most recent prior meaning, then the first future one.
         if let Some((east, _)) = meanings(&entry.recorded, now).get(&name.to_ascii_uppercase()) {
             return Ok(*east);
@@ -98,7 +138,8 @@ pub(in crate::sql) fn offset_at(name: &str, value: i64) -> Result<i32> {
 
 pub(in crate::sql) fn local_to_utc(name: &str, wall: i64) -> Result<i64> {
     let entry = lookup(name)?;
-    let local = instant(wall)?;
+    let delta = cycle(wall);
+    let local = instant(wall - delta)?;
     let civil = Zone::UTC.to_datetime(local);
     // Gaps use the pre-transition offset and overlaps the post-transition
     // offset, both corresponding to the later possible instant.
@@ -107,7 +148,9 @@ pub(in crate::sql) fn local_to_utc(name: &str, wall: i64) -> Result<i64> {
         .to_ambiguous_timestamp(civil)
         .later()
         .map_err(|_| SqlError::new("22008", "timestamp out of range"))?;
-    let utc = utc.as_microsecond() - UNIX_EPOCH_MICROS;
+    let utc = (utc.as_microsecond() - UNIX_EPOCH_MICROS)
+        .checked_add(delta)
+        .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))?;
     // Resolve a dynamic abbreviation at the candidate instant. During a
     // gap this may differ from the zone's pre-transition offset.
     if dynamic_zone(name).is_some() {
@@ -213,6 +256,7 @@ pub(in crate::sql) fn rows(context: EvaluationContext, group: &str) -> Result<(R
     let local = match context.timezone {
         TimeZone::Utc | TimeZone::Fixed(_) => &jiff::tz::TimeZone::UTC,
         TimeZone::LosAngeles => los_angeles(),
+        TimeZone::Named(name) => at(name, now)?,
     };
     for (name, entry) in meanings(local, now) {
         if name.bytes().all(|c| c.is_ascii_uppercase()) {

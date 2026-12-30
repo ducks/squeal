@@ -10,6 +10,7 @@ VALUES = [
     '0001-01-01 BC', '4713-01-02 BC',
     '0100-01-01 00:00:00-07:52:58 BC', '4714-12-31 16:07:02-07:52:58 BC',
     '2000-01-01', '1970-01-01 00:00:00Z', '0001-01-01 12:00:00Z',
+    '11199-01-01 00:00:00Z', '205000-07-10 17:32:01 Europe/Helsinki',
     '9998-12-31 12:00:00Z', '1999-12-31 23:59:59.999999Z',
     '2026-01-15 12:34:56.123456+05:30', '2026-07-15 12:34:56-07',
     '2026-01-15 12:34:56 UTC', '2026-03-08 02:30:00 America/Los_Angeles',
@@ -213,7 +214,7 @@ def check_protocol(reference_port, squeal_port):
         query("SET TimeZone='UTC'")
         query('CREATE TABLE tz_bounded (id int, value timestamptz)')
         query("INSERT INTO tz_bounded VALUES(1,'2000-01-01 00:00:00Z')")
-        for value in ['11199-01-01 00:00:00Z', '4714-12-31 BC', '2026-01-15 12:00:00.1234567Z']:
+        for value in ['4714-12-31 BC', '2026-01-15 12:00:00.1234567Z']:
             events = copy_cases.query(clients[1], f"INSERT INTO tz_bounded VALUES(2,'{value}'::timestamptz)")
             assert copy_cases.error_code(events) == '0A000', (value, events)
             query('SELECT COALESCE(id,NULL), COALESCE(value,NULL) FROM tz_bounded')

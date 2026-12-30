@@ -10,6 +10,7 @@ pub enum TimeZone {
     #[default]
     Utc,
     LosAngeles,
+    Named(&'static str),
     Fixed(i32), // seconds east of UTC
 }
 
@@ -38,12 +39,13 @@ pub(super) fn instant(value: i64) -> Result<Timestamp> {
         })
 }
 
-// The pinned Los Angeles TZif tail repeats Gregorian rules every 400
-// years. Fold far-future dates into jiff's civil range for offset lookups.
+// POSIX transition rules in a TZif footer repeat every 400 Gregorian
+// years. For far-future dates use a complete cycle starting in 2400,
+// beyond the explicit transitions, only while looking up offsets.
 fn cycle(value: i64) -> i64 {
     const STEP: i64 = 146_097 * 86_400_000_000;
-    if value >= 252_424_080_000_000_000 {
-        3 * STEP
+    if value >= 2 * STEP {
+        (value / STEP - 1) * STEP
     } else {
         0
     }
@@ -82,6 +84,9 @@ impl TimeZone {
             let zone = Self::Fixed((micros / 1_000_000) as i32);
             return (zone.setting() == name).then_some(zone);
         }
+        if name.contains('/') {
+            return views::canonical(name).ok()?.map(Self::Named);
+        }
         // Numeric GUC values count hours east, unlike POSIX zone strings.
         let seconds = (name.parse::<f64>().ok()? * 3600.0).trunc();
         (seconds.abs() < 16.0 * 3600.0).then_some(Self::Fixed(seconds as i32))
@@ -91,6 +96,7 @@ impl TimeZone {
         match self {
             Self::Utc => "UTC".into(),
             Self::LosAngeles => "America/Los_Angeles".into(),
+            Self::Named(name) => name.into(),
             Self::Fixed(east) => {
                 let label = displacement(east);
                 let sign = if east < 0 { '+' } else { '-' };
@@ -108,6 +114,9 @@ impl TimeZone {
                 .checked_sub(i64::from(east) * 1_000_000)
                 .ok_or_else(|| SqlError::new("22008", "timestamp out of range"));
         }
+        if let Self::Named(name) = self {
+            return views::local_to_utc(name, value);
+        }
         let delta = cycle(value);
         let local: DateTime = jiff::tz::TimeZone::UTC.to_datetime(instant(value - delta)?);
         // PostgreSQL chooses the pre-transition offset in a gap and the
@@ -121,7 +130,9 @@ impl TimeZone {
                     "timestamp exceeds supported timezone conversion range",
                 )
             })?;
-        Ok(utc.as_microsecond() - UNIX_EPOCH_MICROS + delta)
+        (utc.as_microsecond() - UNIX_EPOCH_MICROS)
+            .checked_add(delta)
+            .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))
     }
 
     pub fn offset(self, value: i64) -> Result<(i32, String)> {
@@ -131,7 +142,13 @@ impl TimeZone {
         if let Self::Fixed(east) = self {
             return Ok((east, displacement(east)));
         }
-        let info = los_angeles().to_offset_info(instant(value - cycle(value))?);
+        let now = instant(value - cycle(value))?;
+        let zone = if let Self::Named(name) = self {
+            views::at(name, now)?
+        } else {
+            los_angeles()
+        };
+        let info = zone.to_offset_info(now);
         Ok((info.offset().seconds(), info.abbreviation().into()))
     }
 }

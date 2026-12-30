@@ -1,10 +1,8 @@
 use super::{timestamp, timezone::TimeZone, types::*};
 
-// A deliberately narrower finite domain than PostgreSQL's timestamp range.
-// The upper bound includes every representable UUIDv7 timestamp and uses
-// equivalent Gregorian cycles for future timezone offsets.
+// Keep the existing lower bound while supporting the full finite upper range.
 pub const MIN: i64 = timestamp::MIN_TIMESTAMP + 38 * 86_400_000_000; // 4713-01-01 BC UTC
-pub const END: i64 = 290_292_422_400_000_000; // 11199-01-01 UTC, exclusive
+pub const END: i64 = timestamp::END_TIMESTAMP;
 
 pub fn valid(value: i64) -> bool {
     value == i64::MIN || value == i64::MAX || (MIN..END).contains(&value)
@@ -17,7 +15,7 @@ pub fn validate_input(value: i64) -> Result<()> {
     if !valid(value) {
         return Err(SqlError::new(
             "0A000",
-            "finite timestamptz values currently support UTC years 4713 BC through 11198 AD",
+            "finite timestamptz values currently support UTC years 4713 BC through 294276 AD",
         ));
     }
     Ok(())
@@ -44,7 +42,10 @@ pub fn to_timestamp(value: i64, zone: TimeZone) -> Result<i64> {
     if value == i64::MIN || value == i64::MAX {
         return Ok(value);
     }
-    Ok(value + i64::from(zone.offset(value)?.0) * 1_000_000)
+    value
+        .checked_add(i64::from(zone.offset(value)?.0) * 1_000_000)
+        .filter(|v| timestamp::valid_input(*v))
+        .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))
 }
 
 fn unsupported() -> SqlError {
@@ -187,6 +188,11 @@ pub(super) fn interpret(local: i64, name: &str, context: EvaluationContext) -> R
     if let Some(zone) = TimeZone::from_name(name) {
         return from_timestamp(local, zone);
     }
+    if let Some(key) = super::timezone::views::session_abbrev(context.timezone, name)? {
+        let candidate = context.timezone.local_to_utc(local)?;
+        let east = super::timezone::views::offset_for(key, candidate, Some(name))?;
+        return from_timestamp(local, TimeZone::Fixed(east));
+    }
     if let Some(east) = context
         .abbreviation_set
         .override_offset(name)
@@ -213,7 +219,7 @@ pub fn output(value: i64, zone: TimeZone, postgres_style: bool) -> String {
     }
     let (offset, abbreviation) = zone.offset(value).expect("bounded stored timestamptz");
     let local = value + i64::from(offset) * 1_000_000;
-    let mut result = timestamp::output(local, postgres_style);
+    let mut result = timestamp::output_local(local, postgres_style);
     let bc = result.ends_with(" BC");
     if bc {
         result.truncate(result.len() - 3);
@@ -276,7 +282,10 @@ mod tests {
     #[test]
     fn supported_bounds_are_calendar_bounds() {
         assert_eq!(timestamp::input("4713-01-01 BC").unwrap(), MIN);
-        assert_eq!(timestamp::input("11199-01-01").unwrap(), END);
+        assert_eq!(
+            timestamp::input("294276-12-31 23:59:59.999999").unwrap(),
+            END - 1
+        );
         for zone in [TimeZone::Utc, TimeZone::LosAngeles] {
             for value in [MIN, END - 1, i64::MIN, i64::MAX] {
                 assert!(!output(value, zone, false).is_empty());
@@ -284,7 +293,18 @@ mod tests {
             }
         }
         assert_eq!(validate_input(MIN - 1).unwrap_err().code, "0A000");
-        assert_eq!(validate_input(END).unwrap_err().code, "0A000");
+        assert_eq!(
+            to_timestamp(END - 1, TimeZone::Fixed(3600))
+                .unwrap_err()
+                .code,
+            "22008"
+        );
+        assert_eq!(
+            to_timestamp(END - 1, TimeZone::Fixed(i32::MAX))
+                .unwrap_err()
+                .code,
+            "22008"
+        );
         assert_eq!(
             validate_input(timestamp::END_TIMESTAMP).unwrap_err().code,
             "22008"

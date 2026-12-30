@@ -99,8 +99,9 @@ fn local_offset(
     }
     let tz = match zone {
         "" if context.timezone == timezone::TimeZone::Utc => return Ok(0),
-        "" | "america/los_angeles" => timezone::los_angeles(),
-        "america/new_york" => new_york(),
+        "" if matches!(context.timezone, timezone::TimeZone::Named(_)) => None,
+        "" | "america/los_angeles" => Some(timezone::los_angeles()),
+        "america/new_york" => Some(new_york()),
         _ => {
             return Err(SqlError::new(
                 "0A000",
@@ -122,7 +123,11 @@ fn local_offset(
             super::timestamptz::to_timestamp(now, context.timezone)?.div_euclid(DAY) * DAY
         }
     };
-    let local = timezone::instant(midnight.checked_add(micros).ok_or_else(range)?)?;
+    let wall = midnight.checked_add(micros).ok_or_else(range)?;
+    let Some(tz) = tz else {
+        return Ok(((wall - context.timezone.local_to_utc(wall)?) / 1_000_000) as i32);
+    };
+    let local = timezone::instant(wall)?;
     let civil = jiff::tz::TimeZone::UTC.to_datetime(local);
     let instant = tz
         .to_ambiguous_timestamp(civil)

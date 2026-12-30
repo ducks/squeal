@@ -238,6 +238,11 @@ pub fn output(value: i64, postgres_style: bool) -> String {
     if value == i64::MAX {
         return "infinity".into();
     }
+    output_local(value, postgres_style)
+}
+
+// A displayed local date can cross the UTC input boundary by one day.
+pub(super) fn output_local(value: i64, postgres_style: bool) -> String {
     let julian = value.div_euclid(DAY) + EPOCH_JULIAN;
     let time = value.rem_euclid(DAY);
     let (year, month, day) = julian_to_date(julian);
