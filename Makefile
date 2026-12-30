@@ -427,6 +427,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/enum_functions.py
 	python3 tests/enum_domains.py
 	python3 tests/range_domains.py
+	python3 tests/multirange_domains.py
 	python3 tests/domain_range_subtype.py
 	python3 tests/point_regression.py
 	python3 tests/bit_regression.py

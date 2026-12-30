@@ -13,6 +13,7 @@ pub enum Domain {
     UserDate(u32),
     UserInt4(u32),
     UserInt4Range(u32),
+    UserInt4MultiRange(u32),
     UserIntArray(u32),
     CardinalNumber,
     CharacterData,
@@ -46,10 +47,16 @@ pub struct RangeCheck {
 }
 
 impl RangeCheck {
-    fn accepts(self, value: super::int4range::Int4Range) -> bool {
-        // A missing endpoint or empty range produces SQL NULL, which passes CHECK.
-        let Some(bound) = value
-            .endpoints()
+    fn accepts(self, parts: &[super::int4range::Int4Range]) -> bool {
+        // Normalization puts the outer bounds on the first and last components.
+        // A missing endpoint or empty input produces SQL NULL, which passes CHECK.
+        let outer = if self.upper {
+            parts.last()
+        } else {
+            parts.first()
+        };
+        let Some(bound) = outer
+            .and_then(|range| range.endpoints())
             .and_then(|(lo, hi)| if self.upper { hi } else { lo })
         else {
             return true;
@@ -85,6 +92,7 @@ impl Domain {
             | UserBool(oid)
             | UserInt4(oid)
             | UserInt4Range(oid)
+            | UserInt4MultiRange(oid)
             | UserDate(oid)
             | UserVarchar(oid)
             | UserText(oid)
@@ -97,6 +105,7 @@ impl Domain {
             | UserBool(oid)
             | UserInt4(oid)
             | UserInt4Range(oid)
+            | UserInt4MultiRange(oid)
             | UserDate(oid)
             | UserVarchar(oid)
             | UserText(oid)
@@ -106,8 +115,15 @@ impl Domain {
     }
     pub fn name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserInt4(_) | UserInt4Range(_) | UserDate(_)
-            | UserVarchar(_) | UserText(_) | UserIntArray(_) => "domain",
+            UserEnum(..)
+            | UserBool(_)
+            | UserInt4(_)
+            | UserInt4Range(_)
+            | UserInt4MultiRange(_)
+            | UserDate(_)
+            | UserVarchar(_)
+            | UserText(_)
+            | UserIntArray(_) => "domain",
             CardinalNumber => "cardinal_number",
             CharacterData => "character_data",
             SqlIdentifier => "sql_identifier",
@@ -117,8 +133,15 @@ impl Domain {
     }
     pub fn array_name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserInt4(_) | UserInt4Range(_) | UserDate(_)
-            | UserVarchar(_) | UserText(_) | UserIntArray(_) => "_domain",
+            UserEnum(..)
+            | UserBool(_)
+            | UserInt4(_)
+            | UserInt4Range(_)
+            | UserInt4MultiRange(_)
+            | UserDate(_)
+            | UserVarchar(_)
+            | UserText(_)
+            | UserIntArray(_) => "_domain",
             CardinalNumber => "_cardinal_number",
             CharacterData => "_character_data",
             SqlIdentifier => "_sql_identifier",
@@ -128,8 +151,15 @@ impl Domain {
     }
     pub fn array_display_name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserBool(_) | UserInt4(_) | UserInt4Range(_) | UserDate(_)
-            | UserVarchar(_) | UserText(_) | UserIntArray(_) => "domain[]",
+            UserEnum(..)
+            | UserBool(_)
+            | UserInt4(_)
+            | UserInt4Range(_)
+            | UserInt4MultiRange(_)
+            | UserDate(_)
+            | UserVarchar(_)
+            | UserText(_)
+            | UserIntArray(_) => "domain[]",
             CardinalNumber => "information_schema.cardinal_number[]",
             CharacterData => "information_schema.character_data[]",
             SqlIdentifier => "information_schema.sql_identifier[]",
@@ -145,6 +175,7 @@ impl Domain {
             UserDate(_) => Type::Date,
             UserInt4(_) => Type::Int4,
             UserInt4Range(_) => Type::Int4Range,
+            UserInt4MultiRange(_) => Type::Int4MultiRange,
             UserVarchar(_) => Type::Varchar(None),
             UserIntArray(_) => Type::Array(super::array::Element::Int4),
             CardinalNumber => Type::Int4,
@@ -159,13 +190,19 @@ impl Domain {
         value: &Value,
         enums: Option<&super::enums::Registry>,
     ) -> Result<()> {
-        if let (UserInt4Range(id), Value::Int4Range(range)) = (self, value) {
+        if let UserInt4Range(id) | UserInt4MultiRange(id) = self {
+            let parts = match (self, value) {
+                (_, Value::Null) => return Ok(()),
+                (UserInt4Range(_), Value::Int4Range(range)) => std::slice::from_ref(range),
+                (UserInt4MultiRange(_), Value::Int4MultiRange(m)) => m.parts(),
+                _ => return Err(SqlError::new("XX000", "invalid range domain value")),
+            };
             let definition = enums
                 .and_then(|r| r.definitions.get(&id))
                 .ok_or_else(|| SqlError::new("42704", "missing range domain"))?;
             if definition
                 .range_check
-                .is_some_and(|check| !check.accepts(*range))
+                .is_some_and(|check| !check.accepts(parts))
             {
                 return Err(violation(&definition.name));
             }

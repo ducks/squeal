@@ -1759,9 +1759,9 @@ fn bind_scalar(
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
             let mut b = child(b_expr)?;
-            if let Some(operation) = super::int4range::multirange::predicate(op)
-                .filter(|_| [a.ty, b.ty].contains(&Type::Int4MultiRange))
-            {
+            if let Some(operation) = super::int4range::multirange::predicate(op).filter(|_| {
+                [a.ty.domain_base(), b.ty.domain_base()].contains(&Type::Int4MultiRange)
+            }) {
                 return operation.bind(a, b).map_err(|e| e.at(expr.position));
             }
             if let Some(operation) = super::ranges::calls::Op::operator(op).filter(|_| {

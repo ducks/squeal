@@ -70,10 +70,10 @@ pub(super) fn plan<'a>(
         }
         (TableFunction::Unnest, [expr]) => {
             let arg = bind::bind_with_context(expr, preceding, context)?;
-            let output = match arg.ty {
+            let output = match arg.ty.domain_base() {
                 Type::Array(element) => element.ty(),
-                Type::Int4MultiRange | Type::MultiRange(_) => {
-                    crate::sql::ranges::multirange::component_type(arg.ty)
+                ty @ (Type::Int4MultiRange | Type::MultiRange(_)) => {
+                    crate::sql::ranges::multirange::component_type(ty)
                 }
                 _ => {
                     return Err(SqlError::new(

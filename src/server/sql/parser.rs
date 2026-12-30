@@ -1164,6 +1164,7 @@ impl Parser<'_> {
                 | super::domains::Domain::UserText(_)
                 | super::domains::Domain::UserInt4(_)
                 | super::domains::Domain::UserInt4Range(_)
+                | super::domains::Domain::UserInt4MultiRange(_)
                 | super::domains::Domain::UserIntArray(_),
             )
             | Type::Range(super::ranges::Kind::User(..))
@@ -5789,7 +5790,7 @@ impl Parser<'_> {
                 let base = self.datatype()?;
                 let mut labels = Vec::new();
                 let mut range_check = None;
-                if base == Type::Int4Range {
+                if matches!(base, Type::Int4Range | Type::Int4MultiRange) {
                     if self.eat("check") {
                         use super::domains::{Comparison, RangeCheck};
                         self.expect("(")?;

@@ -300,9 +300,9 @@ impl Op {
                 let [arg] = args.as_slice() else {
                     return Err(invalid());
                 };
-                let range = match arg.ty {
-                    Type::Int4MultiRange | Type::MultiRange(_) => {
-                        multirange::component_type(arg.ty)
+                let range = match arg.ty.domain_base() {
+                    ty @ (Type::Int4MultiRange | Type::MultiRange(_)) => {
+                        multirange::component_type(ty)
                     }
                     other => other,
                 };

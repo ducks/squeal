@@ -203,6 +203,9 @@ impl Registry {
         if d.scalar_domain == Some(Type::Int4Range) {
             return Some(super::domains::Domain::UserInt4Range(oid));
         }
+        if d.scalar_domain == Some(Type::Int4MultiRange) {
+            return Some(super::domains::Domain::UserInt4MultiRange(oid));
+        }
         if d.scalar_domain == Some(Type::Bool) {
             return Some(super::domains::Domain::UserBool(oid));
         }
@@ -227,6 +230,7 @@ impl Registry {
                 super::domains::Domain::UserEnum(oid, _)
                 | super::domains::Domain::UserInt4(oid)
                 | super::domains::Domain::UserInt4Range(oid)
+                | super::domains::Domain::UserInt4MultiRange(oid)
                 | super::domains::Domain::UserBool(oid)
                 | super::domains::Domain::UserDate(oid)
                 | super::domains::Domain::UserVarchar(oid)
@@ -384,10 +388,19 @@ impl Registry {
                                 .is_some_and(|d| allowed.iter().all(|id| d.label_oids.contains(id)))
                     })
                 || (definition.range_check.is_some()
-                    && definition.scalar_domain != Some(Type::Int4Range))
+                    && !matches!(
+                        definition.scalar_domain,
+                        Some(Type::Int4Range | Type::Int4MultiRange)
+                    ))
                 || definition.scalar_domain.is_some_and(|ty| {
-                    !matches!(ty, Type::Date | Type::Bool | Type::Int4 | Type::Int4Range)
-                        || definition.enum_domain.is_some()
+                    !matches!(
+                        ty,
+                        Type::Date
+                            | Type::Bool
+                            | Type::Int4
+                            | Type::Int4Range
+                            | Type::Int4MultiRange
+                    ) || definition.enum_domain.is_some()
                         || definition.varchar_domain
                         || definition.text_domain
                         || definition.int_array_domain
