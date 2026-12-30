@@ -310,6 +310,9 @@ pub(super) fn validate_enum_references(
         Kind::In(plan) => {
             child(&plan.left)?;
             for group in &plan.groups {
+                if let Some(cmp) = &group.comparison {
+                    child(cmp)?;
+                }
                 for arg in &group.values {
                     child(arg)?;
                 }
@@ -428,10 +431,10 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::ScalarArray(plan) => volatile(&plan.left) || volatile(&plan.array),
         Kind::In(plan) => {
             volatile(&plan.left)
-                || plan
-                    .groups
-                    .iter()
-                    .any(|group| group.values.iter().any(volatile))
+                || plan.groups.iter().any(|group| {
+                    group.comparison.as_ref().is_some_and(volatile)
+                        || group.values.iter().any(volatile)
+                })
         }
         Kind::Nextval(_)
         | Kind::TransactionTimestamp(_)
