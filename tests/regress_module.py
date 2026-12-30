@@ -38,6 +38,12 @@ def observe(port):
         for a, b in [(23, 26), (26, 23), (23, 23), (16, 23), (1043, 25),
                      (25, 1042), (1042, 25), (24, 2202), (23, 2283), ('NULL', 23)]:
             check(f"SELECT bc({a}, {b})")
+        check("CREATE TYPE probe_range AS RANGE (subtype=int4)")
+        for name in ('int4range','numrange','tsrange','tstzrange','daterange','int8range',
+                     'int4multirange','nummultirange','tsmultirange','tstzmultirange',
+                     'datemultirange','int8multirange','probe_range','probe_multirange','int4','int4range[]'):
+            check("SELECT " + ",".join(f"bc('{name}'::regtype::oid,{target})"
+                                       for target in (3831,5080,4537,4538)))
         for text in ["", "cat", "aaaa", "a" * 19, "ab" * 10, "xyz" * 100,
                      "abcd" * 1025, "abcdabce" * 153, "проверка" * 50]:
             data = f"decode('{text}','escape')"

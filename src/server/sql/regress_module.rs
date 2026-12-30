@@ -109,14 +109,24 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
     Ok(())
 }
 
-fn binary_coercible(source: i64, target: i64) -> Result<bool> {
+fn binary_coercible(source: i64, target: i64, context: EvaluationContext) -> Result<bool> {
     if source == target || matches!(target, 2276 | 2283 | 5077) {
         return Ok(true);
     }
-    if matches!(
-        target,
-        2277 | 2776 | 3500 | 3831 | 4537 | 5078..=5080 | 4538 | 2249 | 2287
-    ) {
+    // IsBinaryCoercible accepts range families irrespective of their subtype.
+    if matches!(target, 3831 | 5080) {
+        return Ok(matches!(source, 3904 | 3906 | 3908 | 3910 | 3912 | 3926)
+            || context
+                .enums
+                .is_some_and(|registry| registry.range(source as u32).is_some()));
+    }
+    if matches!(target, 4537 | 4538) {
+        return Ok(matches!(source, 4451 | 4532..=4536)
+            || context
+                .enums
+                .is_some_and(|registry| registry.multirange(source as u32).is_some()));
+    }
+    if matches!(target, 2277 | 2776 | 3500 | 5078 | 5079 | 2249 | 2287) {
         return Err(SqlError::new(
             "0A000",
             "unsupported polymorphic coercion target",
@@ -172,7 +182,7 @@ pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext)
             Ok(Value::Bool(matches!(*oid, 3593 | 3597 | 6002 | 6246)))
         }
         ("binary_coercible", [Value::Integer(a), Value::Integer(b)]) => {
-            Ok(Value::Bool(binary_coercible(*a, *b)?))
+            Ok(Value::Bool(binary_coercible(*a, *b, context)?))
         }
         ("make_tuple_indirect", [Value::Record(record)]) => record.indirect(context),
         ("expanded_record_identity", [value @ Value::Record(_)]) => Ok(value.clone()),
