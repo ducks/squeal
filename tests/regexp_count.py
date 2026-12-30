@@ -16,6 +16,7 @@ def statements():
     upstream = [s for s in block.splitlines() if s.startswith('SELECT ')]
     assert len(upstream) == 57, len(upstream)
     yield from upstream
+    yield r"SELECT regexp_count('aa','(a+)\1'),regexp_count('aa','(a$|b)')"
     yield "SELECT regexp_count('aéa', ''), regexp_count('aa', 'a*'), regexp_count('', '')"
     yield "SELECT regexp_count('é😀abcabc', 'abc', 4), regexp_count('aaaaa','aa')"
     yield "SELECT regexp_count('ab','^',2), regexp_count('ab','$',3), regexp_count('ab','$',4)"
@@ -71,8 +72,7 @@ def observe(port, native=False):
             record(sql, events + client.describe('S'))
             record(values, client.bind(values) + client.execute() + client.sync())
         if native:
-            for pattern, code in [(r'(a+)\1', '0A000'), ('(a$|b)', '0A000'),
-                                  ('a{255}' * 20, '54000')]:
+            for pattern, code in [('a{255}' * 20, '54000')]:
                 sql = f"SELECT regexp_count('aa','{pattern}')"
                 assert error_code(query(client, sql)) == code, sql
     return results

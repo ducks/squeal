@@ -20,7 +20,7 @@ pub(super) fn expand(terms: &mut Vec<Term>, atom: Atom, count: usize) -> Result<
 #[derive(Clone, Copy)]
 pub(super) struct Hit<const N: usize> {
     pub(super) end: u32,
-    marks: [u32; N],
+    pub(super) marks: [u32; N],
 }
 
 impl<const N: usize> Hit<N> {
@@ -49,7 +49,7 @@ pub(super) struct Mode {
     pub(super) first_group: usize,
 }
 
-fn accepts(atom: &Atom, chars: &[(usize, char)], index: usize, mode: Mode) -> bool {
+pub(super) fn accepts(atom: &Atom, chars: &[(usize, char)], index: usize, mode: Mode) -> bool {
     let Some(&(_, c)) = chars.get(index) else {
         return false;
     };
@@ -206,11 +206,19 @@ pub(super) fn scan<'a, const N: usize>(
     }
     let chars: Vec<_> = text.char_indices().collect();
     let mut longest = vec![Hit::<N>::empty(); text.len() + 1];
+    let raw = pattern;
     let mut pattern = pattern.chars().peekable();
     let mut base = 0;
     let mut steps = 0;
     loop {
-        let branch = parse_branch(&mut pattern, Some(base))?;
+        let branch = match parse_branch(&mut pattern, Some(base)) {
+            Err(e) if e.code == "0A000" => {
+                longest.fill(Hit::empty());
+                base = super::advanced::scan(raw, &chars, mode, start, &mut longest, false)?;
+                break;
+            }
+            parsed => parsed?,
+        };
         steps += (branch.terms.len() + 1).saturating_mul(text.len() + 1);
         if steps > MAX_STEPS {
             return Err(limit());

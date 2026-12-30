@@ -16,6 +16,7 @@ def statements():
     upstream = [s for s in block.splitlines() if s.startswith('SELECT ')]
     assert len(upstream) == 20, len(upstream)
     yield from upstream
+    yield r"SELECT regexp_replace('aa','(a+)\1','x','g')"
     yield r"SELECT regexp_replace('aaa', '(a)', '<\1>\&\\\9\Y\', 'g')"
     yield r"SELECT regexp_replace('étéé', '(.)\1', '[\1]', 'g')"
     yield r"SELECT regexp_replace('aAäÄ', '(.)\1', '(\1:\&)', 'gi')"
@@ -85,7 +86,7 @@ def observe(port, native=False):
             values = [b'foofooxX', rb'(.)\1', rb'>\1<', *parameters]
             record(values, client.bind(values) + client.execute() + client.sync())
         if native:
-            for pattern, code in [(r'(a+)\1', '0A000'), ('a{255}' * 20, '54000')]:
+            for pattern, code in [('a{255}' * 20, '54000')]:
                 sql = f"SELECT regexp_replace('aa','{pattern}','x','g')"
                 assert error_code(query(client, sql)) == code, sql
     return results
