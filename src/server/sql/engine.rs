@@ -390,6 +390,10 @@ struct Table {
     // Physical slots in merged parent order, omitted for a prefix layout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inherited_slots: Vec<u8>,
+    // Explicitly declared physical slots on an INHERITS child. A local
+    // column can also be inherited from one or more immediate parents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    declared_local: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     foreign_keys: Vec<foreign_key::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1999,6 +2003,7 @@ pub(super) fn execute_from(
             let mut storage = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
+            let mut local_columns = BTreeSet::new();
             let mut generation = BTreeMap::new();
             let mut sequences = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
@@ -2037,6 +2042,7 @@ pub(super) fn execute_from(
                             context.search_path,
                         )?;
                         if !options.parents.is_empty() {
+                            local_columns.extend(definitions.iter().map(|d| d.0.clone()));
                             local_required.extend(
                                 definitions
                                     .iter()
@@ -2454,6 +2460,11 @@ pub(super) fn execute_from(
                     primary_key: None,
                     parents,
                     inherited_slots: Vec::new(),
+                    declared_local: columns
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| local_columns.contains(&c.name).then_some(i as u8))
+                        .collect(),
                     foreign_keys: Vec::new(),
                     triggers: Vec::new(),
                     rules: Vec::new(),

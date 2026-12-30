@@ -1,0 +1,15 @@
+what = "Expose column layout, parent counts, locality and relation column counts in catalog scans."
+why = "PostgreSQL type_sanity.sql checks column definitions against relation and type descriptors."
+how = "Use pinned bootstrap descriptors, derive runtime columns from actual relation metadata, and support the catalog text unique index regression export in Rust."
+backup = "Keep SQL and upstream expectations intact and report unsupported catalog coverage separately."
+[context]
+id = "514-attribute-layout"
+status = "complete"
+branch = "feat/attribute-layout"
+depends_on = ["505-type-sanity","237-index-attribute"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_attribute.h","src/include/catalog/pg_class.h","src/backend/catalog/catalog.c","src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare the pg_attribute section and positive user table and index cases with the pinned reference."]
+validation = ["cargo build --bin squeal && python3 tests/attribute_layout.py","make lint"]
+evidence = ["docs/ATTRIBUTE-LAYOUT.md"]

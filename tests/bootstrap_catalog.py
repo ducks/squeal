@@ -15,6 +15,7 @@ SQL = ROOT / 'src/server/sql'
 def extract(client):
     registry = (SQL / 'regclass.rs').read_text().split('const OID_INDEXES')[0]
     names = re.findall(r'\("(pg_\w+)",\s*\d+\)', registry)
+    names += re.findall(r'NUMA_VIEW: &str = "(pg_\w+)"', registry)
     tables = ','.join(f"'{n}'" for n in names)
     def get(sql):
         data = []
@@ -25,11 +26,16 @@ def extract(client):
             data.extend(batch)
             if len(batch) < 40:
                 return data
+    relations = f"""SELECT oid FROM pg_class WHERE relnamespace=11 AND relname IN ({tables})
+                    UNION ALL SELECT conindid FROM pg_constraint
+                    WHERE contype='p' AND conrelid IN
+                        (SELECT oid FROM pg_class WHERE relnamespace=11 AND relname IN ({tables}))"""
+    counts = get(f"SELECT oid,relnatts FROM pg_class WHERE oid IN ({relations}) ORDER BY oid")
     attrs = get(f"""SELECT a.attrelid,a.attname,a.atttypid,a.attlen,a.attnum,a.attndims,
                    a.atttypmod,a.attnotnull,a.atthasdef,a.attidentity,a.attgenerated,
-                   a.attisdropped,a.attcollation,a.attstorage
+                   a.attisdropped,a.attcollation,a.attstorage,a.attbyval,a.attalign
                    FROM pg_attribute a JOIN pg_class c ON a.attrelid=c.oid
-                   WHERE c.relname IN ({tables}) AND c.relnamespace=11 AND c.relkind='r'
+                   WHERE c.oid IN ({relations})
                    AND a.attnum>0 ORDER BY a.attrelid,a.attnum""")
     keys = get(f"""SELECT c.oid, c.relname, i.oid, i.relname, k.oid, k.conkey
                   FROM pg_class c JOIN pg_constraint k ON c.oid=k.conrelid
@@ -45,10 +51,12 @@ def extract(client):
         out.append(f'    Primary {{ rel:{rel}, table:"{name}", index:{idx}, name:"{index}", oid:{oid}, key:&[{columns[1:-1]}] }},')
     out += ['];', '#[rustfmt::skip]', 'pub(crate) const TOAST: &[(u32,u32)] = &[']
     out.extend(f'    ({oid},{link}),' for oid,link in toast)
+    out += ['];', '#[rustfmt::skip]', 'pub(crate) const RELNATTS: &[(u32,i64)] = &[']
+    out.extend(f'    ({oid},{count}),' for oid,count in counts)
     out += ['];', '#[rustfmt::skip]', 'pub(crate) const ATTRIBUTES: &[Attribute] = &[']
-    for rel,name,ty,size,num,dims,mod,required,default,identity,generated,dropped,coll,storage in attrs:
+    for rel,name,ty,size,num,dims,mod,required,default,identity,generated,dropped,coll,storage,byval,align in attrs:
         assert dropped == 'f' and not identity and not generated
-        out.append(f'    ({rel},"{name}",{ty},{size},{num},{dims},{mod},{str(required=="t").lower()},{str(default=="t").lower()},{coll},b\'{storage}\'),')
+        out.append(f'    ({rel},"{name}",{ty},{size},{num},{dims},{mod},{str(required=="t").lower()},{str(default=="t").lower()},{coll},b\'{storage}\',{str(byval=="t").lower()},b\'{align}\'),')
     out.append('];')
     return '\n'.join(out)+'\n'
 

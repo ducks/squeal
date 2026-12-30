@@ -14,6 +14,8 @@ pub(crate) type Attribute = (
     bool,
     i64,
     u8,
+    bool,
+    u8,
 );
 pub(crate) struct Primary {
     pub rel: u32,
