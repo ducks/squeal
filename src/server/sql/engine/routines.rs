@@ -10,6 +10,7 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
     };
     // Keep the SQL name tied to the executable inventory, including overloads.
     &[
+        (1610, "dpi", Float8, &[], b'i'),
         (1394, "float4abs", Float4, &[Float4], b'i'),
         (1395, "float8abs", Float8, &[Float8], b'i'),
         (1396, "int8abs", Int8, &[Int8], b'i'),

@@ -9,6 +9,7 @@ pub enum Function {
     ColDescription = 1216,
     PgGetExpr = 1716,
     Now = 1299,
+    Pi = 1610,
     Random = 1598,
     TableIsVisible = 2079,
     TypeIsVisible = 2080,
@@ -248,6 +249,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("col_description", Function::ColDescription),
     ("pg_get_expr", Function::PgGetExpr),
     ("now", Function::Now),
+    ("pi", Function::Pi),
     ("random", Function::Random),
     ("pg_table_is_visible", Function::TableIsVisible),
     ("pg_type_is_visible", Function::TypeIsVisible),
@@ -817,6 +819,13 @@ mod tests {
                 let mut session = crate::sql::Session::new(db);
                 let (result, _) = session.query(sql).await.unwrap();
                 assert_eq!(result.columns[0].name, *name);
+                continue;
+            }
+            if *function == Function::Pi {
+                let result = run(&format!("SELECT {name}()"), &mut catalog).unwrap();
+                assert!(
+                    matches!(&result.rows[0][0], Value::Float8(value) if value.get()==std::f64::consts::PI)
+                );
                 continue;
             }
             if *function == Function::Random {
