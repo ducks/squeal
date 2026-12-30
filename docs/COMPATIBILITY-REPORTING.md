@@ -2,19 +2,18 @@
 
 ## In-memory SQL compatibility
 
-At 3730c926, Squeal passed **114 of 235** unchanged PostgreSQL 18.7
-files in memory. The full schedule added encoding and regex and retained
-[all 112 previous passes](../evidence/milestones/502-upstream-strings.json).
-Reaching 202 requires 88 more files.
+At 2a44d54c, Squeal passed **115 of 235** unchanged PostgreSQL 18.7
+files in memory. The full schedule added type_sanity and retained
+[all 114 previous passes](../evidence/milestones/512-upstream-encoding.json).
+Reaching 202 requires 87 more files.
 
-Both engines independently passed all 85 standalone files. Squeal passed
-setup alone. The full schedule finished with pg_regress exit 1 and 119
-output mismatches. Of 116 raw matches, collate.icu.utf8 skipped its checks
-and select_distinct_on depends on a failed create_index. Both remain
-excluded. After prerequisite checks, seven files failed directly and
-114 were blocked.
+Both engines independently passed all 85 standalone files. Squeal
+passed setup alone. The full run finished with pg_regress exit 1 and
+118 output mismatches. Two of the 117 raw matches are excluded.
+collate.icu.utf8 skipped its checks and select_distinct_on depends on
+a failed create_index. Six files failed directly and 114 were blocked.
 
-The [recorded evidence](../evidence/milestones/512-upstream-encoding.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/526-upstream-types.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +27,58 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Type catalogs (526)
+
+The unchanged type_sanity output matched byte for byte. Its checks
+exercise [array and composite identities](TYPE-ARRAY-METADATA.md),
+[attribute layouts](ATTRIBUTE-LAYOUT.md), [computed EXISTS keys](CORRELATED-EXISTS.md)
+and [three-table joins](JOIN-RESIDUAL.md). A combined test caught an
+[incorrect column count for composites](COMPOSITE-LAYOUT.md).
+
+Creating and inspecting the core types table also exercised
+[transaction time](TIME-NOW.md), [predefined role lookup and pi](CORE-ROLE-PI.md),
+[ACL input](ACLITEM-INPUT.md), [ACL descriptors](ACLITEM-CATALOG.md),
+[temporal multiranges](TEMPORAL-MULTIRANGE-STORAGE.md) and
+[regtype arrays](REGTYPE-ARRAYS.md). Catalog discovery compared 183 type
+identities. Some entries supply only metadata. The [expression plans](EXPRESSION-PLANS.md)
+cover two view descriptions and four plans. The rest of expressions
+still needs custom operator support.
+The regtype array cast now succeeds in opr_sanity. The next error comes
+from array_length on an oidvector. Its diagnostic adds two
+lines. The [ACL inventory assertion](ACLITEM-INVENTORY.md) was corrected
+after the release build. This test-only change left the server unchanged.
+
+Each count sums added and removed output lines, excluding diff headers.
+
+| File | 512 | 526 | Result or remaining gap |
+| --- | ---: | ---: | --- |
+| type_sanity | 94 | 0 | Exact match |
+| expressions | 189 | 112 | Custom base type, operators and hash operator class |
+| stats_import | 1,091 | 1,091 | Restoring relation and attribute statistics |
+| tstypes | 1,122 | 1,122 | Nested tsquery operations and ranking |
+| opr_sanity | 1,280 | 1,282 | Aggregate and procedure catalogs |
+| horology | 2,461 | 2,461 | Date and timestamp input templates |
+| geometry | 4,440 | 4,440 | Geometric arithmetic and operators |
+
+Repeat the earlier focused suites and run the following in the Nix shell.
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+make test-sql
+make test-storage
+cargo build --bin squeal
+for t in reg_aliases correlated_exists comma_joins regtype_arrays aclitem_input \
+    attribute_layout time_now expression_plans type_discovery collation_catalog \
+    catalog_acl_arrays type_metadata type_sanity multirange_storage range_aggregates; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+Strict lint passed on Rust 1.86 and 1.99.1. Validation included 490 Rust
+tests (six ignored), 26 Python unit tests, 2,108 differential SQL statements
+and 205 storage tests.
 
 ## Encoding and regular expressions (511)
 

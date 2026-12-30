@@ -1,0 +1,15 @@
+what = "Measure the remaining direct PostgreSQL failures after the parallel SQL compatibility slices."
+why = "Focused checks can improve without qualifying any additional upstream files."
+how = "Rerun the clean release schedule and compare qualified file names and output differences against milestone 512."
+backup = "Report partial progress separately. Exclude reference, skipped and dependency-blocked matches."
+[context]
+id = "526-upstream-types"
+status = "complete"
+branch = "feat/upstream-types"
+depends_on = ["512-upstream-encoding","513-type-array-metadata","514-attribute-layout","515-expression-plans","516-correlated-exists","517-join-residual","518-regtype-arrays","519-time-now","520-core-role-pi","521-aclitem-input","522-temporal-multirange-storage","523-composite-layout","524-aclitem-catalog","525-aclitem-inventory"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/encoding.sql","src/test/regress/sql/regex.sql","src/test/regress/sql/expressions.sql","src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare the full in-memory release run with the prior result and list remaining gaps."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/526-upstream-types.json"]
