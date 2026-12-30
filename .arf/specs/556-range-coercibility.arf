@@ -1,0 +1,15 @@
+what = "Check binary coercibility to polymorphic range targets"
+why = "Index class checks encounter range and multirange inputs after earlier schedule stages"
+how = "Recognize builtin and registered range families and test against the reference module"
+backup = "Reject other unsupported polymorphic targets"
+[context]
+id = "556-range-coercibility"
+status = "complete"
+branch = "feat/range-coercibility"
+depends_on = ["555-oid-operator-class"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/regress_module.py","make lint"]
+evidence = ["docs/RANGE-COERCIBILITY.md"]
