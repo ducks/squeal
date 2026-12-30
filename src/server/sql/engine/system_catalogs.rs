@@ -356,6 +356,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     }
     static PUBLICATIONS: OnceLock<Table> = OnceLock::new();
     static AGGREGATES: OnceLock<Table> = OnceLock::new();
+    static CONVERSIONS: OnceLock<Table> = OnceLock::new();
     static PUBLICATION_NAMESPACES: OnceLock<Table> = OnceLock::new();
     static PUBLICATION_RELATIONS: OnceLock<Table> = OnceLock::new();
     static ACCESS_METHODS: OnceLock<Table> = OnceLock::new();
@@ -365,6 +366,14 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     static EXTENSIONS: OnceLock<Table> = OnceLock::new();
     static DESCRIPTIONS: OnceLock<Table> = OnceLock::new();
     match name {
+        "pg_conversion" => Some(CONVERSIONS.get_or_init(|| {
+            use crate::sql::conversion_catalog;
+            super::column_catalogs::relation(
+                "pg_conversion",
+                conversion_catalog::FIELDS,
+                conversion_catalog::rows(),
+            )
+        })),
         "pg_aggregate" => Some(AGGREGATES.get_or_init(|| {
             super::column_catalogs::relation(
                 "pg_aggregate",

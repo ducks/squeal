@@ -30,6 +30,8 @@ pub enum Function {
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     ConvertTo = 1717,
+    Convert = 1813,
+    EncodingName = 1597,
     Initcap = 872,
     Casefold = 6412,
     Position = 849,
@@ -275,6 +277,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
     ("convert_to", Function::ConvertTo),
+    ("convert", Function::Convert),
+    ("pg_encoding_to_char", Function::EncodingName),
     ("initcap", Function::Initcap),
     ("casefold", Function::Casefold),
     ("position", Function::Position),
@@ -660,6 +664,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
         .or_else(|| super::type_metadata::name(oid))
         .or_else(|| super::aggregate_catalog::name(oid).map(|(name, _)| name))
+        .or_else(|| super::conversion_catalog::procedure(oid).map(|(name, _)| name))
 }
 
 pub(super) fn explicit_schemas(context: super::types::EvaluationContext<'_>) -> Vec<&str> {
@@ -937,6 +942,7 @@ mod tests {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::Translate
+                | Function::Convert
                 | Function::TsRankCd
                 | Function::Replace
                 | Function::SplitPart => {
