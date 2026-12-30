@@ -65,6 +65,7 @@ pub enum Element {
     Text,
     Varchar(Option<u32>),
     Inet,
+    Regtype,
 }
 
 impl Element {
@@ -100,6 +101,7 @@ impl Element {
         Self::Char,
         Self::Int2,
         Self::Oid,
+        Self::Regtype,
         Self::Float4,
         Self::Float8,
         Self::Date,
@@ -145,6 +147,7 @@ impl Element {
             Self::Char => Type::Char,
             Self::Int2 => Type::Int2,
             Self::Oid => Type::Oid,
+            Self::Regtype => Type::Regtype,
             Self::Float4 => Type::Float4,
             Self::Float8 => Type::Float8,
             Self::Date => Type::Date,
@@ -191,6 +194,7 @@ impl Element {
             Type::Char => Self::Char,
             Type::Int2 => Self::Int2,
             Type::Oid => Self::Oid,
+            Type::Regtype => Self::Regtype,
             Type::Float4 => Self::Float4,
             Type::Float8 => Self::Float8,
             Type::Date => Self::Date,
@@ -229,6 +233,7 @@ impl Element {
             Self::Char => 1002,
             Self::Int2 => 1005,
             Self::Oid => 1028,
+            Self::Regtype => 2211,
             Self::Float4 => 1021,
             Self::Float8 => 1022,
             Self::Date => 1182,
@@ -268,6 +273,7 @@ impl Element {
             Self::Char => "_char",
             Self::Int2 => "_int2",
             Self::Oid => "_oid",
+            Self::Regtype => "_regtype",
             Self::Float4 => "_float4",
             Self::Float8 => "_float8",
             Self::Date => "_date",
@@ -311,6 +317,7 @@ impl Element {
             Self::Char => "\"char\"[]",
             Self::Int2 => "smallint[]",
             Self::Oid => "oid[]",
+            Self::Regtype => "regtype[]",
             Self::Float4 => "real[]",
             Self::Float8 => "double precision[]",
             Self::Date => "date[]",
@@ -1204,6 +1211,9 @@ fn decode_element(
         Element::Int4 => {
             Value::Integer(i32::from_be_bytes(raw.try_into().expect("checked width")).into())
         }
+        Element::Regtype => {
+            Value::TypeOid(u32::from_be_bytes(raw.try_into().expect("checked width")))
+        }
         Element::Oid => {
             Value::Integer(u32::from_be_bytes(raw.try_into().expect("checked width")).into())
         }
@@ -1340,6 +1350,7 @@ pub fn encode(array: &Array) -> Result<Vec<u8>> {
             Value::Integer(v) if array.element == Element::Int2 => {
                 (*v as i16).to_be_bytes().to_vec()
             }
+            Value::TypeOid(oid) => oid.to_be_bytes().to_vec(),
             Value::Integer(v) if array.element == Element::Oid => {
                 (*v as u32).to_be_bytes().to_vec()
             }
