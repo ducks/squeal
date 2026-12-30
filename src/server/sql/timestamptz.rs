@@ -1,22 +1,12 @@
 use super::{timestamp, timezone::TimeZone, types::*};
 
-// Keep the existing lower bound while supporting the full finite upper range.
-pub const MIN: i64 = timestamp::MIN_TIMESTAMP + 38 * 86_400_000_000; // 4713-01-01 BC UTC
-pub const END: i64 = timestamp::END_TIMESTAMP;
-
 pub fn valid(value: i64) -> bool {
-    value == i64::MIN || value == i64::MAX || (MIN..END).contains(&value)
+    timestamp::valid_input(value)
 }
 
 pub fn validate_input(value: i64) -> Result<()> {
-    if !timestamp::valid_input(value) {
-        return Err(SqlError::new("22008", "timestamp out of range"));
-    }
     if !valid(value) {
-        return Err(SqlError::new(
-            "0A000",
-            "finite timestamptz values currently support UTC years 4713 BC through 294276 AD",
-        ));
+        return Err(SqlError::new("22008", "timestamp out of range"));
     }
     Ok(())
 }
@@ -239,6 +229,7 @@ pub fn output(value: i64, zone: TimeZone, postgres_style: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use timestamp::{END_TIMESTAMP as END, MIN_TIMESTAMP as MIN};
 
     #[test]
     fn relative_days_are_session_calendar_dates() {
@@ -281,7 +272,7 @@ mod tests {
 
     #[test]
     fn supported_bounds_are_calendar_bounds() {
-        assert_eq!(timestamp::input("4713-01-01 BC").unwrap(), MIN);
+        assert_eq!(timestamp::input("4714-11-24 BC").unwrap(), MIN);
         assert_eq!(
             timestamp::input("294276-12-31 23:59:59.999999").unwrap(),
             END - 1
@@ -292,7 +283,7 @@ mod tests {
                 assert!(!output(value, zone, true).is_empty());
             }
         }
-        assert_eq!(validate_input(MIN - 1).unwrap_err().code, "0A000");
+        assert_eq!(validate_input(MIN - 1).unwrap_err().code, "22008");
         assert_eq!(
             to_timestamp(END - 1, TimeZone::Fixed(3600))
                 .unwrap_err()
@@ -307,6 +298,34 @@ mod tests {
         );
         assert_eq!(
             validate_input(timestamp::END_TIMESTAMP).unwrap_err().code,
+            "22008"
+        );
+    }
+
+    #[test]
+    fn local_day_before_julian_zero_round_trips_as_an_instant() {
+        for zone in [
+            TimeZone::LosAngeles,
+            TimeZone::Fixed(-57_599),
+            TimeZone::Utc,
+        ] {
+            for value in [MIN, MIN + 1, MIN + 86_400_000_000 - 1] {
+                let text = output(value, zone, false);
+                assert_eq!(input(&text, TimeZone::Utc).unwrap(), value, "{text}");
+            }
+        }
+        assert_eq!(
+            input("4714-11-23 16:00:00-08 BC", TimeZone::Utc).unwrap(),
+            MIN
+        );
+        assert_eq!(
+            input("4714-11-23 15:59:59.999999-08 BC", TimeZone::Utc)
+                .unwrap_err()
+                .code,
+            "22008"
+        );
+        assert_eq!(
+            to_timestamp(MIN, TimeZone::LosAngeles).unwrap_err().code,
             "22008"
         );
     }
