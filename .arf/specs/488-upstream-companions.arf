@@ -1,0 +1,15 @@
+what = "Measure the remaining direct PostgreSQL failures after the parallel SQL compatibility slices."
+why = "Focused checks can improve without qualifying any additional upstream files."
+how = "Rerun the clean release schedule and compare qualified file names and output differences against milestone 479."
+backup = "Report partial progress separately. Exclude reference, skipped and dependency-blocked matches."
+[context]
+id = "488-upstream-companions"
+status = "complete"
+branch = "feat/upstream-companions"
+depends_on = ["479-upstream-multiranges","487-companion-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/strings.sql","src/test/regress/sql/timestamptz.sql","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare the full in-memory release run with the prior result and list remaining gaps."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/488-upstream-companions.json"]
