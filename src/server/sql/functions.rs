@@ -67,6 +67,11 @@ pub enum Function {
     ConcatWs = 3059,
     ToDate = 1780,
     Replace = 2087,
+    Chr = 1621,
+    RegexpCount = 6254,
+    RegexpInstr = 6257,
+    RegexpLike = 6263,
+    RegexpSubstr = 6265,
     RegexpReplace = 2285,
     ArrayPosition = 3277,
     GenRandomUuid = 3432,
@@ -277,6 +282,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("concat_ws", Function::ConcatWs),
     ("to_date", Function::ToDate),
     ("replace", Function::Replace),
+    ("chr", Function::Chr),
+    ("regexp_count", Function::RegexpCount),
+    ("regexp_instr", Function::RegexpInstr),
+    ("regexp_like", Function::RegexpLike),
+    ("regexp_substr", Function::RegexpSubstr),
     ("regexp_replace", Function::RegexpReplace),
     ("array_position", Function::ArrayPosition),
     ("gen_random_uuid", Function::GenRandomUuid),
@@ -536,6 +546,10 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        6254..=6256 => return Some("regexp_count"),
+        6257..=6262 => return Some("regexp_instr"),
+        6263..=6264 => return Some("regexp_like"),
+        6265..=6269 => return Some("regexp_substr"),
         6382 => return Some("reverse"),
         875 | 6195 => return Some("ltrim"),
         876 | 6196 => return Some("rtrim"),
@@ -780,6 +794,10 @@ mod tests {
                 | Function::ConcatWs
                 | Function::Decode
                 | Function::Encode
+                | Function::RegexpCount
+                | Function::RegexpInstr
+                | Function::RegexpLike
+                | Function::RegexpSubstr
                 | Function::Substr
                 | Function::Repeat => {
                     format!("SELECT {name}(NULL,NULL)")

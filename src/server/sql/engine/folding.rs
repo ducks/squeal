@@ -69,13 +69,22 @@ impl PreparedSelect<'_> {
         for expr in &mut self.projections {
             // Evaluate immutable top-level patterns before RowDescription.
             // Keep parameterized and conditional calls for execution.
+            use crate::sql::functions::Function;
             let args = match &expr.kind {
                 Kind::Case(..) => {
                     fold_result(expr)?;
                     continue;
                 }
                 Kind::Similar(args)
-                | Kind::BinaryString(crate::sql::functions::Function::Substr, args) => args,
+                | Kind::BinaryString(
+                    Function::Substr
+                    | Function::Chr
+                    | Function::RegexpCount
+                    | Function::RegexpInstr
+                    | Function::RegexpLike
+                    | Function::RegexpSubstr,
+                    args,
+                ) => args,
                 // The binder supplies default flags for regexp_replace.
                 // The shorter forms are POSIX substring and plain replace.
                 Kind::Replace(args) if args.len() >= 4 => args,

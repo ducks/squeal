@@ -757,6 +757,7 @@ test-query-match:
 	python3 tests/query_type.py
 	python3 tests/query_regex.py
 	python3 tests/regexp_replacements.py
+	python3 tests/regexp_count.py
 	python3 tests/query_rank.py
 	python3 tests/query_match.py
 	python3 tests/text_like.py
