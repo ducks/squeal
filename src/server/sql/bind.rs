@@ -1394,6 +1394,7 @@ fn bind_scalar(
             if matches!(
                 input.ty.string_cast_type(),
                 Type::Date
+                    | Type::Timestamptz(_)
                     | Type::Timestamp(_)
                     | Type::Scalar(super::discovery::Kind::Time)
                     | Type::Timetz(_)
