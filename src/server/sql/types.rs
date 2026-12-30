@@ -416,6 +416,7 @@ impl Type {
             "anycompatible" => Ok(Self::AnyCompatible),
             "anyenum" => Ok(Self::AnyEnum),
             "refcursor" => Ok(Self::RefCursor),
+            "aclitem" => Ok(Self::AclItem),
             "int4multirange" => Ok(Self::Int4MultiRange),
             "int4range" => Ok(Self::Int4Range),
             "json" => Ok(Self::Json),
@@ -1026,6 +1027,13 @@ pub fn cast_context(
             Value::Int4MultiRange(m) => Ok(Value::Text(m.output())),
             Value::Null => Ok(Value::Null),
             _ => Err(SqlError::new("XX000", "invalid multirange value")),
+        };
+    }
+    if target == Type::AclItem && matches!(source, Type::Unknown | Type::Text) {
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Text(s) => super::acl_functions::input(&s, context),
+            _ => Err(SqlError::new("42846", "invalid ACL item input")),
         };
     }
     if matches!(source, Type::AclItem | Type::Int4MultiRange)

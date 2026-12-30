@@ -12,6 +12,7 @@ use super::{
 pub enum Operation {
     Setting,
     CurrentSchema,
+    CurrentUser,
     Convert,
     Timestamp,
     AtTimestamp,
@@ -162,6 +163,14 @@ pub(super) fn evaluate(
     }
     if let Operation::Calendar(function) = op {
         return calendar::evaluate(function, &values, ctx);
+    }
+    if matches!(op, Operation::CurrentUser) {
+        let oid = ctx.role_oid.unwrap_or(10);
+        return ctx
+            .relations
+            .and_then(|r| r.role_oids.iter().find(|(_, id)| **id == oid))
+            .map(|(name, _)| Value::Text(name.clone()))
+            .ok_or_else(|| SqlError::new("0A000", "current user requires a session"));
     }
     if matches!(op, Operation::CurrentSchema) {
         return Ok(super::functions::explicit_schemas(ctx)

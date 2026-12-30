@@ -675,6 +675,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/index_maintenance.py
 	python3 tests/column_rewrite.py
 	python3 tests/comma_joins.py
+	python3 tests/aclitem_input.py
 	python3 tests/gist_exclusion.py
 	python3 tests/operator_ddl.py
 	python3 tests/drop_operator_errors.py

@@ -1207,6 +1207,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         (Value::Text(text), Type::RefCursor) => {
             text.len() <= 1024 * 1024 && !text.contains(char::from(0))
         }
+        (Value::Text(text), Type::AclItem) => super::acl_functions::valid_item(text),
         (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
         (Value::RawText(b), Type::Text) => {
             super::regress_module::configured()

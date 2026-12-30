@@ -128,3 +128,84 @@ pub(super) fn evaluate(
         role(*grantor, ctx)?
     )))
 }
+
+// PostgreSQL acl.h order. A star attaches grant option to the preceding right.
+const RIGHTS: &str = "arwdDxtXUCTcsAm";
+
+fn normalize(text: &str) -> Result<String> {
+    let mut rights = [0; RIGHTS.len()];
+    let mut last: Option<usize> = None;
+    for flag in text.bytes() {
+        if flag == b'*' {
+            if let Some(i) = last {
+                rights[i] = 2;
+            }
+            continue;
+        }
+        let i = RIGHTS.bytes().position(|b| b == flag).ok_or_else(|| {
+            SqlError::new(
+                "22P02",
+                format!("invalid mode character: must be one of \"{RIGHTS}\""),
+            )
+        })?;
+        rights[i] = rights[i].max(1);
+        last = Some(i);
+    }
+    let mut result = String::new();
+    for (flag, n) in RIGHTS.chars().zip(rights) {
+        if n > 0 {
+            result.push(flag);
+        }
+        if n == 2 {
+            result.push('*');
+        }
+    }
+    Ok(result)
+}
+
+fn plain(name: &str) -> bool {
+    name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+pub(super) fn valid_item(item: &str) -> bool {
+    let Some((name, rest)) = item.split_once('=') else {
+        return false;
+    };
+    let Some((flags, grantor)) = rest.split_once('/') else {
+        return false;
+    };
+    plain(name)
+        && !grantor.is_empty()
+        && plain(grantor)
+        && normalize(flags).is_ok_and(|v| v == flags)
+}
+
+pub(super) fn input(text: &str, ctx: EvaluationContext) -> Result<Value> {
+    let (grantee, rest) = text
+        .trim()
+        .split_once('=')
+        .ok_or_else(|| SqlError::new("22P02", "missing \"=\" sign"))?;
+    let (flags, grantor) = rest
+        .split_once('/')
+        .ok_or_else(|| SqlError::new("0A000", "implicit ACL grantor is unsupported"))?;
+    if grantor.is_empty() {
+        return Err(SqlError::new("22P02", "a name must follow the \"/\" sign"));
+    }
+    let flags = normalize(flags)?;
+    for name in [grantee, grantor] {
+        if !plain(name) {
+            return Err(SqlError::new("0A000", "quoted ACL roles are unsupported"));
+        }
+        if !name.is_empty()
+            && !ctx
+                .relations
+                .is_some_and(|r| r.role_oids.contains_key(name))
+        {
+            return Err(SqlError::new(
+                "42704",
+                format!("role \"{name}\" does not exist"),
+            ));
+        }
+    }
+    Ok(Value::Text(format!("{grantee}={flags}/{grantor}")))
+}

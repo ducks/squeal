@@ -1,0 +1,15 @@
+what = "Support ACL item input and CTAS."
+why = "Core type storage uses role-based ACL entries."
+how = "Resolve plain role names at execution and normalize privilege flags."
+backup = "Reject malformed entries and unsupported quoted names."
+[context]
+id = "521-aclitem-input"
+status = "complete"
+branch = "feat/aclitem-input"
+depends_on = ["516-correlated-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/aclitem_input.py","make lint"]
+evidence = ["docs/ACLITEM-INPUT.md"]
