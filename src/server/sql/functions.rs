@@ -651,18 +651,54 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
 }
 
-pub(super) fn current_schemas(path: super::SearchPath, implicit: bool) -> super::types::Value {
+pub(super) fn explicit_schemas(context: super::types::EvaluationContext<'_>) -> Vec<&str> {
+    let fallback = if context.search_path == super::SearchPath::Public {
+        "public"
+    } else {
+        ""
+    };
+    let mut schemas = Vec::new();
+    for item in context.path_text.unwrap_or(fallback).split(',') {
+        let name = match item.trim() {
+            "\"$user\"" => {
+                let role = context.role_oid.unwrap_or(10);
+                let Some((name, _)) = context
+                    .relations
+                    .and_then(|r| r.role_oids.iter().find(|(_, id)| **id == role))
+                else {
+                    continue;
+                };
+                name.as_str()
+            }
+            name => name,
+        };
+        let visible = context
+            .relations
+            .and_then(|r| r.schema_grants.get(name))
+            .map_or_else(
+                || matches!(name, "public" | "pg_catalog" | "information_schema"),
+                |flags| context.role_oid.is_none() || flags & 1 != 0,
+            );
+        if visible && !schemas.contains(&name) {
+            schemas.push(name);
+        }
+    }
+    schemas
+}
+
+pub(super) fn current_schemas(
+    context: super::types::EvaluationContext,
+    implicit: bool,
+) -> super::types::Value {
     use super::{
         array::{Array, Dimension, Element},
         types::Value,
     };
-    let mut values = Vec::new();
-    if implicit {
-        values.push(Value::Text("pg_catalog".into()));
+    let mut schemas = explicit_schemas(context);
+    if implicit && !schemas.contains(&"pg_catalog") {
+        schemas.insert(0, "pg_catalog");
     }
-    if path == super::SearchPath::Public {
-        values.push(Value::Text("public".into()));
-    }
+    let values: Vec<_> = schemas.into_iter().map(|s| Value::Text(s.into())).collect();
     let dimensions = if values.is_empty() {
         Vec::new()
     } else {

@@ -1084,6 +1084,14 @@ pub fn cast_context(
     } else {
         source
     };
+    if matches!(source, Type::Timestamptz(_))
+        && matches!(
+            target.base_type(),
+            Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+        )
+    {
+        return super::timetz::from_instant(value, target, context);
+    }
     if matches!(source, Type::Timetz(_)) || matches!(target, Type::Timetz(_)) {
         return super::timetz::cast(value, source, target, explicit, context);
     }
@@ -1482,6 +1490,14 @@ pub fn cast_context(
 pub fn validate_timestamp_cast(source: Type, target: Type) -> Result<()> {
     let source = source.string_cast_type();
     let target = target.string_cast_type();
+    if matches!(source, Type::Timestamptz(_))
+        && matches!(
+            target,
+            Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+        )
+    {
+        return Ok(());
+    }
     if !matches!(source, Type::Timestamp(_) | Type::Timestamptz(_))
         && !matches!(target, Type::Timestamp(_) | Type::Timestamptz(_))
     {

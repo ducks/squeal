@@ -1,0 +1,15 @@
+what = "Support transaction-local SQL clock expressions, schema and catalog value functions."
+why = "The opening expressions.sql block checks clock precision, date and time casts and search path resolution."
+how = "Resolve current values from transaction and session context, apply existing rounding and zone rules, and compare notices and outputs with PostgreSQL."
+backup = "Preserve unsupported path and precision syntax errors outside the tested surface."
+[context]
+id = "504-expression-compat"
+status = "complete"
+branch = "feat/expression-compat"
+depends_on = ["489-zoned-constructor"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c","src/backend/utils/adt/timestamp.c","src/backend/catalog/namespace.c","src/test/regress/sql/expressions.sql"]
+acceptance = ["Compare SQL value functions in expressions.sql with PostgreSQL across sessions, paths, precision and timezone changes."]
+validation = ["cargo build --bin squeal && python3 tests/expression_compat.py","make lint"]
+evidence = ["docs/EXPRESSION-COMPAT.md"]

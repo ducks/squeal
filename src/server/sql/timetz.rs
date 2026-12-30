@@ -155,7 +155,8 @@ pub(super) fn validate_cast(source: Type, target: Type) -> Result<()> {
         return Ok(());
     }
     match (source, target) {
-        (Type::Timetz(_), Type::Timetz(_) | Type::Text | Type::Name | Type::Varchar(_))
+        (Type::Timestamptz(_), Type::Timetz(_))
+        | (Type::Timetz(_), Type::Timetz(_) | Type::Text | Type::Name | Type::Varchar(_))
         | (
             Type::Unknown | Type::Text | Type::Cstring | Type::Name | Type::Varchar(_),
             Type::Timetz(_),
@@ -192,4 +193,27 @@ pub(super) fn cast(
         ),
         _ => Err(SqlError::new("XX000", "invalid timetz conversion")),
     }
+}
+
+pub(super) fn from_instant(
+    value: Value,
+    target: Type,
+    context: EvaluationContext,
+) -> Result<Value> {
+    let instant = match value {
+        Value::Null | Value::Timestamptz(i64::MIN | i64::MAX) => return Ok(Value::Null),
+        Value::Timestamptz(v) => v,
+        _ => return Err(SqlError::new("XX000", "invalid timestamp conversion")),
+    };
+    let east = context.timezone.offset(instant)?.0;
+    // Reduce before adding the displacement to avoid overflowing at the timestamp boundary.
+    let micros = (instant.rem_euclid(DAY) + i64::from(east) * SECOND).rem_euclid(DAY);
+    if let Type::Timetz(p) = target {
+        return Ok(Value::Timetz(TimeTz { micros, east }.round(p)?));
+    }
+    let micros = super::timestamp::round(micros, target.typmod().try_into().ok())?;
+    Ok(Value::Scalar(
+        super::discovery::Kind::Time,
+        clock_types::format_clock(i128::from(micros)),
+    ))
 }

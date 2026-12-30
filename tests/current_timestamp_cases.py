@@ -140,8 +140,11 @@ def check_protocol(reference_port,squeal_port):
                          ('SELECT "current_timestamp"()','42883')]:
             for client in clients:
                 assert copy_cases.error_code(copy_cases.query(client,sql))==code,sql
-        assert copy_cases.error_code(copy_cases.query(clients[1],'SELECT CURRENT_TIMESTAMP(7)'))=='0A000'
+        for client in clients:
+            events=copy_cases.query(client,'SELECT CURRENT_TIMESTAMP(7) = CURRENT_TIMESTAMP')
+            assert rows(events)==[['t']],events
+            assert [e['fields']['C'] for e in events if e['tag']=='N']==['22023'],events
     finally:
         for client in clients:
             client.close()
-    print(f'{exact} clock/default conversations matched exact frames; both engines passed transaction epoch, precision, binary metadata and prepared-reuse invariants. Precision >6 remains explicitly unsupported.')
+    print(f'{exact} clock/default conversations matched exact frames; both engines passed transaction epoch, precision, binary metadata and prepared-reuse invariants.')

@@ -39,6 +39,7 @@ pub(in crate::sql) fn execute(
         depth: 0,
         subquery_count: 0,
         subquery_depth: 0,
+        warnings: Vec::new(),
         memberships: None,
     };
     let mut locals: Vec<Column> = Vec::new();
@@ -117,6 +118,7 @@ pub(in crate::sql) fn execute(
                 depth: 0,
                 subquery_count: 0,
                 subquery_depth: 0,
+                warnings: Vec::new(),
                 memberships: None,
             };
             inner.expect("select")?;

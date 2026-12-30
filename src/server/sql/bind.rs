@@ -1633,8 +1633,13 @@ fn bind_scalar(
             }
             let original_unknown =
                 input.ty == Type::Unknown && !matches!(input.kind, Kind::Field(..));
-            let label = if type_label.as_deref() == Some("current_date") && *target == Type::Date {
-                "current_date".into()
+            let label = if let Some(
+                name @ ("current_date" | "localtime" | "localtimestamp" | "current_time"),
+            ) = type_label
+                .as_deref()
+                .filter(|_| matches!(inner.kind, ExprKind::CurrentTimestamp(_)))
+            {
+                name.into()
             } else if preserves_label(inner) {
                 input.label.clone()
             } else {
@@ -2464,7 +2469,13 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if name == "current_database" && args.is_empty() {
+            if name == "date" && args.len() == 1 {
+                let mut result =
+                    coerce_mode_with_context(child(&args[0])?, Type::Date, true, context)?;
+                result.label = name.clone();
+                return Ok(result);
+            }
+            if matches!(name.as_str(), "current_database" | "current_catalog") && args.is_empty() {
                 let db = context.database.ok_or_else(|| {
                     SqlError::new("0A000", "current_database needs a database context")
                 })?;
@@ -2619,6 +2630,7 @@ fn bind_scalar(
             if matches!(
                 name.as_str(),
                 "timezone"
+                    | "current_schema"
                     | "current_setting"
                     | "to_timestamp"
                     | "make_date"
@@ -4894,9 +4906,7 @@ fn evaluate_scalar(
         },
         Kind::CurrentSchemas(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
-            Value::Bool(implicit) => {
-                super::functions::current_schemas(context.search_path, implicit)
-            }
+            Value::Bool(implicit) => super::functions::current_schemas(context, implicit),
             _ => return Err(SqlError::new("XX000", "invalid current_schemas argument")),
         },
         Kind::ExtractEpoch(input) => {

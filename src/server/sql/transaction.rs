@@ -551,7 +551,12 @@ impl Session {
     }
 
     async fn parse_statement(&mut self, sql: &str, legacy: bool) -> Result<Statement, SqlError> {
-        let mut statement = self.parse_unscoped(sql, legacy).await?;
+        let (mut statement, warnings) = self.parse_unscoped(sql, legacy).await?;
+        self.notices.extend(
+            warnings
+                .into_iter()
+                .filter_map(|w| self.settings.warning(w)),
+        );
         let path = self.settings.search_path();
         if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
             if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
@@ -584,23 +589,27 @@ impl Session {
         }
         Ok(statement)
     }
-    async fn parse_unscoped(&mut self, sql: &str, legacy: bool) -> Result<Statement, SqlError> {
+    async fn parse_unscoped(
+        &mut self,
+        sql: &str,
+        legacy: bool,
+    ) -> Result<(Statement, Vec<SqlError>), SqlError> {
         let path = self.evaluation_context().search_path;
         if self.evaluation_context().role_oid.is_some() && sql.contains('.') {
             let registry = self.enum_registry().await?;
-            return parser::parse_mode(sql, Some(&registry), path, legacy);
+            return parser::parse_with_warnings(sql, Some(&registry), path, legacy);
         }
-        if let Ok(statement) = parser::parse_mode(sql, None, path, legacy) {
+        if let Ok(statement) = parser::parse_with_warnings(sql, None, path, legacy) {
             // Resolve typed table dependencies before accepting type or column changes.
             if !matches!(
-                statement,
+                statement.0,
                 Statement::ChangeEnum(_, parser::EnumChange::Drop) | Statement::ChangeColumn(..)
             ) {
                 return Ok(statement);
             }
         }
         let registry = self.enum_registry().await?;
-        parser::parse_mode(sql, Some(&registry), path, legacy)
+        parser::parse_with_warnings(sql, Some(&registry), path, legacy)
     }
     pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {
         let role = self.evaluation_context().role_oid;

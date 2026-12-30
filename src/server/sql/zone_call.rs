@@ -11,6 +11,7 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Operation {
     Setting,
+    CurrentSchema,
     Convert,
     Timestamp,
     AtTimestamp,
@@ -51,6 +52,7 @@ pub(super) fn bind(
         Ok(())
     };
     let (operation, ty) = match (name, args.as_mut_slice()) {
+        ("current_schema", []) => (Operation::CurrentSchema, Type::Name),
         ("current_setting", [key]) => {
             text(key)?;
             (Operation::Setting, Type::Text)
@@ -160,6 +162,11 @@ pub(super) fn evaluate(
     }
     if let Operation::Calendar(function) = op {
         return calendar::evaluate(function, &values, ctx);
+    }
+    if matches!(op, Operation::CurrentSchema) {
+        return Ok(super::functions::explicit_schemas(ctx)
+            .first()
+            .map_or(Value::Null, |s| Value::Text((*s).into())));
     }
     if matches!(op, Operation::Setting) {
         if let [Value::Text(key)] = values.as_slice() {
