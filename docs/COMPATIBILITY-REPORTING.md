@@ -2,9 +2,8 @@
 
 ## In-memory SQL compatibility
 
-At 056ed530, Squeal passed **116 of 235** unchanged PostgreSQL 18.7
-files in memory. The full schedule added expressions and retained
-[all 115 previous passes](../evidence/milestones/526-upstream-types.json).
+At e8e8219d, Squeal passed **116 of 235** unchanged PostgreSQL 18.7
+files in memory. The [qualified list](../evidence/milestones/534-upstream-expressions.json) was unchanged.
 Reaching 202 requires 86 more files.
 
 Both engines independently passed all 85 standalone files. Squeal
@@ -13,7 +12,7 @@ passed setup alone. The full run finished with pg_regress exit 1 and
 collate.icu.utf8 skipped its checks and select_distinct_on depends on
 a failed create_index. Five files failed directly and 114 were blocked.
 
-The [recorded evidence](../evidence/milestones/534-upstream-expressions.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/540-upstream-catalogs.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -27,6 +26,46 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Catalogs and joins (540)
+
+The opr_sanity output difference fell from 1,264 to 980 added and
+removed lines, measured with `diff -U0` against the pinned expected file.
+The file still fails. This change adds [aggregate metadata](AGGREGATE-CATALOG.md)
+for 74 signatures, [operator kinds](OPERATOR-KINDS.md) and
+[seven access method handlers](ACCESS-METHOD-HANDLERS.md). The catalogs
+cover a subset of built-ins. Registering a procedure does not implement
+its execution.
+
+[Text joins](TEXT-JOIN-PROBES.md) and [multi-table joins](BOUNDED-JOIN-ORDER.md)
+reduce intermediate row counts while preserving the existing limits.
+
+The same diff showed 89 added ERROR lines before these changes and 40
+afterward. All 14 cross join limit errors cleared. The remaining errors
+include missing pg_conversion, pg_proc fields, catalog ctid and subquery
+membership support. The other four direct failures were unchanged.
+
+Repeat the release commands above. For focused validation in the Nix shell run
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+make test-sql
+make test-storage
+cargo build --bin squeal
+for t in aggregate_catalog operator_kinds relation_details comma_joins \
+    cross_join grouped_joins mixed_joins type_metadata type_sanity \
+    routine_languages reg_aliases; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+The initial Rust run exposed a stale count of six pseudo-types. The
+test now checks eight and verifies both new handler identities. This
+test-only change followed the release build. Strict lint passed on Rust
+1.86 and 1.99.1. The rerun passed 490 Rust tests with six ignored and
+26 Python tests. All 2,108 differential SQL statements matched PostgreSQL.
+The storage suite passed 205 tests.
 
 ## User-defined comparisons (534)
 
