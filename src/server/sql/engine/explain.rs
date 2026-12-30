@@ -154,6 +154,9 @@ pub(super) fn plan(
     if let Some(plan) = tid_join::Plan::build(query, scans.hashjoin) {
         return plan.explain(query);
     }
+    if let Some(plan) = sample::explain(query, context)? {
+        return Ok(plan);
+    }
     if let Some(plan) = predicate::explain(query)? {
         return Ok(plan);
     }

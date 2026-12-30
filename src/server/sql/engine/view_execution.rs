@@ -15,7 +15,7 @@ pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
                 inner.parameter_types = types.to_vec();
                 inherit_parameters(inner);
             }
-            SourceKind::Join(a, b, ..) => {
+            SourceKind::FullUsing(a, b, ..) | SourceKind::Join(a, b, ..) => {
                 source(a, types);
                 source(b, types);
             }

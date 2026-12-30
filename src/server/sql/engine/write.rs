@@ -299,6 +299,17 @@ fn prepare_bound(
     binding.routines = Some(catalog.routine_registry());
     require_writable_with_path(&name, binding.search_path, "relation")?;
     catalog.require_ordinary(&name.name)?;
+    if let Some(definition) = catalog.views.get(&name.name) {
+        let view = view_query::StoredQuery::decode(definition.as_bytes())?;
+        if matches!(
+            view.resolved_query(catalog)?.sources.as_slice(),
+            [Source::Sample(..)]
+        ) {
+            return Err(SqlError::new("55000",format!(r#"cannot insert into view "{}""#,name.name))
+                .detail("Views containing TABLESAMPLE are not automatically updatable.")
+                .hint("To enable inserting into the view, provide an INSTEAD OF INSERT trigger or an unconditional ON INSERT DO INSTEAD rule."));
+        }
+    }
     if catalog.partitions.children.contains_key(&name.name) {
         return Err(SqlError::new("0A000", "partition writes are not supported"));
     }

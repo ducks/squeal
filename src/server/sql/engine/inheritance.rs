@@ -245,10 +245,23 @@ pub(super) fn source<'a>(
 }
 
 pub(super) fn rows(parts: &[Part<'_>]) -> Result<Vec<Vec<Value>>> {
+    scan(parts, None)
+}
+
+pub(super) fn scan(
+    parts: &[Part<'_>],
+    sample: Option<&sample::Sampler>,
+) -> Result<Vec<Vec<Value>>> {
     let mut rows = Vec::new();
     let mut bytes = 0usize;
     for part in parts {
-        for row in part.table.rows.iter() {
+        let layout = sample.map(|_| part.table.layout());
+        for (index, row) in part.table.rows.iter().enumerate() {
+            if let (Some(sampler), Some(layout)) = (sample, &layout) {
+                if !sampler.accept(layout.live[index]) {
+                    continue;
+                }
+            }
             if rows.len() == MAX_ROWS {
                 return Err(limit("inheritance scan row limit exceeded"));
             }

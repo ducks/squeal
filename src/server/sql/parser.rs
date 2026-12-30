@@ -121,7 +121,14 @@ impl TableFunction {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum SampleMethod {
+    System,
+    Bernoulli,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Source {
+    Sample(RelationName, Option<String>, SampleMethod, Vec<Expr>),
     Table(RelationName, Option<String>),
     Only(RelationName, Option<String>),
     Derived(Box<Select>, Option<String>, DerivedMode, Vec<String>),
@@ -3356,6 +3363,9 @@ impl Parser<'_> {
         self.expect(")")?;
         let alias = self.optional_relation_alias()?;
         let mut derived = self.derived_source(query, alias)?;
+        if self.is("tablesample") {
+            return Err(self.syntax());
+        }
         if lateral {
             let Source::Derived(_, _, mode, _) = &mut derived else {
                 unreachable!()
@@ -3535,6 +3545,30 @@ impl Parser<'_> {
             if alias.is_some() && self.is("(") {
                 return self.derived_source(Self::all_columns(Source::Table(name, None)), alias);
             }
+            if self.eat("tablesample") {
+                let index = self.cursor;
+                let method = self.identifier()?;
+                let method = match method.as_str() {
+                    "system" => SampleMethod::System,
+                    "bernoulli" => SampleMethod::Bernoulli,
+                    _ => {
+                        return Err(SqlError::new(
+                            "42704",
+                            format!("tablesample method {method} does not exist"),
+                        )
+                        .at(self.tokens[index].position));
+                    }
+                };
+                self.expect("(")?;
+                let mut args = vec![self.expr(0)?];
+                self.expect(")")?;
+                if self.eat("repeatable") {
+                    self.expect("(")?;
+                    args.push(self.expr(0)?);
+                    self.expect(")")?;
+                }
+                return Ok(Source::Sample(name, alias, method, args));
+            }
             Ok(Source::Table(name, alias))
         }
     }
@@ -3591,9 +3625,6 @@ impl Parser<'_> {
                 };
                 Source::Join(Box::new(source), Box::new(right), on, join_type)
             } else if natural || self.eat("using") {
-                if matches!(join_type, JoinType::Full) {
-                    return Err(SqlError::new("0A000", "FULL JOIN USING is unsupported"));
-                }
                 let keys = if natural {
                     None
                 } else {
@@ -3741,6 +3772,13 @@ impl Parser<'_> {
             {
                 self.expect("select")?;
                 let mut outer = self.select()?;
+                for source in &outer.sources {
+                    if let Source::Sample(table, ..) = source {
+                        if table.schema.is_none() && table.name == name {
+                            return Err(SqlError::new("0A000","TABLESAMPLE clause can only be applied to tables and materialized views").at(table.position.unwrap_or(1)));
+                        }
+                    }
+                }
                 let unsupported = || SqlError::new("0A000", "expected a single direct WITH scan");
                 if !outer.unions.is_empty() || outer.sources.is_empty() || !outer.sources.iter().all(|source| {
                     matches!(source, Source::Table(table,_) if table.schema.is_none() && table.name == name)
@@ -8798,7 +8836,8 @@ fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Resu
         Source::Recursive(query, ..) | Source::Derived(query, ..) => {
             validate_select_enum_references(query, enums)
         }
-        Source::TableFunction(_, args, ..)
+        Source::Sample(_, _, _, args)
+        | Source::TableFunction(_, args, ..)
         | Source::Function(_, args)
         | Source::Series(_, args)
         | Source::Subscripts(_, args) => {

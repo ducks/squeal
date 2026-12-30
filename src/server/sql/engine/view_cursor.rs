@@ -84,6 +84,8 @@ impl<'a> Cursor<'a> {
                 position: 0,
             },
             SourceKind::Heap(..)
+            | SourceKind::FullUsing(..)
+            | SourceKind::Sample(..)
             | SourceKind::Inherited(..)
             | SourceKind::NumaAllocations
             | SourceKind::Series(_)

@@ -91,3 +91,56 @@ pub(super) fn bind(
     *visible = keys;
     predicate.ok_or_else(|| SqlError::new("42601", "empty USING list"))
 }
+
+// Hash integer keys, retaining duplicate rows and never matching NULL keys.
+pub(super) fn full(
+    left: &SourcePlan<'_>,
+    right: &SourcePlan<'_>,
+    l: usize,
+    r: usize,
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Vec<Vec<Value>>> {
+    let lhs = source_rows(left, 1, parameters, context)?;
+    let rhs = source_rows(right, 1, parameters, context)?;
+    let mut index = std::collections::HashMap::<i64, Vec<usize>>::new();
+    for (slot, row) in rhs.iter().enumerate() {
+        if let Value::Integer(value) = row[r] {
+            index.entry(value).or_default().push(slot);
+        }
+    }
+    let mut matches = vec![false; rhs.len()];
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    let mut emit = |a: &[Value], b: &[Value]| {
+        if rows.len() == MAX_ROWS {
+            return Err(limit("full join row limit exceeded"));
+        }
+        let key = if a[l] == Value::Null { &b[r] } else { &a[l] };
+        let result = a.iter().chain(b).chain(std::iter::once(key));
+        bytes = write::budget(bytes, result.clone().map(Value::bytes).sum())?;
+        rows.push(result.cloned().collect());
+        Ok(())
+    };
+    let empty_left = vec![Value::Null; left.columns.len()];
+    let empty_right = vec![Value::Null; right.columns.len()];
+    for a in &lhs {
+        context.check_timeout()?;
+        if let Value::Integer(key) = a[l] {
+            if let Some(hits) = index.get(&key) {
+                for &i in hits {
+                    matches[i] = true;
+                    emit(a, &rhs[i])?;
+                }
+                continue;
+            }
+        }
+        emit(a, &empty_right)?;
+    }
+    for (b, matched) in rhs.iter().zip(matches) {
+        if !matched {
+            emit(&empty_left, b)?;
+        }
+    }
+    Ok(rows)
+}

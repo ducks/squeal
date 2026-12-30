@@ -175,7 +175,7 @@ impl Scope<'_> {
     }
     fn source(&self, src: &mut Source) -> Result<()> {
         match src {
-            Source::Table(n, alias) | Source::Only(n, alias) => {
+            Source::Sample(n, alias, ..) | Source::Table(n, alias) | Source::Only(n, alias) => {
                 let raw = n.name.clone();
                 if self.relation(n, false)? && alias.is_none() {
                     *alias = Some(raw)

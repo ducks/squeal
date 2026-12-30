@@ -671,7 +671,8 @@ pub(super) fn source(
                 resolve_expr_collect(arg, relations, targets, path)?;
             }
         }
-        Source::TableFunction(_, args, ..)
+        Source::Sample(_, _, _, args)
+        | Source::TableFunction(_, args, ..)
         | Source::Function(_, args)
         | Source::Series(_, args)
         | Source::Subscripts(_, args) => {
