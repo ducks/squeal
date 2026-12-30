@@ -83,6 +83,7 @@ impl Signature {
             values.push(field);
         }
         Ok(ScalarProgram {
+            block: None,
             execute_into: false,
             value: Bound {
                 kind: Kind::Row(values),

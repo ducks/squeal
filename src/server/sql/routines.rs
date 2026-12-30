@@ -451,7 +451,7 @@ fn supported(ty: Type) -> bool {
     )
 }
 
-fn scalar(expr: &Bound) -> bool {
+pub(super) fn scalar(expr: &Bound) -> bool {
     (supported(expr.ty) || expr.ty == Type::Unknown)
         && match &expr.kind {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
@@ -487,7 +487,7 @@ fn scalar(expr: &Bound) -> bool {
         }
 }
 
-fn implicit(from: Type, to: Type) -> bool {
+pub(super) fn implicit(from: Type, to: Type) -> bool {
     from.domain_base() == to.domain_base()
         || from == Type::Unknown
         || matches!(
@@ -658,8 +658,10 @@ impl Signature {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.result == Type::Void && self.plpgsql {
-            if parser::function::empty_block(body)? {
+            let block = parser::scalar_block::compile(body, self, registry, enums)?;
+            if block.is_some() || parser::function::empty_block(body)? {
                 return Ok(ScalarProgram {
+                    block,
                     execute_into: false,
                     notice: None,
                     value: Bound {
@@ -694,6 +696,7 @@ impl Signature {
                 return Err(unsupported());
             }
             return Ok(ScalarProgram {
+                block: None,
                 execute_into: false,
                 notice: None,
                 value: Bound {
@@ -764,6 +767,7 @@ impl Signature {
             ));
         }
         Ok(ScalarProgram {
+            block: None,
             execute_into: body.execute_into,
             value: bind::coerce(bound, self.result)?,
             notice,
@@ -773,6 +777,7 @@ impl Signature {
 
 #[derive(Debug, Clone)]
 struct ScalarProgram {
+    block: Option<parser::scalar_block::Block>,
     execute_into: bool,
     notice: Option<(String, Bound)>,
     value: Bound,
@@ -1060,6 +1065,9 @@ impl Call {
             sql_calls: Some(count),
             ..context
         };
+        if let Some(block) = &program.block {
+            block.execute(values, context)?;
+        }
         // Named parameters and $n reference the same once-evaluated argument list.
         if let Some((template, arg)) = &program.notice {
             let val = bind::evaluate(arg, values, values, context)?;
