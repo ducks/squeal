@@ -68,6 +68,18 @@ pub(super) fn plan<'a>(
             setof = returns_set;
             (columns, vec![call])
         }
+        (TableFunction::RegexpMatches | TableFunction::RegexpSplitToTable, [_, _] | [_, _, _]) => {
+            let output = if matches!(function, TableFunction::RegexpMatches) {
+                Type::Array(crate::sql::array::Element::Text)
+            } else {
+                Type::Text
+            };
+            let args = args
+                .iter()
+                .map(|expr| bind_text_argument(expr, preceding, context))
+                .collect::<Result<_>>()?;
+            (vec![column(&alias, output)], args)
+        }
         (TableFunction::Unnest, [expr]) => {
             let arg = bind::bind_with_context(expr, preceding, context)?;
             let output = match arg.ty {
@@ -212,6 +224,17 @@ impl Plan {
                 }
             };
             return Ok(vec![row]);
+        }
+        if matches!(
+            self.function,
+            TableFunction::RegexpMatches | TableFunction::RegexpSplitToTable
+        ) {
+            let values = args
+                .iter()
+                .map(|arg| bind::evaluate(arg, input, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            let rows = crate::sql::text_search_fields::search::rows(&self.function, &values)?;
+            return Ok(rows.into_iter().map(|value| vec![value]).collect());
         }
         if matches!(self.function, TableFunction::Unnest) {
             let values = match bind::evaluate(&args[0], input, parameters, context)? {

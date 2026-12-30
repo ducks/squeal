@@ -1,0 +1,15 @@
+what = "Implement scalar and set-returning regex capture arrays and text splitting functions."
+why = "The next strings.sql block checks zero-width matches, global searches, capture participation, splitting and diagnostics."
+how = "Share the endpoint scan and option parser. Feed bounded text arrays into expressions and typed rows into function scans."
+backup = "Enforce capture, array and row limits. Reject unsupported patterns and query contexts explicitly."
+[context]
+id = "470-regexp-matches"
+status = "complete"
+branch = "feat/regexp-matches"
+depends_on = ["461-regexp-count"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regexp.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare unchanged regexp_matches and split statements, scalar regexp_match, empty groups and parameters with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/regexp_matches.py && python3 tests/regexp_count.py && python3 tests/regexp_replacements.py"]
+evidence = ["docs/REGEXP-MATCHES.md"]
