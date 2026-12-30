@@ -1,0 +1,15 @@
+what = "Bind outer column expressions in correlated EXISTS equality probes."
+why = "Catalog checks construct array names from outer type names."
+how = "Classify cast and concatenation expressions by column scope before extracting equality keys."
+backup = "Keep mixed scope predicates local and preserve shadowing and null semantics."
+[context]
+id = "516-correlated-exists"
+status = "complete"
+branch = "feat/correlated-exists"
+depends_on = ["512-upstream-encoding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Compare qualified outer expressions with PostgreSQL including shadowing and nulls."]
+validation = ["cargo build --bin squeal && python3 tests/correlated_exists.py","make lint"]
+evidence = ["docs/CORRELATED-EXISTS.md"]

@@ -19,6 +19,29 @@ pub(in super::super) fn local(source: &Source, name: &str) -> bool {
     }
 }
 
+// Some(false) denotes a constant, Some(true) needs an outer row.
+// An inner reference or an unsupported expression prevents lifting.
+fn outer_expression(
+    expr: &Expr,
+    sources: &[Source],
+    bare_outer: &impl Fn(&str) -> bool,
+) -> Option<bool> {
+    match &expr.kind {
+        ExprKind::Literal(..) => Some(false),
+        ExprKind::Column(Some(name), _) => {
+            (!sources.iter().any(|s| local(s, name))).then_some(true)
+        }
+        ExprKind::Column(None, name) => bare_outer(name).then_some(true),
+        ExprKind::Cast(value, ..) => outer_expression(value, sources, bare_outer),
+        ExprKind::Binary(op, a, b) if op == "||" => {
+            let left = outer_expression(a, sources, bare_outer)?;
+            let right = outer_expression(b, sources, bare_outer)?;
+            Some(left || right)
+        }
+        _ => None,
+    }
+}
+
 // Move only conjunctive equality probes out of the inner WHERE clause.
 // The parser knows qualified names. Planning can also resolve bare names
 // after the inner and outer relation columns are available.
@@ -47,11 +70,7 @@ fn extract(
             (a, b) => a.or(b),
         });
     }
-    let foreign = |e: &Expr| match &e.kind {
-        ExprKind::Column(Some(name), _) => !query.sources.iter().any(|s| local(s, name)),
-        ExprKind::Column(None, name) => bare_outer(name),
-        _ => false,
-    };
+    let foreign = |e: &Expr| outer_expression(e, &query.sources, bare_outer) == Some(true);
     if op == "=" && foreign(&left) != foreign(&right) {
         if outer.len() >= 32 {
             return Err(SqlError::new(
