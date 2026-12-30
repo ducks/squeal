@@ -1919,7 +1919,12 @@ fn bind_scalar(
                 let text = |ty| {
                     matches!(
                         ty,
-                        Type::Unknown | Type::Text | Type::Name | Type::Varchar(_)
+                        Type::Unknown
+                            | Type::Text
+                            | Type::Name
+                            | Type::Varchar(_)
+                            | Type::Character(_)
+                            | Type::Scalar(super::discovery::Kind::Bpchar)
                     )
                 };
                 let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
@@ -3086,6 +3091,11 @@ fn bind_scalar(
                 | Function::Decode
                 | Function::Encode
                 | Function::Chr
+                | Function::Ascii
+                | Function::UniStr
+                | Function::Translate
+                | Function::Lpad
+                | Function::Rpad
                 | Function::SplitPart
                 | Function::RegexpMatch
                 | Function::RegexpSplitToArray

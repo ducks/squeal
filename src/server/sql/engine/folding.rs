@@ -79,6 +79,11 @@ impl PreparedSelect<'_> {
                 | Kind::BinaryString(
                     Function::Substr
                     | Function::Overlay
+                    | Function::Ascii
+                    | Function::UniStr
+                    | Function::Translate
+                    | Function::Lpad
+                    | Function::Rpad
                     | Function::SplitPart
                     | Function::Chr
                     | Function::RegexpMatch
