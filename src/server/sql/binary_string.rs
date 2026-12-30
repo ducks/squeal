@@ -18,6 +18,35 @@ pub(super) fn bind(
         )
     };
     let (types, result) = match (f, args.as_slice()) {
+        (Function::Chr, [_]) => (vec![Type::Int4], Type::Text),
+        (Function::RegexpCount, [_, _, ..]) if args.len() <= 4 => (
+            vec![Type::Text, Type::Text, Type::Int4, Type::Text],
+            Type::Int4,
+        ),
+        (Function::RegexpLike, [_, _] | [_, _, _]) => (vec![Type::Text; args.len()], Type::Bool),
+        (Function::RegexpInstr, [_, _, ..]) if args.len() <= 7 => (
+            vec![
+                Type::Text,
+                Type::Text,
+                Type::Int4,
+                Type::Int4,
+                Type::Int4,
+                Type::Text,
+                Type::Int4,
+            ],
+            Type::Int4,
+        ),
+        (Function::RegexpSubstr, [_, _, ..]) if args.len() <= 6 => (
+            vec![
+                Type::Text,
+                Type::Text,
+                Type::Int4,
+                Type::Int4,
+                Type::Text,
+                Type::Int4,
+            ],
+            Type::Text,
+        ),
         (Function::Sha256, [_]) => (vec![Type::Bytea], Type::Bytea),
         (Function::Decode, [_, _]) => (vec![Type::Text, Type::Text], Type::Bytea),
         (Function::Encode, [_, _]) => (vec![Type::Bytea, Type::Text], Type::Text),
@@ -63,6 +92,33 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
         return Ok(Value::Null);
     }
     match (f, args) {
+        (Function::Chr, [Value::Integer(n)]) => {
+            if *n < 0 {
+                return Err(SqlError::new("22023", "character number must be positive"));
+            }
+            if *n == 0 {
+                return Err(SqlError::new("54000", "null character not permitted"));
+            }
+            let c = char::from_u32(*n as u32).ok_or_else(|| {
+                let problem = if *n > 0x10ffff {
+                    "too large"
+                } else {
+                    "not valid"
+                };
+                SqlError::new(
+                    "54000",
+                    format!("requested character {problem} for encoding: {n}"),
+                )
+            })?;
+            Ok(Value::Text(c.to_string()))
+        }
+        (
+            Function::RegexpCount
+            | Function::RegexpInstr
+            | Function::RegexpLike
+            | Function::RegexpSubstr,
+            [Value::Text(text), Value::Text(pattern), rest @ ..],
+        ) => super::text_search_fields::search::evaluate(f, text, pattern, rest),
         (Function::Sha256, [Value::Bytes(bytes)]) => {
             Ok(Value::Bytes(Sha256::digest(bytes).to_vec()))
         }

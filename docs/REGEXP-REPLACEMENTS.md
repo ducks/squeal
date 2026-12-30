@@ -25,11 +25,12 @@ ASCII letters. The `c` flag restores case-sensitive matching.
 
 ## Boundaries
 
-Variable-width pattern references, lookaround, repeated groups, alternatives
-within groups, named character classes, locale-dependent folding and most
-non-default flags remain outside this subset. The replacement extensions are
-specific to regexp_replace. Pattern size stays capped at 4,096 bytes and input
-at 256 KiB. The matcher limits counted expansion, charges the expanded terms
+Variable-width pattern references, lookaround, repeated groups,
+named character classes, locale-dependent folding and most
+non-default flags remain outside this subset. The [scalar regex searches](REGEXP-COUNT.md)
+share the scan and extend it to alternatives within groups. Pattern size stays
+capped at 4,096 bytes and input at 256 KiB.
+The matcher limits counted expansion, charges the expanded terms
 against 4,194,304 steps, and checks replacement scanning and output against
 32 MiB limits. Calls with no numbered replacement references omit capture
 storage. The two-argument substring scan also shares the endpoint machinery.

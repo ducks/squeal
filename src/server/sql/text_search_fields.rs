@@ -1,4 +1,5 @@
 mod replacement;
+pub(super) mod search;
 use super::types::{Result, SqlError};
 pub(super) use replacement::regexp_replace;
 
@@ -103,12 +104,18 @@ enum Term {
     Boundary,
     Open(usize),
     Close(usize),
+    // Split to an alternative and skip the remaining alternatives on success.
+    Choice(usize),
+    Jump(usize),
 }
 
 impl Term {
     fn empty_prefix(&self, state: &[bool], i: usize) -> bool {
         match self {
             Self::Consume(_, repeat) => matches!(repeat, Some('*' | '?')) && state[i],
+            Self::Choice(_) | Self::Jump(_) => {
+                unreachable!("only reverse scans compile alternatives")
+            }
             Self::Boundary | Self::Open(_) => state[i],
             Self::Close(before) => state[i] || state[*before],
         }
@@ -142,9 +149,11 @@ fn parse_branch(
         )
     };
     let unsupported = || SqlError::new("0A000", "unsupported regular expression syntax");
-    while let Some(c) = pattern.next_if(|c| *c != '|') {
+    while let Some(c) =
+        pattern.next_if(|c| *c != '|' || (capture_base.is_some() && !groups.is_empty()))
+    {
         let atom = match c {
-            '$' if matches!(pattern.peek(), None | Some('|')) => {
+            '$' if groups.is_empty() && matches!(pattern.peek(), None | Some('|')) => {
                 end = true;
                 continue;
             }
@@ -152,13 +161,28 @@ fn parse_branch(
                 if pattern.peek() == Some(&'?') {
                     return Err(unsupported());
                 }
-                groups.push(captures.len());
+                groups.push((captures.len(), terms.len() + 1, Vec::new()));
                 captures.push((terms.len(), usize::MAX));
+                terms.push(Term::Boundary);
+                if capture_base.is_some() {
+                    terms.push(Term::Boundary);
+                }
+                continue;
+            }
+            '|' => {
+                let (_, choice, jumps) = groups.last_mut().ok_or_else(unbalanced)?;
+                terms[*choice] = Term::Choice(terms.len() + 1);
+                jumps.push(terms.len());
+                terms.push(Term::Jump(0));
+                *choice = terms.len();
                 terms.push(Term::Boundary);
                 continue;
             }
             ')' => {
-                let group = groups.pop().ok_or_else(unbalanced)?;
+                let (group, _, jumps) = groups.pop().ok_or_else(unbalanced)?;
+                for jump in jumps {
+                    terms[jump] = Term::Jump(terms.len());
+                }
                 let (before, _) = captures[group];
                 captures[group].1 = terms.len();
                 let optional = pattern.next_if_eq(&'?').is_some();
@@ -349,7 +373,14 @@ pub(super) fn substring(text: &str, pattern: &str) -> Result<Option<String>> {
     };
     let mut longest = vec![replacement::Hit::<0>::empty(); text.len() + 1];
     let chars: Vec<_> = text.char_indices().collect();
-    replacement::endpoints(&chars, text.len(), matcher, 0, false, &mut longest);
+    replacement::endpoints(
+        &chars,
+        text.len(),
+        matcher,
+        0,
+        Default::default(),
+        &mut longest,
+    );
     let Some((start, hit)) = longest
         .into_iter()
         .enumerate()

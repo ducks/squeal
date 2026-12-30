@@ -1,0 +1,15 @@
+what = "Count regular expression matches and expose regexp_like, regexp_instr, regexp_substr and UTF-8 chr."
+why = "The next strings.sql section asks for non-overlapping matches, subexpression boundaries, flags, character positions and diagnostics."
+how = "Use the capture-aware endpoint scan for scalar regex functions. Retain a selected capture, distinguish empty from absent groups, and bind standard scalar overloads."
+backup = "Bound pattern size, matching work and input. Fail explicitly for unsupported regex dialects and keep set-returning functions separate."
+[context]
+id = "461-regexp-count"
+status = "complete"
+branch = "feat/regexp-count"
+depends_on = ["453-regexp-replacements"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regexp.c","src/backend/utils/adt/oracle_compat.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare each unchanged scalar regex statement and additional UTF-8, optional, empty, error and prepared cases with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/regexp_count.py && python3 tests/regexp_replacements.py && python3 tests/substring_similar.py"]
+evidence = ["docs/REGEXP-COUNT.md"]

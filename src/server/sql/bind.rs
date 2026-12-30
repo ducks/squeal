@@ -3022,7 +3022,15 @@ fn bind_scalar(
                 );
             }
             if let Some(
-                f @ (Function::Sha256 | Function::Decode | Function::Encode | Function::Substr),
+                f @ (Function::Sha256
+                | Function::Decode
+                | Function::Encode
+                | Function::Chr
+                | Function::RegexpCount
+                | Function::RegexpInstr
+                | Function::RegexpLike
+                | Function::RegexpSubstr
+                | Function::Substr),
             ) = named(name)
             {
                 return super::binary_string::bind(
