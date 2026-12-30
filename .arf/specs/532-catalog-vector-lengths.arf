@@ -1,0 +1,15 @@
+what = "Support catalog vector lengths and argument type array casts."
+why = "Procedure inspection selects the last argument by vector length."
+how = "Read the stored canonical vector and preserve zero-based type OIDs."
+backup = "Compare empty, null and nonempty vectors and unsupported dimensions."
+[context]
+id = "532-catalog-vector-lengths"
+status = "complete"
+branch = "feat/catalog-vector-lengths"
+depends_on = ["526-upstream-types"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/catalog_vectors.py","make lint"]
+evidence = ["docs/CATALOG-VECTOR-LENGTHS.md"]

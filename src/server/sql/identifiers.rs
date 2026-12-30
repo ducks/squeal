@@ -170,6 +170,9 @@ pub(super) fn bind(
             {
                 continue;
             }
+            (Function::ArrayLength, 0) if super::discovery::vector_element(arg.ty).is_some() => {
+                continue;
+            }
             (Function::ArrayLength, 0) => return Err(invalid()),
             (Function::ArrayLength, 1) => Type::Int4,
             (Function::ArrayToString, 0) => return Err(invalid()),
@@ -238,6 +241,15 @@ pub(super) fn evaluate(
                 })
                 .map_or_else(|| format!("unknown (OID={id})"), |(n, _)| n.clone());
             Ok(Value::Text(name))
+        }
+        (Function::ArrayLength, [Value::Scalar(kind, text), Value::Integer(n)])
+            if super::discovery::vector_element(Type::Scalar(*kind)).is_some() =>
+        {
+            Ok(if *n == 1 {
+                Value::Integer(text.split_ascii_whitespace().count() as i64)
+            } else {
+                Value::Null
+            })
         }
         (Function::ArrayLength, [Value::Array(array), Value::Integer(n)]) => {
             Ok(usize::try_from(*n)
