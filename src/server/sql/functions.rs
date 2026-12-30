@@ -550,6 +550,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        1698 | 2014 => return Some("position"),
         2763..=2764 => return Some("regexp_matches"),
         2765..=2766 => return Some("regexp_split_to_table"),
         2767..=2768 => return Some("regexp_split_to_array"),

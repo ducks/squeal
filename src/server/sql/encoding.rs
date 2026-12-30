@@ -11,7 +11,8 @@ pub(super) fn bind(
     position: usize,
     context: BindingContext,
 ) -> Result<Bound> {
-    if function == Function::Position && (a.ty.is_bits() || b.ty.is_bits()) {
+    let binary = matches!(a.ty, Type::Bytea) || matches!(b.ty, Type::Bytea);
+    if function == Function::Position && !binary && (a.ty.is_bits() || b.ty.is_bits()) {
         return super::bits::bind("position", vec![a, b], position, context);
     }
     let text = |ty: Type| {
@@ -30,8 +31,17 @@ pub(super) fn bind(
         {
             (Type::Text, Type::Text, Type::Int4)
         }
-        Function::Position if matches!(a.ty, Type::Bytea) || matches!(b.ty, Type::Bytea) => {
-            return Err(SqlError::new("0A000", "only text POSITION is supported").at(position));
+        Function::Position
+            if binary
+                && [a.ty, b.ty]
+                    .iter()
+                    .all(|ty| matches!(ty, Type::Bytea | Type::Unknown)) =>
+        {
+            (Type::Bytea, Type::Bytea, Type::Int4)
+        }
+        Function::Position => {
+            return Err(SqlError::new("42883", format!("function pg_catalog.position({}, {}) does not exist",a.ty.display_name(),b.ty.display_name())).at(position)
+                .hint("No function matches the given name and argument types. You might need to add explicit type casts."));
         }
         _ => {
             return Err(
@@ -55,6 +65,10 @@ pub(super) fn bind(
 pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> {
     match (function, a, b) {
         (_, Value::Null, _) | (_, _, Value::Null) => Ok(Value::Null),
+        (Function::Position, Value::Bytes(haystack), Value::Bytes(needle)) => {
+            let offset = memchr::memmem::find(&haystack, &needle);
+            Ok(Value::Integer(offset.map_or(0, |index| index as i64 + 1)))
+        }
         (Function::Position, Value::Text(haystack), Value::Text(needle)) => {
             Ok(Value::Integer(haystack.find(&needle).map_or(0, |index| {
                 haystack[..index].chars().count() as i64 + 1

@@ -17,8 +17,8 @@ PostgreSQL mapping also assigns 0xA2E8 to U+327E, the Korean postal
 symbol, so the decoder handles it at character boundaries.
 
 POSITION(needle IN haystack) returns a one-based character offset or
-zero for no match. This slice supports text. The bytea and bit overloads
-remain open.
+zero for no match in text. See [binary POSITION](BYTEA-POSITION.md)
+for byte offsets and overload resolution.
 
 ## Verification
 
