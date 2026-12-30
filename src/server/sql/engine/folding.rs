@@ -78,6 +78,7 @@ impl PreparedSelect<'_> {
                 Kind::Similar(args)
                 | Kind::BinaryString(
                     Function::Substr
+                    | Function::SplitPart
                     | Function::Chr
                     | Function::RegexpMatch
                     | Function::RegexpSplitToArray

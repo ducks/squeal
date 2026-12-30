@@ -16,6 +16,8 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
         (1397, "int4abs", Int4, &[Int4], b'i'),
         (1398, "int2abs", Int2, &[Int2], b'i'),
         (1705, "numeric_abs", Numeric, &[Numeric], b'i'),
+        (868, "textpos", Int4, &[Text, Text], b'i'),
+        (2088, "split_part", Text, &[Text, Text, Int4], b'i'),
         (60, "booleq", Bool, &[Bool, Bool], b'i'),
         (84, "boolne", Bool, &[Bool, Bool], b'i'),
         (6210, "pg_input_is_valid", Bool, &[Text, Text], b's'),
