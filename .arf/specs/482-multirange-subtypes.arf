@@ -1,0 +1,15 @@
+what = "Support multiranges over existing integer array, integer composite and varbit range subtypes."
+why = "The remaining multirange queries require constructor resolution, containment, upper bounds and set operations."
+how = "Register companion types and reuse range subtype parsing, ordering and catalog dependency checks."
+backup = "Maintain existing storage validation and reject recursive composite definitions."
+[context]
+id = "482-multirange-subtypes"
+status = "complete"
+branch = "feat/multirange-subtypes"
+depends_on = ["462-custom-multiranges","473-multirange-names"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/multirangetypes.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare array containment, composite constructors and recursion checks, and varbit EXCEPT with the pinned server."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_subtypes.py","make lint"]
+evidence = ["docs/MULTIRANGE-SUBTYPES.md"]

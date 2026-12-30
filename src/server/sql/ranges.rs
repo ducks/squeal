@@ -38,7 +38,14 @@ impl Definition {
     pub fn has_companion(self) -> bool {
         matches!(
             self,
-            Self::TextC | Self::Int4 | Self::Int4Domain(_) | Self::Float8 | Self::Float8Diff
+            Self::TextC
+                | Self::Int4
+                | Self::Int4Domain(_)
+                | Self::Float8
+                | Self::Float8Diff
+                | Self::Int4Array
+                | Self::Varbit
+                | Self::Int4Composite(..)
         )
     }
 
