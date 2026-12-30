@@ -1,0 +1,15 @@
+what = "Apply SQL standard interval signs and formatting in the session."
+why = "IntervalStyle already accepts sql_standard but renders PostgreSQL style."
+how = "Carry the style during binding and evaluation. Apply leading signs only on input and format canonical values on output."
+backup = "Preserve canonical storage and other interval styles."
+[context]
+id = "450-standard-intervals"
+status = "complete"
+branch = "feat/standard-intervals"
+depends_on = ["449-interval-qualifiers"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/datetime.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare mixed signs, fractional seconds, style transitions and casts."]
+validation = ["cargo build --bin squeal && python3 tests/standard_intervals.py","make lint"]
+evidence = ["docs/STANDARD-INTERVALS.md"]

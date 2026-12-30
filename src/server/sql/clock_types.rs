@@ -171,10 +171,10 @@ struct Interval {
 
 impl Interval {
     fn read(text: &str) -> Result<Self> {
-        Self::read_fields(text, 0x7fff)
+        Self::read_fields(text, 0x7fff, false)
     }
 
-    fn read_fields(text: &str, mask: i32) -> Result<Self> {
+    fn read_fields(text: &str, mask: i32, standard: bool) -> Result<Self> {
         let trailing = match mask {
             0x0004 => "year",
             0x0002 | 0x0006 => "mon",
@@ -279,6 +279,15 @@ impl Interval {
             if words.peek().is_none() {
                 return Err(syntax());
             }
+            // A single leading minus applies to every component in SQL style.
+            // Any later explicit sign restores independent component signs.
+            let force_negative = standard
+                && text.starts_with('-')
+                && !words
+                    .clone()
+                    .skip(1)
+                    .any(|word| word.starts_with(['+', '-']));
+            let signed = |n: i128| if force_negative { -n.abs() } else { n };
             let mut duration = None;
             while let Some(word) = words.next() {
                 if word.contains(':') {
@@ -317,7 +326,10 @@ impl Interval {
                         return Err(overflow());
                     }
                     let total = (unsigned(years)? * 12 + months) * SECOND;
-                    add(if word.starts_with('-') { -total } else { total }, "mon")?;
+                    add(
+                        signed(if word.starts_with('-') { -total } else { total }),
+                        "mon",
+                    )?;
                     continue;
                 }
                 let (number, suffix) = match word.find(|c: char| c.is_ascii_alphabetic()) {
@@ -336,7 +348,7 @@ impl Interval {
                     "millennium" | "millenniums" | "millennia" | "mil" | "mils" => "millennium",
                     _ => unit(suffix).ok_or_else(syntax)?,
                 };
-                add(decimal(number)?, field)?;
+                add(signed(decimal(number)?), field)?;
             }
             if let Some(duration) = duration {
                 if seen
@@ -345,7 +357,7 @@ impl Interval {
                 {
                     return Err(syntax());
                 }
-                value.micros += duration;
+                value.micros += signed(duration);
             }
             if ago {
                 years = -years;
@@ -387,6 +399,39 @@ impl Interval {
             fields.push(format!("{sign}{}", format_clock(self.micros)));
         }
         fields.join(" ")
+    }
+}
+
+pub(super) fn standard_interval(canonical: &str) -> String {
+    if canonical.ends_with("infinity") {
+        return canonical.to_owned();
+    }
+    let Interval {
+        months,
+        days,
+        micros,
+    } = Interval::read(canonical).expect("canonical interval");
+    let ym = format!("{}-{}", months.abs() / 12, months.abs() % 12);
+    let time = format_clock(micros.abs());
+    let time = time.strip_prefix('0').unwrap_or(&time);
+    let sign = |n: i128| if n < 0 { "-" } else { "+" };
+    if months != 0 && (days != 0 || micros != 0) || days.signum() * micros.signum() < 0 {
+        return format!("{}{ym} {days:+} {}{time}", sign(months), sign(micros));
+    }
+    if months == 0 && days == 0 && micros == 0 {
+        return "0".into();
+    }
+    let prefix = if months < 0 || days < 0 || micros < 0 {
+        "-"
+    } else {
+        ""
+    };
+    if months != 0 {
+        format!("{prefix}{ym}")
+    } else if days != 0 {
+        format!("{prefix}{} {time}", days.abs())
+    } else {
+        format!("{prefix}{time}")
     }
 }
 
@@ -444,7 +489,7 @@ pub(super) fn valid_modifier(m: i32) -> bool {
     ) && (precision == 0xffff || (mask & 0x1000 != 0 && precision <= 6))
 }
 
-pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
+pub(super) fn parse(kind: Kind, text: &str, typmod: i32, standard: bool) -> Result<String> {
     if text.len() > 1024 {
         return Err(SqlError::new(
             "54000",
@@ -477,7 +522,7 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
                 return Err(unsupported());
             }
             let mask = if typmod < 0 { 0x7fff } else { typmod >> 16 };
-            let mut v = Interval::read_fields(&text, mask).map_err(input_error)?;
+            let mut v = Interval::read_fields(&text, mask, standard).map_err(input_error)?;
             if i32::try_from(v.months).is_err()
                 || i32::try_from(v.days).is_err()
                 || i64::try_from(v.micros).is_err()

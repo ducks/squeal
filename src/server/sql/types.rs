@@ -37,6 +37,7 @@ pub struct EvaluationContext<'a> {
     pub iso_interval: bool,
     pub abbreviation_set: super::timezone::Abbreviations,
     pub verbose_interval: bool,
+    pub standard_interval: bool,
     pub date_order: super::date::Order,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
@@ -72,6 +73,7 @@ impl Default for EvaluationContext<'_> {
             iso_interval: false,
             abbreviation_set: Default::default(),
             verbose_interval: false,
+            standard_interval: false,
             date_order: Default::default(),
             postgres_date_style: false,
             extra_float_digits: 1,
@@ -135,6 +137,7 @@ impl<'a> EvaluationContext<'a> {
             timezone: self.timezone,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
+            standard_interval: self.standard_interval,
             relations: Some(relations),
             enums: Some(&relations.enums),
             statement_deadline: self.statement_deadline,
@@ -163,6 +166,7 @@ pub struct BindingContext<'a> {
     pub transaction_timestamp: Option<i64>,
     pub abbreviation_set: super::timezone::Abbreviations,
     pub verbose_interval: bool,
+    pub standard_interval: bool,
     pub(super) scalar_sources: &'a [usize],
     pub(super) visible_columns: Option<&'a [usize]>,
     pub(super) working_columns: &'a [super::bind::Column],
@@ -192,6 +196,7 @@ impl<'a> BindingContext<'a> {
             transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
+            standard_interval: self.standard_interval,
             routines: self.routines,
         }
     }
@@ -203,6 +208,7 @@ impl<'a> BindingContext<'a> {
             transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
+            standard_interval: self.standard_interval,
             routines: None,
             scalar_sources: &[],
             visible_columns: None,
@@ -221,6 +227,7 @@ impl<'a> BindingContext<'a> {
             transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
+            standard_interval: self.standard_interval,
             enums: self.enums,
             routines: self.routines,
             ..EvaluationContext::default()
@@ -243,6 +250,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             transaction_timestamp: context.transaction_timestamp,
             abbreviation_set: context.abbreviation_set,
             verbose_interval: context.verbose_interval,
+            standard_interval: context.standard_interval,
             enums: context.enums,
             routines: context.routines,
         }
@@ -856,6 +864,9 @@ impl Value {
             Self::MultiRange(parts) => Some(super::ranges::multirange::output(parts, context)),
             Self::Float4(v) => Some(super::float4::render(*v, context.extra_float_digits)),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
+            Self::Scalar(super::discovery::Kind::Interval, v) if context.standard_interval => {
+                Some(super::clock_types::standard_interval(v))
+            }
             Self::Scalar(super::discovery::Kind::Interval, v) if context.iso_interval => {
                 Some(super::clock_types::iso_interval(v))
             }
@@ -1050,7 +1061,8 @@ pub fn cast_context(
         super::discovery::validate_cast(source, target)?;
         return match value {
             Value::Null => Ok(Value::Null),
-            Value::Text(text) | Value::Scalar(Interval, text) => Interval.parse(&text, m),
+            Value::Text(text) => Interval.parse_styled(&text, m, context.standard_interval),
+            Value::Scalar(Interval, text) => Interval.parse(&text, m),
             _ => Err(SqlError::new("XX000", "invalid interval conversion")),
         };
     }
@@ -1083,7 +1095,7 @@ pub fn cast_context(
         super::discovery::validate_cast(source, target)?;
         return match (value, target) {
             (Value::Null, _) => Ok(Value::Null),
-            (Value::Text(s), Type::Scalar(k)) => k.parse(&s, -1),
+            (Value::Text(s), Type::Scalar(k)) => k.parse_styled(&s, -1, context.standard_interval),
             (v, _) if source == target => Ok(v),
             (Value::Scalar(super::discovery::Kind::Xid8, s), super::txid::XID) => {
                 Ok(Value::Scalar(
