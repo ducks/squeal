@@ -95,6 +95,7 @@ mod sequence;
 mod session_call;
 mod settings;
 mod settings_state;
+mod similar;
 #[cfg(test)]
 mod tests;
 mod text_like;

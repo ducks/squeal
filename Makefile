@@ -540,6 +540,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/psql_pipeline.py
 	python3 tests/disabled_timeout.py
 	python3 tests/optional_regex.py
+	python3 tests/substring_similar.py
 	python3 tests/row_values.py
 	python3 tests/row_fields.py
 	python3 tests/escape_strings.py

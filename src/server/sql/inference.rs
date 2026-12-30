@@ -367,6 +367,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)
+        | Kind::Similar(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)

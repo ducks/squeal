@@ -261,6 +261,22 @@ fn typed_expression(
         Kind::Literal(Value::Text(s)) if matches!(expr.ty, Type::Text | Type::Name) => {
             format!("'{}'::{}", s.replace('\'', "''"), expr.ty.name())
         }
+        Kind::Similar(args) if expr.ty == Type::Bool => {
+            let [input, pattern, escape] = args.as_slice() else {
+                return Err(unsupported());
+            };
+            let (Kind::Literal(Value::Text(p)), Kind::Literal(Value::Text(e))) =
+                (&pattern.kind, &escape.kind)
+            else {
+                return Err(unsupported());
+            };
+            let translated = crate::sql::similar::pattern(p, e)?;
+            format!(
+                "({} ~ '{}'::text)",
+                render(input)?,
+                translated.replace("'", "''")
+            )
+        }
         Kind::Binary(op, _, _) if matches!(op.as_str(), "or" | "and") => {
             let mut terms = Vec::new();
             let mut pending = vec![expr];

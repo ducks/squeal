@@ -56,11 +56,29 @@ fn fold_result(expr: &mut Bound) -> Result<()> {
     Ok(())
 }
 
+fn literal_argument(expr: &Bound) -> bool {
+    match &expr.kind {
+        Kind::Literal(_) => true,
+        Kind::UnaryMinus(value) => matches!(value.kind, Kind::Literal(_)),
+        _ => false,
+    }
+}
+
 impl PreparedSelect<'_> {
     pub(in crate::sql) fn fold_cases(&mut self) -> Result<()> {
         for expr in &mut self.projections {
-            if matches!(expr.kind, Kind::Case(..)) {
-                fold_result(expr)?;
+            match &expr.kind {
+                Kind::Case(..) => fold_result(expr)?,
+                // Evaluate immutable top-level patterns before RowDescription.
+                // Keep parameterized and conditional calls for execution.
+                Kind::Similar(args)
+                | Kind::BinaryString(crate::sql::functions::Function::Substr, args)
+                    if args.iter().all(literal_argument) =>
+                {
+                    let value = bind::evaluate(expr, &[], &[], EvaluationContext::default())?;
+                    expr.kind = Kind::Literal(value);
+                }
+                _ => {}
             }
         }
         Ok(())
