@@ -144,6 +144,7 @@ pub(in super::super) fn bind(
             | Type::Int8
             | Type::Bool
             | Type::Text
+            | Type::Name
             | Type::Oid
             | Type::Date
             | Type::Uuid
