@@ -1,0 +1,15 @@
+what = "Expose the OID B-tree operator class and its family"
+why = "An aggregate index on regproc uses the binary compatible OID class"
+how = "Register pinned oid_ops and map regproc keys to the same class"
+backup = "Preserve type validation for unrelated inputs"
+[context]
+id = "555-oid-operator-class"
+status = "complete"
+branch = "feat/oid-operator-class"
+depends_on = ["554-derived-join-probes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/vector_expansion.py","make lint"]
+evidence = ["docs/OID-OPERATOR-CLASS.md"]

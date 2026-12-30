@@ -60,6 +60,7 @@ const CLASSES: &[Class] = &[
     class("macaddr8_ops", 10026, 774, 3371, "macaddr8_ops", None),
     class("macaddr_ops", 10024, 829, 1984, "macaddr_ops", None),
     class("name_ops", 10028, 19, 1994, "text_ops", None),
+    class("oid_ops", 1981, 26, 1989, "oid_ops", None),
     class("range_ops", 10076, 3831, 3901, "range_ops", None),
     class("multirange_ops", 10080, 4537, 4199, "multirange_ops", None),
     class("text_ops", 3126, 25, 1994, "text_ops", None),
@@ -163,7 +164,7 @@ pub(super) fn class_oid(input: i32, alternate: Option<TextOrder>) -> Option<i64>
     let oid = match input {
         17 => 10006,
         18 => 10007,
-        26 | 2205 | 2206 => 1981,
+        24 | 2205 | 2206 => 1981,
         30 => 10032,
         790 => 10047,
         1083 => 10038,
