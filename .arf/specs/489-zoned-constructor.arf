@@ -1,0 +1,15 @@
+what = "Construct a timestamp instant from local date and time fields with an explicit or session time zone."
+why = "The pinned timestamptz regression exercises historical zones, numeric displacements, abbreviations and changing civil offsets."
+how = "Share make_timestamp field validation and resolve explicit numeric and named zones using the existing instant conversion rules."
+backup = "Check UTC bounds, preserve null propagation and diagnose invalid zone specifications."
+[context]
+id = "489-zoned-constructor"
+status = "complete"
+branch = "feat/zoned-constructor"
+depends_on = ["405-timestamp-bins","437-timestamp-at-zone"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/datetime.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare all pinned make_timestamptz calls and the tzs CTE with PostgreSQL including failures and zone transitions."]
+validation = ["cargo build --bin squeal && python3 tests/zoned_constructor.py","make lint"]
+evidence = ["docs/ZONED-CONSTRUCTOR.md"]

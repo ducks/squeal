@@ -181,23 +181,31 @@ pub(in crate::sql) fn local_to_utc(name: &str, wall: i64) -> Result<i64> {
     let entry = lookup(name)?;
     let delta = cycle(wall);
     let local = instant(wall - delta)?;
-    let civil = Zone::UTC.to_datetime(local);
-    // Gaps use the pre-transition offset and overlaps the post-transition
-    // offset, both corresponding to the later possible instant.
-    let utc = entry
-        .at(local)
-        .to_ambiguous_timestamp(civil)
-        .later()
-        .map_err(|_| SqlError::new("22008", "timestamp out of range"))?;
-    let utc = (utc.as_microsecond() - UNIX_EPOCH_MICROS)
-        .checked_add(delta)
-        .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))?;
+    let utc = convert_local(entry.at(local), local, delta)?;
     // Resolve a dynamic abbreviation at the candidate instant. During a
     // gap this may differ from the zone's pre-transition offset.
     if dynamic_zone(name).is_some() {
         return TimeZone::Fixed(offset_at(name, utc)?).local_to_utc(wall);
     }
     Ok(utc)
+}
+
+pub(in crate::sql) fn posix_to_utc(zone: &Zone, wall: i64) -> Result<i64> {
+    let delta = cycle(wall);
+    convert_local(zone, instant(wall - delta)?, delta)
+}
+
+fn convert_local(zone: &Zone, local: Timestamp, delta: i64) -> Result<i64> {
+    let civil = Zone::UTC.to_datetime(local);
+    // Gaps use the pre-transition offset and overlaps the post-transition
+    // offset, both corresponding to the later possible instant.
+    let utc = zone
+        .to_ambiguous_timestamp(civil)
+        .later()
+        .map_err(|_| SqlError::new("22008", "timestamp out of range"))?;
+    (utc.as_microsecond() - UNIX_EPOCH_MICROS)
+        .checked_add(delta)
+        .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))
 }
 
 fn zones() -> Result<&'static Zones> {
