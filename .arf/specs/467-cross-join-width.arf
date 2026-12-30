@@ -1,0 +1,15 @@
+what = "Verify the existing join width limits with explicit CROSS JOIN."
+why = "A native assertion expected a legal 170-column product to fail before explicit syntax existed."
+how = "Assert returned values and test 512 allowed columns and one column beyond the limit."
+backup = "Retain all prior snapshot and memory budget checks."
+[context]
+id = "467-cross-join-width"
+status = "complete"
+branch = "feat/cross-join-width"
+depends_on = ["464-cross-join"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y"]
+acceptance = ["Assert valid width succeeds and oversized sources still fail with 54000."]
+validation = ["RUST_MIN_STACK=8388608 make test","make lint"]
+evidence = ["docs/CROSS-JOIN.md"]
