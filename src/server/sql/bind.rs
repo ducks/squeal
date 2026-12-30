@@ -478,6 +478,19 @@ pub fn coerce_mode_with_context(
     if matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)) {
         return super::base::coerce(expr, target, explicit, context);
     }
+    // An oidvector is an oid array with a zero lower bound. Convert its
+    // elements through the same cast as an explicit oid[]::regtype[].
+    if expr.ty == Type::Scalar(super::discovery::Kind::OidVector)
+        && target == Type::Array(super::array::Element::Regtype)
+    {
+        let array = coerce_mode_with_context(
+            expr,
+            Type::Array(super::array::Element::Oid),
+            explicit,
+            context,
+        )?;
+        return coerce_mode_with_context(array, target, explicit, context);
+    }
     super::column_functions::validate_cast(expr.ty, target)?;
     super::regtype::validate_cast(expr.ty, target)?;
     // Qualified multirange names need the executing role's schema grants.

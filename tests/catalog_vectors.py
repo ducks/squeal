@@ -75,6 +75,12 @@ def observe(port, restart=False):
         check("SELECT ('-32768 32767'::int2vector)[1], ('4294967295'::oidvector)[0]")
         check("SELECT ('1 2'::int2vector)[2147483647], ('1 2'::oidvector)[-1]")
         check("SELECT ('1 2'::int2vector)[0] = 1, ('2 9'::oidvector)[1] = 9::oid")
+        for d in (-1, 0, 1, 2):
+            check(f"SELECT array_length(a,{d}),array_length(c,{d}) FROM catalog_vectors ORDER BY id")
+        check("SELECT c[array_length(c,1)-1] FROM catalog_vectors ORDER BY id")
+        check("SELECT '23 25 701'::oidvector::regtype[], ''::oidvector::regtype[], NULL::oidvector::regtype[]")
+        check("SELECT proargtypes::regtype[],proargtypes[array_length(proargtypes,1)-1] "
+              "FROM pg_proc WHERE oid IN (23,42,750) ORDER BY oid")
     return out
 
 
