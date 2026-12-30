@@ -1,0 +1,15 @@
+what = "Resolve equality and inequality for user base types."
+why = "Overloaded operators must leave ordinary comparisons intact."
+how = "Use exact argument identities and the existing operator registry."
+backup = "Test linked operators and built-in fallback after restart."
+[context]
+id = "530-base-operators"
+status = "complete"
+branch = "feat/base-operators"
+depends_on = ["526-upstream-types"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/expressions.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/base_operators.py","make lint"]
+evidence = ["docs/BASE-OPERATORS.md"]

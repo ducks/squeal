@@ -349,6 +349,9 @@ impl Parser<'_> {
                 .is_some();
         if !bigint
             && (!create && !domain_equality
+                || (matches!(symbol.as_str(), "=" | "<>")
+                    && matches!(left, Type::Base(_))
+                    && left == right)
                 || [left, right].iter().all(|t| {
                     matches!(
                         t,

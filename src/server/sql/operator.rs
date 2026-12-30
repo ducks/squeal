@@ -126,6 +126,10 @@ pub fn planner(r: &Registry, name: &str, i: usize) -> Result<u32> {
     if name == "none" {
         return Ok(0);
     }
+    let equality = [101, 105][i];
+    if builtin(equality) == Some(name) {
+        return Ok(equality);
+    }
     if builtin(oid) == Some(name) {
         return Ok(oid);
     }
@@ -181,6 +185,7 @@ pub fn validate(r: &Registry) -> Result<()> {
             let f = o.planner[i];
             if f != 0
                 && f != 1302 + i as u32
+                && f != [101, 105][i]
                 && !r
                     .definitions
                     .get(&f)
@@ -236,6 +241,56 @@ pub fn args(types: &[Type; 2]) -> &[Type] {
         types
     }
 }
+// Resolve an exact base-type signature before considering any implicit cast.
+// A public equality overload must never intercept built-in comparisons.
+pub(super) fn base_comparison(
+    op: &str,
+    left: super::bind::Bound,
+    right: super::bind::Bound,
+    context: BindingContext,
+    position: usize,
+) -> Result<super::bind::Bound> {
+    let op = if op == "!=" { "<>" } else { op };
+    let missing = || {
+        let label = |ty: Type| {
+            context.enums.map_or_else(
+                || ty.display_name().to_owned(),
+                |types| super::base::name(ty, types),
+            )
+        };
+        SqlError::new("42883", format!("operator does not exist: {} {op} {}", label(left.ty), label(right.ty))).at(position)
+            .hint("No operator matches the given name and argument types. You might need to add explicit type casts.")
+    };
+    let registry = context
+        .routines
+        .filter(|_| context.search_path.public_visible(None))
+        .ok_or_else(missing)?;
+    let operator = registry
+        .operators
+        .values()
+        .find(|o| {
+            o.name == op
+                && o.code != 0
+                && o.args
+                    .iter()
+                    .zip([left.ty, right.ty])
+                    .all(|(want, got)| *want == got || got == Type::Unknown)
+        })
+        .ok_or_else(missing)?;
+    let def = registry
+        .definitions
+        .get(&operator.code)
+        .ok_or_else(missing)?;
+    let mut call = super::routines::bind_call(
+        op,
+        std::iter::once((operator.code, def)),
+        vec![left, right],
+        context,
+    )?;
+    call.label = "?column?".into();
+    Ok(call)
+}
+
 pub fn bind(
     name: &str,
     values: Vec<super::bind::Bound>,
