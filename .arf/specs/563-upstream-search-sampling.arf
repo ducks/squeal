@@ -4,7 +4,7 @@ how = "Compare clean release core and standalone reports with milestone 558. Rep
 backup = "Keep every skipped or unqualified output out of the count."
 [context]
 id = "563-upstream-search-sampling"
-status = "in_progress"
+status = "complete"
 branch = "feat/upstream-search-sampling"
 depends_on = ["558-upstream-catalog-checks","559-aggregate-ddl","560-text-search-types","561-table-sampling","562-scalar-gin"]
 spec = ".arf/SPEC.md"
