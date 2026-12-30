@@ -57,6 +57,7 @@ pub enum Function {
     Encode = 1946,
     Decode = 1947,
     Substr = 877,
+    Overlay = 1405,
     TextLeft = 3060,
     TextRight = 3061,
     Reverse = 3062,
@@ -275,6 +276,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("encode", Function::Encode),
     ("decode", Function::Decode),
     ("substr", Function::Substr),
+    ("overlay", Function::Overlay),
     ("left", Function::TextLeft),
     ("right", Function::TextRight),
     ("reverse", Function::Reverse),
@@ -763,6 +765,7 @@ mod tests {
                     format!("SELECT {name}()")
                 }
                 Function::ArrayUpper => format!("SELECT {name}(NULL::int[],1)"),
+                Function::Overlay => format!("SELECT {name}(NULL PLACING NULL FROM NULL)"),
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::IsNormalized
                 | Function::TidEq
