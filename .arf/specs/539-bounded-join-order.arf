@@ -1,0 +1,15 @@
+what = "Bound multiway comma joins by connected keys"
+why = "Catalog probes can join inputs in a different order"
+how = "Use leading integer equalities and restore source order before residual checks"
+backup = "Retain normal limits and fallback"
+[context]
+id = "539-bounded-join-order"
+status = "complete"
+branch = "feat/bounded-join-order"
+depends_on = ["538-text-join-probes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/comma_joins.py","make lint"]
+evidence = ["docs/BOUNDED-JOIN-ORDER.md"]
