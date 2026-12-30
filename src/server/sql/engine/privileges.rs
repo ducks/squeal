@@ -389,25 +389,11 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
     if name != "pg_proc" {
         return Ok((index + 1) as i16);
     }
-    Ok(match column {
-        "oid" => 1,
-        "proname" => 2,
-        "pronamespace" => 3,
-        "prolang" => 5,
-        "provariadic" => 8,
-        "prokind" => 10,
-        "prosecdef" => 11,
-        "proleakproof" => 12,
-        "proisstrict" => 13,
-        "proretset" => 14,
-        "provolatile" => 15,
-        "proparallel" => 16,
-        "pronargs" => 17,
-        "prorettype" => 19,
-        "proargtypes" => 20,
-        "prosrc" => 26,
-        _ => return Err(limit("unmapped pg_proc attribute")),
-    })
+    crate::sql::regclass::bootstrap::ATTRIBUTES
+        .iter()
+        .find(|a| a.0 == 1255 && a.1 == column)
+        .and_then(|a| i16::try_from(a.4).ok())
+        .ok_or_else(|| limit("unmapped pg_proc attribute"))
 }
 
 fn column_numbers(catalog: &Catalog, name: &str) -> Result<BTreeMap<String, i16>> {

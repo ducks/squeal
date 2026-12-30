@@ -15,7 +15,8 @@ INITIAL = """SELECT objoid,classoid,objsubid,privtype,initprivs FROM pg_init_pri
 CURRENT = """SELECT relname,relacl FROM pg_class
     WHERE relname IN ('pg_proc','pg_authid','priv_test') ORDER BY relname"""
 COLUMNS = """SELECT attrelid,attname,attnum,attacl FROM pg_attribute
-    WHERE attrelid IN (1255,1260) AND attname IN ('prosrc','rolname','rolsuper')
+    WHERE attrelid IN (1255,1260) AND attname IN ('prosrc','rolname','rolsuper',
+        'pronargdefaults','proargdefaults','proallargtypes','proargmodes','proargnames','probin','prosqlbody')
     ORDER BY attrelid,attnum"""
 LOCAL = """SELECT attname,attacl FROM pg_attribute
     WHERE attrelid='priv_test'::regclass AND attnum>0 ORDER BY attnum"""
@@ -49,6 +50,8 @@ def observe(port, restart=False):
             return records
         check('GRANT SELECT ON pg_proc TO CURRENT_USER')
         check('GRANT SELECT (prosrc) ON pg_proc TO CURRENT_USER')
+        check('GRANT SELECT (pronargdefaults,proargdefaults,proallargtypes,proargmodes,'
+              'proargnames,probin,prosqlbody) ON pg_proc TO CURRENT_USER')
         check('GRANT SELECT (rolname, rolsuper) ON pg_authid TO CURRENT_USER')
         check('GRANT SELECT (prosrc) ON pg_catalog.pg_proc TO CURRENT_USER')
         check(INITIAL)
