@@ -801,8 +801,8 @@ fn tokenize_mode(
                 i += 2;
             } else if i < chars.len()
                 && [
-                    "..", "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||",
-                    "~~", "!~", "~=", "&&", "&<", "&>", "^+", "^-",
+                    "..", "::", ":=", "=>", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>",
+                    "<@", "||", "~~", "!~", "~=", "&&", "&<", "&>", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -2812,7 +2812,87 @@ impl Parser<'_> {
         Ok(ExprKind::Call(format!("\0filtered.{name}"), args))
     }
 
+    fn interval_arguments(&mut self, name: String) -> Result<ExprKind> {
+        const NAMES: [&str; 7] = ["years", "months", "weeks", "days", "hours", "mins", "secs"];
+        let position = self.tokens[self.cursor - 2].position;
+        let mut fields: [Option<Expr>; 7] = Default::default();
+        let mut supplied = Vec::new();
+        let mut names = std::collections::BTreeSet::new();
+        if !self.eat(")") {
+            loop {
+                let key = if self.at_identifier()
+                    && matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind), Some(TokenKind::Symbol(op)) if op == ":=" || op == "=>")
+                {
+                    let key = self.identifier()?;
+                    if !names.insert(key.clone()) {
+                        return Err(SqlError::new(
+                            "42601",
+                            format!("argument name \"{key}\" used more than once"),
+                        )
+                        .at(self.tokens[self.cursor - 1].position));
+                    }
+                    self.cursor += 1;
+                    Some(key)
+                } else {
+                    if !names.is_empty() {
+                        return Err(self.fail("positional argument cannot follow named argument"));
+                    }
+                    None
+                };
+                supplied.push((key, self.expr(0)?));
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        let mut indices = Vec::new();
+        for (i, (key, _)) in supplied.iter().enumerate() {
+            let index = match key {
+                Some(key) => NAMES.iter().position(|&n| n == key),
+                None => (i < fields.len()).then_some(i),
+            };
+            let Some(index) = index.filter(|n| !indices.contains(n)) else {
+                let signature = supplied
+                    .iter()
+                    .map(|(key, arg)| {
+                        let ty = match arg.kind {
+                            ExprKind::Literal(_, ty) | ExprKind::Cast(_, ty, ..) => {
+                                ty.display_name()
+                            }
+                            _ => "unknown",
+                        };
+                        match key {
+                            Some(key) => format!("{key} => {ty}"),
+                            None => ty.to_string(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(SqlError::new("42883", format!("function {name}({signature}) does not exist"))
+                    .at(position).hint("No function matches the given name and argument types. You might need to add explicit type casts."));
+            };
+            indices.push(index);
+        }
+        for (index, (_, arg)) in indices.into_iter().zip(supplied) {
+            fields[index] = Some(arg);
+        }
+        let args = fields
+            .into_iter()
+            .map(|arg| {
+                arg.unwrap_or(Expr {
+                    kind: ExprKind::Literal(Value::Integer(0), Type::Int4),
+                    position,
+                })
+            })
+            .collect();
+        Ok(ExprKind::Call(name, args))
+    }
+
     fn call_arguments(&mut self, name: String) -> Result<ExprKind> {
+        if name == "make_interval" {
+            return self.interval_arguments(name);
+        }
         if self.is("variadic") && super::ranges::multirange::builtin(&name).is_some() {
             self.cursor += 1;
             let array = self.expr(0)?;

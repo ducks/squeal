@@ -2543,6 +2543,7 @@ fn bind_scalar(
                 "timezone"
                     | "current_setting"
                     | "make_date"
+                    | "make_interval"
                     | "make_time"
                     | "date_trunc"
                     | "make_timestamp"

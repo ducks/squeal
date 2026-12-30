@@ -22,6 +22,27 @@ fn finite(v: Interval) -> Result<Value> {
     Ok(Value::Scalar(Kind::Interval, v.postgres()))
 }
 
+pub(in super::super) fn make_interval(
+    [years, months, weeks, days, hours, mins]: [i64; 6],
+    secs: f64,
+) -> Result<Value> {
+    if !secs.is_finite() {
+        return Err(range_error());
+    }
+    let micros = (secs * SECOND as f64).round_ties_even();
+    if !micros.is_finite() {
+        return Err(SqlError::new("22003", "value out of range: overflow"));
+    }
+    let seconds = i64::try_from(micros as i128).map_err(|_| range_error())?;
+    let years = i32::try_from(years * 12).map_err(|_| range_error())?;
+    let weeks = i32::try_from(weeks * 7).map_err(|_| range_error())?;
+    finite(Interval {
+        months: i128::from(years) + i128::from(months),
+        days: i128::from(weeks) + i128::from(days),
+        micros: i128::from(hours) * HOUR + i128::from(mins) * MINUTE + i128::from(seconds),
+    })
+}
+
 fn infinite(negative: bool) -> Value {
     Value::Scalar(
         Kind::Interval,

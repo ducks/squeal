@@ -8,6 +8,7 @@ const EPOCH: i64 = 2_451_545;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Function {
     MakeDate,
+    MakeInterval,
     MakeTime,
     MakeTimestamp,
     Bin,
@@ -19,6 +20,11 @@ pub(super) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Result<Boun
     let invalid =
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
     let (function, ty, targets): (_, _, &[Type]) = match (name, args.as_slice()) {
+        ("make_interval", [_, _, _, _, _, _, _]) => (
+            Function::MakeInterval,
+            clock_types::INTERVAL,
+            &[Int4, Int4, Int4, Int4, Int4, Int4, Float8],
+        ),
         ("make_date", [_, _, _]) => (Function::MakeDate, Date, &[Int4; 3]),
         ("make_timestamp", [_, _, _, _, _, _]) => (
             Function::MakeTimestamp,
@@ -298,6 +304,18 @@ fn truncate(field: &str, value: i64, zone: Option<TimeZone>) -> Result<i64> {
 pub(super) fn evaluate(function: Function, args: &[Value], zone: TimeZone) -> Result<Value> {
     use Value::*;
     match (function, args) {
+        (
+            Function::MakeInterval,
+            [
+                Integer(y),
+                Integer(m),
+                Integer(w),
+                Integer(d),
+                Integer(h),
+                Integer(min),
+                Float8(s),
+            ],
+        ) => clock_types::make_interval([*y, *m, *w, *d, *h, *min], s.get()),
         (Function::MakeDate, [Integer(y), Integer(m), Integer(d)]) => {
             Ok(Date(calendar_days(*y, *m, *d, false)? as i32))
         }

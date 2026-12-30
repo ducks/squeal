@@ -1,7 +1,7 @@
 pub use arithmetic::Justify;
 mod arithmetic;
 mod iso;
-pub(super) use arithmetic::{IntervalAggregate, binary, negate};
+pub(super) use arithmetic::{IntervalAggregate, binary, make_interval, negate};
 pub(super) mod time;
 use super::discovery::Kind;
 use super::types::*;
