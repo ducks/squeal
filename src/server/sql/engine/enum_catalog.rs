@@ -404,7 +404,10 @@ impl Catalog {
                 || self.relation_oids.values().any(|value| value == oid)
                 || self.tables.contains_key(&definition.name)
                 || (definition.multirange_oid.is_some()
-                    && self.tables.contains_key(&definition.companion_name()))
+                    && self.tables.contains_key(&self.schema_relation(
+                        definition.companion_schema.as_deref().unwrap_or("public"),
+                        &definition.companion_name(),
+                    )?))
             {
                 return Err(limit("invalid stored enum identity"));
             }
@@ -415,7 +418,7 @@ impl Catalog {
         &mut self,
         name: RelationName,
         labels: Vec<String>,
-        range: Option<(crate::sql::ranges::Definition, Option<String>)>,
+        range: Option<(crate::sql::ranges::Definition, Option<RelationName>)>,
         actor: Option<u32>,
     ) -> Result<()> {
         let key = name.name.clone();
@@ -433,7 +436,7 @@ impl Catalog {
         &mut self,
         name: RelationName,
         labels: Vec<String>,
-        range: Option<(super::super::ranges::Definition, Option<String>)>,
+        range: Option<(super::super::ranges::Definition, Option<RelationName>)>,
     ) -> Result<()> {
         name.require_public_write()?;
         let name = name.name;
@@ -449,8 +452,16 @@ impl Catalog {
         let count = match &range {
             None => 2 + labels.len(),
             Some((definition, supplied)) if definition.has_companion() => {
-                let companion = super::super::enums::multirange_name(&name, supplied.as_deref());
-                if self.tables.contains_key(&companion) || self.views.contains_key(&companion) {
+                let companion = super::super::enums::multirange_name(
+                    &name,
+                    supplied.as_ref().map(|n| n.name.as_str()),
+                );
+                let schema = supplied
+                    .as_ref()
+                    .and_then(|n| n.schema.as_deref())
+                    .unwrap_or("public");
+                let key = self.schema_relation(schema, &companion)?;
+                if self.tables.contains_key(&key) || self.views.contains_key(&key) {
                     return Err(SqlError::new(
                         "42710",
                         format!("type \"{companion}\" already exists"),

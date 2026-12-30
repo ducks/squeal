@@ -586,6 +586,10 @@ impl Session {
     }
     async fn parse_unscoped(&mut self, sql: &str, legacy: bool) -> Result<Statement, SqlError> {
         let path = self.evaluation_context().search_path;
+        if self.evaluation_context().role_oid.is_some() && sql.contains('.') {
+            let registry = self.enum_registry().await?;
+            return parser::parse_mode(sql, Some(&registry), path, legacy);
+        }
         if let Ok(statement) = parser::parse_mode(sql, None, path, legacy) {
             // Resolve typed table dependencies before accepting type or column changes.
             if !matches!(
@@ -599,13 +603,14 @@ impl Session {
         parser::parse_mode(sql, Some(&registry), path, legacy)
     }
     pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {
+        let role = self.evaluation_context().role_oid;
         match &self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                Ok(tx.working.enum_types().clone())
+                tx.working.parser_types(role)
             }
             Ownership::FailedExplicit => Ok(Default::default()),
-            Ownership::Idle => Ok(self.lock().await?.catalog.enum_types().clone()),
+            Ownership::Idle => self.lock().await?.catalog.parser_types(role),
         }
     }
     pub async fn relation_names(&mut self) -> Result<super::regclass::RelationNames, SqlError> {

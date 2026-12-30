@@ -11,6 +11,8 @@ const MAX_NAME: usize = 63;
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(skip)]
+    pub(super) denied_schemas: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) collations: BTreeMap<String, super::collation::Locale>,
     #[serde(default, skip_serializing_if = "super::base::Registry::empty")]
@@ -56,6 +58,8 @@ pub struct Definition {
     pub multirange_oid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion_schema: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_oids: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +98,14 @@ pub(super) fn multirange_name(range: &str, supplied: Option<&str>) -> String {
 impl Definition {
     pub(super) fn companion_name(&self) -> String {
         multirange_name(&self.name, self.companion.as_deref())
+    }
+
+    pub(super) fn companion_sql(&self) -> String {
+        let name = super::regclass::quote(&self.companion_name());
+        self.companion_schema.as_ref().map_or_else(
+            || name.clone(),
+            |schema| format!("{}.{name}", super::regclass::quote(schema)),
+        )
     }
 
     pub(super) fn array_name(&self) -> String {
@@ -163,10 +175,30 @@ impl Registry {
         }
     }
 
-    pub fn multirange_named(&self, name: &str) -> Option<super::ranges::multirange::MultiKind> {
+    // PostgreSQL installs the constructor functions in the range's
+    // namespace even when its companion type lives in a different one.
+    pub fn multirange_constructor(
+        &self,
+        name: &str,
+    ) -> Option<super::ranges::multirange::MultiKind> {
         self.definitions.values().find_map(|d| {
             let mid = d.multirange_oid?;
             (d.companion_name() == name).then(|| self.multirange(mid))?
+        })
+    }
+    pub fn multirange_named(&self, name: &str) -> Option<super::ranges::multirange::MultiKind> {
+        self.multirange_in(None, name)
+    }
+    pub fn multirange_in(
+        &self,
+        schema: Option<&str>,
+        name: &str,
+    ) -> Option<super::ranges::multirange::MultiKind> {
+        let schema = schema.filter(|s| *s != "public");
+        self.definitions.values().find_map(|d| {
+            let mid = d.multirange_oid?;
+            (d.companion_schema.as_deref() == schema && d.companion_name() == name)
+                .then(|| self.multirange(mid))?
         })
     }
     pub fn multirange(&self, oid: u32) -> Option<super::ranges::multirange::MultiKind> {
@@ -278,7 +310,8 @@ impl Registry {
                 .definitions
                 .values()
                 .map(|definition| {
-                    248 + definition.name.len()
+                    272 + definition.name.len()
+                        + definition.companion_schema.as_ref().map_or(0, String::len)
                         + definition.companion.as_ref().map_or(0, String::len)
                         + definition.order_bytes()
                         + definition.label_oids.len() * 4
@@ -370,6 +403,7 @@ impl Registry {
         }
         let mut identities = self.definitions.keys().copied().collect::<BTreeSet<_>>();
         let mut names = BTreeSet::new();
+        let mut constructors = BTreeSet::new();
         for (oid, definition) in &self.definitions {
             if let Some(super::ranges::Definition::Int4Composite(id, width)) = definition.range {
                 let fields = self.base.composites.get(&id).ok_or_else(invalid)?;
@@ -465,13 +499,28 @@ impl Registry {
             }) {
                 return Err(invalid());
             }
+            if let Some(schema) = &definition.companion_schema {
+                if definition.companion.is_none()
+                    || schema.is_empty()
+                    || schema.len() > MAX_NAME
+                    || schema.contains('\0')
+                    || matches!(
+                        schema.as_str(),
+                        "public" | "pg_catalog" | "information_schema" | "pg_temp"
+                    )
+                {
+                    return Err(invalid());
+                }
+            }
             if let Some(mid) = definition.multirange_oid {
                 if !definition
                     .range
                     .is_some_and(super::ranges::Definition::has_companion)
                     || oid.checked_add(1) != Some(mid)
-                    || self.extension_type(&definition.companion_name())
-                    || !names.insert(definition.companion_name())
+                    || !constructors.insert(definition.companion_name())
+                    || (definition.companion_schema.is_none()
+                        && (self.extension_type(&definition.companion_name())
+                            || !names.insert(definition.companion_name())))
                 {
                     return Err(invalid());
                 }
@@ -525,9 +574,17 @@ impl Registry {
         oid: u32,
         name: String,
         labels: Vec<String>,
-        registration: Option<(super::ranges::Definition, Option<String>)>,
+        registration: Option<(
+            super::ranges::Definition,
+            Option<super::relation::RelationName>,
+        )>,
     ) -> Result<()> {
         let (range, supplied) = registration.map_or((None, None), |(def, name)| (Some(def), name));
+        let schema = supplied
+            .as_ref()
+            .and_then(|n| n.schema.clone())
+            .filter(|s| s != "public");
+        let supplied = supplied.map(|n| n.name);
         if self.vector.installation().is_some_and(|v| {
             v.ids().contains(&oid) || matches!(name.as_str(), "vector" | "halfvec")
         }) {
@@ -558,7 +615,14 @@ impl Registry {
                 format!("type \"{name}\" already exists"),
             ));
         }
-        if range.is_some_and(super::ranges::Definition::has_companion) {
+        if let (Some(schema), Some(companion)) = (&schema, &supplied) {
+            if self.multirange_in(Some(schema), companion).is_some() {
+                return Err(SqlError::new(
+                    "42710",
+                    format!(r#"type "{companion}" already exists"#),
+                ));
+            }
+        } else if range.is_some_and(super::ranges::Definition::has_companion) {
             let companion = multirange_name(&name, supplied.as_deref());
             if supplied.is_some() && companion == name {
                 let index = "pg_type_typname_nsp_index";
@@ -589,6 +653,15 @@ impl Registry {
                     conflict.detail(format!("Failed while creating a multirange type for type \"{name}\"."))
                         .hint("You can manually specify a multirange type name using the \"multirange_type_name\" attribute.")
                 });
+            }
+        }
+        if range.is_some_and(super::ranges::Definition::has_companion) {
+            let companion = multirange_name(&name, supplied.as_deref());
+            if self.multirange_constructor(&companion).is_some() {
+                return Err(SqlError::new(
+                    "42723",
+                    format!(r#"function "{companion}" already exists with same argument types"#),
+                ));
             }
         }
         if self.definitions.len() >= MAX_TYPES {
@@ -648,6 +721,7 @@ impl Registry {
                 array_oid: None,
                 multirange_oid: None,
                 companion: supplied,
+                companion_schema: schema,
                 label_oids: Vec::new(),
                 name,
                 labels,
@@ -899,6 +973,7 @@ mod tests {
                 array_oid: None,
                 multirange_oid: None,
                 companion: None,
+                companion_schema: None,
                 label_oids: Vec::new(),
                 name: "mood".into(),
                 labels: vec![],
@@ -922,6 +997,7 @@ mod tests {
                 array_oid: None,
                 multirange_oid: None,
                 companion: None,
+                companion_schema: None,
                 label_oids: Vec::new(),
                 name: "vector".into(),
                 labels: vec![],
