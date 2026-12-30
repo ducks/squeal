@@ -2,9 +2,9 @@
 
 ## In-memory SQL compatibility
 
-At 014fedb3, Squeal passed **109 of 235** unchanged PostgreSQL 18.7
-files in memory. The interval file now passes alongside all
-[108 previous passes](../evidence/milestones/459-upstream-intervals.json).
+At 71757253, Squeal passed **109 of 235** unchanged PostgreSQL 18.7
+files in memory. The qualified files are identical to the
+[109 previous passes](../evidence/milestones/468-upstream-expressions.json).
 Reaching 202 requires 93 more files.
 
 Both engines independently passed all 85 standalone files. Squeal passed
@@ -14,7 +14,7 @@ and select_distinct_on depends on a failed create_index. Both remain
 excluded. After prerequisite checks, strings, timestamptz and
 multirangetypes failed directly and 123 files were blocked.
 
-The [recorded evidence](../evidence/milestones/468-upstream-expressions.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/479-upstream-multiranges.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,58 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Progress on the three direct failures (479)
+
+The same three files failed directly. Across those files the number of
+added and removed output lines fell from 3,221 to 1,248. These counts
+exclude diff headers. One failure can change many lines of output.
+
+| File | Lines at 468 | Lines at 479 | First remaining difference |
+| --- | ---: | ---: | --- |
+| strings | 1189 | 846 | OVERLAY on text |
+| timestamptz | 1764 | 338 | make_timestamptz in the session zone |
+| multirangetypes | 268 | 64 | ALTER TYPE ownership of a range and its multirange |
+
+The strings comparison now includes [capture and split functions](REGEXP-MATCHES.md)
+and [binary POSITION](BYTEA-POSITION.md). The largest reduction came from
+[local timestamp fields](ZONED-PARTS.md) and [zoned formatting](ZONED-FORMAT.md).
+
+Multirange checks cover [domains](MULTIRANGE-DOMAINS.md),
+[explicit names](MULTIRANGE-NAMES.md), [routine type inference](MULTIRANGE-POLYMORPHISM.md)
+and [integer and numeric arrays](MULTIRANGE-ARRAYS.md).
+One invalid range expression sends column metadata before its error,
+where PostgreSQL sends only the error. Ownership, schema changes, arrays of
+custom multiranges and large numeric bounds remain open.
+
+Repeat the checks from milestone 468 with the following additional tests.
+The routines target includes multirange polymorphism.
+
+```sh
+for t in multirange_arrays range_aggregates zoned_parts zoned_format \
+    multirange_names multirange_domains regexp_matches bytea_position; do
+    python3 "tests/$t.py" || exit 1
+done
+make test-routines
+```
+
+
+Strict lint passed with Rust 1.86 and 1.99.1. The integrated checks
+passed 490 Rust tests (six ignored), 26 Python unit tests, 205 storage
+tests and 2,108 SQL comparisons. Run the following from the Nix shell.
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+make test-storage
+make test-sql
+```
+
+The initial parallel run exposed stale registry counts and insufficient
+hstore cache accounting, fixed in [slice 478](MULTIRANGE-ARRAYS.md).
+Two view publication fault checks and a PostgreSQL reference query
+timed out during concurrent builds. Storage and SQL passed in sequence
+with the original timeouts.
 
 ## Interval and related expressions (468)
 
