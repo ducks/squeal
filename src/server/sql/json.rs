@@ -308,10 +308,11 @@ impl<'a> Parser<'a> {
         }
     }
     fn invalid(&self) -> SqlError {
-        self.error(format!(
+        let error = self.error(format!(
             "Token \"{}\" is invalid.",
             &self.text[self.start..self.pos]
-        ))
+        ));
+        with_context(error, self.text, self.pos)
     }
     fn byte(&self) -> Option<u8> {
         self.text.as_bytes().get(self.pos).copied()
