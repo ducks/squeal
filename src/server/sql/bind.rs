@@ -4740,7 +4740,7 @@ fn evaluate_scalar(
                 values.as_slice()
             {
                 if let Type::Scalar(kind) = expr.ty {
-                    kind.parse_styled(text, *typmod as i32, context.standard_interval)?
+                    kind.parse_with_context(text, *typmod as i32, context)?
                 } else if expr.ty.is_bits() {
                     let width = (*typmod > 0).then_some(*typmod as u32);
                     let ty = if matches!(expr.ty, Type::Bit(_)) {

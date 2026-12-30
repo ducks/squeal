@@ -544,6 +544,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/constraint_catalog.py
 	python3 tests/index_opclasses.py
 	python3 tests/timetz.py
+	python3 tests/time_now.py
 	python3 tests/integer_gcd_lcm.py
 	python3 tests/group_by.py
 	python3 tests/derived_tables.py

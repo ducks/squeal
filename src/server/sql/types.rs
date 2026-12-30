@@ -1105,7 +1105,7 @@ pub fn cast_context(
         super::discovery::validate_cast(source, target)?;
         return match value {
             Value::Null => Ok(Value::Null),
-            Value::Text(text) => Interval.parse_styled(&text, m, context.standard_interval),
+            Value::Text(text) => Interval.parse_with_context(&text, m, context),
             Value::Scalar(Interval, text) => Interval.parse(&text, m),
             _ => Err(SqlError::new("XX000", "invalid interval conversion")),
         };
@@ -1116,7 +1116,7 @@ pub fn cast_context(
         return match value {
             Value::Null => Ok(Value::Null),
             Value::Text(text) | Value::Scalar(super::discovery::Kind::Time, text) => {
-                time.parse(&text, i32::from(p))
+                time.parse_with_context(&text, i32::from(p), context)
             }
             _ => Err(SqlError::new("XX000", "invalid time conversion")),
         };
@@ -1139,7 +1139,7 @@ pub fn cast_context(
         super::discovery::validate_cast(source, target)?;
         return match (value, target) {
             (Value::Null, _) => Ok(Value::Null),
-            (Value::Text(s), Type::Scalar(k)) => k.parse_styled(&s, -1, context.standard_interval),
+            (Value::Text(s), Type::Scalar(k)) => k.parse_with_context(&s, -1, context),
             (v, _) if source == target => Ok(v),
             (Value::Scalar(super::discovery::Kind::Xid8, s), super::txid::XID) => {
                 Ok(Value::Scalar(
