@@ -71,12 +71,13 @@ impl Op {
         } else {
             b
         };
-        if !matches!((a.ty, b.ty), (Multi, Multi | Single) | (Single, Multi))
-            && !matches!(
-                (self, a.ty, b.ty),
-                (Self::Contains, Multi, Type::Int4) | (Self::Contained, Type::Int4, Multi)
-            )
-        {
+        if !matches!(
+            (a.ty.domain_base(), b.ty.domain_base()),
+            (Multi, Multi | Single) | (Single, Multi)
+        ) && !matches!(
+            (self, a.ty.domain_base(), b.ty.domain_base()),
+            (Self::Contains, Multi, Type::Int4) | (Self::Contained, Type::Int4, Multi)
+        ) {
             return Err(SqlError::new("42883", "incompatible multirange operands"));
         }
         Ok(Bound {

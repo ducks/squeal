@@ -1,0 +1,15 @@
+what = "Enforce integer multirange domain checks on canonical outer bounds."
+why = "The multirangetypes regression checks an upper bound before testing containment."
+how = "Keep the domain identity in the registry and apply the constraint to the first or last component after normalization and during recovery."
+backup = "Reject unsupported constraint expressions and preserve integer range behavior."
+[context]
+id = "471-multirange-domains"
+status = "complete"
+branch = "feat/multirange-domains"
+depends_on = ["420-range-domain-checks","454-int4multirange-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/multirangetypes.c","src/backend/utils/adt/domains.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare checked and plain integer multirange domains, containment, writes and restart against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_domains.py"]
+evidence = ["docs/MULTIRANGE-DOMAINS.md"]
