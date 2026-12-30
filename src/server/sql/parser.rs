@@ -5707,6 +5707,10 @@ impl Parser<'_> {
         if self.eat("with") {
             return self.recursive_select().map(Statement::Select);
         }
+        if self.eat("values") {
+            let query = self.values_query(false)?;
+            return self.select_tail(query).map(Statement::Select);
+        }
         if self.eat("table") {
             let source = self.table_scan()?;
             return self
@@ -7478,7 +7482,7 @@ impl Parser<'_> {
         if matches!(self.tokens.get(self.cursor).map(|t| &t.kind),
             Some(TokenKind::Word(word)) if matches!(word.as_str(),
                 "analyse" | "analyze" | "call" | "close" | "commit" | "discard" |
-                "fetch" | "import" | "merge" | "move" | "rollback" | "values"))
+                "fetch" | "import" | "merge" | "move" | "rollback"))
             || self.is("(")
         {
             Err(SqlError::new("0A000", "statement is not supported"))

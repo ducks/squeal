@@ -12,6 +12,7 @@ pub enum Operation {
     Setting,
     Convert,
     Timestamp,
+    AtTimestamp,
     Calendar(calendar::Function),
 }
 
@@ -136,7 +137,7 @@ pub(super) fn evaluate(
     if values.contains(&Value::Null) {
         return Ok(Value::Null);
     }
-    if op == Operation::Timestamp {
+    if matches!(op, Operation::Timestamp | Operation::AtTimestamp) {
         return timestamp::evaluate(&values, ctx);
     }
     if let Operation::Calendar(function) = op {

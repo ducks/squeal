@@ -102,7 +102,7 @@ pub(super) fn plan(
         return scan.explain(query);
     }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
-        scan.explain(query)
+        scan.explain(query, context)
     } else {
         series_plan::explain(query, scans.hashagg)
     }
@@ -170,16 +170,16 @@ pub(super) fn expression(
     sources: &[SourcePlan<'_>],
     qualify: bool,
 ) -> Result<String> {
-    typed_expression(expr, sources, qualify, None)
+    typed_expression(expr, sources, qualify, EvaluationContext::default())
 }
 
 fn typed_expression(
     expr: &Bound,
     sources: &[SourcePlan<'_>],
     qualify: bool,
-    enums: Option<&crate::sql::enums::Registry>,
+    context: EvaluationContext,
 ) -> Result<String> {
-    let render = |e| typed_expression(e, sources, qualify, enums);
+    let render = |e| typed_expression(e, sources, qualify, context);
     Ok(match &expr.kind {
         Kind::Column(i) => {
             let col = sources
@@ -225,7 +225,8 @@ fn typed_expression(
             let crate::sql::ranges::Kind::User(oid, _) = r.kind else {
                 return Err(unsupported());
             };
-            let name = &enums
+            let name = &context
+                .enums
                 .and_then(|registry| registry.definitions.get(&oid))
                 .ok_or_else(unsupported)?
                 .name;
@@ -251,12 +252,25 @@ fn typed_expression(
             let (op, a, b) = gist::range::condition(expr).ok_or_else(unsupported)?;
             format!("({} {op} {})", render(a)?, render(b)?)
         }
+        Kind::Literal(value @ (Value::Timestamp(_) | Value::Timestamptz(_))) => {
+            view_definition::timestamp_literal(value, expr.ty, context)?
+        }
+        Kind::Zone(crate::sql::zone_call::Operation::AtTimestamp, args) => match args.as_slice() {
+            [value] => format!("({} AT LOCAL)", render(value)?),
+            [zone, value] => format!("({} AT TIME ZONE {})", render(value)?, render(zone)?),
+            _ => return Err(unsupported()),
+        },
+        Kind::Zone(crate::sql::zone_call::Operation::Timestamp, args) => {
+            let values = args.iter().map(render).collect::<Result<Vec<_>>>()?;
+            format!("timezone({})", values.join(", "))
+        }
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Literal(Value::Inet(ip)) => format!("'{}'::inet", ip.output(false)),
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
-            let name = &enums
+            let name = &context
+                .enums
                 .and_then(|r| r.definition(value.oid))
                 .ok_or_else(unsupported)?
                 .name;
@@ -344,9 +358,30 @@ pub(super) fn clauses(
     sources: &[SourcePlan<'_>],
     enums: Option<&crate::sql::enums::Registry>,
 ) -> Result<()> {
+    clauses_with_context(
+        lines,
+        depth,
+        name,
+        clauses,
+        sources,
+        EvaluationContext {
+            enums,
+            ..Default::default()
+        },
+    )
+}
+
+pub(super) fn clauses_with_context(
+    lines: &mut Vec<String>,
+    depth: usize,
+    name: &str,
+    clauses: &[&Bound],
+    sources: &[SourcePlan<'_>],
+    context: EvaluationContext,
+) -> Result<()> {
     let filters = clauses
         .iter()
-        .map(|filter| typed_expression(filter, sources, false, enums))
+        .map(|filter| typed_expression(filter, sources, false, context))
         .collect::<Result<Vec<_>>>()?;
     let text = match filters.as_slice() {
         [] => return Ok(()),

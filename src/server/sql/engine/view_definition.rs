@@ -47,23 +47,27 @@ fn render(
     catalog: &Catalog,
     context: BindingContext,
 ) -> Result<String> {
-    let [Source::Table(name, Some(alias))] = query.sources.as_slice() else {
-        return Err(unsupported());
-    };
     if query.filter.is_some()
         || query.offset.is_some()
         || query.limit.is_some()
         || query.distinct
-        || *alias != name.name
-        || !context.search_path.public_visible(None)
+        || !query.group_by.is_empty()
+        || query.having.is_some()
+        || !query.unions.is_empty()
+        || !query.distinct_on.is_empty()
     {
         return Err(unsupported());
     }
-    let columns = &catalog
-        .tables
-        .get(&name.name)
-        .ok_or_else(unsupported)?
-        .columns;
+    let (columns, from): (&[Column], _) = match query.sources.as_slice() {
+        [] => (&[], String::new()),
+        [Source::Table(name, Some(alias))]
+            if *alias == name.name && context.search_path.public_visible(None) =>
+        {
+            let table = catalog.tables.get(&name.name).ok_or_else(unsupported)?;
+            (&table.columns, format!("\n   FROM {}", quote(&name.name)))
+        }
+        _ => return Err(unsupported()),
+    };
     let mut fields = Vec::new();
     for (item, output) in query.items.iter().zip(outputs) {
         let Item::Expr(expr, _) = item else {
@@ -82,11 +86,7 @@ fn render(
         }
         fields.push(text);
     }
-    let mut text = format!(
-        " SELECT {}\n   FROM {}",
-        fields.join(",\n    "),
-        quote(&name.name)
-    );
+    let mut text = format!(" SELECT {}{from}", fields.join(",\n    "));
     let mut keys = Vec::new();
     for (expr, desc) in &query.order {
         let mut key = match expr.kind {
@@ -124,6 +124,9 @@ fn expression(expr: &Expr, columns: &[Column], context: BindingContext) -> Resul
             [v, z] => Ok(format!("({} AT TIME ZONE {})", render(v)?, render(z)?)),
             _ => Err(unsupported()),
         },
+        ExprKind::Literal(value @ (Value::Timestamp(_) | Value::Timestamptz(_)), ty) => {
+            timestamp_literal(value, *ty, context.evaluation())
+        }
         ExprKind::Literal(Value::Text(value), Type::Text | Type::Unknown) => {
             Ok(format!("'{}'::text", value.replace(char::from(39), "''")))
         }
@@ -137,4 +140,18 @@ fn expression(expr: &Expr, columns: &[Column], context: BindingContext) -> Resul
         }
         _ => Err(unsupported()),
     }
+}
+
+pub(super) fn timestamp_literal(
+    value: &Value,
+    ty: Type,
+    context: EvaluationContext,
+) -> Result<String> {
+    let value = value.wire_with_context(context).ok_or_else(unsupported)?;
+    let ty = match ty {
+        Type::Timestamp(Some(p)) => format!("timestamp({p}) without time zone"),
+        Type::Timestamptz(Some(p)) => format!("timestamp({p}) with time zone"),
+        _ => ty.display_name().into(),
+    };
+    Ok(format!("'{}'::{ty}", value.replace('\'', "''")))
 }

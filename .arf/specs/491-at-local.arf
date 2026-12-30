@@ -1,0 +1,15 @@
+what = "Support top-level VALUES, print source-free timestamp views and explain timezone scan conditions."
+why = "The timestamptz.sql local-zone transaction aborts at the first VALUES query. The subsequent timezone filter cannot be printed by EXPLAIN."
+how = "Route VALUES through the bounded row-set parser. Preserve session timezone and DateStyle when rendering stored timestamps and typed scan predicates."
+backup = "Keep unknown view and plan expressions explicit. Preserve the scan planner's distinction between column keys and computed expressions."
+[context]
+id = "491-at-local"
+status = "complete"
+branch = "feat/at-local"
+depends_on = ["437-timestamp-at-zone"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/backend/utils/adt/ruleutils.c","src/backend/parser/gram.y","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare the local zone transaction, timestamp view definition, view rows, and the indexed table scan block with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/at_local.py && python3 tests/timestamp_at_zone.py && python3 tests/time_zones.py"]
+evidence = ["docs/AT-LOCAL.md"]

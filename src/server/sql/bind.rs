@@ -2160,7 +2160,13 @@ fn bind_scalar(
         ExprKind::AtZone(args) => {
             let mut values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
             values.reverse();
-            return super::zone_call::bind("timezone", values, expr.position, context);
+            // Preserve the infix spelling in EXPLAIN, including unary AT LOCAL.
+            use super::zone_call::Operation;
+            let mut call = super::zone_call::bind("timezone", values, expr.position, context)?;
+            if let Kind::Zone(op @ Operation::Timestamp, _) = &mut call.kind {
+                *op = Operation::AtTimestamp;
+            }
+            return Ok(call);
         }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
