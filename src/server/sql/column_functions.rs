@@ -331,35 +331,36 @@ pub(super) fn format_type(
     if let Some(super::array::Element::Domain(d)) = registry.enum_array(oid) {
         return Ok(format!("{}[]", format_type(d.oid() as u32, None, context)?));
     }
-    let name =
-        if let Some(definition) = registry.definitions.get(&oid).filter(|d| d.range.is_none()) {
-            super::regclass::quote(&definition.name)
-        } else if let Some(kind) = registry.multirange(oid) {
-            let def = &registry.definitions[&(kind.range().oid() as u32)];
-            if def.companion_schema.is_some() {
-                return Ok(def.companion_sql());
-            }
-            def.companion_sql()
-        } else if registry.hstore_oid() == Some(oid) {
-            "hstore".into()
-        } else {
-            let name = if registry.vector.type_oid(Dense) == Some(oid) {
-                "vector"
-            } else if registry.vector.type_oid(Half) == Some(oid) {
-                "halfvec"
-            } else {
-                return Ok("???".into());
-            };
-            match modifier {
-                Some(n) if n > 0 => format!("{name}({n})"),
-                _ => name.into(),
-            }
-        };
-    Ok(if context.search_path == super::SearchPath::Empty {
-        format!("public.{name}")
+    let name = if let Some(definition) = registry.definitions.get(&oid) {
+        super::regclass::quote(&definition.name)
+    } else if let Some(kind) = registry.multirange(oid) {
+        let def = &registry.definitions[&(kind.range().oid() as u32)];
+        if def.companion_schema.is_some() {
+            return Ok(def.companion_sql());
+        }
+        def.companion_sql()
+    } else if registry.hstore_oid() == Some(oid) {
+        "hstore".into()
     } else {
-        name
-    })
+        let name = if registry.vector.type_oid(Dense) == Some(oid) {
+            "vector"
+        } else if registry.vector.type_oid(Half) == Some(oid) {
+            "halfvec"
+        } else {
+            return Ok("???".into());
+        };
+        match modifier {
+            Some(n) if n > 0 => format!("{name}({n})"),
+            _ => name.into(),
+        }
+    };
+    Ok(
+        if super::regtype::visible(oid, context) == Value::Bool(false) {
+            format!("public.{name}")
+        } else {
+            name
+        },
+    )
 }
 
 fn format_builtin(ty: Type, modifier: Option<i32>) -> Result<String> {

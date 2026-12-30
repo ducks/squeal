@@ -1,5 +1,70 @@
 use super::{column_functions, enums, parser, types::*};
 
+pub(super) fn information_schema(ty: Type) -> bool {
+    matches!(
+        ty,
+        Type::Domain(_) | Type::Array(super::array::Element::Domain(_))
+    )
+}
+
+pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
+    use super::vector_catalog::Kind::{Dense, Half};
+    let registry = context.enums.unwrap_or_else(|| enums::empty_registry());
+    let builtin = || super::functions::input_functions().map(|(ty, _)| ty);
+    let namespace = |name: &str| {
+        context.path_text.and_then(|path| {
+            path.split(',')
+                .position(|s| s.trim().trim_matches('"') == name)
+        })
+    };
+    let public = namespace("public").or_else(|| {
+        (context.path_text.is_none() && context.search_path.public_visible(None)).then_some(0)
+    });
+    let info = namespace("information_schema");
+    // Supported user paths always search pg_catalog implicitly first.
+    if let Some(ty) = builtin().find(|ty| ty.oid() as u32 == oid) {
+        if !information_schema(ty) {
+            return Value::Bool(true);
+        }
+        let shadowed = matches!((public, info), (Some(p), Some(i)) if p < i)
+            && (registry.resolve(None, ty.name()).is_some()
+                || registry.multirange_named(ty.name()).is_some()
+                || registry
+                    .definitions
+                    .values()
+                    .any(|d| d.array_oid.is_some() && d.array_name() == ty.name()));
+        return Value::Bool(info.is_some() && !shadowed);
+    }
+    let name = if let Some(d) = registry.definitions.get(&oid) {
+        d.name.clone()
+    } else if let Some(d) = registry
+        .definitions
+        .values()
+        .find(|d| d.multirange_oid == Some(oid))
+    {
+        d.companion_name()
+    } else if let Some(d) = registry
+        .definitions
+        .values()
+        .find(|d| d.array_oid == Some(oid))
+    {
+        d.array_name()
+    } else if registry.hstore_oid() == Some(oid)
+        || [Dense, Half]
+            .into_iter()
+            .any(|kind| registry.vector.type_oid(kind) == Some(oid))
+    {
+        return Value::Bool(public.is_some());
+    } else {
+        return Value::Null;
+    };
+    let info_first = matches!((public, info), (Some(p), Some(i)) if i < p);
+    Value::Bool(
+        public.is_some()
+            && !builtin().any(|ty| (info_first || !information_schema(ty)) && ty.name() == name),
+    )
+}
+
 pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
     if name == "-" {
         return Ok(0);

@@ -57,6 +57,7 @@ pub enum Kind {
     CaseMap(super::collation::Transform, Box<Bound>),
     Md5(Box<Bound>),
     TableIsVisible(Box<Bound>),
+    TypeIsVisible(Box<Bound>),
     PartitionRoot(Box<Bound>),
     PartitionKeyDef(Box<Bound>),
     Publishable(Box<Bound>),
@@ -204,6 +205,7 @@ pub(super) fn validate_enum_references(
         | Kind::PartitionKeyDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
+        | Kind::TypeIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
@@ -339,6 +341,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::PartitionKeyDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
+        | Kind::TypeIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
@@ -2982,9 +2985,11 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if named(name) == Some(Function::TableIsVisible) {
+            if let Some(visible @ (Function::TableIsVisible | Function::TypeIsVisible)) =
+                named(name)
+            {
                 let invalid = || {
-                    SqlError::new("42883", "pg_table_is_visible requires one oid argument")
+                    SqlError::new("42883", format!("{name} requires one oid argument"))
                         .at(expr.position)
                 };
                 let [arg] = args.as_slice() else {
@@ -3000,11 +3005,17 @@ fn bind_scalar(
                         | Type::Int8
                         | Type::Regclass
                         | Type::Regproc
+                        | Type::Regtype
                 ) {
                     return Err(invalid());
                 }
+                let input = Box::new(coerce(input, Type::Oid)?);
                 return Ok(Bound {
-                    kind: Kind::TableIsVisible(Box::new(coerce(input, Type::Oid)?)),
+                    kind: if visible == Function::TypeIsVisible {
+                        Kind::TypeIsVisible(input)
+                    } else {
+                        Kind::TableIsVisible(input)
+                    },
                     ty: Type::Bool,
                     label: name.clone(),
                 });
@@ -4773,6 +4784,16 @@ fn evaluate_scalar(
                     Value::Integer(i64::from(dim.lower) + dim.length as i64 - 1)
                 }),
             _ => return Err(SqlError::new("XX000", "invalid array_upper arguments")),
+        },
+        Kind::TypeIsVisible(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(oid) => super::regtype::visible(oid as u32, context),
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "invalid pg_type_is_visible argument",
+                ));
+            }
         },
         Kind::TableIsVisible(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,

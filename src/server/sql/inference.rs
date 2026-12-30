@@ -304,6 +304,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::PartitionKeyDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
+        | Kind::TypeIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
