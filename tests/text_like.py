@@ -7,7 +7,7 @@ from pathlib import Path
 from copy_cases import copy, error_code, frames, query
 from extended_protocol_reference import Client
 from search_path_reference import rows
-from storage import Server
+from storage import ROOT, Server
 from transaction_timeout_reference import reference
 
 
@@ -17,7 +17,11 @@ def observe(port, restart=False):
         def sql(statement, code=None):
             events = query(client, statement)
             assert error_code(events) == code, (statement, events)
-            results.append((statement, code, rows(events)))
+            diagnostics = [tuple(e['fields'].get(k) for k in 'CMH') for e in events
+                           if e['tag'] == 'E' and code == '22025']
+            columns = [(c['name'], c['oid'], c['modifier']) for event in events if event['tag'] == 'T'
+                       for c in event['columns']] if code is None else []
+            results.append((statement, code, rows(events), columns, diagnostics))
 
         def check_copy(data, code=None):
             events = copy(client, 'fields', data.encode(), chunk=1)
@@ -41,6 +45,45 @@ def observe(port, restart=False):
             ('abc', 'x\\', None), ('', '\\', None), ('a', '%_\\', '22025'),
         ]:
             sql(f"SELECT '{text}' LIKE '{pattern}'", code)
+
+        # Run the pinned pattern block, including the primary-key scans.
+        source = ROOT / '.cache/reference/postgresql-18.7/src/test/regress/sql/strings.sql'
+        block = [s for s in source.read_text().splitlines()[414:538] if s and not s.startswith('--')]
+        assert len(block) == 70 and block[-1] == 'DROP TABLE texttest, byteatest;'
+        for statement in block:
+            sql(statement)
+
+        sql(r"SELECT 'a\b' LIKE 'a\b' ESCAPE '', 'a\b' ILIKE 'A#\B' ESCAPE '#'")
+        sql(r"SELECT 'a\b' LIKE 'a\\b' ESCAPE '\', 'a#b' LIKE 'a##b' ESCAPE '#'")
+        sql("SELECT 'A%b' ILIKE 'aX%B' ESCAPE 'X', 'aXb' NOT ILIKE 'ax_' ESCAPE 'X'")
+        sql("SELECT '雪_' LIKE '雪é_' ESCAPE 'é', 'é雪' NOT LIKE 'é雪雪' ESCAPE '雪'")
+        sql("SELECT 'a' LIKE 'a#' ESCAPE '#', 'a' LIKE 'x#' ESCAPE '#'")
+        sql("SELECT 'a' LIKE '%' ESCAPE NULL, NULL ILIKE '%' ESCAPE '', 'a' LIKE NULL ESCAPE '##'")
+        sql("SELECT 'x' LIKE 'a' ESCAPE '##'", '22025')
+        sql("SELECT 'xy' NOT ILIKE 'x#' ESCAPE '#'", '22025')
+        sql("SELECT 'abc'::bytea ILIKE '_b_'::bytea", '42883')
+        sql("SELECT 'abc'::bytea LIKE '_b_'::bytea ESCAPE '##'::bytea", '22025')
+        sql(r"SELECT '\x00ff5f'::bytea LIKE '\x5f5fff5f'::bytea ESCAPE '\xff'::bytea")
+        sql(r"SELECT '\xc3a9'::bytea LIKE '_', '\xc3a9'::bytea LIKE '__'")
+        sql(r"SELECT like_escape('a#_\##', '#'), like_escape('\x005cff'::bytea, '\x00'::bytea)")
+        sql("CREATE TABLE patterns (id int, s text, pat text, esc varchar(8))")
+        sql(r"INSERT INTO patterns VALUES (1,'a%b','a!%b','!'),(2,'AB','a_','é'),"
+            r"(3,'\c','\_',''),(4,'a','_',NULL),(5,'🐝%','_🐝%','🐝')")
+        sql("SELECT id, s LIKE pat ESCAPE esc, s NOT ILIKE pat ESCAPE esc FROM patterns ORDER BY id")
+        sql("SELECT id FROM patterns WHERE s ILIKE pat ESCAPE esc AND id > 1 ORDER BY id")
+        for stmt, oids, args in [
+            ('SELECT $1 ILIKE $2 ESCAPE $3', [25, 25, 25], [b'A_', b'a#_', b'#']),
+            ('SELECT $1 LIKE $2::bytea ESCAPE $3', [17, 17, 17], [b'\xff%', b'_\0%', b'\0']),
+        ]:
+            assert error_code(client.parse(stmt)) is None
+            events = client.describe('S')
+            assert events[0]['parameter_oids'] == oids, events
+            events += client.bind(args, [1], [1])
+            events += client.describe('P')
+            events += client.execute()
+            assert error_code(events) is None, events
+            results.append((stmt, frames(events)))
+            client.sync()
 
         texts = ['', 'a', 'aaab', 'aβb', 'ABC', 'Äb', 'AβB', 'a\u0301', '雪𐐀', 'a_b', 'a%b', 'a\\b', 'a\nb']
         patterns = ['', '%', '_', '__', 'a_', '%b', '_%_', 'a%b', '%%%a%%_b', 'a%a%b',

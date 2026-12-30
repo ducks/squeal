@@ -1,0 +1,15 @@
+what = "Implement LIKE and ILIKE ESCAPE, and binary LIKE."
+why = "The text and bytea pattern predicates in strings.sql fail to parse ESCAPE or bind bytea operands."
+how = "Normalize explicit escape expressions before bounded wildcard matching. Match UTF-8 characters for text and individual bytes for bytea."
+backup = "Keep C-locale ILIKE and existing work limits. Reject binary ILIKE and invalid escape lengths."
+[context]
+id = "496-like-escape"
+status = "complete"
+branch = "feat/like-escape"
+depends_on = ["011b167-search-ilike"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/backend/utils/adt/like.c","src/backend/utils/adt/like_match.c","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare strings.sql LIKE section with PostgreSQL and extend with NULL, invalid and dynamic escapes and non-UTF8 bytea."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/text_like.py"]
+evidence = ["docs/LIKE-ESCAPE.md"]

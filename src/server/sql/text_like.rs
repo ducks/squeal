@@ -6,28 +6,76 @@ fn invalid_escape() -> SqlError {
     SqlError::new("22025", "LIKE pattern must not end with escape character")
 }
 
+// SQL ESCAPE rewrites the pattern before any ILIKE case conversion.
+// A trailing escape is retained: its error depends on how far matching gets.
+pub(super) fn normalize<T: Eq + Copy + From<u8>, R: Default + Extend<T> + AsRef<[u8]>>(
+    pattern: impl Iterator<Item = T>,
+    mut escape: impl Iterator<Item = T>,
+) -> Result<R> {
+    let marker = escape.next();
+    if escape.next().is_some() {
+        return Err(SqlError::new("22025", "invalid escape string")
+            .hint("Escape string must be empty or one character."));
+    }
+    let slash = T::from(b'\\');
+    let mut result = R::default();
+    let mut quoted = false;
+    for unit in pattern {
+        if !quoted && Some(unit) == marker {
+            result.extend([slash]);
+            quoted = true;
+        } else {
+            if !quoted && unit == slash {
+                result.extend([slash]);
+            }
+            result.extend([unit]);
+            quoted = false;
+        }
+        if result.as_ref().len() > 32 * 1024 * 1024 {
+            return Err(SqlError::new(
+                "54000",
+                "escaped pattern exceeds 32 MiB limit",
+            ));
+        }
+    }
+    Ok(result)
+}
+
 pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
-    let mut text = text.chars();
-    let mut pattern = pattern.chars();
+    wildcard(text.chars(), pattern.chars())
+}
+
+pub(super) fn matches_bytes(text: &[u8], pattern: &[u8]) -> Result<bool> {
+    // A one-to-one mapping preserves arbitrary bytes, including NUL.
+    wildcard(
+        text.iter().copied().map(char::from),
+        pattern.iter().copied().map(char::from),
+    )
+}
+
+fn wildcard<I: Iterator<Item = char> + Clone>(text: I, pattern: I) -> Result<bool> {
+    let mut text = text.peekable();
+    let mut pattern = pattern.peekable();
     let mut retry = None;
     // Remember only the latest %. Earlier matches can stay fixed because this
     // wildcard can absorb any extra characters. Bound repeated suffix probes.
     for _ in 0..MAX_STEPS {
-        if text.as_str().is_empty() {
+        if text.peek().is_none() {
             return Ok(pattern.all(|c| c == '%'));
         }
         match pattern.next() {
             Some('%') => {
                 // PostgreSQL consumes adjacent wildcards before checking for
                 // a dangling escape, even when the last _ exhausts the input.
-                while pattern.as_str().starts_with(['%', '_']) {
+                while matches!(pattern.peek(), Some('%' | '_')) {
                     if pattern.next() == Some('_') && text.next().is_none() {
                         return Ok(false);
                     }
                 }
-                match pattern.as_str() {
-                    "" => return Ok(true),
-                    "\\" => return Err(invalid_escape()),
+                let mut probe = pattern.clone();
+                match probe.next() {
+                    None => return Ok(true),
+                    Some('\\') if probe.next().is_none() => return Err(invalid_escape()),
                     _ => retry = Some((text.clone(), pattern.clone())),
                 }
                 continue;

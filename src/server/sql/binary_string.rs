@@ -46,6 +46,14 @@ pub(super) fn bind(
         (Function::ToBin64 | Function::ToOct64 | Function::ToHex64, [_]) => {
             (vec![Type::Int8], Type::Text)
         }
+        (Function::LikeEscape, [pattern, escape]) => {
+            let ty = if [pattern.ty, escape.ty].contains(&Type::Bytea) {
+                Type::Bytea
+            } else {
+                Type::Text
+            };
+            (vec![ty, ty], ty)
+        }
         (Function::Chr, [_]) => (vec![Type::Int4], Type::Text),
         (Function::RegexpMatch | Function::RegexpSplitToArray, [_, _] | [_, _, _]) => (
             vec![Type::Text; args.len()],
@@ -148,6 +156,13 @@ pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
         (Function::ToBin64, [Value::Integer(n)]) => Ok(Value::Text(format!("{n:b}"))),
         (Function::ToOct64, [Value::Integer(n)]) => Ok(Value::Text(format!("{n:o}"))),
         (Function::ToHex64, [Value::Integer(n)]) => Ok(Value::Text(format!("{n:x}"))),
+        (Function::LikeEscape, [Value::Text(pattern), Value::Text(escape)]) => {
+            super::text_like::normalize(pattern.chars(), escape.chars()).map(Value::Text)
+        }
+        (Function::LikeEscape, [Value::Bytes(pattern), Value::Bytes(escape)]) => {
+            super::text_like::normalize(pattern.iter().copied(), escape.iter().copied())
+                .map(Value::Bytes)
+        }
         (Function::Chr, [Value::Integer(n)]) => {
             if *n < 0 {
                 return Err(SqlError::new("22023", "character number must be positive"));
