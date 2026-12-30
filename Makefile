@@ -405,6 +405,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/wide_characters.py
 	python3 tests/scalar_blocks.py
 	python3 tests/base_comparisons.py
+	python3 tests/routine_languages.py
 	python3 tests/sequence_publication.py
 	python3 tests/command_ids.py
 	python3 tests/numerology.py
