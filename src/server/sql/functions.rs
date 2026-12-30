@@ -5,6 +5,7 @@ pub enum Function {
     ShobjDescription = 1993,
     ObjDescription = 1215,
     PgGetIndexdef = 1643,
+    PgGetRuledef = 2504,
     PgGetConstraintdef = 1387,
     ColDescription = 1216,
     PgGetExpr = 1716,
@@ -244,6 +245,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("shobj_description", Function::ShobjDescription),
     ("obj_description", Function::ObjDescription),
     ("pg_get_indexdef", Function::PgGetIndexdef),
+    ("pg_get_ruledef", Function::PgGetRuledef),
     ("pg_get_constraintdef", Function::PgGetConstraintdef),
     ("col_description", Function::ColDescription),
     ("pg_get_expr", Function::PgGetExpr),
@@ -887,6 +889,7 @@ mod tests {
                 | Function::ToTsVector
                 | Function::SetWeight
                 | Function::ArrayPosition
+                | Function::PgGetRuledef
                 | Function::FormatType
                 | Function::ShobjDescription
                 | Function::ObjDescription

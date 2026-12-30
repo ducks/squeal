@@ -21,6 +21,13 @@ pub(super) fn bind(args: &[Expr], catalog: &Catalog, context: BindingContext) ->
             input_with_path(name, Some(&catalog.relation_names()), context.search_path)?
         }
         ExprKind::Literal(Value::Relation(oid), _) => *oid,
+        ExprKind::Cast(_, Type::Oid, ..) | ExprKind::Literal(_, Type::Oid) => {
+            let bound = bind::bind_with_context(name, &[], context)?;
+            let Kind::Literal(Value::Integer(oid)) = bound.kind else {
+                return Err(unsupported());
+            };
+            u32::try_from(oid).map_err(|_| unsupported())?
+        }
         _ => return Err(unsupported()),
     };
     let mut result = Value::Null;
@@ -41,7 +48,7 @@ pub(super) fn bind(args: &[Expr], catalog: &Catalog, context: BindingContext) ->
     })
 }
 
-fn render(
+pub(super) fn render(
     query: &Select,
     outputs: &[Column],
     catalog: &Catalog,
@@ -60,9 +67,9 @@ fn render(
     }
     let (columns, from): (&[Column], _) = match query.sources.as_slice() {
         [] => (&[], String::new()),
-        [Source::Table(name, Some(alias))]
-            if *alias == name.name && context.search_path.public_visible(None) =>
-        {
+        // Attribute slots are unambiguous in a single-source projection.
+        // Use the relation's current name even after an identity-preserving rename.
+        [Source::Table(name, Some(_))] if context.search_path.public_visible(None) => {
             let table = catalog.tables.get(&name.name).ok_or_else(unsupported)?;
             (&table.columns, format!("\n   FROM {}", quote(&name.name)))
         }
@@ -115,6 +122,25 @@ fn expression(expr: &Expr, columns: &[Column], context: BindingContext) -> Resul
     let render = |child| expression(child, columns, context);
     match &expr.kind {
         ExprKind::Attribute(_, i, _) => Ok(quote(&columns.get(*i).ok_or_else(unsupported)?.name)),
+        ExprKind::Cast(arg, ty, ..)
+            if ty.is_numeric() || ty.base_type() == Type::Scalar(Scalar::Bpchar) =>
+        {
+            let text = render(arg)?;
+            if let ExprKind::Attribute(_, i, _) = arg.kind {
+                if columns
+                    .get(i)
+                    .is_some_and(|col| col.ty == *ty && ty.typmod() < 0)
+                {
+                    return Ok(text);
+                }
+            }
+            let target = crate::sql::column_functions::format_type(
+                ty.oid() as u32,
+                Some(ty.typmod()),
+                context.evaluation(),
+            )?;
+            Ok(format!("{text}::{target}"))
+        }
         ExprKind::Call(name, args) if matches!(name.as_str(), "timezone" | "current_setting") => {
             let values = args.iter().map(render).collect::<Result<Vec<_>>>()?;
             Ok(format!("{name}({})", values.join(", ")))

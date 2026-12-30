@@ -95,6 +95,7 @@ test-unique-indexes:
 	python3 tests/relative_dates.py
 	python3 tests/timestamp_at_zone.py
 	python3 tests/at_local.py
+	python3 tests/expression_plans.py
 	python3 tests/extended_zones.py
 	python3 tests/ancient_zones.py
 	python3 tests/zoned_trunc.py

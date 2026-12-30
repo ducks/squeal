@@ -3216,7 +3216,11 @@ fn bind_scalar(
                     );
                 }
             }
-            if let Some(f @ (Function::PgGetConstraintdef | Function::PgGetIndexdef)) = named(name)
+            if let Some(
+                f @ (Function::PgGetConstraintdef
+                | Function::PgGetIndexdef
+                | Function::PgGetRuledef),
+            ) = named(name)
             {
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::column_functions::catalog_definition(f, values, expr.position);

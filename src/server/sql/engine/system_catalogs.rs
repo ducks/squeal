@@ -132,7 +132,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 b'p'
             }),
             Value::Integer(table.map_or(0, |t| t.checks.len() as i64)),
-            Value::Bool(kind == b'v'),
+            Value::Bool(kind == b'v' || table.is_some_and(|t| !t.rules.is_empty())),
             Value::Bool(
                 referenced.contains(&oid)
                     || table.is_some_and(|t| !t.triggers.is_empty() || !t.foreign_keys.is_empty()),
