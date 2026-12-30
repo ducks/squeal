@@ -54,6 +54,8 @@ pub struct Definition {
     pub array_oid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multirange_oid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_oids: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,7 +72,10 @@ pub struct EnumValue {
     pub label: String,
 }
 
-pub(super) fn multirange_name(range: &str) -> String {
+pub(super) fn multirange_name(range: &str, supplied: Option<&str>) -> String {
+    if let Some(name) = supplied {
+        return name.to_owned();
+    }
     let mut name = if range.contains("range") {
         range.replacen("range", "multirange", 1)
     } else {
@@ -87,6 +92,10 @@ pub(super) fn multirange_name(range: &str) -> String {
 }
 
 impl Definition {
+    pub(super) fn companion_name(&self) -> String {
+        multirange_name(&self.name, self.companion.as_deref())
+    }
+
     pub(super) fn array_name(&self) -> String {
         let mut name = format!("_{}", self.name);
         while name.len() > MAX_NAME {
@@ -144,10 +153,20 @@ impl Registry {
             .find_map(|(oid, definition)| (definition.name == name).then_some(*oid))
     }
 
+    fn extension_type(&self, name: &str) -> bool {
+        use super::vector_catalog::Kind;
+        match name {
+            "hstore" => self.hstore_oid().is_some(),
+            "vector" => self.vector.type_oid(Kind::Dense).is_some(),
+            "halfvec" => self.vector.type_oid(Kind::Half).is_some(),
+            _ => false,
+        }
+    }
+
     pub fn multirange_named(&self, name: &str) -> Option<super::ranges::multirange::MultiKind> {
         self.definitions.values().find_map(|d| {
             let mid = d.multirange_oid?;
-            (multirange_name(&d.name) == name).then(|| self.multirange(mid))?
+            (d.companion_name() == name).then(|| self.multirange(mid))?
         })
     }
     pub fn multirange(&self, oid: u32) -> Option<super::ranges::multirange::MultiKind> {
@@ -259,7 +278,8 @@ impl Registry {
                 .definitions
                 .values()
                 .map(|definition| {
-                    224 + definition.name.len()
+                    248 + definition.name.len()
+                        + definition.companion.as_ref().map_or(0, String::len)
                         + definition.order_bytes()
                         + definition.label_oids.len() * 4
                         + definition
@@ -436,12 +456,22 @@ impl Registry {
             } else if !definition.label_oids.is_empty() {
                 return Err(invalid());
             }
+            if definition.companion.as_ref().is_some_and(|name| {
+                definition.multirange_oid.is_none()
+                    || name.is_empty()
+                    || name.len() > MAX_NAME
+                    || name.contains('\0')
+                    || name.starts_with('\u{1f}')
+            }) {
+                return Err(invalid());
+            }
             if let Some(mid) = definition.multirange_oid {
                 if !definition
                     .range
                     .is_some_and(super::ranges::Definition::has_companion)
                     || oid.checked_add(1) != Some(mid)
-                    || !names.insert(multirange_name(&definition.name))
+                    || self.extension_type(&definition.companion_name())
+                    || !names.insert(definition.companion_name())
                 {
                     return Err(invalid());
                 }
@@ -495,8 +525,9 @@ impl Registry {
         oid: u32,
         name: String,
         labels: Vec<String>,
-        range: Option<super::ranges::Definition>,
+        registration: Option<(super::ranges::Definition, Option<String>)>,
     ) -> Result<()> {
+        let (range, supplied) = registration.map_or((None, None), |(def, name)| (Some(def), name));
         if self.vector.installation().is_some_and(|v| {
             v.ids().contains(&oid) || matches!(name.as_str(), "vector" | "halfvec")
         }) {
@@ -528,8 +559,21 @@ impl Registry {
             ));
         }
         if range.is_some_and(super::ranges::Definition::has_companion) {
-            let companion = multirange_name(&name);
+            let companion = multirange_name(&name, supplied.as_deref());
+            if supplied.is_some() && companion == name {
+                let index = "pg_type_typname_nsp_index";
+                let mut duplicate = SqlError::new(
+                    "23505",
+                    format!(r#"duplicate key value violates unique constraint "{index}""#),
+                )
+                .detail(format!(
+                    "Key (typname, typnamespace)=({name}, 2200) already exists."
+                ));
+                duplicate.constraint = Some(index.to_owned().into());
+                return Err(duplicate);
+            }
             if companion == name
+                || self.extension_type(&companion)
                 || self.resolve(None, &companion).is_some()
                 || self.multirange_named(&companion).is_some()
                 || self
@@ -537,11 +581,14 @@ impl Registry {
                     .values()
                     .any(|d| d.array_oid.is_some() && d.array_name() == companion)
             {
-                return Err(
-                    SqlError::new("42710", format!("type \"{companion}\" already exists")).detail(
-                        format!("Failed while creating a multirange type for type \"{name}\"."),
-                    ),
-                );
+                let conflict =
+                    SqlError::new("42710", format!("type \"{companion}\" already exists"));
+                return Err(if supplied.is_some() {
+                    conflict
+                } else {
+                    conflict.detail(format!("Failed while creating a multirange type for type \"{name}\"."))
+                        .hint("You can manually specify a multirange type name using the \"multirange_type_name\" attribute.")
+                });
             }
         }
         if self.definitions.len() >= MAX_TYPES {
@@ -600,6 +647,7 @@ impl Registry {
                 relation: None,
                 array_oid: None,
                 multirange_oid: None,
+                companion: supplied,
                 label_oids: Vec::new(),
                 name,
                 labels,
@@ -780,7 +828,7 @@ mod tests {
                 16384,
                 "span".into(),
                 vec![],
-                Some(super::super::ranges::Definition::TextC),
+                Some((super::super::ranges::Definition::TextC, None)),
             )
             .unwrap();
         registry.insert(16385, "neighbor".into(), vec![]).unwrap();
@@ -850,6 +898,7 @@ mod tests {
                 relation: None,
                 array_oid: None,
                 multirange_oid: None,
+                companion: None,
                 label_oids: Vec::new(),
                 name: "mood".into(),
                 labels: vec![],
@@ -872,6 +921,7 @@ mod tests {
                 relation: None,
                 array_oid: None,
                 multirange_oid: None,
+                companion: None,
                 label_oids: Vec::new(),
                 name: "vector".into(),
                 labels: vec![],

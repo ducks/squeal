@@ -251,6 +251,20 @@ impl Op {
                     value.label = name.into();
                     return Ok(value);
                 }
+                let mismatch = match args.as_slice() {
+                    [arg] if arg.ty != target => match arg.ty {
+                        Type::Range(super::Kind::User(id, _)) => context
+                            .enums
+                            .and_then(|registry| registry.definitions.get(&id)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(def) = mismatch {
+                    let arg_name = crate::sql::regclass::quote(&def.name);
+                    return Err(SqlError::new("42883", format!("function {name}({arg_name}) does not exist"))
+                        .hint("No function matches the given name and argument types. You might need to add explicit type casts."));
+                }
                 let args = args
                     .into_iter()
                     .map(|arg| {

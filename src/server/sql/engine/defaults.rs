@@ -257,7 +257,7 @@ fn type_sql(ty: Type, catalog: &Catalog) -> Result<String> {
                 .definitions
                 .get(&(kind.range().oid() as u32))
                 .ok_or_else(|| limit("missing default multirange type"))?;
-            quote(&super::super::enums::multirange_name(&def.name))
+            quote(&def.companion_name())
         }
         Type::Enum(oid) | Type::Range(super::super::ranges::Kind::User(oid, _)) => quote(
             &catalog

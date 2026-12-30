@@ -404,9 +404,7 @@ impl Catalog {
                 || self.relation_oids.values().any(|value| value == oid)
                 || self.tables.contains_key(&definition.name)
                 || (definition.multirange_oid.is_some()
-                    && self
-                        .tables
-                        .contains_key(&super::super::enums::multirange_name(&definition.name)))
+                    && self.tables.contains_key(&definition.companion_name()))
             {
                 return Err(limit("invalid stored enum identity"));
             }
@@ -417,7 +415,7 @@ impl Catalog {
         &mut self,
         name: RelationName,
         labels: Vec<String>,
-        range: Option<crate::sql::ranges::Definition>,
+        range: Option<(crate::sql::ranges::Definition, Option<String>)>,
         actor: Option<u32>,
     ) -> Result<()> {
         let key = name.name.clone();
@@ -435,7 +433,7 @@ impl Catalog {
         &mut self,
         name: RelationName,
         labels: Vec<String>,
-        range: Option<super::super::ranges::Definition>,
+        range: Option<(super::super::ranges::Definition, Option<String>)>,
     ) -> Result<()> {
         name.require_public_write()?;
         let name = name.name;
@@ -448,10 +446,10 @@ impl Catalog {
         self.check_relation_oid_capacity()?;
         let oid = self.next_relation_oid.expect("checked allocator") as u32;
         let mut registry = self.enum_types().clone();
-        let count = match range {
+        let count = match &range {
             None => 2 + labels.len(),
-            Some(definition) if definition.has_companion() => {
-                let companion = super::super::enums::multirange_name(&name);
+            Some((definition, supplied)) if definition.has_companion() => {
+                let companion = super::super::enums::multirange_name(&name, supplied.as_deref());
                 if self.tables.contains_key(&companion) || self.views.contains_key(&companion) {
                     return Err(SqlError::new(
                         "42710",

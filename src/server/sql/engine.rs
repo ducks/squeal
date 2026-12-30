@@ -1710,8 +1710,14 @@ pub(super) fn execute_from(
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::CreateRange(name, spec) => {
+            let companion = spec.companion.clone();
             let definition = spec.resolve(catalog, context.search_path)?;
-            catalog.create_owned_type(name, vec![], Some(definition), context.role_oid)?;
+            catalog.create_owned_type(
+                name,
+                vec![],
+                Some((definition, companion)),
+                context.role_oid,
+            )?;
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::Savepoint(_)
