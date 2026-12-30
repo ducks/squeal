@@ -1100,7 +1100,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 137);
+        assert_eq!(types.rows.len(), 140);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -1158,8 +1158,8 @@ mod tests {
                 1266, 1560, 1561, 1562, 1563, 1700, 2202, 2203, 2204, 2205, 2206, 2275, 2276, 2277,
                 2283, 2950, 2951, 2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769, 3802,
                 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927,
-                4072, 4073, 4089, 4096, 4191, 5038, 5039, 5069, 12436, 12437, 12439, 12440, 12441,
-                12442, 12447, 12448, 12449, 12450
+                4072, 4073, 4089, 4096, 4191, 5038, 5039, 5069, 6150, 6151, 6157, 12436, 12437,
+                12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -1182,7 +1182,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            120
+            123
         );
         assert_eq!(
             types

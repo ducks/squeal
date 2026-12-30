@@ -28,3 +28,24 @@ AS is also checked before and after restart.
 Binary transfer of these array types, arrays of user-defined multiranges
 and multiranges whose subtype is itself an array remain unsupported.
 The whole upstream file still has differences.
+
+## Catalog integration (478)
+
+The SQL suite now queries OIDs 6150, 6151 and 6157 on both engines in text
+and binary result formats. This compares catalog fields including the array
+element OID and input procedure. Binary catalog fields are independent of
+binary array transfer. The native inventory checks now cover 140 types,
+including 123 base types. The generated type and extension caches exceeded
+the previous hstore reservation with these three rows. The fixed allowance
+is now 40 KiB. The existing test still checks that the charge covers the
+actual generated metadata and rows.
+
+```sh
+make lint
+RUST_MIN_STACK=8388608 make test
+make test-sql
+```
+
+Both inventory tests and the cache charge test passed. All 14 catalog
+protocol comparisons matched, with 2,108 statements matching across
+the SQL differential suite. The inventory covers a subset of pg_type.

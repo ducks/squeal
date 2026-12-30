@@ -1,0 +1,15 @@
+what = "Compare catalog fields for the three new multirange arrays."
+why = "The native type inventory assertion predates registration of these PostgreSQL array OIDs."
+how = "Include all three array OIDs in the live catalog comparison and track their names in the Squeal inventory. Account for the larger generated type cache in hstore."
+backup = "Keep the native inventory and PostgreSQL comparisons separate."
+[context]
+id = "478-multirange-array-inventory"
+status = "complete"
+branch = "feat/multirange-array-inventory"
+depends_on = ["476-multirange-arrays"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_type.dat"]
+acceptance = ["The live comparison and the explicit native inventory assertion pass."]
+validation = ["make test-sql","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/MULTIRANGE-ARRAYS.md"]

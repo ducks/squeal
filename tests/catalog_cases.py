@@ -6,7 +6,7 @@ from extended_protocol_reference import Client
 OIDS = '16, 18, 19, 20, 23, 24, 25, 26, 2275'
 SCALAR_AND_ARRAY_OIDS = (
     '22, 30, 1006, 1013, 142, 143, 600, 601, 602, 603, 604, 628, 629, 650, 651, 718, 719, 774, 775, 790, '
-    '791, 829, 1014, 1017, 1018, 1019, 1020, 1027, 1040, 1042, 1083, 1183, 1186, 1187, 1266, 2202, 2203, 2204, 2206, 3734, 3769, 4096, 4191'
+    '791, 829, 1014, 1017, 1018, 1019, 1020, 1027, 1040, 1042, 1083, 1183, 1186, 1187, 1266, 2202, 2203, 2204, 2206, 3734, 3769, 4096, 4191, 6150, 6151, 6157'
 )
 NAMES = "'bool', 'char', 'name', 'int8', 'int4', 'regproc', 'text', 'oid', 'cstring'"
 FIELDS = 't.oid, t.typname, t.typelem, t.typdelim, t.typinput, t.typtype, t.typbasetype'
@@ -127,6 +127,7 @@ def check_protocol(reference_port, squeal_port):
             ['4072', 'jsonpath'], ['4073', '_jsonpath'], ['4089', 'regnamespace'],
             ['4096', 'regrole'], ['4191', 'regcollation'],
             ['5038', 'pg_snapshot'], ['5039', '_pg_snapshot'], ['5069', 'xid8'],
+            ['6150', '_int4multirange'], ['6151', '_nummultirange'], ['6157', '_int8multirange'],
             ['12436', '_cardinal_number'], ['12437', 'cardinal_number'],
             ['12439', '_character_data'], ['12440', 'character_data'],
             ['12441', '_sql_identifier'], ['12442', 'sql_identifier'],

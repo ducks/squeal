@@ -202,7 +202,7 @@ impl HstoreInstallation {
     }
     pub fn bytes(&self) -> usize {
         // Includes fixed metadata/rows of the generated type and extension caches.
-        32 * 1024
+        40 * 1024
             + self.comment.as_ref().map_or(0, |text| 8 * text.len() + 128)
             + self
                 .functions
