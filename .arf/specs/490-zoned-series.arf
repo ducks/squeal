@@ -1,0 +1,15 @@
+what = "Generate series of timestamp instants and support date_add and date_subtract."
+why = "Calendar intervals can span daylight saving transitions in a different zone from the display zone."
+how = "Bind zoned overloads, resolve the zone during execution and share the existing calendar interval implementation."
+backup = "Preserve row budgets, strict nulls, checked arithmetic and timestamp without zone semantics."
+[context]
+id = "490-zoned-series"
+status = "complete"
+branch = "feat/zoned-series"
+depends_on = ["460-zoned-trunc","409-timestamp-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c","src/test/regress/sql/timestamptz.sql"]
+acceptance = ["Compare all pinned series and date_add and date_subtract cases, including Warsaw DST, errors and LIMIT, against PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/zoned_series.py"]
+evidence = ["docs/ZONED-SERIES.md"]

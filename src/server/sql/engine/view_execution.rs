@@ -54,7 +54,11 @@ pub(super) fn scan(
                 kind: SourceKind::Series(args),
                 ..
             },
-        ] if matches!(args.first().map(|arg| arg.ty), Some(Type::Timestamp(_))) => {
+        ] if matches!(
+            args.first().map(|arg| arg.ty),
+            Some(Type::Timestamp(_) | Type::Timestamptz(_))
+        ) =>
+        {
             return series::visit_until(args, &[], parameters, context, MAX_ROWS, |v| visit(&[v]));
         }
         [
