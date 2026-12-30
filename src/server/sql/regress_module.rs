@@ -1,6 +1,7 @@
 // Rust implementations of selected PostgreSQL regression extension exports.
 // Only the operator-supplied file is inspected. Never dlopen it.
 mod atomic;
+mod wide;
 use super::{routines::Signature, types::*};
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
@@ -78,6 +79,17 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
             ("test_atomic_ops", [], Bool)
                 | ("binary_coercible", [Oid, Oid], Bool)
                 | ("make_tuple_indirect", [Record], Record)
+                | ("test_valid_server_encoding", [Text], Bool)
+                | (
+                    "test_text_to_wchars",
+                    [Text, Text],
+                    Array(super::array::Element::Int4)
+                )
+                | (
+                    "test_wchars_to_text",
+                    [Text, Array(super::array::Element::Int4)],
+                    Text
+                )
                 | ("test_bytea_to_text", [Bytea], Text)
                 | ("test_text_to_bytea", [Text], Bytea)
                 | ("test_mblen_func", [Text, Text, Text, Int4], Int4)
@@ -135,6 +147,11 @@ fn binary_coercible(source: i64, target: i64) -> Result<bool> {
 pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext) -> Result<Value> {
     match (symbol, values) {
         ("test_atomic_ops", []) => atomic::run(),
+        ("test_valid_server_encoding", [Value::Text(name)]) => Ok(wide::valid(name)),
+        ("test_text_to_wchars", [Value::Text(name), text]) => wide::to_wide(name, text),
+        ("test_wchars_to_text", [Value::Text(name), Value::Array(array)]) => {
+            wide::from_wide(name, array)
+        }
         ("test_bytea_to_text", [Value::Bytes(b)]) => Ok(super::raw_text::datum(b.clone())),
         ("test_text_to_bytea", [value]) => {
             Ok(Value::Bytes(super::raw_text::bytes(value)?.to_vec()))

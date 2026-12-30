@@ -22,7 +22,7 @@ use super::types::{EvaluationContext, Result, SqlError, Type, Value, cast_contex
 use std::cmp::Ordering;
 
 const MAX_DIMENSIONS: usize = 6;
-const MAX_ELEMENTS: usize = 10_000;
+pub(super) const MAX_ELEMENTS: usize = 10_000;
 const MAX_INPUT: usize = 1024 * 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const PG_MAX_ELEMENTS: usize = 0x3fff_ffff / std::mem::size_of::<usize>();
