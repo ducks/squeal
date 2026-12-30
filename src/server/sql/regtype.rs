@@ -114,6 +114,10 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
         Some((schema, ty)) if schema.eq_ignore_ascii_case("pg_catalog") => ty,
         _ => trimmed,
     };
+    // The polymorphic pseudo-type is a reserved word in the SQL grammar.
+    if simple == "\"any\"" {
+        return Ok(Type::Any.oid() as u32);
+    }
     if let Some(ty) = super::type_metadata::supplemental().iter().find(|ty| {
         simple.eq_ignore_ascii_case(ty.name)
             || (ty.element != 0
@@ -122,19 +126,6 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
                     .is_some_and(|base| base.eq_ignore_ascii_case(ty.name.trim_start_matches('_'))))
     }) {
         return Ok(ty.oid);
-    }
-    // These catalog types are intentionally unavailable as ordinary column types.
-    for (ty, oid) in [
-        ("unknown", 705),
-        ("void", 2278),
-        ("record", 2249),
-        ("internal", 2281),
-    ] {
-        if trimmed.eq_ignore_ascii_case(ty)
-            || trimmed.eq_ignore_ascii_case(&format!("pg_catalog.{ty}"))
-        {
-            return Ok(oid);
-        }
     }
     let registry = context.enums.unwrap_or_else(|| enums::empty_registry());
     if context.search_path.public_visible(None) {

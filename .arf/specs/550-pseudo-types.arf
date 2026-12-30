@@ -1,0 +1,15 @@
+what = "Expose pinned pseudo-type identities and their support routines."
+why = "Procedure sanity checks inspect catalog types and cstring input and output procedures."
+how = "Generate pseudo-type descriptors and procedure links from PostgreSQL 18.7 and compare catalog lookups directly."
+backup = "Reject unsupported execution and keep pseudo-types metadata-only."
+[context]
+id = "550-pseudo-types"
+status = "complete"
+branch = "feat/pseudo-types"
+depends_on = ["549-upstream-metadata"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat","src/include/catalog/pg_type.dat","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare pseudo-type identities and procedure links to PostgreSQL, retaining existing executable type coverage."]
+validation = ["cargo build --bin squeal && python3 tests/type_metadata.py && python3 tests/type_sanity.py","make lint"]
+evidence = ["docs/PSEUDO-TYPES.md"]
