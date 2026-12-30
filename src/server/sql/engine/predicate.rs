@@ -410,6 +410,20 @@ fn integer_comparison(term: &Bound) -> bool {
         && integer_column(b).is_some()
 }
 
+// Only pass over infallible comparisons. A different term must be
+// evaluated in its original position even when a later key would fail.
+// The flag records whether other terms follow the key.
+pub(super) fn comma_key(filter: &Bound) -> Option<(&Bound, bool)> {
+    if let Kind::Binary(op, a, b) = &filter.kind {
+        if op == "and" {
+            return comma_key(a)
+                .map(|(key, _)| (key, true))
+                .or_else(|| comma_key(b));
+        }
+    }
+    (!integer_comparison(filter)).then_some((filter, false))
+}
+
 // Attach simple integer predicates as soon as their operands are available.
 // Preserve source order, original slots and the final WHERE recheck.
 pub(super) fn plan_chain(plan: &mut PreparedSelect<'_>) {

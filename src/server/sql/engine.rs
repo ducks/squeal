@@ -3086,11 +3086,33 @@ fn equality_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
     Some((l, r - width))
 }
 
+// Text and name keys use exact string equality. Keep full joins and
+// membership probes on their original integer-only key path.
+fn probe_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
+    if let Kind::Binary(op, a, b) = &on.kind {
+        if op == "=" && a.ty == b.ty && matches!(a.ty, Type::Text | Type::Name) {
+            if let (Kind::Column(x), Kind::Column(y)) = (&a.kind, &b.kind) {
+                let (l, r) = (*x.min(y), *x.max(y));
+                if l < width && r >= width {
+                    return Some((l, r - width));
+                }
+            }
+        }
+    }
+    equality_pair(on, width)
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum ProbeValue<'a> {
+    Number(i64),
+    Text(&'a str),
+}
+
 #[derive(Clone, Copy)]
 struct JoinKey(usize, Option<usize>);
 
 impl JoinKey {
-    fn extract(self, row: &[Value]) -> Option<(i64, Option<i64>)> {
+    fn extract(self, row: &[Value]) -> Option<(ProbeValue<'_>, Option<i64>)> {
         let integer = |i: usize| match row[i] {
             Value::Integer(n) => Some(n),
             Value::Procedure(oid)
@@ -3100,7 +3122,10 @@ impl JoinKey {
             _ => None,
         };
         Some((
-            integer(self.0)?,
+            match &row[self.0] {
+                Value::Text(s) => ProbeValue::Text(s),
+                _ => ProbeValue::Number(integer(self.0)?),
+            },
             match self.1 {
                 Some(i) => Some(integer(i)?),
                 None => None,
@@ -3139,7 +3164,7 @@ fn membership_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
 }
 
 fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
-    if let Some((l, r)) = equality_pair(on, width) {
+    if let Some((l, r)) = probe_pair(on, width) {
         return Some((JoinProbe::Direct(JoinKey(l, None)), JoinKey(r, None)));
     }
     let Kind::Binary(op, a, b) = &on.kind else {
@@ -3196,7 +3221,7 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     None
 }
 
-// Probe the first WHERE condition without moving any fallible or volatile expressions.
+// Probe a leading equality without moving any fallible or volatile expressions.
 fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
     if plan.plans.len() >= 3 {
         predicate::plan_chain(plan);
@@ -3211,18 +3236,11 @@ fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
     if a.rows.len().saturating_mul(b.rows.len()) <= MAX_ROWS {
         return;
     }
-    let Some(mut key) = plan.filter.as_ref() else {
+    let Some(filter) = &plan.filter else { return };
+    let Some((key, residual)) = predicate::comma_key(filter) else {
         return;
     };
-    let mut residual = false;
-    while let Kind::Binary(op, first, _) = &key.kind {
-        if op != "and" {
-            break;
-        }
-        key = first;
-        residual = true;
-    }
-    let Some((l, r)) = equality_pair(key, left.columns.len()) else {
+    let Some((l, r)) = probe_pair(key, left.columns.len()) else {
         return;
     };
     // NULL AND expr can still evaluate expr. Do not skip those pairs.
@@ -3316,7 +3334,9 @@ fn join_rows(
                     for value in values {
                         if let Value::Integer(n) = value {
                             if seen.insert(*n) {
-                                if let Some(indices) = buckets.get(&(group, Some(*n))) {
+                                if let Some(indices) =
+                                    buckets.get(&(ProbeValue::Number(group), Some(*n)))
+                                {
                                     scan.extend_from_slice(indices);
                                 }
                             }

@@ -38,6 +38,18 @@ def observe(port):
         for op in ("!=", "<>", "<", ">", "<=", ">="):
             check("SELECT l.a,l.b FROM links l,items i,items j "
                   f"WHERE l.a=i.id AND l.b=j.id AND i.id {op} j.id ORDER BY 1,2")
+        check("CREATE TABLE words(id int, word text, keyname name)")
+        check("INSERT INTO words SELECT i,i::text,i::text::name FROM generate_series(1,120) i")
+        check("INSERT INTO words VALUES (121,'8','8'),(122,'8','8'),(123,NULL,NULL)")
+        for column in ("word", "keyname"):
+            check("SELECT x.id,y.id FROM words x JOIN words y "
+                  f"ON x.{column}=y.{column} WHERE x.id<>y.id ORDER BY 1,2")
+            check("SELECT count(*) FROM words x LEFT JOIN words y "
+                  f"ON y.{column}=x.{column}")
+            check(f"SELECT x.id,y.id FROM words x, words y WHERE x.id<y.id "
+                  f"AND y.{column}=x.{column} ORDER BY 1,2")
+        check("SELECT p.oid,q.oid FROM pg_proc p, pg_proc q WHERE p.oid<>q.oid "
+              "AND p.proname=q.proname AND p.pronargs=q.pronargs AND p.proargtypes=q.proargtypes")
     return results
 
 
@@ -52,6 +64,15 @@ if __name__ == '__main__':
         sq = Server(base / 'native', base)
         try:
             actual = observe(sq.port)
+            with closing(Client(sq.port)) as client:
+                for sql in [
+                    "SELECT 1 FROM words a,words b WHERE 1/(a.id-b.id)>0 AND a.word=b.word",
+                    "SELECT 1 FROM words a,words b WHERE a.word=b.word AND 1/(a.id-b.id)>0",
+                ]:
+                    assert error_code(query(client, sql)) == "54000", sql
+                assert error_code(query(client, "UPDATE words SET word='same'")) is None
+                assert error_code(query(client, "SELECT 1 FROM words a,words b WHERE a.word=b.word")) == "54000"
+
         finally:
             sq.kill()
         for left, right in zip(expected, actual, strict=True):
