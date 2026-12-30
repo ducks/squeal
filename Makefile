@@ -590,6 +590,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/catalog_acl_arrays.py
 	python3 tests/default_privileges.py
 	python3 tests/type_ownership.py
+	python3 tests/multirange_owner.py
 	python3 tests/partition_tree.py
 	python3 tests/cursor_memory.py
 	python3 tests/double_casts.py

@@ -2049,6 +2049,13 @@ pub(super) fn execute_from(
                     _ => unreachable!(),
                 };
             require_writable(&name)?;
+            if let Some(actor) = context.role_oid {
+                for (_, ty, _, _) in &definitions {
+                    source_catalog
+                        .unwrap_or(catalog)
+                        .check_range_usage(*ty, actor)?;
+                }
+            }
             let name = name.name;
             if definitions
                 .iter()

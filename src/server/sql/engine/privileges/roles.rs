@@ -317,6 +317,7 @@ impl Catalog {
                     }
                     Command::AddColumn(n, col, ty, only) => {
                         candidate.require_public_alter_target(&n, context, "table")?;
+                        candidate.check_range_usage(ty, actor)?;
                         candidate.add_column(&n.name, &col, ty, only, actor, notices)?;
                         "ALTER TABLE"
                     }
@@ -695,6 +696,14 @@ impl Catalog {
                 }
                 "DROP ROLE"
             }
+            RangeOwner(ty, owner) => {
+                candidate.change_range_owner(ty, &owner, actor)?;
+                "ALTER TYPE"
+            }
+            RangeUsage(ty, name, grant) => {
+                candidate.range_usage(ty, &name, grant, actor)?;
+                if grant { "GRANT" } else { "REVOKE" }
+            }
             Owner(name, owner) => {
                 require_writable_with_path(&name, path, "table")?;
                 table_with_path(&candidate, &name, path)?;
@@ -711,6 +720,7 @@ impl Catalog {
             }
             SecurityLabel(_) => unreachable!(),
         };
+        candidate.enum_type_catalog.take();
         candidate.column_catalogs = Default::default();
         candidate.class_catalog.take();
         candidate.validate()?;

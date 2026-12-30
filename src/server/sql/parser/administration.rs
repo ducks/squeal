@@ -18,6 +18,8 @@ pub enum Administration {
     RenameRole(String, String),
     DropRole(String, bool),
     Owner(RelationName, String),
+    RangeOwner(Type, String),
+    RangeUsage(Type, String, bool),
     CreateDomain(
         RelationName,
         Type,

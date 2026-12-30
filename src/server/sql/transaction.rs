@@ -2110,6 +2110,11 @@ impl Session {
                     Statement::Analyze(target) => Some(target.clone()),
                     _ => None,
                 };
+                tx.working.check_temporary_range_drop(
+                    tx.temporary.as_deref(),
+                    &statement,
+                    context.role_oid,
+                )?;
                 let result = tx.committed.execute_working(
                     &mut tx.working,
                     statement,
@@ -2169,6 +2174,11 @@ impl Session {
                     return Ok((output, notice));
                 }
                 if write {
+                    catalog.catalog.check_temporary_range_drop(
+                        self.temporary.as_deref(),
+                        &statement,
+                        context.role_oid,
+                    )?;
                     let mut working = catalog.catalog.clone();
                     let mut identity = super::txid::Transaction::default();
                     let output = catalog.execute_working(
