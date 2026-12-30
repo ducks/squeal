@@ -50,8 +50,8 @@ def statements():
             yield f"SELECT date_part('{unit}', timestamptz '{stamp}')"
 
 
-if __name__ == '__main__':
-    sql = list(statements())
+def compare(statements, label):
+    sql = list(statements)
     with tempfile.TemporaryDirectory(prefix='squeal-zoned-parts-') as tmp:
         base = Path(tmp)
         pg = reference(base)
@@ -75,4 +75,8 @@ if __name__ == '__main__':
             else:
                 print(a, b)
         assert not errors, len(errors)
-        print(len(sql), 'zoned field statements matched PostgreSQL')
+        print(len(sql), label, 'statements matched PostgreSQL')
+
+
+if __name__ == '__main__':
+    compare(statements(), 'zoned field')

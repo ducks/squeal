@@ -10,7 +10,7 @@ an instant, not the original input zone or offset.
 - Finite instants from 4714-11-24 BC 00:00:00 UTC through
   294276-12-31 23:59:59.999999 UTC, plus positive and negative infinity.
   See [extended zone support](EXTENDED-ZONES.md) and [BC bounds](ANCIENT-ZONES.md).
-- Numeric ISO dates and times, at most six fractional digits, optional numeric
+- Numeric ISO dates and times, fractions rounded to microseconds, optional numeric
   offsets, `Z`, `UTC`, bundled regional zones, and the `epoch` literal.
 - Precision 0 through 6, comparisons, ordering, DISTINCT, conditional expressions,
   INSERT, text COPY, and casts involving timestamp, date and strings.

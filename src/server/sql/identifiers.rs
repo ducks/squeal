@@ -142,6 +142,7 @@ pub(super) fn bind(
                     arg.ty.numeric_base(),
                     Type::Date
                         | Type::Timestamp(_)
+                        | Type::Timestamptz(_)
                         | Type::Scalar(super::discovery::Kind::Interval)
                         | Type::Int8
                         | Type::Numeric
@@ -411,7 +412,10 @@ pub(super) fn evaluate(
         (Function::ParseIdent, [Value::Text(input)]) => parse(input, true),
         (Function::ParseIdent, [Value::Text(input), Value::Bool(strict)]) => parse(input, *strict),
         (Function::ToChar, [Value::Timestamp(d), Value::Text(mask)]) => {
-            timestamp_format::timestamp(*d, mask)
+            timestamp_format::timestamp(*d, mask, None)
+        }
+        (Function::ToChar, [Value::Timestamptz(d), Value::Text(mask)]) => {
+            timestamp_format::timestamp(*d, mask, Some(context.timezone))
         }
         (
             Function::ToChar,

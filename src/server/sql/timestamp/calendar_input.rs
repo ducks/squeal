@@ -220,12 +220,6 @@ pub(in crate::sql) fn decode(
             if !f.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(syntax());
             }
-            if zoned {
-                return Err(SqlError::new(
-                    "0A000",
-                    "timestamptz input supports at most six fractional digits",
-                ));
-            }
             let rounded = (format!("0.{f}").parse::<f64>().map_err(|_| syntax())? * 1e6)
                 .round_ties_even() as i64;
             t.truncate(t.len() - f.len() - 1);
