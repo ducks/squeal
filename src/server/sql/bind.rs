@@ -690,6 +690,16 @@ pub fn common_type(
             | (Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => {
                 Type::Float8
             }
+            (a, b)
+                if a.base_type() == super::clock_types::INTERVAL
+                    && b.base_type() == a.base_type() =>
+            {
+                if a == b {
+                    a
+                } else {
+                    a.base_type()
+                }
+            }
             (Type::Timestamp(_), Type::Timestamp(_)) => target,
             (Type::Timetz(_), Type::Timetz(_)) => Type::Timetz(None),
             (Type::Timestamptz(_), Type::Timestamptz(_)) => target,
@@ -875,6 +885,12 @@ pub(super) fn arithmetic(
     position: usize,
     context: BindingContext,
 ) -> Result<Bound> {
+    if matches!(a.ty, Type::IntervalModified(_)) {
+        a = coerce_with_context(a, super::clock_types::INTERVAL, context)?;
+    }
+    if matches!(b.ty, Type::IntervalModified(_)) {
+        b = coerce_with_context(b, super::clock_types::INTERVAL, context)?;
+    }
     if a.ty == super::money::TYPE || b.ty == super::money::TYPE {
         return super::money::bind_binary(op, a, b, position, context);
     }
@@ -1380,7 +1396,7 @@ fn bind_scalar(
                     label: "extract".into(),
                 });
             }
-            if input.ty != Type::Scalar(super::discovery::Kind::Interval) {
+            if input.ty.base_type() != Type::Scalar(super::discovery::Kind::Interval) {
                 return Err(
                     SqlError::new("0A000", "EXTRACT EPOCH requires an interval").at(expr.position)
                 );
@@ -1415,7 +1431,11 @@ fn bind_scalar(
                 }
                 bound = coerce(bound, Type::Float8)?;
             }
-            let ty = bound.ty;
+            let ty = if matches!(bound.ty, Type::IntervalModified(_)) {
+                super::clock_types::INTERVAL
+            } else {
+                bound.ty
+            };
             let supported = matches!(
                 ty,
                 Type::Int2
@@ -2601,7 +2621,7 @@ fn bind_scalar(
                 };
                 if let Some(op) = justify {
                     let input = child(&args[0])?;
-                    if matches!(input.ty, Type::Unknown | INTERVAL) {
+                    if matches!(input.ty.base_type(), Type::Unknown | INTERVAL) {
                         let input = coerce_with_context(input, INTERVAL, context)?;
                         return Ok(Bound {
                             kind: Kind::Justify(op, Box::new(input)),
@@ -2614,7 +2634,7 @@ fn bind_scalar(
             if local == "isfinite" && args.len() == 1 {
                 let input = child(&args[0])?;
                 if matches!(
-                    input.ty,
+                    input.ty.base_type(),
                     Type::Date
                         | Type::Timestamp(_)
                         | Type::Timestamptz(_)

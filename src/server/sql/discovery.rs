@@ -173,12 +173,12 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     {
         return Ok(());
     }
-    let source = if matches!(source, Type::TimeModified(_)) {
+    let source = if matches!(source, Type::TimeModified(_) | Type::IntervalModified(_)) {
         source.base_type()
     } else {
         source
     };
-    let target = if matches!(target, Type::TimeModified(_)) {
+    let target = if matches!(target, Type::TimeModified(_) | Type::IntervalModified(_)) {
         target.base_type()
     } else {
         target

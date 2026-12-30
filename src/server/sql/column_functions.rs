@@ -383,7 +383,7 @@ fn format_builtin(ty: Type, modifier: Option<i32>) -> Result<String> {
     })
 }
 
-fn interval(modifier: i32) -> Result<String> {
+pub(super) fn interval(modifier: i32) -> Result<String> {
     // PostgreSQL datetime.h field masks occupy the high half of interval typmods.
     let fields = match modifier >> 16 {
         0x0004 => " year",

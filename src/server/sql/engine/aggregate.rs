@@ -309,7 +309,7 @@ pub(super) fn bind_aggregate(
         }
         ("avg", [arg]) => {
             let input = bind_arg(arg)?;
-            let op = match input.ty.domain_base().numeric_base() {
+            let op = match input.ty.domain_base().base_type() {
                 INTERVAL => Operation::IntervalAverage,
                 Type::Numeric => Operation::Decimal(DecimalOp::Average),
                 Type::Int2 | Type::Int4 | Type::Int8 => Operation::Average,
@@ -324,7 +324,7 @@ pub(super) fn bind_aggregate(
         }
         ("\0distinct_count", [arg]) => {
             let input = bind_arg(arg)?;
-            if input.ty != Type::Scalar(crate::sql::discovery::Kind::Interval) {
+            if input.ty.base_type() != Type::Scalar(crate::sql::discovery::Kind::Interval) {
                 ordered_scalar(input.ty)?;
             }
             (Operation::DistinctCount, Some(input))
@@ -418,7 +418,7 @@ pub(super) fn bind_aggregate(
         }
         ("sum", [arg]) => {
             let argument = bind_arg(arg)?;
-            let operation = match argument.ty.domain_base().numeric_base() {
+            let operation = match argument.ty.domain_base().base_type() {
                 Type::Int2 | Type::Int4 => Operation::Sum(Type::Int8),
                 Type::Int8 => Operation::Sum(Type::Numeric),
                 INTERVAL => Operation::Sum(INTERVAL),

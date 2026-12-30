@@ -1,0 +1,15 @@
+what = "Parse interval field ranges and second precision for literals and casts."
+why = "The first interval mismatch interprets a field qualifier as a column alias."
+how = "Keep the field mask and precision in the interval type modifier, interpret bare input in the trailing field and truncate smaller components."
+backup = "Reject invalid field ranges and unsupported precisions explicitly."
+[context]
+id = "449-interval-qualifiers"
+status = "complete"
+branch = "feat/interval-qualifiers"
+depends_on = ["442-interval-justify"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/backend/utils/adt/datetime.c","src/backend/utils/adt/timestamp.c","src/test/regress/sql/interval.sql"]
+acceptance = ["Compare typed values, typmods, casts, nulls, invalid fields and overflow against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/interval_qualifiers.py","make lint"]
+evidence = ["docs/INTERVAL-QUALIFIERS.md"]
