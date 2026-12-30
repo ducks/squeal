@@ -545,11 +545,17 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32, standard: bool) -> Resu
             }
             let mask = if typmod < 0 { 0x7fff } else { typmod >> 16 };
             let mut v = Interval::read_fields(&text, mask, standard).map_err(input_error)?;
-            if i32::try_from(v.months).is_err()
-                || i32::try_from(v.days).is_err()
-                || i64::try_from(v.micros).is_err()
-            {
-                return Err(input_error(overflow()));
+            // PostgreSQL reserves the two simultaneous component extrema for
+            // infinity. A single field at its limit is still finite.
+            match (
+                i32::try_from(v.months),
+                i32::try_from(v.days),
+                i64::try_from(v.micros),
+            ) {
+                (Ok(i32::MIN), Ok(i32::MIN), Ok(i64::MIN)) => return Ok("-infinity".into()),
+                (Ok(i32::MAX), Ok(i32::MAX), Ok(i64::MAX)) => return Ok("infinity".into()),
+                (Ok(_), Ok(_), Ok(_)) => {}
+                _ => return Err(input_error(overflow())),
             }
             // PostgreSQL keeps fields above the leading field but discards
             // those below the trailing field, truncating toward zero.
@@ -744,20 +750,80 @@ pub(super) fn epoch(input: Value) -> Result<Value> {
         Value::Scalar(Kind::Interval, text) => text,
         _ => return Err(SqlError::new("XX000", "invalid epoch input")),
     };
+    interval_part("epoch", &text, false)
+}
+
+fn interval_part(field: &str, text: &str, float: bool) -> Result<Value> {
+    let field = field.to_ascii_lowercase();
+    let part = match field.as_str() {
+        "quarter" | "qtr" => "quarter",
+        "decade" | "decades" | "dec" | "decs" => "decade",
+        "century" | "centuries" | "cent" | "c" => "century",
+        "millennium" | "millenniums" | "millennia" | "mil" | "mils" => "millennium",
+        "epoch" => "epoch",
+        "isoyear" | "timezone" | "timezone_hour" | "timezone_minute" | "dow" | "doy" | "isodow"
+        | "julian" | "ago" => {
+            return Err(SqlError::new(
+                "0A000",
+                format!(r#"unit "{field}" not supported for type interval"#),
+            ));
+        }
+        _ => unit(&field).ok_or_else(|| {
+            SqlError::new(
+                "22023",
+                format!(r#"unit "{field}" not recognized for type interval"#),
+            )
+        })?,
+    };
     if text.ends_with("infinity") {
-        return Err(unsupported());
+        return match part {
+            "hour" | "day" | "year" | "decade" | "century" | "millennium" | "epoch" => {
+                if float {
+                    let n = if text.starts_with('-') {
+                        f64::NEG_INFINITY
+                    } else {
+                        f64::INFINITY
+                    };
+                    Ok(Value::Float8(super::float8::Float8::new(n)))
+                } else {
+                    Ok(Value::Numeric(super::numeric::input(text)?))
+                }
+            }
+            _ => Ok(Value::Null),
+        };
     }
-    let v = Interval::read(&text)?;
-    // PostgreSQL uses 365.25 days per whole year and 30 per remaining month.
-    let micros =
-        (v.months / 12) * (365 * DAY + DAY / 4) + (v.months % 12 * 30 + v.days) * DAY + v.micros;
-    let sign = if micros < 0 { "-" } else { "" };
-    let n = micros.abs();
-    Ok(Value::Numeric(super::numeric::input(&format!(
-        "{sign}{}.{:06}",
-        n / SECOND,
-        n % SECOND
-    ))?))
+    let v = Interval::read(text)?;
+    let (n, scale) = match part {
+        "us" => (v.micros % MINUTE, 0),
+        "ms" => (v.micros % MINUTE, 3),
+        "sec" => (v.micros % MINUTE, 6),
+        "min" => (v.micros / MINUTE % 60, 0),
+        "hour" => (v.micros / HOUR, 0),
+        "day" => (v.days, 0),
+        "week" => (v.days / 7, 0),
+        "mon" => (v.months % 12, 0),
+        "quarter" => (v.months % 12 / 3 + if v.months < 0 { -1 } else { 1 }, 0),
+        "year" => (v.months / 12, 0),
+        "decade" => (v.months / 120, 0),
+        "century" => (v.months / 1200, 0),
+        "millennium" => (v.months / 12000, 0),
+        "epoch" => {
+            // PostgreSQL uses 365.25 days per whole year and 30 per remaining month.
+            let years = (v.months / 12) * (365 * DAY + DAY / 4);
+            let months = v.months % 12 * 30 * DAY;
+            if float {
+                // date_part adds seconds in field order, rounding at each step.
+                let n = v.micros as f64 / SECOND as f64
+                    + (years / SECOND) as f64
+                    + (months / SECOND) as f64
+                    + (v.days * DAY / SECOND) as f64;
+                return Ok(Value::Float8(super::float8::Float8::new(n)));
+            }
+            (years + months + v.days * DAY + v.micros, 6)
+        }
+        _ => return Err(unsupported()),
+    };
+    scaled_part(n, scale, float, false)
 }
 
 pub(super) fn time_part(
@@ -783,6 +849,9 @@ pub(super) fn time_part(
             return super::timestamp_fields::part(&field, v, float);
         }
         (Value::Text(field), Value::Date(v)) => return super::date::part(&field, v, float),
+        (Value::Text(field), Value::Scalar(Kind::Interval, text)) => {
+            return interval_part(&field, &text, float);
+        }
         (Value::Text(field), Value::Scalar(Kind::Time, text)) => {
             (field, clock(&text, false)?, None)
         }
