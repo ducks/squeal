@@ -124,6 +124,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         3220 => Ok(Type::PgLsn),
         2950 => Ok(Type::Uuid),
         3904 => Ok(Type::Int4Range),
+        4532 => Ok(sql::ranges::multirange::NUMERIC),
         3906 | 3908 | 3910 | 3912 | 3926 => Ok(Type::Range(
             sql::ranges::KINDS
                 .into_iter()

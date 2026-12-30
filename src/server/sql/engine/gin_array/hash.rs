@@ -33,6 +33,7 @@ pub(in crate::sql::engine) fn resolve(
         "float4_ops" => ty == Type::Float4,
         "float8_ops" => ty == Type::Float8,
         "range_ops" => ty == Type::Range(crate::sql::ranges::Kind::Numeric),
+        "multirange_ops" => ty == crate::sql::ranges::multirange::NUMERIC,
         "uuid_ops" => ty == Type::Uuid,
         "enum_ops" => matches!(ty, Type::Enum(_)),
         "macaddr_ops" | "macaddr8_ops" => ty.is_mac() && name.name == format!("{}_ops", ty.name()),
@@ -74,6 +75,21 @@ pub(super) fn key(value: &Value) -> Option<Key> {
                 })
                 .ok()?;
             bytes(&key)
+        }
+        Value::MultiRange(parts) => {
+            // Combine fixed-width component hashes in order. As for a
+            // single range, the heap equality recheck resolves collisions.
+            let mut hashes = Vec::with_capacity(parts.len() * 4);
+            for part in parts {
+                if !matches!(part, Value::Range(_)) {
+                    return None;
+                }
+                let Key::Hash(hash) = key(part)? else {
+                    return None;
+                };
+                hashes.extend_from_slice(&hash.to_le_bytes());
+            }
+            bytes(&hashes)
         }
         Value::Uuid(v) => bytes(v.as_bytes()),
         Value::Scalar(crate::sql::discovery::Kind::Xid8, text) => {

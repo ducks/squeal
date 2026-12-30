@@ -236,6 +236,14 @@ fn typed_expression(
             )
         }
         Kind::Literal(Value::Int4Range(r)) => format!("'{}'::int4range", r.output()),
+        Kind::Literal(Value::MultiRange(parts))
+            if expr.ty == crate::sql::ranges::multirange::NUMERIC =>
+        {
+            format!(
+                "'{}'::nummultirange",
+                crate::sql::ranges::multirange::output(parts, Default::default())
+            )
+        }
         Kind::Literal(Value::Text(s)) if expr.ty == Type::Int4MultiRange => {
             format!("'{s}'::int4multirange")
         }

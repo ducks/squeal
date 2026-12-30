@@ -689,6 +689,7 @@ impl Catalog {
                         std::mem::size_of::<Value>()
                             + match value {
                                 Value::Range(v) => v.bytes(),
+                                Value::MultiRange(_) => value.bytes(),
                                 Value::Scalar(_, text)
                                 | Value::Bits(text)
                                 | Value::Text(text)
@@ -1000,6 +1001,7 @@ impl Catalog {
             let mut names = BTreeSet::new();
             for column in &table.columns {
                 if matches!(column.ty, Type::Base(_))
+                    || super::ranges::multirange::storage::unsupported(column.ty)
                     || !self.enum_type_valid(column.ty)
                     || !column.ty.valid_numeric_modifier()
                     || column.name.is_empty()
@@ -1139,6 +1141,9 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
+        (Value::MultiRange(parts), super::ranges::multirange::NUMERIC) => {
+            super::ranges::multirange::storage::valid(parts)
+        }
         (Value::Tid(..), super::tid::TYPE) => true,
         (Value::Timetz(v), Type::Timetz(p)) => v.valid(p),
         (Value::Scalar(super::discovery::Kind::Interval, s), Type::IntervalModified(m)) => {
@@ -2038,11 +2043,11 @@ pub(super) fn execute_from(
             let name = name.name;
             if definitions
                 .iter()
-                .any(|d| matches!(d.1, Type::MultiRange(_) | Type::Int4MultiRange))
+                .any(|d| super::ranges::multirange::storage::unsupported(d.1))
             {
                 return Err(SqlError::new(
                     "0A000",
-                    "multirange table columns are unsupported",
+                    "unsupported multirange table column type",
                 ));
             }
             if name.is_empty() || definitions.iter().any(|(n, _, _, _)| n.is_empty()) {

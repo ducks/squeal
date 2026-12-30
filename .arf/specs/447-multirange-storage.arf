@@ -1,0 +1,15 @@
+what = "Store normalized numeric multiranges and compare them with ordinary btree and hash index keys."
+why = "The multirangetypes regression inserts numeric multiranges and filters on inequalities and duplicate keys."
+how = "Persist canonical bounded text, validate it during decoding, and compare ordered range components in the existing typed scalar index. Hash per-component equality keys and recheck candidate rows."
+backup = "Limit storage and indexes to tested numeric multiranges. Preserve explicit errors for unsupported classes."
+[context]
+id = "447-multirange-storage"
+status = "complete"
+branch = "feat/multirange-storage"
+depends_on = ["438-multirange-unnest","364-numrange-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/multirangetypes.c","src/test/regress/sql/multirangetypes.sql"]
+acceptance = ["Compare numeric multirange DDL, DML, indexed access, comparisons and restart across both storage layouts against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/multirange_storage.py"]
+evidence = ["docs/MULTIRANGE-STORAGE.md"]

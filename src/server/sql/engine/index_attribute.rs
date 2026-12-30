@@ -174,6 +174,7 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
         if let Some(i) = t.gin_indexes.iter().find(|i| i.name == index) {
             return match (i.hash, oid) {
                 (true, 3906) => Some(10077),
+                (true, 4532) => Some(10081),
                 (true, 20) => Some(10021),
                 (true, 21) => Some(10019),
                 (true, 23) => Some(10020),

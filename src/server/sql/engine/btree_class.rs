@@ -61,6 +61,7 @@ const CLASSES: &[Class] = &[
     class("macaddr_ops", 10024, 829, 1984, "macaddr_ops", None),
     class("name_ops", 10028, 19, 1994, "text_ops", None),
     class("range_ops", 10076, 3831, 3901, "range_ops", None),
+    class("multirange_ops", 10080, 4537, 4199, "multirange_ops", None),
     class("text_ops", 3126, 25, 1994, "text_ops", None),
     class(
         "text_pattern_ops",
@@ -111,7 +112,8 @@ pub(super) fn resolve(catalog: &Catalog, spec: &IndexClass, ty: Type) -> Result<
             )
         })?;
     if class.input != ty.oid()
-        && !(class.input == 3831 && crate::sql::ranges::btree(ty))
+        && !(class.input == 3831 && matches!(ty, Type::Range(_)) && crate::sql::ranges::btree(ty))
+        && !(class.input == 4537 && ty == crate::sql::ranges::multirange::NUMERIC)
         && !(matches!(ty, Type::Text | Type::Varchar(_)) && matches!(class.input, 25 | 1042))
     {
         return Err(SqlError::new(
@@ -178,6 +180,7 @@ pub(super) fn class_oid(input: i32, alternate: Option<TextOrder>) -> Option<i64>
         3615 => 10074,
         3802 => 10088,
         3906 => 10076,
+        4532 => 10080,
         _ => {
             return CLASSES
                 .iter()

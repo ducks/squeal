@@ -257,24 +257,29 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
             })
         })
         .collect();
-    match name {
-        "pg_opclass" => rows.push(vec![
-            oid(10077),
-            oid(HASH_AM),
-            Value::Text("range_ops".into()),
-            oid(11),
-            oid(3903),
-            oid(3831),
-            Value::Bool(true),
-            oid(0),
-        ]),
-        "pg_opfamily" => rows.push(vec![
-            oid(3903),
-            oid(HASH_AM),
-            Value::Text("range_ops".into()),
-            oid(11),
-        ]),
-        _ => {}
+    for (class, label, family, input) in [
+        (10077, "range_ops", 3903, 3831),
+        (10081, "multirange_ops", 4225, 4537),
+    ] {
+        match name {
+            "pg_opclass" => rows.push(vec![
+                oid(class),
+                oid(HASH_AM),
+                Value::Text(label.into()),
+                oid(11),
+                oid(family),
+                oid(input),
+                Value::Bool(true),
+                oid(0),
+            ]),
+            "pg_opfamily" => rows.push(vec![
+                oid(family),
+                oid(HASH_AM),
+                Value::Text(label.into()),
+                oid(11),
+            ]),
+            _ => {}
+        }
     }
     btree_class::append(name, &mut rows);
     column_catalogs::relation(name, fields, rows)

@@ -51,17 +51,18 @@ impl Definition {
 pub(super) fn btree(ty: Type) -> bool {
     matches!(
         ty,
-        Type::Range(
-            Kind::Numeric
-                | Kind::User(
-                    _,
-                    Definition::TextC
-                        | Definition::TextPattern
-                        | Definition::TextPatternC
-                        | Definition::Int4Array
-                        | Definition::Varbit
-                )
-        )
+        multirange::NUMERIC
+            | Type::Range(
+                Kind::Numeric
+                    | Kind::User(
+                        _,
+                        Definition::TextC
+                            | Definition::TextPattern
+                            | Definition::TextPatternC
+                            | Definition::Int4Array
+                            | Definition::Varbit
+                    )
+            )
     )
 }
 

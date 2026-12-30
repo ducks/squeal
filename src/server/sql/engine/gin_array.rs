@@ -105,6 +105,7 @@ impl Definition {
                         Type::Enum(_)
                             | crate::sql::txid::XID8
                             | Type::Range(crate::sql::ranges::Kind::Numeric)
+                            | crate::sql::ranges::multirange::NUMERIC
                             | Type::Uuid
                             | Type::Int2
                             | Type::Int4

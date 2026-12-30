@@ -823,7 +823,7 @@ pub enum Value {
     Hstore(u32, super::hstore::Hstore),
     Int4Range(super::int4range::Int4Range),
     Range(Box<super::ranges::Range>),
-    #[serde(skip)]
+    #[serde(with = "super::ranges::multirange::storage")]
     MultiRange(Vec<Value>),
     Bytes(Vec<u8>),
     Date(i32),

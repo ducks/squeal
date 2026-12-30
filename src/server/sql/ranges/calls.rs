@@ -334,17 +334,25 @@ impl Op {
         // Leave failures for execution so an unvisited branch cannot raise.
         if matches!(
             self,
-            Construct(Type::Range(
-                super::Kind::Numeric
-                    | super::Kind::Date
-                    | super::Kind::Timestamptz
-                    | super::Kind::User(_, Definition::TextPattern | Definition::TextPatternC)
-            ))
+            Construct(multirange::NUMERIC)
+                | Construct(Type::Range(
+                    super::Kind::Numeric
+                        | super::Kind::Date
+                        | super::Kind::Timestamptz
+                        | super::Kind::User(_, Definition::TextPattern | Definition::TextPatternC)
+                ))
         ) {
             let literals = args
                 .iter()
                 .map(|arg| match &arg.kind {
                     bind::Kind::Literal(v) => Some(v.clone()),
+                    // Numeric range literals often arrive as implicit casts from integers.
+                    bind::Kind::Cast(inner, false)
+                        if arg.ty == Type::Numeric
+                            && matches!(inner.kind, bind::Kind::Literal(Value::Integer(_))) =>
+                    {
+                        bind::evaluate(arg, &[], &[], context.evaluation()).ok()
+                    }
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>();
