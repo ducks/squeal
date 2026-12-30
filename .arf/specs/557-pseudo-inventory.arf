@@ -1,0 +1,15 @@
+what = "Verify the complete pseudo-type inventory in protocol tests"
+why = "The local inventory check omitted newly registered pseudo-types"
+how = "Compare pseudo-type names and OIDs to the live pinned server and retain exact full inventory checks"
+backup = "Preserve separate executable and metadata-only inventories"
+[context]
+id = "557-pseudo-inventory"
+status = "complete"
+branch = "feat/pseudo-inventory"
+depends_on = ["550-pseudo-types"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/sql_differential.py","make lint"]
+evidence = ["docs/PSEUDO-INVENTORY.md"]

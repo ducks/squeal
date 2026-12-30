@@ -57,6 +57,8 @@ def check_protocol(reference_port, squeal_port):
     ])
     cases = []
     for binary in [0, 1]:
+        cases.append((f"SELECT {fields} FROM pg_type AS t WHERE t.typtype='p' ORDER BY t.oid",
+                      [], [binary]))
         cases.append((f'SELECT {fields} FROM pg_type AS t WHERE t.oid IN ({SCALAR_AND_ARRAY_OIDS}) '
                       'ORDER BY t.oid', [], [binary]))
         for predicate, value in [('t.oid = $1', b'19'), ('t.typname = $1', b'cstring'),
@@ -135,6 +137,13 @@ def check_protocol(reference_port, squeal_port):
             ['12449', '_yes_or_no'], ['12450', 'yes_or_no'],
         ]
         catalog_only = [
+            ['32', 'pg_ddl_command'], ['705', 'unknown'], ['2249', 'record'],
+            ['2278', 'void'], ['2279', 'trigger'], ['2280', 'language_handler'],
+            ['2281', 'internal'], ['2287', '_record'], ['2776', 'anynonarray'],
+            ['3115', 'fdw_handler'], ['3310', 'tsm_handler'], ['3838', 'event_trigger'],
+            ['4537', 'anymultirange'], ['4538', 'anycompatiblemultirange'],
+            ['5077', 'anycompatible'], ['5078', 'anycompatiblearray'],
+            ['5079', 'anycompatiblenonarray'], ['5080', 'anycompatiblerange'],
             ['269', 'table_am_handler'], ['325', 'index_am_handler'],
             ['71', 'pg_type'], ['75', 'pg_attribute'], ['81', 'pg_proc'], ['83', 'pg_class'],
             ['194', 'pg_node_tree'], ['210', '_pg_type'], ['270', '_pg_attribute'],
