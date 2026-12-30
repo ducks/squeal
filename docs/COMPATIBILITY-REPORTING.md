@@ -2,19 +2,19 @@
 
 ## In-memory SQL compatibility
 
-At baa041e8, Squeal passed **110 of 235** unchanged PostgreSQL 18.7
-files in memory. The full schedule added multirangetypes and retained
-[all 109 previous passes](../evidence/milestones/479-upstream-multiranges.json).
-Reaching 202 requires 92 more files.
+At add90671, Squeal passed **111 of 235** unchanged PostgreSQL 18.7
+files in memory. The full schedule added timestamptz and retained
+[all 110 previous passes](../evidence/milestones/488-upstream-companions.json).
+Reaching 202 requires 91 more files.
 
 Both engines independently passed all 85 standalone files. Squeal passed
-setup alone. The full schedule finished with pg_regress exit 1 and 123
-output mismatches. Of 112 raw matches, collate.icu.utf8 skipped its checks
+setup alone. The full schedule finished with pg_regress exit 1 and 122
+output mismatches. Of 113 raw matches, collate.icu.utf8 skipped its checks
 and select_distinct_on depends on a failed create_index. Both remain
-excluded. After prerequisite checks, strings and timestamptz failed
+excluded. After prerequisite checks, only strings failed
 directly and 123 files were blocked.
 
-The [recorded evidence](../evidence/milestones/488-upstream-companions.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/495-upstream-zoned.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
@@ -28,6 +28,38 @@ target/release/squeal-regress run --engine squeal --server target/release/squeal
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile test_setup --timeout-secs 900
 target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600
 ```
+
+## Zoned timestamps and strings (495)
+
+The unchanged timestamptz file matched byte for byte, closing all 338
+added and removed output lines from milestone 488. The combined run covers
+[local-time views and filters](AT-LOCAL.md), [constructors](ZONED-CONSTRUCTOR.md),
+[calendar arithmetic and series](ZONED-SERIES.md), and
+[symbolic age and Unix conversion](ZONED-AGE-EPOCH.md).
+Squeal can still send field metadata before a constant error that PostgreSQL
+raises during planning.
+
+[Overlay and escape encoding](STRING-OVERLAY.md) and
+[substring positions and delimited fields](SPLIT-PART.md) reduced strings
+from 846 to 650 changed output lines. The first difference is bytea LIKE.
+Horology remains blocked on strings. Its first mismatch involves compact
+zoned input such as `20011227 040506+08`. Its diff grew from 2,258 to
+2,482 lines because 112 unsupported two-argument to_timestamp calls now
+report the unsupported signature with a source line and caret. These
+queries still need date and time template parsing.
+
+Repeat the checks from milestone 488 and run these comparisons in the Nix shell.
+
+```sh
+cargo build --bin squeal
+for t in zoned_age_epoch zoned_constructor zoned_series at_local string_overlay split_part; do
+    python3 "tests/$t.py" || exit 1
+done
+```
+
+Both Rust 1.86 and 1.99.1 passed strict lint. The merged revision passed
+490 Rust tests (six ignored), 26 Python unit tests, 205 storage tests,
+2,108 SQL comparisons and all 473 focused comparisons above.
 
 ## Multiranges (488)
 
