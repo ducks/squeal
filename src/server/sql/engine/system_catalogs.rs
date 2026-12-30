@@ -1377,13 +1377,22 @@ mod tests {
             .find(|row| row[0] == Value::Integer(2275))
             .unwrap();
         assert_eq!(cstring[5], Value::Byte(b'p'));
+        for (oid, name) in [(1033, "aclitem"), (1034, "_aclitem")] {
+            let row = types
+                .rows
+                .iter()
+                .find(|row| row[0] == Value::Integer(oid))
+                .unwrap();
+            assert_eq!(row[1], Value::Text(name.into()));
+            assert_eq!(row[5], Value::Byte(b'b'));
+        }
         assert_eq!(
             types
                 .rows
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            154
+            156
         );
         assert_eq!(
             types
