@@ -407,6 +407,7 @@ fn prepare_bound(
                             Type::Oid
                                 | Type::Uuid
                                 | Type::TxidSnapshot
+                                | crate::sql::ranges::multirange::NUMERIC
                                 | Type::PgLsn
                                 | Type::Regtype
                                 | Type::Int2

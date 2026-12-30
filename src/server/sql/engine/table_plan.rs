@@ -25,6 +25,7 @@ enum Scalar<'a> {
     Uuid(&'a crate::sql::uuid::Uuid),
     Inet(crate::sql::inet::Inet),
     Range(&'a crate::sql::ranges::Range),
+    MultiRange(&'a [Value]),
     Hash(&'a Value),
     Null,
 }
@@ -76,6 +77,7 @@ fn scalar(value: &Value) -> Scalar<'_> {
         Value::Scalar(crate::sql::discovery::Kind::Interval, text) => interval_key(text),
         Value::Enum(e) => Scalar::Enum(e),
         Value::Range(v) => Scalar::Range(v),
+        Value::MultiRange(v) => Scalar::MultiRange(v),
         Value::Uuid(v) => Scalar::Uuid(v),
         Value::Inet(ip) => Scalar::Inet(*ip),
         Value::Null => Scalar::Null,
@@ -105,6 +107,7 @@ fn range<'a>(expr: &'a Bound, index: &Index<'_>) -> Option<(Endpoint<'a>, Endpoi
             | Value::Enum(_)
             | Value::Uuid(_)
             | Value::Range(_)
+            | Value::MultiRange(_)
             | Value::Scalar(crate::sql::discovery::Kind::Interval, _)
     ) {
         return None;

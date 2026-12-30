@@ -1,6 +1,8 @@
 // Built-in multirange results other than int4multirange, which has an
 // existing canonical text representation used by hashing and predicates.
 pub(super) mod operations;
+pub(in crate::sql) mod storage;
+pub(crate) const NUMERIC: Type = Type::MultiRange(MultiKind::Numeric);
 use super::{calls::Op, *};
 use crate::sql::int4range;
 
