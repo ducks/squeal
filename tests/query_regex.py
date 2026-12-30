@@ -51,8 +51,8 @@ def observe(port, native=False):
             client.sync()
         if native:
             for pattern, replacement, flags, code in [
-                ('[[:alpha:]]', 'x', 'g', '0A000'), ('a', r'\&', 'g', '0A000'),
-                ('a', 'b', 'i', '0A000'), ('a'*4097, 'b', 'g', '54000'),
+                ('[[:alpha:]]', 'x', 'g', '0A000'), (r'(a+)\1', r'\&', 'g', '0A000'),
+                ('a', 'b', 'x', '0A000'), ('a'*4097, 'b', 'g', '54000'),
             ]:
                 sql = f"SELECT regexp_replace('a','{pattern}','{replacement}','{flags}')"
                 assert error_code(query(client, sql)) == code, sql

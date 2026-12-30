@@ -1,0 +1,15 @@
+what = "Replace regular expression matches with numbered captures, whole-match references and literal backslashes, including extended occurrence selection."
+why = "The first remaining strings.sql differences exercise capture references in patterns and replacement strings, case folding and extended start positions."
+how = "Carry capture boundaries through the bounded reverse endpoint scan. Support fixed-width pattern backreferences and match occurrences by character offset."
+backup = "Bound expansion and result size. Explicitly reject variable-width pattern references and unsupported regex options."
+[context]
+id = "453-regexp-replacements"
+status = "complete"
+branch = "feat/regexp-replacements"
+depends_on = ["011b164-query-regex","055-optional-regex","448-substring-similar"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regexp.c","src/backend/utils/adt/varlena.c","src/test/regress/sql/strings.sql"]
+acceptance = ["Compare unchanged regexp_replace examples, diagnostics, dynamic captures, UTF-8, empty matches and parameters against PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/regexp_replacements.py && python3 tests/query_regex.py && python3 tests/optional_regex.py && python3 tests/substring_similar.py"]
+evidence = ["docs/REGEXP-REPLACEMENTS.md"]
