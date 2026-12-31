@@ -1,0 +1,15 @@
+what = "Restrict one side of a two-table cross join before choosing the inner input."
+why = "Stored row counts overestimate the materialized side after a selective range filter."
+how = "Recognize local numeric predicates and use filtered cardinality with stable column slots."
+backup = "Retain the fallback for volatile, error-prone or multi-input expressions."
+[context]
+id = "594-filtered-cross-joins"
+status = "complete"
+branch = "feat/filtered-cross-joins"
+depends_on = ["587-geometry-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql"]
+acceptance = ["Compare filtered products in both directions, nulls and fallback expressions."]
+validation = ["make lint","cargo build --bin squeal","python3 tests/filtered_cross_joins.py"]
+evidence = ["docs/FILTERED-CROSS-JOINS.md"]
