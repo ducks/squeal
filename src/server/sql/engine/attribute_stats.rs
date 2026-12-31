@@ -1,3 +1,4 @@
+mod slots;
 use super::*;
 use crate::sql::{
     array::{self, Element},
@@ -26,6 +27,8 @@ type Fields = [Value; FIELDS.len()];
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
     pub(super) column: usize,
+    #[serde(default)]
+    order: [u8; 5],
     pub(super) inherited: bool,
     // A cleared entry masks a pre-existing ANALYZE sample.
     fields: Option<Box<Fields>>,
@@ -80,8 +83,14 @@ pub(super) fn valid(t: &Table) -> bool {
             return false;
         }
         let Some(fields) = s.fields.as_ref() else {
+            if s.order != [0; 5] {
+                return false;
+            }
             continue;
         };
+        if slots::ordered(s.order, fields).is_err() {
+            return false;
+        }
         for (i, ((name, ty), v)) in FIELDS.iter().zip(fields.iter()).enumerate() {
             let ok = match (ty, v) {
                 (_, Value::Null) => i >= 3,
@@ -114,7 +123,11 @@ fn sample(t: &Table, i: usize) -> Option<Fields> {
         .as_ref()
         .map(|(n, counts)| initial(counts[i] as f32 / *n as f32))
 }
-pub(super) fn view(catalog: &Catalog, temporary: Option<&Catalog>) -> Result<Table> {
+pub(super) fn view(
+    catalog: &Catalog,
+    temporary: Option<&Catalog>,
+    physical: bool,
+) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
     for db in std::iter::once(catalog).chain(temporary) {
@@ -141,11 +154,11 @@ pub(super) fn view(catalog: &Catalog, temporary: Option<&Catalog>) -> Result<Tab
             };
             for (i, c) in t.columns.iter().enumerate() {
                 for inherited in [false, true] {
-                    let fields = match t
+                    let entry = t
                         .attribute_stats
                         .iter()
-                        .find(|s| s.column == i && s.inherited == inherited)
-                    {
+                        .find(|s| s.column == i && s.inherited == inherited);
+                    let fields = match entry {
                         Some(entry) => entry.fields.as_deref().cloned(),
                         None if !inherited => sample(t, i),
                         _ => None,
@@ -153,6 +166,13 @@ pub(super) fn view(catalog: &Catalog, temporary: Option<&Catalog>) -> Result<Tab
                     let Some(values) = fields else {
                         continue;
                     };
+                    if physical {
+                        let order = entry.map_or([0; 5], |s| s.order);
+                        let row =
+                            slots::row(db.relation_oids[key], i, inherited, c.ty, order, values)?;
+                        column_catalogs::append(&mut rows, &mut bytes, row)?;
+                        continue;
+                    }
                     let mut row = vec![
                         Value::Text(schema.into()),
                         Value::Text(name.into()),
@@ -164,6 +184,9 @@ pub(super) fn view(catalog: &Catalog, temporary: Option<&Catalog>) -> Result<Tab
                 }
             }
         }
+    }
+    if physical {
+        return Ok(slots::table(rows));
     }
     let mut columns = vec![
         ("schemaname", Type::Name),
@@ -249,10 +272,15 @@ impl Catalog {
             update(&mut values, &t.columns[i], args.values, notices, context)?;
             Some(Box::new(values))
         };
+        let order = match &fields {
+            Some(f) => slots::ordered(position.map_or([0; 5], |n| t.attribute_stats[n].order), f)?,
+            None => [0; 5],
+        };
         let old = position.map(|n| t.attribute_stats.remove(n));
         if fields.is_some() || (!inherited && t.null_counts.is_some()) {
             t.attribute_stats.push(Entry {
                 column: i,
+                order,
                 inherited,
                 fields,
             });

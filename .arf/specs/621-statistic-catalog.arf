@@ -1,0 +1,15 @@
+what = "Project stored column statistic slots in pg_statistic."
+why = "Upstream checks typed values, operator and collation identities, and slot order."
+how = "Persist first-use slot order with column statistics and project the five physical slots."
+backup = "Reject unsupported operators and index statistics explicitly."
+[context]
+id = "621-statistic-catalog"
+status = "complete"
+branch = "feat/statistic-catalog-621"
+depends_on = ["617-attribute-stats"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/statistics/attribute_stats.c"]
+acceptance = ["Check repeated updates, physical slot order, catalog identity, clears and restoration across restart."]
+validation = ["cargo build --bin squeal","python3 tests/statistic_catalog.py","make lint"]
+evidence = ["docs/STATISTIC-CATALOG.md"]
