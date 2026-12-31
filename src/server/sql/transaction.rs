@@ -347,6 +347,12 @@ struct Transaction {
 }
 
 impl Transaction {
+    // The transaction guard excludes concurrent changes. Record each mode
+    // once per relation for pg_locks and savepoint rollback.
+    fn lock_relations(&mut self, oids: impl IntoIterator<Item = u32>, mode: &'static str) {
+        self.relations.extend(oids.into_iter().map(|id| (id, mode)));
+    }
+
     fn commit(mut self, endpoint: &notify::Endpoint) -> Result<Option<Box<Catalog>>, SqlError> {
         let mut db = self.committed;
         db.available()?;
@@ -1660,7 +1666,7 @@ impl Session {
                 unreachable!()
             };
             let ids = tx.working.lock_targets(name, *only, mode, context)?;
-            tx.relations.extend(ids.into_iter().map(|id| (id, *mode)));
+            tx.lock_relations(ids, mode);
             tx.executed = true;
             return Ok((Output::command("LOCK TABLE"), None));
         }

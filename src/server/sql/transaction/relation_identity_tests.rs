@@ -198,3 +198,62 @@ async fn aborted_final_oid_stays_exhausted_without_publishing_relation() {
     );
     database.lock().await.catalog.validate().unwrap();
 }
+
+#[tokio::test]
+async fn relation_stats_locks_follow_savepoints_and_transaction_end() {
+    use crate::sql::Value;
+
+    async fn check(session: &mut Session, expected: &[&str]) {
+        for relation in ["measures", "measures_idx"] {
+            let sql = format!(
+                "SELECT mode FROM pg_locks WHERE relation = '{relation}'::regclass AND pid = pg_backend_pid() AND granted"
+            );
+            let rows = Box::pin(session.query(&sql)).await.unwrap().0.rows;
+            let modes = if expected.contains(&relation) {
+                vec![vec![Value::Text("ShareUpdateExclusiveLock".into())]]
+            } else {
+                vec![]
+            };
+            assert_eq!(rows, modes, "{relation}");
+        }
+    }
+
+    fn register(session: &mut Session, with_index: bool) {
+        let Ownership::Explicit(tx) = &mut session.ownership else {
+            panic!("expected transaction")
+        };
+        let table = oid(&tx.working, "measures");
+        let index = with_index.then(|| oid(&tx.working, "measures_idx"));
+        tx.lock_relations(
+            std::iter::once(table).chain(index),
+            "ShareUpdateExclusiveLock",
+        );
+    }
+
+    let mut session = Session::new(Arc::new(Mutex::new(Database::memory())));
+    Box::pin(session.query("CREATE TABLE measures(n int)"))
+        .await
+        .unwrap();
+    Box::pin(session.query("CREATE INDEX measures_idx ON measures(n)"))
+        .await
+        .unwrap();
+    Box::pin(session.query("BEGIN")).await.unwrap();
+    register(&mut session, false);
+    Box::pin(session.query("SAVEPOINT before_index"))
+        .await
+        .unwrap();
+    register(&mut session, true);
+    register(&mut session, true);
+    check(&mut session, &["measures", "measures_idx"]).await;
+    Box::pin(session.query("ROLLBACK TO before_index"))
+        .await
+        .unwrap();
+    check(&mut session, &["measures"]).await;
+    Box::pin(session.query("COMMIT")).await.unwrap();
+    check(&mut session, &[]).await;
+    Box::pin(session.query("BEGIN")).await.unwrap();
+    register(&mut session, true);
+    check(&mut session, &["measures", "measures_idx"]).await;
+    Box::pin(session.query("ROLLBACK")).await.unwrap();
+    check(&mut session, &[]).await;
+}
