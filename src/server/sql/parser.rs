@@ -482,7 +482,7 @@ pub enum Statement {
     CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
-    DropFunction(RelationName, Option<Vec<Type>>),
+    DropFunction(Vec<(RelationName, Option<Vec<Type>>)>),
     CreateView(RelationName, Select, Vec<String>, bool, bool),
     DropView(RelationName, bool),
     Materialized(RelationName, Materialize),
@@ -7622,24 +7622,31 @@ impl Parser<'_> {
                 return self.drop_aggregate();
             }
             if self.eat("function") {
-                let name = self.relation_name()?;
-                let types = if self.is("(") {
-                    Some(
-                        self.function_arguments()?
-                            .into_iter()
-                            .map(|(_, ty)| ty)
-                            .collect(),
-                    )
-                } else {
-                    None
-                };
-                if self.eat("cascade") {
-                    return Ok(Statement::CastDdl(Box::new(
-                        super::base::Ddl::DropFunction(name, types),
-                    )));
+                let mut functions = Vec::new();
+                loop {
+                    let name = self.relation_name()?;
+                    let types = if self.is("(") {
+                        Some(
+                            self.function_arguments()?
+                                .into_iter()
+                                .map(|(_, ty)| ty)
+                                .collect(),
+                        )
+                    } else {
+                        None
+                    };
+                    if functions.is_empty() && self.eat("cascade") {
+                        return Ok(Statement::CastDdl(Box::new(
+                            super::base::Ddl::DropFunction(name, types),
+                        )));
+                    }
+                    functions.push((name, types));
+                    if !self.eat(",") {
+                        break;
+                    }
                 }
                 self.eat("restrict");
-                return Ok(Statement::DropFunction(name, types));
+                return Ok(Statement::DropFunction(functions));
             }
             if self.eat("cast") {
                 return self.cast_ddl(true);

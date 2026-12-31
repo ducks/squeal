@@ -241,6 +241,7 @@ impl Parser<'_> {
         };
         if setof
             && !table
+            && !(language.as_deref() == Some("plpgsql") && args.is_empty() && !outputs.is_empty())
             && (!matches!(result, Some(Type::Composite(_)))
                 || language.as_deref() != Some("sql")
                 || !args.is_empty())
@@ -442,6 +443,38 @@ pub(in crate::sql) fn scalar_body(
         value: result,
         notice,
     })
+}
+
+pub(in crate::sql) fn return_query(
+    source: &str,
+    enums: &crate::sql::enums::Registry,
+) -> Result<Select> {
+    fn relation(source: &Source) -> bool {
+        match source {
+            Source::Table(..) | Source::Only(..) => true,
+            Source::Join(a, b, ..) | Source::Using(a, b, ..) => relation(a) && relation(b),
+            _ => false,
+        }
+    }
+    let mut p = statement_parser(source, Some(enums), crate::sql::SearchPath::Public)?;
+    for word in ["begin", "return", "query", "select"] {
+        p.expect(word)?;
+    }
+    let query = p.select()?;
+    p.expect(";")?;
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len()
+        || !query.sources.iter().all(relation)
+        || !query.unions.is_empty()
+        || !query.memberships.is_empty()
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "RETURN QUERY requires one SELECT over tables",
+        ));
+    }
+    Ok(query)
 }
 
 pub(in crate::sql) fn empty_block(source: &str) -> Result<bool> {

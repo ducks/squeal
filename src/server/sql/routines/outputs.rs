@@ -13,7 +13,7 @@ impl Signature {
         if self.outputs.len() > MAX_ARGS
             || self.output_name.is_some()
             || self.internal
-            || self.plpgsql
+            || self.plpgsql && !(self.setof && self.args.is_empty())
             || self.module.is_some()
             || self.return_body
             || self.result
@@ -27,10 +27,9 @@ impl Signature {
         }
         let mut names = std::collections::BTreeSet::new();
         for output in &self.outputs {
-            if output
-                .before_input
-                .is_some_and(|i| i > self.args.len() || output.input.is_some() || self.setof)
-            {
+            if output.before_input.is_some_and(|i| {
+                i > self.args.len() || output.input.is_some() || self.setof && !self.plpgsql
+            }) {
                 return Err(unsupported());
             }
             self.validate_result(output.ty)?;
