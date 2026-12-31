@@ -1,0 +1,15 @@
+what = "Validate built-in index operator classes through amvalidate."
+why = "The catalog sanity suite checks each access method's support functions and operators."
+how = "Validate the pinned class, family, ordering and support slot relationships with negative tests."
+backup = "Keep unknown and unsupported dynamic classes explicit."
+[context]
+id = "607-class-validation"
+status = "complete"
+branch = "feat/class-validation-607"
+depends_on = ["598-operator-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql","src/include/catalog/pg_amproc.dat"]
+acceptance = ["Compare all builtin classes to PostgreSQL and reject malformed links."]
+validation = ["make lint","cargo build --bin squeal","python3 tests/class_validation.py"]
+evidence = ["docs/CLASS-VALIDATION.md"]

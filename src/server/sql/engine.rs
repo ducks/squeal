@@ -61,6 +61,7 @@ mod parallel_group;
 mod window;
 use super::parser::Generation;
 mod btree_class;
+pub(super) mod class_validation;
 mod comparison;
 mod hash_class;
 pub(super) mod hash_partition;
