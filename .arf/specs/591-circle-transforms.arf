@@ -1,0 +1,15 @@
+what = "Convert circles to and from boxes and polygons, and transform circles by points."
+why = "The geometry suite combines casts, constructors, joins and complex arithmetic."
+how = "Share checked point transforms and polygon centers with geometric scalar functions."
+backup = "Keep GiST planner and nonfinite polygon gaps explicit."
+[context]
+id = "591-circle-transforms"
+status = "complete"
+branch = "feat/circle-transforms"
+depends_on = ["587-geometry-operators","590-circle-predicates"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql"]
+acceptance = ["Compare casts, label preservation, radius scaling and errors against PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal","python3 tests/circle_predicates.py"]
+evidence = ["docs/CIRCLE-TRANSFORMS.md"]

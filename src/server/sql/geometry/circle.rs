@@ -118,13 +118,17 @@ pub(super) fn evaluate(function: Function, a: &str, b: &str) -> Result<Value> {
 
 const CIRCLE: Type = Type::Scalar(Kind::Circle);
 const POLYGON: Type = Type::Scalar(Kind::Polygon);
-use super::spatial::POINT;
+use super::spatial::{POINT, add, divide, transform};
 
 pub(in crate::sql) fn candidate(op: &str, left: Type) -> bool {
     match left {
         CIRCLE => matches!(
             op,
-            "<<" | ">>"
+            "+" | "-"
+                | "*"
+                | "/"
+                | "<<"
+                | ">>"
                 | "&<"
                 | "&>"
                 | "<<|"
@@ -144,13 +148,15 @@ pub(in crate::sql) fn candidate(op: &str, left: Type) -> bool {
 }
 
 pub(in crate::sql) fn bind_relation(op: &str, a: Bound, b: Bound, pos: usize) -> Result<Bound> {
+    let transform = matches!(op, "+" | "-" | "*" | "/");
     let rhs = match (a.ty, op, b.ty) {
+        (CIRCLE, "+" | "-" | "*" | "/", POINT | Type::Unknown) => POINT,
         (CIRCLE, "<->", CIRCLE | Type::Unknown) => {
             return super::bind(Function::CircleDistance, a, b, "?column?", pos);
         }
         (CIRCLE, "<->" | "@>", POINT) => POINT,
         (CIRCLE, "<->", POLYGON) => POLYGON,
-        (_, _, CIRCLE | Type::Unknown) => CIRCLE,
+        (_, _, CIRCLE | Type::Unknown) if !transform => CIRCLE,
         _ => {
             return Err(SqlError::new(
                 "42883",
@@ -165,17 +171,15 @@ pub(in crate::sql) fn bind_relation(op: &str, a: Bound, b: Bound, pos: usize) ->
     };
     Ok(Bound {
         kind: bind::Kind::Binary(op.into(), Box::new(a), Box::new(bind::coerce(b, rhs)?)),
-        ty: if op == "<->" {
+        ty: if transform {
+            CIRCLE
+        } else if op == "<->" {
             Type::Float8
         } else {
             Type::Bool
         },
         label: "?column?".into(),
     })
-}
-
-fn add(x: Float8, y: Float8) -> Result<Float8> {
-    x.subtract(Float8::new(-y.get()))
 }
 
 fn relation(op: &str, (p, r): (Point, Float8), (q, s): (Point, Float8)) -> Result<bool> {
@@ -216,6 +220,17 @@ pub(in crate::sql) fn spatial(op: &str, a: Value, b: Value) -> Result<Value> {
                 reader(&t, "circle").circle()?,
             )?));
         }
+        Value::Scalar(Kind::Point, t) if matches!(op, "+" | "-" | "*" | "/") => {
+            let q = reader(&t, "point").pair()?;
+            let center = transform(op, p, q)?;
+            let norm = || distance(q, [Float8::new(0.); 2]);
+            let radius = match op {
+                "*" => Float8::new(multiply(r.get(), norm()?.get())?),
+                "/" => divide(r, norm()?)?,
+                _ => r,
+            };
+            return Ok(value(center, radius));
+        }
         Value::Scalar(Kind::Point, t) => distance(p, reader(&t, "point").pair()?)?,
         Value::Scalar(Kind::Polygon, t) => {
             super::polygon::distance(p.map(Float8::get), &super::polygon::vertices(&t)?)?
@@ -231,4 +246,46 @@ pub(in crate::sql) fn spatial(op: &str, a: Value, b: Value) -> Result<Value> {
     } else {
         gap
     }))
+}
+
+pub(in crate::sql) fn conversion(from: Type, to: Type) -> bool {
+    const BOX: Type = Type::Scalar(Kind::Box);
+    matches!(
+        (from, to),
+        (BOX | POLYGON, CIRCLE) | (CIRCLE, BOX | POLYGON)
+    )
+}
+
+fn value(center: Point, radius: Float8) -> Value {
+    Value::Scalar(
+        Kind::Circle,
+        format!("<{},{}>", point(center), super::show(radius)),
+    )
+}
+
+pub(super) fn convert(arg: Value) -> Result<Value> {
+    match arg {
+        Value::Null => Ok(Value::Null),
+        Value::Scalar(Kind::Circle, text) => {
+            let (p, r) = reader(&text, "circle").circle()?;
+            let delta = [divide(r, Float8::new(std::f64::consts::SQRT_2))?; 2];
+            Ok(super::box_value([
+                transform("-", p, delta)?.map(Float8::get),
+                transform("+", p, delta)?.map(Float8::get),
+            ]))
+        }
+        Value::Scalar(Kind::Box, text) => {
+            let (_, pts) = reader(&text, "box").path(2, false)?;
+            let mut p = transform("+", pts[0], pts[1])?;
+            for coord in &mut p {
+                *coord = divide(*coord, Float8::new(2.))?;
+            }
+            Ok(value(p, distance(p, pts[0])?))
+        }
+        Value::Scalar(Kind::Polygon, text) => {
+            let (p, r) = super::polygon::to_circle(&text)?;
+            Ok(value(p, r))
+        }
+        _ => Err(SqlError::new("XX000", "invalid circle conversion")),
+    }
 }

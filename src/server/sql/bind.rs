@@ -483,6 +483,9 @@ pub fn coerce_mode_with_context(
     if matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)) {
         return super::base::coerce(expr, target, explicit, context);
     }
+    if explicit && super::geometry::circle::conversion(expr.ty, target) {
+        return super::geometry::polygon::constructor(target.name(), vec![expr], 0);
+    }
     // An oidvector is an oid array with a zero lower bound. Convert its
     // elements through the same cast as an explicit oid[]::regtype[].
     if expr.ty == Type::Scalar(super::discovery::Kind::OidVector)
