@@ -1808,6 +1808,15 @@ fn bind_scalar(
             {
                 return super::geometry::polygon::bind_op(op, a, child(b_expr)?, expr.position);
             }
+            if a.ty.is_bits() && matches!(op.as_str(), "<<" | ">>") {
+                return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
+            }
+            let mut b = child(b_expr)?;
+            if super::geometry::circle::candidate(op, a.ty)
+                && [a.ty, b.ty].contains(&Type::Scalar(super::discovery::Kind::Circle))
+            {
+                return super::geometry::circle::bind_relation(op, a, b, expr.position);
+            }
             if super::geometry::polygon::region(a.ty)
                 && matches!(
                     op.as_str(),
@@ -1825,12 +1834,8 @@ fn bind_scalar(
                         | "<->"
                 )
             {
-                return super::geometry::polygon::bind_op(op, a, child(b_expr)?, expr.position);
+                return super::geometry::polygon::bind_op(op, a, b, expr.position);
             }
-            if a.ty.is_bits() && matches!(op.as_str(), "<<" | ">>") {
-                return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
-            }
-            let mut b = child(b_expr)?;
             if matches!(op.as_str(), "&&" | "||" | "<->") && [a.ty, b.ty].contains(&Type::TsQuery) {
                 return super::tsvector::edit::bind(op, vec![a, b], expr.position);
             }
@@ -4219,6 +4224,12 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                _ if super::geometry::circle::candidate(op, types.0)
+                    && [types.0, types.1]
+                        .contains(&Type::Scalar(super::discovery::Kind::Circle)) =>
+                {
+                    super::geometry::circle::spatial(op, a, evaluate(b, row, parameters, context)?)?
+                }
                 "+" | "-" if types.0 == Type::Date && temporal::clock(types.1) => {
                     temporal::combine_values(a, evaluate(b, row, parameters, context)?, op == "-")?
                 }
