@@ -1,6 +1,7 @@
 // Bounded geometric text I/O following PostgreSQL 18.7 geo_ops.c.
 pub(super) mod circle;
 pub(super) mod polygon;
+mod projection;
 pub(super) mod spatial;
 use super::bind::{self, Bound};
 use super::discovery::Kind;

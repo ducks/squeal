@@ -1,6 +1,9 @@
 use super::*;
 
 pub(in crate::sql) const POINT: Type = Type::Scalar(Kind::Point);
+const POLYGON: Type = Type::Scalar(Kind::Polygon);
+const LINE: Type = Type::Scalar(Kind::Line);
+const SEGMENT: Type = Type::Scalar(Kind::Lseg);
 const BOX: Type = Type::Scalar(Kind::Box);
 const PATH: Type = Type::Scalar(Kind::Path);
 
@@ -22,8 +25,13 @@ pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, position: usize) -> 
         "slope" => (POINT, POINT, Type::Float8),
         "[]" => (POINT, Type::Int4, Type::Float8),
         "<<" | ">>" | "<<|" | "|>>" | "~=" => (POINT, POINT, Type::Bool),
+        "<->" if matches!(b.ty, LINE | SEGMENT | BOX | POLYGON | PATH) => {
+            (POINT, b.ty, Type::Float8)
+        }
+        "<->" if matches!(a.ty, LINE | SEGMENT | PATH) => (a.ty, POINT, Type::Float8),
+        "##" if matches!(b.ty, LINE | SEGMENT | BOX) => (POINT, b.ty, POINT),
         "<->" => (POINT, POINT, Type::Float8),
-        "<@" if matches!(b.ty, BOX | PATH) => (POINT, b.ty, Type::Bool),
+        "<@" if matches!(b.ty, BOX | PATH | LINE | SEGMENT | POLYGON) => (POINT, b.ty, Type::Bool),
         "@>" if a.ty == BOX => (BOX, POINT, Type::Bool),
         _ => return Err(invalid()),
     };
@@ -66,10 +74,7 @@ fn on_path(text: &str, p: Point) -> Result<bool> {
     let count = text.bytes().filter(|b| *b == b',').count().div_ceil(2);
     let (open, pts) = reader(text, "path").path(count, true)?;
     if !open {
-        return Err(SqlError::new(
-            "0A000",
-            "closed path containment is not supported",
-        ));
+        return projection::contains(p, pts);
     }
     for pair in pts.windows(2) {
         let sum = circle::distance(p, pair[0])?.get() + circle::distance(p, pair[1])?.get();
@@ -78,6 +83,14 @@ fn on_path(text: &str, p: Point) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+pub(super) fn equal(p: Point, q: Point) -> bool {
+    if p.iter().chain(&q).any(|coord| coord.get().is_nan()) {
+        p == q
+    } else {
+        close(p[0].get(), q[0].get()) && close(p[1].get(), q[1].get())
+    }
 }
 
 pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
@@ -90,6 +103,16 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
                 .get(*i as usize)
                 .copied()
                 .map_or(Value::Null, Value::Float8));
+        }
+        (Value::Scalar(Point, _), Value::Scalar(Kind::Polygon, _)) => {
+            return polygon::evaluate(if op == "<@" { "@>" } else { op }, b, a);
+        }
+        (Value::Scalar(Point, t), Value::Scalar(kind, text))
+        | (Value::Scalar(kind, text), Value::Scalar(Point, t))
+            if *kind != Point
+                && (matches!(op, "<->" | "##") || matches!(kind, Kind::Line | Kind::Lseg)) =>
+        {
+            return projection::evaluate(op, reader(t, "point").pair()?, *kind, text);
         }
         (Value::Scalar(Point, t), Value::Scalar(Box, rect))
         | (Value::Scalar(Box, rect), Value::Scalar(Point, t)) => {
@@ -110,14 +133,7 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
         ">>" => x > u + EPSILON,
         "<<|" => y + EPSILON < v,
         "|>>" => y > v + EPSILON,
-        "~=" | "<>" | "!=" => {
-            let equal = if [x, y, u, v].iter().any(|f| f.is_nan()) {
-                p == q
-            } else {
-                close(x, u) && close(y, v)
-            };
-            equal == (op == "~=")
-        }
+        "~=" | "<>" | "!=" => equal(p, q) == (op == "~="),
         "?-" => close(y, v),
         "?|" => close(x, u),
         "slope" => {
@@ -148,7 +164,7 @@ pub(super) fn add(a: Float8, b: Float8) -> Result<Float8> {
     a.subtract(Float8::new(-b.get()))
 }
 
-fn multiply(a: Float8, b: Float8) -> Result<Float8> {
+pub(super) fn multiply(a: Float8, b: Float8) -> Result<Float8> {
     let product = a.get() * b.get();
     crate::sql::product::check(a.get(), b.get(), product)?;
     Ok(Float8::new(product))
