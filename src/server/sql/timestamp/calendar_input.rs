@@ -88,6 +88,20 @@ pub(in crate::sql) fn decode(
     if tokens.is_empty() || tokens.len() > 10 {
         return Err(syntax());
     }
+    // Special timestamps consume all calendar and clock fields.
+    if tokens
+        .iter()
+        .any(|s| matches!(*s, "EPOCH" | "INFINITY" | "+INFINITY" | "-INFINITY"))
+    {
+        return Err(syntax());
+    }
+    let dst = tokens.last() == Some(&"DST");
+    if dst {
+        tokens.pop();
+        if tokens.is_empty() {
+            return Err(syntax());
+        }
+    }
     if matches!(
         tokens[0],
         "SUN" | "MON" | "TUE" | "WED" | "THU" | "FRI" | "SAT"
@@ -97,9 +111,43 @@ pub(in crate::sql) fn decode(
     let mut zone = "";
     let mut clock = None;
     let mut meridian = None;
+    let mut julian_clock = None;
     let mut dates = Vec::new();
     for (i, word) in tokens.iter().copied().enumerate() {
-        if word == "AM" || word == "PM" {
+        if word == "T" {
+            if i == 0
+                || !tokens
+                    .get(i + 1)
+                    .is_some_and(|next| next.as_bytes().first().is_some_and(u8::is_ascii_digit))
+            {
+                return Err(syntax());
+            }
+        } else if word == "ALLBALLS" {
+            if clock.replace("00:00:00").is_some() || !zone.is_empty() {
+                return Err(syntax());
+            }
+            zone = "+00";
+        } else if word.starts_with('J') && word.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+            let mut day = word;
+            if let Some(n) = word.find(['+', '-']) {
+                if !zone.is_empty() {
+                    return Err(syntax());
+                }
+                (day, zone) = word.split_at(n);
+            }
+            if let Some((integer, fraction)) = day.split_once('.') {
+                if fraction.is_empty() || !fraction.bytes().all(|c| c.is_ascii_digit()) {
+                    return Err(syntax());
+                }
+                let part = format!("0.{fraction}")
+                    .parse::<f64>()
+                    .map_err(|_| syntax())?;
+                // PostgreSQL casts the day fraction to integral microseconds.
+                julian_clock = Some((part * DAY as f64) as i64);
+                day = integer;
+            }
+            dates.push(day);
+        } else if word == "AM" || word == "PM" {
             if meridian.replace(word).is_some() {
                 return Err(syntax());
             }
@@ -128,7 +176,7 @@ pub(in crate::sql) fn decode(
         } else if word.contains(':')
             // A compact six-digit time is only possible after a complete
             // date. Otherwise the field may be a six-digit year.
-            || (i > 0 && clock.is_none() && dates.len()!=2 && word.len() == 6 && word.bytes().all(|b| b.is_ascii_digit()))
+            || (i > 0 && clock.is_none() && dates.len()!=2 && compact_time(word))
         {
             let mut time = word;
             if let Some(n) = word.find(['+', '-', 'Z']) {
@@ -150,6 +198,16 @@ pub(in crate::sql) fn decode(
             dates.push(word);
         }
     }
+    let daylight_zone = if dst {
+        let standard = context
+            .abbreviation_set
+            .override_offset(zone)
+            .or_else(|| timetz::fixed_offset(zone))
+            .ok_or_else(syntax)?;
+        Some(timezone::TimeZone::Fixed(standard + 3600))
+    } else {
+        None
+    };
     validate_zone(zone, original, context)?;
     let mut calendar = dates.join(" ");
     if zoned && calendar == "NOW" {
@@ -202,17 +260,26 @@ pub(in crate::sql) fn decode(
             if !(MIN_TIMESTAMP - DAY..END_TIMESTAMP + DAY).contains(&local) {
                 return Err(range());
             }
-            timestamptz::interpret(local, zone, context)
-                .map_err(|e| if e.code == "22008" { range() } else { e })
+            match daylight_zone {
+                Some(zone) => timestamptz::from_timestamp(local, zone),
+                None => timestamptz::interpret(local, zone, context),
+            }
+            .map_err(|e| if e.code == "22008" { range() } else { e })
         } else if (MIN_TIMESTAMP..END_TIMESTAMP).contains(&local) {
             Ok(local)
         } else {
             Err(range())
         }
     };
+    if let Some(micros) = julian_clock {
+        if clock.is_some() || meridian.is_some() {
+            return Err(syntax());
+        }
+        return finish(micros);
+    }
     let mut time = clock.map(str::to_owned);
     if let Some(t) = time.as_mut() {
-        if t.len() == 6 && t.bytes().all(|b| b.is_ascii_digit()) {
+        if compact_time(t) {
             t.insert(4, ':');
             t.insert(2, ':');
         }
@@ -235,6 +302,11 @@ pub(in crate::sql) fn decode(
     }
     let micros = adjust(parse_time(time.as_deref(), syntax, field)?, meridian, field)?;
     finish(micros)
+}
+
+fn compact_time(word: &str) -> bool {
+    let end = word.find(['.', '+', '-', 'Z']).unwrap_or(word.len());
+    end == 6 && word[..end].bytes().all(|b| b.is_ascii_digit())
 }
 
 fn adjust(mut time: i64, meridian: Option<&str>, field: impl Fn() -> SqlError) -> Result<i64> {
