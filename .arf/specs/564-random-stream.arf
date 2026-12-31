@@ -1,0 +1,15 @@
+what = "Generate seeded uniform, normal and bounded draws in one native stream."
+why = "PostgreSQL random overloads share session state and deterministic draws after setseed."
+how = "Use xoroshiro128ss and rejection sampling for inclusive integer and decimal ranges."
+backup = "Keep stream mechanics separate from SQL binding and session wiring."
+[context]
+id = "564-random-stream"
+status = "complete"
+branch = "feat/random-stream"
+depends_on = ["563-upstream-search-sampling"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/common/pg_prng.c","src/backend/utils/adt/pseudorandomfuncs.c","src/backend/utils/adt/numeric.c","src/test/regress/sql/random.sql"]
+acceptance = ["Compare mixed sequences against the pinned PostgreSQL server and check edge cases."]
+validation = ["cargo test --bin squeal random_stream","cargo test --bin squeal sql::numeric","make lint"]
+evidence = ["docs/RANDOM-STREAM.md"]

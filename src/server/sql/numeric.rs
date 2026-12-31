@@ -1,5 +1,6 @@
 mod exponential;
 mod logarithm;
+mod random;
 
 use super::{
     decimal::{MAX_BEFORE_DECIMAL, MAX_SCALE, Number, numeric_overflow},
@@ -257,7 +258,7 @@ impl Numeric {
     }
 
     pub(super) fn combine(self, other: Self, subtract: bool) -> Result<Self> {
-        let (mut a, mut b) = match (self.0, other.0) {
+        let (a, b) = match (self.0, other.0) {
             (Finite(a), Finite(b)) => (a, b),
             (NaN, _) | (_, NaN) => return Ok(Self(NaN)),
             (Finite(_), rhs) => {
@@ -277,6 +278,15 @@ impl Numeric {
                 });
             }
         };
+        let value = Self(Finite(Self::combine_finite(a, b, subtract)));
+        if !value.valid() {
+            return Err(numeric_overflow());
+        }
+        Ok(value)
+    }
+
+    // Internal range widths can have one more digit than a stored numeric.
+    fn combine_finite(mut a: Number, mut b: Number, subtract: bool) -> Number {
         let mut sign = a.negative;
         let rhs_sign = b.negative ^ subtract;
         let difference = sign != rhs_sign;
@@ -323,11 +333,7 @@ impl Numeric {
                 .map(|&d| char::from(b'0' + d as u8))
                 .collect();
         }
-        let value = Self(Finite(result));
-        if !value.valid() {
-            return Err(numeric_overflow());
-        }
-        Ok(value)
+        result
     }
 
     pub(super) fn is_nan(&self) -> bool {

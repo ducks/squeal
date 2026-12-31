@@ -83,6 +83,8 @@ mod prepared;
 #[cfg(test)]
 mod prepared_statement_tests;
 mod product;
+#[allow(dead_code)]
+mod random_stream;
 pub(crate) mod ranges;
 mod raw_text;
 pub(crate) mod record;
