@@ -1,5 +1,6 @@
 // Bounded geometric text I/O following PostgreSQL 18.7 geo_ops.c.
 pub(super) mod circle;
+pub(super) mod path;
 pub(super) mod polygon;
 mod projection;
 pub(super) mod spatial;
@@ -381,6 +382,10 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Property {
     Circle(Function),
+    ToPolygon,
+    ToPath,
+    PolygonBox,
+    PathLength,
     PointCount,
     ToCircle,
     InscribedBox,
@@ -424,6 +429,13 @@ fn box_area(rect: polygon::Rect) -> Result<Float8> {
 }
 
 pub(in crate::sql) fn property(op: Property, arg: Value) -> Result<Value> {
+    if matches!(
+        op,
+        Property::ToPolygon | Property::ToPath | Property::PolygonBox | Property::PathLength
+    ) || (op == Property::Area && matches!(arg, Value::Scalar(Kind::Path, _)))
+    {
+        return path::property(op, arg);
+    }
     if matches!(op, Property::ToCircle | Property::InscribedBox) {
         return circle::convert(arg);
     }
