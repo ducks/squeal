@@ -1,0 +1,15 @@
+what = "Implement temporal arithmetic and SQL OVERLAPS with PostgreSQL interval and null semantics."
+why = "Temporal pairs can use endpoints or durations, with daylight transitions and unknown bounds."
+how = "Bind temporal expressions by type and evaluate native interval operations before overlap comparison."
+backup = "Fail explicitly on unsupported operands and zones."
+[context]
+id = "583-temporal-overlaps"
+status = "complete"
+branch = "feat/temporal-overlaps"
+depends_on = ["581-upstream-create-aggregate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/horology.sql"]
+acceptance = ["Compare temporal arithmetic and overlaps to PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/temporal_overlaps.py","make lint"]
+evidence = ["docs/TEMPORAL-OVERLAPS.md"]

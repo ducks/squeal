@@ -2096,7 +2096,14 @@ impl Parser<'_> {
                                 Some(TokenKind::String(_))
                             )))
                     || (matches!(s.as_str(), "time" | "timetz" | "timestamp" | "timestamptz")
-                        && (self.is("(") || self.is("without") || self.is("with"))) =>
+                        && ((self.is("(")
+                            && (s != "timestamptz"
+                                || matches!(
+                                    self.tokens.get(self.cursor + 1).map(|t| &t.kind),
+                                    Some(TokenKind::Number(_))
+                                )))
+                            || self.is("without")
+                            || self.is("with"))) =>
             {
                 self.cursor -= 1;
                 let (ty, label) = self.cast_datatype()?;
@@ -2695,10 +2702,10 @@ impl Parser<'_> {
                 self.cursor = start;
             }
             let operator = [
-                "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "-|-", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>", "&", "|",
-                "#", "||", "~~", "~", "!~", "~*", "!~*", ">>=", "<<=", "<<", ">>", "+", "-", "/",
-                "%", "*", "^",
+                "overlaps", "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?",
+                "@@", "@>", "<@", "-|-", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>",
+                "&", "|", "#", "||", "~~", "~", "!~", "~*", "!~*", ">>=", "<<=", "<<", ">>", "+",
+                "-", "/", "%", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -2717,6 +2724,7 @@ impl Parser<'_> {
                 "^" => 9,
                 "or" => 1,
                 "and" => 2,
+                "overlaps" => 5,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
                 | "!~" | "~*" | "!~*" | ">>=" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>"
                 | "~=" | "&&" | "&<" | "&>" | "&<|" | "|&>" | "-|-" => 6,
@@ -2756,7 +2764,9 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position: if matches!(operator, "+" | "~" | "!~" | "||" | "<" | ">" | "<=" | ">=")
+                position: if (operator == "-"
+                    && matches!(left.kind, ExprKind::Cast(_, Type::Date, ..)))
+                    || matches!(operator, "+" | "~" | "!~" | "||" | "<" | ">" | "<=" | ">=")
                     || matches!(left.kind, ExprKind::Row(_))
                     || matches!(right.kind, ExprKind::Row(_))
                 {
@@ -5802,7 +5812,10 @@ impl Parser<'_> {
             }));
         }
         if self.eat("reset") {
-            let name = if self.eat("session") {
+            let name = if self.eat("time") {
+                self.expect("zone")?;
+                Some("timezone".into())
+            } else if self.eat("session") {
                 self.expect("authorization")?;
                 Some("session_authorization".into())
             } else if self.eat("all") {

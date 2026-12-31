@@ -99,7 +99,13 @@ fn local_offset(
     }
     let tz = match zone {
         "" if context.timezone == timezone::TimeZone::Utc => return Ok(0),
-        "" if matches!(context.timezone, timezone::TimeZone::Named(_)) => None,
+        "" if matches!(
+            context.timezone,
+            timezone::TimeZone::Named(_) | timezone::TimeZone::Rules(_)
+        ) =>
+        {
+            None
+        }
         "" | "america/los_angeles" => Some(timezone::los_angeles()),
         "america/new_york" => Some(new_york()),
         _ => {
@@ -158,7 +164,8 @@ pub(super) fn validate_cast(source: Type, target: Type) -> Result<()> {
         return Ok(());
     }
     match (source, target) {
-        (Type::Timestamptz(_), Type::Timetz(_))
+        (Type::Timetz(_), Type::Scalar(super::discovery::Kind::Time) | Type::TimeModified(_))
+        | (Type::Timestamptz(_), Type::Timetz(_))
         | (Type::Timetz(_), Type::Timetz(_) | Type::Text | Type::Name | Type::Varchar(_))
         | (
             Type::Unknown | Type::Text | Type::Cstring | Type::Name | Type::Varchar(_),
