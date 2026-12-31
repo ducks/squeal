@@ -2,35 +2,40 @@
 
 ## In-memory SQL compatibility
 
-At 1091f9b6, Squeal passed **122 of 235** unchanged PostgreSQL 18.7
-files in memory. The horology file joined all 121 passes from
-[milestone 581](../evidence/milestones/581-upstream-create-aggregate.json). Reaching 202 requires 80 more files.
+At c6347581, Squeal retained all **122 of 235** unchanged PostgreSQL 18.7
+files from [milestone 586](../evidence/milestones/586-upstream-horology.json) in memory. Reaching 202
+requires 80 more files. The release run returned pg_regress exit 1 with
+111 output mismatches. Of the 124 raw matches, collate.icu.utf8 skipped its
+checks and select_distinct_on depends on a failed create_index. Three
+files failed directly and 110 were blocked.
 
 Both engines independently passed all 89 standalone files. Squeal passed
-setup alone. The full run finished with pg_regress exit 1 and 111 output
-mismatches. Two of the 124 raw matches are excluded. collate.icu.utf8
-skipped its checks and select_distinct_on depends on a failed create_index.
-Three files failed directly and 110 were blocked. The separate
-[btree_gin suite](SCALAR-GIN.md) retained 28 of 30 unchanged contrib passes.
+setup alone. The separate [btree_gin suite](SCALAR-GIN.md) retained 28 of
+30 unchanged contrib passes.
 
-The horology file exercises [temporal literals](HOROLOGY-INPUT.md),
-[period overlaps and clock arithmetic](TEMPORAL-OVERLAPS.md),
-[comparisons and date display order](TEMPORAL-COMPARISONS.md)
-and [date and timestamp templates](DATETIME-TEMPLATES.md).
-Three fresh servers also passed date, time, timetz, timestamp, timestamptz,
-interval and horology in sequence. These dependencies keep horology outside
-the standalone set. Locale support and time zone coverage remain limited.
+The table counts added and removed lines in each direct failure's diff.
+Line counts can change with row order and cascading errors. Only complete
+files with satisfied prerequisites count toward the score.
 
-The integrated checks passed with 496 Rust tests, six ignored Rust tests,
-26 Python unit tests, 2,108 SQL comparisons and 205 storage tests. Run the
-focused comparisons after building the debug server.
+| File | Milestone 586 | Milestone 595 |
+| --- | ---: | ---: |
+| geometry | 4,440 | 2,222 |
+| opr_sanity | 697 | 311 |
+| stats_import | 1,091 | 1,097 |
 
-```sh
-cargo build --bin squeal
-for t in datetime_templates horology_input temporal_comparisons temporal_overlaps; do
-    python3 "tests/$t.py" || exit 1
-done
-```
+Geometry gained [point arithmetic](GEOMETRY-OPERATORS.md),
+[projections](POINT-DISTANCES.md), [circle predicates](CIRCLE-PREDICATES.md),
+[conversions](CIRCLE-TRANSFORMS.md) and [filtered joins](FILTERED-CROSS-JOINS.md).
+Line operations and GiST plans remain incomplete. The operator checks
+now see more [procedure metadata](OPERATOR-SANITY.md) and
+[binary casts](BINARY-CAST-CATALOG.md). Access method validation still
+has gaps. [Schema-qualified composite columns](SCOPED-COMPOSITES.md)
+allow stats_import to create its tables and index. Restoring relation
+statistics remains unsupported. Missing relpages and an unsupported
+index predicate now surface in place of missing relation errors.
+
+Integrated checks passed with 497 Rust tests, six ignored Rust tests,
+26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
 
 Even a score of 235/235 would establish only the behavior exercised by
 this schedule and configuration. For example, two writers can pass
@@ -39,7 +44,7 @@ under Squeal's [serialized transactions](TRANSACTIONS.md). Concurrency,
 [storage recovery](STORAGE.md), extensions and [performance](POSTGRES-BENCHMARK.md)
 each need independent evidence.
 
-The [recorded evidence](../evidence/milestones/586-upstream-horology.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/595-upstream-progress.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
