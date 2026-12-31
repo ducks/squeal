@@ -2735,7 +2735,7 @@ enum SourceKind<'a> {
     ),
 }
 
-// Catalog scans can carry system columns alongside the stored attributes.
+// Scans can carry system columns alongside the stored attributes.
 // Keep them addressable by name without expanding them through either star.
 fn catalog_system_columns(plan: &SourcePlan<'_>, offset: usize, hidden: &mut BTreeSet<usize>) {
     match &plan.kind {
@@ -2743,6 +2743,13 @@ fn catalog_system_columns(plan: &SourcePlan<'_>, offset: usize, hidden: &mut BTr
             for (index, column) in table.columns.iter().enumerate() {
                 if matches!(column.name.as_str(), "ctid" | "tableoid") {
                     hidden.insert(offset + index);
+                }
+            }
+        }
+        SourceKind::FullUsing(a, b, ..) => {
+            for (base, input) in [(offset, a), (offset + a.columns.len(), b)] {
+                if matches!(input.kind, SourceKind::Inherited(_)) {
+                    hidden.insert(base + input.columns.len() - 1);
                 }
             }
         }
@@ -3046,6 +3053,12 @@ fn bind_join_columns<'a>(
             }
         }
     }
+    let full_using = on.is_none() && matches!(join_type, super::parser::JoinType::Full);
+    if full_using {
+        // Keep synthetic system columns out of the visible USING/NATURAL key sets.
+        inheritance::full_join_input(&mut left, catalog)?;
+        inheritance::full_join_input(&mut right, catalog)?;
+    }
     if left.columns.len() + right.columns.len() > MAX_SOURCE_COLUMNS {
         return Err(limit("join column limit exceeded"));
     }
@@ -3053,7 +3066,6 @@ fn bind_join_columns<'a>(
     columns.extend(right.columns.clone());
     let split = visible.len();
     visible.extend(right_visible.into_iter().map(|i| i + left.columns.len()));
-    let full_using = on.is_none() && matches!(join_type, super::parser::JoinType::Full);
     let on = if let Some(expr) = on {
         bind::join_condition(
             &expr,
@@ -3076,14 +3088,6 @@ fn bind_join_columns<'a>(
                 "FULL JOIN USING requires a single integer key",
             ));
         };
-        if !matches!(left.kind, SourceKind::Derived(_, false))
-            || !matches!(right.kind, SourceKind::Derived(_, false))
-        {
-            return Err(SqlError::new(
-                "0A000",
-                "FULL JOIN USING requires derived inputs",
-            ));
-        }
         if columns.len() == MAX_SOURCE_COLUMNS {
             return Err(limit("join column limit exceeded"));
         }

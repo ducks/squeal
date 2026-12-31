@@ -191,6 +191,7 @@ impl Catalog {
 }
 
 pub(super) struct Part<'a> {
+    tableoid: Option<u32>,
     pub(super) table: &'a Table,
     pub(super) name: String,
     pub(super) restriction: Option<(usize, bool)>,
@@ -215,6 +216,7 @@ pub(super) fn source<'a>(
     }
     let mut parts = vec![Part {
         table: root,
+        tableoid: None,
         name: name.into(),
         restriction: None,
         generation,
@@ -234,6 +236,7 @@ pub(super) fn source<'a>(
             })
             .collect::<Result<Vec<_>>>()?;
         parts.push(Part {
+            tableoid: None,
             table,
             name: child.into(),
             restriction: None,
@@ -242,6 +245,46 @@ pub(super) fn source<'a>(
         });
     }
     Ok(SourceKind::Inherited(parts))
+}
+
+// Upgrade a physical input to carry the OID of each row's actual relation.
+// A derived input exposes only its selected columns.
+pub(super) fn full_join_input(plan: &mut SourcePlan<'_>, catalog: &Catalog) -> Result<()> {
+    if let SourceKind::Table(table, name) = &plan.kind
+        && catalog.tables.contains_key(name)
+    {
+        plan.kind = SourceKind::Inherited(vec![Part {
+            table,
+            name: name.clone(),
+            tableoid: None,
+            restriction: None,
+            generation: generated::Plan::default(),
+            indexes: (0..table.columns.len()).collect(),
+        }]);
+    }
+    match &mut plan.kind {
+        SourceKind::Derived(_, false) => Ok(()),
+        SourceKind::Inherited(parts) => {
+            for part in parts {
+                part.tableoid = Some(
+                    *catalog
+                        .relation_oids
+                        .get(&part.name)
+                        .ok_or_else(|| limit("missing table OID"))?,
+                );
+            }
+            plan.columns.push(Column {
+                qualifier: plan.columns.first().and_then(|c| c.qualifier.clone()),
+                name: "tableoid".into(),
+                ty: Type::Oid,
+            });
+            Ok(())
+        }
+        _ => Err(SqlError::new(
+            "0A000",
+            "FULL JOIN USING requires physical or derived tables",
+        )),
+    }
 }
 
 pub(super) fn rows(parts: &[Part<'_>]) -> Result<Vec<Vec<Value>>> {
@@ -275,6 +318,11 @@ pub(super) fn scan(
                 projected.push(value.clone());
             }
             part.generation.project(&mut projected, true)?;
+            if let Some(oid) = part.tableoid {
+                let value = Value::Integer(i64::from(oid));
+                bytes = write::budget(bytes, value.bytes())?;
+                projected.push(value);
+            }
             if part
                 .restriction
                 .is_none_or(|(i, negate)| (projected[i] == Value::Null) != negate)
