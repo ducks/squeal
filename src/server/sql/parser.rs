@@ -1267,8 +1267,12 @@ impl Parser<'_> {
                         format!("permission denied for schema {schema}"),
                     ));
                 }
+                if let Some(id) = types.resolve(Some(schema), name) {
+                    return Ok(Type::Composite(id));
+                }
                 if let Some(element) = types.definitions.iter().find_map(|(&oid, def)| {
-                    (def.companion_schema.as_deref() == Some(schema) && def.array_name() == name)
+                    (def.array_schema().map(String::as_str) == Some(schema)
+                        && def.array_name() == name)
                         .then(|| types.array_element(oid))?
                 }) {
                     return Ok(Type::Array(element));
@@ -1296,7 +1300,7 @@ impl Parser<'_> {
         if name.starts_with('_') && self.search_path.public_visible(schema) {
             if let Some(element) = self.enums.and_then(|r| {
                 r.definitions.iter().find_map(|(&oid, def)| {
-                    if def.companion_schema.is_none() && def.array_name() == name {
+                    if def.array_schema().is_none() && def.array_name() == name {
                         r.array_element(oid)
                     } else {
                         None

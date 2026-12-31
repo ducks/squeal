@@ -55,6 +55,8 @@ pub struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relation: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composite_schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_oid: Option<u32>,
     // Older catalogs only reserved an array for the multirange.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,6 +107,14 @@ pub(super) fn multirange_name(range: &str, supplied: Option<&str>) -> String {
 }
 
 impl Definition {
+    // The multirange array follows its companion. Composite arrays
+    // always share the namespace of the owning type.
+    pub(super) fn array_schema(&self) -> Option<&String> {
+        self.composite_schema
+            .as_ref()
+            .or(self.companion_schema.as_ref())
+    }
+
     pub(super) fn companion_name(&self) -> String {
         multirange_name(&self.name, self.companion.as_deref())
     }
@@ -192,12 +202,11 @@ impl Registry {
             .map(|installation| installation.type_oid)
     }
     pub fn resolve(&self, schema: Option<&str>, name: &str) -> Option<u32> {
-        if schema.is_some_and(|schema| schema != "public") {
-            return None;
-        }
-        self.definitions
-            .iter()
-            .find_map(|(oid, definition)| (definition.name == name).then_some(*oid))
+        let schema = schema.filter(|s| *s != "public");
+        self.definitions.iter().find_map(|(oid, definition)| {
+            (definition.name == name && definition.composite_schema.as_deref() == schema)
+                .then_some(*oid)
+        })
     }
 
     fn extension_type(&self, name: &str) -> bool {
@@ -382,7 +391,7 @@ impl Registry {
                 .values()
                 .map(|definition| {
                     272 + definition.name.len()
-                        + definition.companion_schema.as_ref().map_or(0, String::len)
+                        + definition.array_schema().map_or(0, String::len)
                         + definition.companion.as_ref().map_or(0, String::len)
                         + definition
                             .range_array_override
@@ -532,7 +541,10 @@ impl Registry {
                         .is_some())
                 || definition.name.len() > MAX_NAME
                 || definition.name.contains('\0')
-                || !names.insert(definition.name.clone())
+                || !names.insert((
+                    definition.composite_schema.as_ref(),
+                    definition.name.clone(),
+                ))
                 || matches!(definition.range, Some(super::ranges::Definition::Int4Domain(base))
                     if self.domain(base) != Some(super::domains::Domain::UserInt4(base)))
                 || (definition.range.is_some() && !definition.labels.is_empty())
@@ -603,7 +615,7 @@ impl Registry {
                 let range = definition.range.ok_or_else(invalid)?;
                 let offset = if range.has_companion() { 3 } else { 1 };
                 if oid.checked_add(offset) != Some(id)
-                    || !names.insert(definition.range_array_name())
+                    || !names.insert((None, definition.range_array_name()))
                 {
                     return Err(invalid());
                 }
@@ -613,7 +625,7 @@ impl Registry {
                     && (definition.multirange_oid.is_none()
                         || definition.array_oid != oid.checked_add(2)))
                     || definition.label_oids.len() != definition.labels.len()
-                    || !names.insert(definition.array_name())
+                    || !names.insert((definition.array_schema(), definition.array_name()))
                 {
                     return Err(invalid());
                 }
@@ -629,8 +641,10 @@ impl Registry {
             }) {
                 return Err(invalid());
             }
-            if let Some(schema) = &definition.companion_schema {
-                if definition.companion.is_none()
+            if let Some(schema) = definition.array_schema() {
+                if (definition.composite_schema.is_some()
+                    && (definition.relation.is_none() || definition.companion_schema.is_some()))
+                    || (definition.companion_schema.is_some() && definition.companion.is_none())
                     || schema.is_empty()
                     || schema.len() > MAX_NAME
                     || schema.contains('\0')
@@ -649,8 +663,11 @@ impl Registry {
                     || oid.checked_add(1) != Some(mid)
                     || !constructors.insert(definition.companion_name())
                     || (definition.companion_schema.is_none()
-                        && (self.extension_type(&definition.companion_name())
-                            || !names.insert(definition.companion_name())))
+                        && self.extension_type(&definition.companion_name()))
+                    || !names.insert((
+                        definition.companion_schema.as_ref(),
+                        definition.companion_name(),
+                    ))
                 {
                     return Err(invalid());
                 }
@@ -701,7 +718,7 @@ impl Registry {
 
     #[cfg(test)]
     pub fn insert(&mut self, oid: u32, name: String, labels: Vec<String>) -> Result<()> {
-        self.insert_type(oid, name, labels, None)
+        self.insert_type(oid, name, labels, None, None)
     }
 
     pub fn insert_type(
@@ -713,6 +730,7 @@ impl Registry {
             super::ranges::Definition,
             Option<super::relation::RelationName>,
         )>,
+        composite_schema: Option<String>,
     ) -> Result<()> {
         let (range, supplied) = registration.map_or((None, None), |(def, name)| (Some(def), name));
         let schema = supplied
@@ -742,8 +760,10 @@ impl Registry {
                 .vector
                 .type_oid(super::vector_catalog::Kind::Half)
                 .is_some())
-            || self.resolve(Some("public"), &name).is_some()
-            || self.multirange_named(&name).is_some()
+            || self.resolve(composite_schema.as_deref(), &name).is_some()
+            || self
+                .multirange_in(composite_schema.as_deref(), &name)
+                .is_some()
         {
             return Err(SqlError::new(
                 "42710",
@@ -860,13 +880,16 @@ impl Registry {
                 multirange_oid: None,
                 companion: supplied,
                 companion_schema: schema,
+                composite_schema,
                 label_oids: Vec::new(),
                 name,
                 labels,
                 range,
             },
         );
-        self.reserve_range_arrays(oid);
+        if self.definitions[&oid].composite_schema.is_none() {
+            self.reserve_range_arrays(oid);
+        }
         Ok(())
     }
 
@@ -875,6 +898,9 @@ impl Registry {
     fn reserve_range_arrays(&mut self, oid: u32) {
         let mut used = BTreeSet::new();
         for (&id, d) in &self.definitions {
+            if d.composite_schema.is_some() {
+                continue;
+            }
             used.insert(d.name.clone());
             if d.companion_schema.is_none() {
                 if d.range
@@ -1093,6 +1119,7 @@ mod tests {
                 "span".into(),
                 vec![],
                 Some((super::super::ranges::Definition::TextC, None)),
+                None,
             )
             .unwrap();
         registry.insert(16385, "neighbor".into(), vec![]).unwrap();
@@ -1167,6 +1194,7 @@ mod tests {
                 multirange_oid: None,
                 companion: None,
                 companion_schema: None,
+                composite_schema: None,
                 label_oids: Vec::new(),
                 name: "mood".into(),
                 labels: vec![],
@@ -1194,6 +1222,7 @@ mod tests {
                 multirange_oid: None,
                 companion: None,
                 companion_schema: None,
+                composite_schema: None,
                 label_oids: Vec::new(),
                 name: "vector".into(),
                 labels: vec![],

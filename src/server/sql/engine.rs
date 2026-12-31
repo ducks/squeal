@@ -1114,7 +1114,9 @@ impl Catalog {
                 && !table.columns.iter().any(|column| {
                     matches!(
                         column.ty,
-                        Type::Enum(_) | Type::Array(super::array::Element::Enum(..))
+                        Type::Enum(_)
+                            | Type::Composite(_)
+                            | Type::Array(super::array::Element::Enum(..))
                     )
                 })
                 && !table.constraint_oids.values().any(|id| id.unvalidated)
@@ -1141,8 +1143,18 @@ impl Catalog {
                     if let Type::Domain(d) = column.ty {
                         d.check_registered(value, Some(self.enum_types()))?;
                     }
-                    let valid = stored_value_valid(value, column.ty)
-                        && super::enums::valid_members(value, self.enum_types());
+                    let valid = match (value, column.ty) {
+                        (Value::Record(record), Type::Composite(id)) => self
+                            .enum_types()
+                            .base
+                            .composites
+                            .get(&id)
+                            .is_some_and(|desc| record.matches_descriptor(desc)),
+                        _ => {
+                            stored_value_valid(value, column.ty)
+                                && super::enums::valid_members(value, self.enum_types())
+                        }
+                    };
                     if !valid {
                         return Err(limit("stored value does not match column type"));
                     }
@@ -2044,10 +2056,7 @@ pub(super) fn execute_from(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
-                        if definitions
-                            .iter()
-                            .any(|d| matches!(d.1, Type::Composite(_) | Type::AclItem))
-                        {
+                        if definitions.iter().any(|d| matches!(d.1, Type::AclItem)) {
                             return Err(SqlError::new("0A000", "unsupported complex table column"));
                         }
                         hash_ops = options.hash_ops;

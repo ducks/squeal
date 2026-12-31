@@ -39,13 +39,16 @@ pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
         return Value::Bool(info.is_some() && !shadowed);
     }
     let name = if let Some(d) = registry.definitions.get(&oid) {
+        if let Some(schema) = &d.composite_schema {
+            return Value::Bool(namespace(schema).is_some());
+        }
         d.name.clone()
     } else if let Some(d) = registry
         .definitions
         .values()
         .find(|d| d.multirange_oid == Some(oid))
     {
-        if let Some(schema) = &d.companion_schema {
+        if let Some(schema) = d.array_schema() {
             return Value::Bool(namespace(schema).is_some());
         }
         d.companion_name()
@@ -54,7 +57,7 @@ pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
         .values()
         .find(|d| d.array_oid == Some(oid))
     {
-        if let Some(schema) = &d.companion_schema {
+        if let Some(schema) = d.array_schema() {
             return Value::Bool(namespace(schema).is_some());
         }
         d.array_name()
@@ -145,13 +148,16 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
         Type::Array(e) => e.ty(),
         _ => ty,
     };
-    if let (Type::MultiRange(kind), Some(role), Some(names)) =
-        (scalar, context.role_oid, context.relations)
-    {
+    let lookup = match scalar {
+        Type::MultiRange(kind) => Some(kind.range().oid() as u32),
+        Type::Composite(id) => Some(id),
+        _ => None,
+    };
+    if let (Some(id), Some(role), Some(names)) = (lookup, context.role_oid, context.relations) {
         if let Some(schema) = registry
             .definitions
-            .get(&(kind.range().oid() as u32))
-            .and_then(|def| def.companion_schema.as_ref())
+            .get(&id)
+            .and_then(|def| def.array_schema())
         {
             if !names
                 .type_schema_usage

@@ -107,7 +107,10 @@ impl Session {
                     })
                     && crate::sql::parser::function::empty_block(&body.source)?
             }
-            CastDdl(ddl) => matches!(ddl.as_ref(), crate::sql::base::Ddl::Composite(..)),
+            CastDdl(ddl) => matches!(
+                ddl.as_ref(),
+                crate::sql::base::Ddl::Composite(..) | crate::sql::base::Ddl::DropType(_, false)
+            ),
             CreateEnum(..)
             | CreateRange(..)
             | ChangeEnum(_, crate::sql::parser::EnumChange::Drop) => true,

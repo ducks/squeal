@@ -318,7 +318,18 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     .definitions
                     .iter()
                     .filter_map(|(&oid, d)| {
-                        let mut values = row(&d.name, d.relation?, 2200, b'c', None, Some(oid));
+                        let mut values = row(
+                            &d.name,
+                            d.relation?,
+                            d.composite_schema
+                                .as_ref()
+                                .and_then(|schema| catalog.namespaces.oid(schema))
+                                .unwrap_or(2200)
+                                .into(),
+                            b'c',
+                            None,
+                            Some(oid),
+                        );
                         values[21] = Value::Integer(catalog.relation_owner(oid).into());
                         Some(values)
                     }),
@@ -1015,7 +1026,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
-            namespace(definition.and_then(|d| d.companion_schema.as_deref())),
+            namespace(definition.and_then(|d| d.array_schema().map(String::as_str))),
             Value::Integer(length.into()),
             Value::Integer(array.into()),
         ];
@@ -1075,7 +1086,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                 (
                     def.array_name(),
                     def.multirange_oid.unwrap_or(oid),
-                    def.companion_schema.as_deref(),
+                    def.array_schema().map(String::as_str),
                 )
             };
             let mut row = vec![

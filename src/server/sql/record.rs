@@ -16,6 +16,55 @@ pub struct Record {
     depth: usize,
 }
 
+// Only scalar fields of named composites may be stored. Rebuild cached
+// text and allocation bounds from the typed values during recovery.
+impl serde::Serialize for Record {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.fields, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Record {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let fields: Vec<(Type, Value)> = serde::Deserialize::deserialize(deserializer)?;
+        if fields.is_empty()
+            || fields
+                .iter()
+                .any(|(ty, v)| !composite_field(*ty) || !super::engine::stored_value_valid(v, *ty))
+        {
+            return Err(serde::de::Error::custom("invalid stored composite field"));
+        }
+        let value = build(fields.into_iter().map(Ok), EvaluationContext::default())
+            .map_err(|e| serde::de::Error::custom(e.message))?;
+        let Value::Record(record) = value else {
+            unreachable!()
+        };
+        Ok(*record)
+    }
+}
+
+pub(super) fn composite_field(ty: Type) -> bool {
+    matches!(
+        ty,
+        Type::Int2
+            | Type::Int4
+            | Type::Int8
+            | Type::Text
+            | Type::Varchar(_)
+            | Type::Bool
+            | Type::Date
+            | Type::Float4
+            | Type::Float8
+            | Type::Varbit(_)
+            | Type::Jsonb
+    )
+}
+
 fn field_oid(ty: Type) -> i32 {
     // An untyped string or NULL in a RowExpr retains UNKNOWNOID.
     if ty == Type::Unknown { 705 } else { ty.oid() }
@@ -106,32 +155,9 @@ pub(super) fn build(
             record.output.push(',');
         }
         if let Some(text) = value.wire_with_context(context) {
-            let quote = text.is_empty()
-                || text
-                    .bytes()
-                    .any(|b| matches!(b, b'(' | b')' | b',' | b'"' | b'\\' | b' ' | b'\t'..=b'\r'));
-            let escapes = text.bytes().filter(|b| matches!(b, b'"' | b'\\')).count();
-            if record.bytes
-                + record.output.len()
-                + text.len()
-                + escapes
-                + 2 * usize::from(quote)
-                + 1
-                > MAX_BYTES
-            {
+            push_field(&mut record.output, &text);
+            if record.bytes + record.output.len() + 1 > MAX_BYTES {
                 return Err(size_error());
-            }
-            if quote {
-                record.output.push('"');
-            }
-            for c in text.chars() {
-                if c == '"' || c == '\\' {
-                    record.output.push(c);
-                }
-                record.output.push(c);
-            }
-            if quote {
-                record.output.push('"');
             }
         }
         record.fields.push((ty, value));
@@ -144,7 +170,37 @@ pub(super) fn build(
     Ok(Value::Record(Box::new(record)))
 }
 
+fn push_field(output: &mut String, text: &str) {
+    let quote = text.is_empty()
+        || text
+            .bytes()
+            .any(|b| matches!(b, b'(' | b')' | b',' | b'"' | b'\\' | b' ' | b'\t'..=b'\r'));
+    if quote {
+        output.push('"');
+    }
+    for c in text.chars() {
+        if c == '"' || c == '\\' {
+            output.push(c);
+        }
+        output.push(c);
+    }
+    if quote {
+        output.push('"');
+    }
+}
+
 impl Record {
+    pub(super) fn matches_descriptor(&self, desc: &[(String, Type)]) -> bool {
+        self.fields.len() == desc.len()
+            && self
+                .fields
+                .iter()
+                .zip(desc)
+                .all(|((stored, value), (_, ty))| {
+                    stored == ty && super::engine::stored_value_valid(value, *ty)
+                })
+    }
+
     // Keep varlena payloads outside the row until the receiver takes ownership.
     pub(super) fn indirect(&self, context: EvaluationContext) -> Result<Value> {
         enum Datum<'a> {
@@ -194,8 +250,26 @@ impl Record {
             .get(position.checked_sub(1)?)
             .map(|(ty, value)| (*ty, value))
     }
-    pub fn output(&self) -> &str {
-        &self.output
+    pub fn output(&self, context: EvaluationContext) -> String {
+        // Stored dates and floats follow the reader's display settings.
+        if !self
+            .fields
+            .iter()
+            .any(|(ty, _)| matches!(ty, Type::Date | Type::Float4 | Type::Float8))
+        {
+            return self.output.clone();
+        }
+        let mut output = String::from("(");
+        for (index, (_, field)) in self.fields.iter().enumerate() {
+            if index != 0 {
+                output.push(',');
+            }
+            if let Some(text) = field.wire_with_context(context) {
+                push_field(&mut output, &text);
+            }
+        }
+        output.push(')');
+        output
     }
     pub fn bytes(&self) -> usize {
         self.bytes
@@ -368,4 +442,17 @@ fn one_based_fields_keep_null_types_and_modifiers() {
     };
     assert_eq!(inner.field(1).unwrap().0, Type::Unknown);
     assert_eq!(record.field(5), None);
+}
+
+#[test]
+fn stored_composite_checks_field_types_and_width() {
+    let invalid = vec![(Type::Int2, Value::Integer(65536))];
+    let encoded = serde_json::to_vec(&invalid).unwrap();
+    assert!(serde_json::from_slice::<Record>(&encoded).is_err());
+    let wide = vec![(Type::Text, Value::Null); MAX_FIELDS + 1];
+    assert!(serde_json::from_slice::<Record>(&serde_json::to_vec(&wide).unwrap()).is_err());
+    let encoded = serde_json::to_vec(&[(Type::Int4, Value::Null)]).unwrap();
+    let record: Record = serde_json::from_slice(&encoded).unwrap();
+    assert!(record.matches_descriptor(&[("x".into(), Type::Int4)]));
+    assert!(!record.matches_descriptor(&[("x".into(), Type::Int8)]));
 }

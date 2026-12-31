@@ -366,6 +366,9 @@ pub(super) fn format_type(
         return Ok(format!("{}[]", format_type(d.oid() as u32, None, context)?));
     }
     let name = if let Some(definition) = registry.definitions.get(&oid) {
+        if definition.composite_schema.is_some() {
+            return Ok(super::base::name(Type::Composite(oid), registry));
+        }
         super::regclass::quote(&definition.name)
     } else if let Some(kind) = registry.multirange(oid) {
         let def = &registry.definitions[&(kind.range().oid() as u32)];

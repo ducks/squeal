@@ -114,13 +114,7 @@ impl Catalog {
         let mut dropped = Vec::new();
         let tag = match ddl {
             Ddl::Composite(name, fields) => {
-                let key = name.name.clone();
-                staged.create_owned_type(name, vec![], None, context.role_oid)?;
-                let relation = staged.reserve_relation_oid()?;
-                let e = staged.enums.as_mut().ok_or_else(invalid)?;
-                let oid = e.resolve(None, &key).ok_or_else(invalid)?;
-                e.definitions.get_mut(&oid).ok_or_else(invalid)?.relation = Some(relation);
-                e.base.composites.insert(oid, fields);
+                staged.create_composite(name, fields, context.role_oid)?;
                 "CREATE TYPE"
             }
             Ddl::Typed(options) => {
@@ -130,7 +124,7 @@ impl Catalog {
             Ddl::DropType(name, cascade)
                 if self
                     .enum_types()
-                    .resolve(None, &name.name)
+                    .resolve(name.schema.as_deref(), &name.name)
                     .is_some_and(|id| self.enum_types().base.composites.contains_key(&id)) =>
             {
                 staged.drop_composite(name, cascade, &mut dropped, context)?;
