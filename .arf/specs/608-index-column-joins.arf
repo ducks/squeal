@@ -1,0 +1,15 @@
+what = "Expose polygon and range index class OIDs."
+why = "Missing indclass values prevent equality probes over expanded index columns."
+how = "Map supported GiST and SP-GiST shape classes and polymorphic range btree keys to the pinned defaults."
+backup = "Keep the existing join bounds and nullable key semantics."
+[context]
+id = "608-index-column-joins"
+status = "complete"
+branch = "feat/index-column-joins-608"
+depends_on = ["598-operator-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql","src/include/catalog/pg_opclass.dat"]
+acceptance = ["Compare class vectors and check the catalog join after the first two parallel groups."]
+validation = ["make lint","cargo build --bin squeal","python3 tests/index_column_classes.py"]
+evidence = ["docs/INDEX-COLUMN-CLASSES.md"]
