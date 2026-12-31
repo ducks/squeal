@@ -1740,7 +1740,7 @@ fn bind_scalar(
             if a.ty == super::geometry::spatial::POINT
                 && matches!(
                     op.as_str(),
-                    "+" | "-" | "*" | "/" | "<>" | "!=" | "?-" | "?|"
+                    "+" | "-" | "*" | "/" | "<>" | "!=" | "?-" | "?|" | "##"
                 )
             {
                 return super::geometry::spatial::bind_op(op, a, child(b)?, expr.position);
@@ -4283,7 +4283,7 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
-                "+" | "-" | "*" | "/" | "<>" | "!=" | "?-" | "?|" | "slope"
+                "+" | "-" | "*" | "/" | "<>" | "!=" | "?-" | "?|" | "##" | "slope"
                     if types.0 == super::geometry::spatial::POINT =>
                 {
                     super::geometry::spatial::evaluate(

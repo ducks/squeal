@@ -280,25 +280,10 @@ fn same(a: &[XY], b: &[XY]) -> bool {
         })
 }
 fn distance(p: XY, pts: &[XY]) -> Result<Float8> {
-    if inside(p, pts) {
+    if projection::contains(p.map(Float8::new), pts.iter().map(|pt| pt.map(Float8::new)))? {
         return Ok(Float8::new(0.0));
     }
-    let mut best = Float8::new(f64::INFINITY);
-    for (a, b) in edges(pts) {
-        let d = sub(b, a);
-        let v = sub(p, a);
-        let dot = |x: XY, y: XY| x[0] * y[0] + x[1] * y[1];
-        let t = if d == [0., 0.] {
-            0.
-        } else {
-            (dot(v, d) / dot(d, d)).clamp(0., 1.)
-        };
-        best = best.min(circle::distance(
-            p.map(Float8::new),
-            lerp(a, b, t).map(Float8::new),
-        )?);
-    }
-    Ok(best)
+    projection::polygon_distance(p.map(Float8::new), pts)
 }
 pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
     if a == Value::Null || b == Value::Null {
@@ -311,16 +296,17 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
             return Ok(if op == "<->" {
                 Value::Float8(distance(p, &pts)?)
             } else {
-                Value::Bool(inside(p, &pts))
+                Value::Bool(projection::contains(
+                    p.map(Float8::new),
+                    pts.iter().map(|pt| pt.map(Float8::new)),
+                )?)
             });
         }
         let [lo, hi] = bounds(&a)?;
         if op == "<->" {
-            let q = [p[0].max(lo[0]).min(hi[0]), p[1].max(lo[1]).min(hi[1])];
-            return Ok(Value::Float8(circle::distance(
-                p.map(Float8::new),
-                q.map(Float8::new),
-            )?));
+            return Ok(Value::Float8(
+                projection::box_projection([lo, hi], p.map(Float8::new))?.0,
+            ));
         }
         return Ok(Value::Bool(relation("@>", [lo, hi], [p, p])));
     }

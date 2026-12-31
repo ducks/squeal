@@ -1,0 +1,15 @@
+what = "Compute point distances and closest points for linear and bounded shapes."
+why = "The geometry regression compares both operand orders, projections and containment."
+how = "Use checked intersections, projections, endpoint distances, path edges and polygon interiors."
+backup = "Keep shape-to-shape distance extensions outside this slice."
+[context]
+id = "592-point-distances"
+status = "complete"
+branch = "feat/point-distances"
+depends_on = ["587-geometry-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql","src/backend/utils/adt/geo_ops.c"]
+acceptance = ["Compare distance, closest point and containment with PostgreSQL and check geometry prerequisites."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/point_distances.py"]
+evidence = ["docs/POINT-DISTANCES.md"]
