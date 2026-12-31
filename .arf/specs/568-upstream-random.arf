@@ -1,0 +1,15 @@
+what = "Qualify the pinned random regression and verify the integrated SQL changes."
+why = "Random values, typed arithmetic and PL/pgSQL assignments must work together on unmodified queries."
+how = "Audit the standalone inputs, run both standalone suites and compare the full release schedule to milestone 563."
+backup = "Keep all dependency-blocked and skipped outputs outside the core count."
+[context]
+id = "568-upstream-random"
+status = "complete"
+branch = "feat/upstream-random"
+depends_on = ["563-upstream-search-sampling","564-random-stream","565-scalar-assignments","566-window-arithmetic","567-random-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/random.sql"]
+acceptance = ["Compare all qualified files with milestone 563, record remaining gaps."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/568-upstream-random.json"]

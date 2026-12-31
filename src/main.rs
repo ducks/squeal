@@ -312,6 +312,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         }
         "jsonpath" => "standalone: path literals and input validation over a literal array",
         "jsonpath_encoding" => "standalone: UTF8 JSONPath literals without relation dependencies",
+        "random" => {
+            "standalone: defines local statistical test functions and generates samples without fixture tables"
+        }
         "tstypes" => "standalone: text search expressions use builtins and literal inputs",
         "sanity_check" => "standalone: checks catalog invariants with no prerequisite user objects",
         "copyselect" => "standalone: creates the tables, view and data used by COPY queries",
@@ -1128,6 +1131,7 @@ mod tests {
     fn fixture_audits_preserve_required_setup() {
         let prior = vec!["test_setup".to_string(), "create_index".to_string()];
         assert!(standalone_audit("tstypes").is_some());
+        assert!(standalone_audit("random").is_some());
         assert_eq!(dependencies("tablesample", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);
