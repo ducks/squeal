@@ -96,6 +96,11 @@ pub(in crate::sql) fn compile(
                 | Type::Bytea
                 | Type::Array(_)
         ) {
+            // The single-assignment compiler also supports domain and range
+            // locals. It checks the full body and emits the declared cast.
+            if sig.result != Type::Void {
+                return Ok(None);
+            }
             return Err(unsupported());
         }
         let slot = scope.columns.len();
