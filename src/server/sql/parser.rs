@@ -1203,6 +1203,7 @@ impl Parser<'_> {
                 | super::domains::Domain::UserInt4(_)
                 | super::domains::Domain::UserInt4Range(_)
                 | super::domains::Domain::UserInt4MultiRange(_)
+                | super::domains::Domain::UserTsVector(_)
                 | super::domains::Domain::UserIntArray(_),
             )
             | Type::Range(super::ranges::Kind::User(..))
@@ -1270,7 +1271,7 @@ impl Parser<'_> {
                     ));
                 }
                 if let Some(id) = types.resolve(Some(schema), name) {
-                    return Ok(Type::Composite(id));
+                    return Ok(types.domain(id).map_or(Type::Composite(id), Type::Domain));
                 }
                 if let Some(element) = types.definitions.iter().find_map(|(&oid, def)| {
                     (def.array_schema().map(String::as_str) == Some(schema)
@@ -6309,6 +6310,7 @@ impl Parser<'_> {
                         | Type::Int4
                         | Type::Varchar(None)
                         | Type::Text
+                        | Type::TsVector
                         | Type::Array(super::array::Element::Int4)
                 ) {
                     return Err(SqlError::new("0A000", "unsupported domain base type"));

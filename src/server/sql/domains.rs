@@ -14,6 +14,7 @@ pub enum Domain {
     UserInt4(u32),
     UserInt4Range(u32),
     UserInt4MultiRange(u32),
+    UserTsVector(u32),
     UserIntArray(u32),
     CardinalNumber,
     CharacterData,
@@ -93,6 +94,7 @@ impl Domain {
             | UserInt4(oid)
             | UserInt4Range(oid)
             | UserInt4MultiRange(oid)
+            | UserTsVector(oid)
             | UserDate(oid)
             | UserVarchar(oid)
             | UserText(oid)
@@ -106,6 +108,7 @@ impl Domain {
             | UserInt4(oid)
             | UserInt4Range(oid)
             | UserInt4MultiRange(oid)
+            | UserTsVector(oid)
             | UserDate(oid)
             | UserVarchar(oid)
             | UserText(oid)
@@ -120,6 +123,7 @@ impl Domain {
             | UserInt4(_)
             | UserInt4Range(_)
             | UserInt4MultiRange(_)
+            | UserTsVector(_)
             | UserDate(_)
             | UserVarchar(_)
             | UserText(_)
@@ -138,6 +142,7 @@ impl Domain {
             | UserInt4(_)
             | UserInt4Range(_)
             | UserInt4MultiRange(_)
+            | UserTsVector(_)
             | UserDate(_)
             | UserVarchar(_)
             | UserText(_)
@@ -156,6 +161,7 @@ impl Domain {
             | UserInt4(_)
             | UserInt4Range(_)
             | UserInt4MultiRange(_)
+            | UserTsVector(_)
             | UserDate(_)
             | UserVarchar(_)
             | UserText(_)
@@ -176,6 +182,7 @@ impl Domain {
             UserInt4(_) => Type::Int4,
             UserInt4Range(_) => Type::Int4Range,
             UserInt4MultiRange(_) => Type::Int4MultiRange,
+            UserTsVector(_) => Type::TsVector,
             UserVarchar(_) => Type::Varchar(None),
             UserIntArray(_) => Type::Array(super::array::Element::Int4),
             CardinalNumber => Type::Int4,

@@ -151,6 +151,7 @@ pub fn input(name: &str, context: EvaluationContext) -> Result<u32> {
     let lookup = match scalar {
         Type::MultiRange(kind) => Some(kind.range().oid() as u32),
         Type::Composite(id) => Some(id),
+        Type::Domain(d) => Some(d.oid() as u32),
         _ => None,
     };
     if let (Some(id), Some(role), Some(names)) = (lookup, context.role_oid, context.relations) {
