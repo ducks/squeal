@@ -1,0 +1,15 @@
+what = "Bind and execute seeded random and normal distributions per session."
+why = "PostgreSQL random regression needs reproducible interleaved streams and numeric ranges."
+how = "Pass session stream through evaluation and reuse native scalar binding and volatility."
+backup = "Reject invalid signatures and bounds explicitly."
+[context]
+id = "567-random-functions"
+status = "complete"
+branch = "feat/random-functions"
+depends_on = ["564-random-stream"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/random.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/random_functions.py","make lint"]
+evidence = ["docs/RANDOM-FUNCTIONS.md"]

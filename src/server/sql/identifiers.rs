@@ -285,6 +285,9 @@ pub(super) fn evaluate(
         }
     }
     match (function, values) {
+        (Function::Random | Function::RandomNormal | Function::SetSeed, _) => {
+            super::random_call::evaluate(function, values, context)
+        }
         (Function::AmValidate, [Value::Integer(id)]) => context
             .enums
             .and_then(|r| r.scalar_gin.as_ref())

@@ -447,6 +447,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    random: Arc<super::random_stream::Stream>,
     held_cursors: cursors::Cursors,
     prepared: BTreeMap<String, sql_prepare::Entry>,
     lock_owner: Arc<()>,
@@ -940,6 +941,7 @@ impl Session {
     pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
             lock_owner: Default::default(),
+            random: Default::default(),
             user: "postgres".into(),
             temporary: None,
             statement_deadline: None,
@@ -1124,7 +1126,7 @@ impl Session {
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
                     reads: None,
-                    identity: Default::default(),
+                    identity: super::txid::Transaction::for_session(&self.random),
                     held: Default::default(),
                     relations: Default::default(),
                     notifications: Vec::new(),
@@ -2172,7 +2174,7 @@ impl Session {
                 }
                 notice = notice_for(&catalog.catalog, &statement);
                 if let Statement::Select(select) = statement {
-                    let mut identity = super::txid::Transaction::default();
+                    let mut identity = super::txid::Transaction::for_session(&self.random);
                     let output = select_rows(
                         select,
                         &catalog.catalog,
@@ -2197,7 +2199,7 @@ impl Session {
                         context.role_oid,
                     )?;
                     let mut working = catalog.catalog.clone();
-                    let mut identity = super::txid::Transaction::default();
+                    let mut identity = super::txid::Transaction::for_session(&self.random);
                     let output = catalog.execute_working(
                         &mut working,
                         statement,

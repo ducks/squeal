@@ -12,6 +12,8 @@ pub enum Function {
     Now = 1299,
     Pi = 1610,
     Random = 1598,
+    RandomNormal = 6212,
+    SetSeed = 1599,
     TableIsVisible = 2079,
     TypeIsVisible = 2080,
     Publishable = 6121,
@@ -259,6 +261,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("pi", Function::Pi),
     ("random", Function::Random),
+    ("random_normal", Function::RandomNormal),
+    ("setseed", Function::SetSeed),
     ("pg_table_is_visible", Function::TableIsVisible),
     ("pg_type_is_visible", Function::TypeIsVisible),
     ("pg_relation_is_publishable", Function::Publishable),
@@ -618,6 +622,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        6339..=6341 => return Some("random"),
         6331 => return Some("to_bin"),
         6333 => return Some("to_oct"),
         2090 => return Some("to_hex"),
@@ -734,18 +739,6 @@ pub(super) fn current_schemas(
         dimensions,
         values,
     }))
-}
-
-pub(super) fn random() -> super::types::Result<super::types::Value> {
-    use super::types::{SqlError, Value};
-
-    let mut bytes = [0; 8];
-    getrandom::fill(&mut bytes)
-        .map_err(|_| SqlError::new("58000", "could not generate random bytes"))?;
-    // PostgreSQL uses 52 random bits for a double in [0, 1).
-    let mantissa = u64::from_ne_bytes(bytes) >> 12;
-    let value = mantissa as f64 / (1_u64 << 52) as f64;
-    Ok(Value::Float8(super::float8::Float8::new(value)))
 }
 
 pub(super) fn md5_hex(bytes: &[u8]) -> String {
@@ -871,6 +864,9 @@ mod tests {
             }
             let sql = match function {
                 Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::SetSeed | Function::RandomNormal => {
+                    format!("SELECT {name}(NULL::float8)")
+                }
                 Function::AmValidate | Function::UserById => format!("SELECT {name}(NULL::oid)"),
                 Function::ArrayLength => format!("SELECT {name}(NULL::int[],1)"),
                 Function::ArrayToString => format!("SELECT {name}(NULL::int[],NULL)"),
