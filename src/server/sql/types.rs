@@ -1,6 +1,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqlError {
     pub info: bool,
+    pub warning: bool,
     pub code: &'static str,
     pub message: String,
     pub position: Option<usize>,
@@ -275,6 +276,7 @@ impl SqlError {
         Self {
             code,
             info: false,
+            warning: false,
             message: message.into(),
             position: None,
             hint: None,

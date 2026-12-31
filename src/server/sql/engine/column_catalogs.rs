@@ -142,7 +142,9 @@ impl ColumnCatalogs {
                     catalog.spaces.rows(),
                 )))
             }),
-            "pg_stats" => self.stats.get_or_init(|| stats(catalog).map(Box::new)),
+            "pg_stats" => self
+                .stats
+                .get_or_init(|| attribute_stats::view(catalog, None).map(Box::new)),
             "pg_amop" => self
                 .amop
                 .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
@@ -296,6 +298,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         options: None,
         estimated_rows: None,
         null_counts: None,
+        attribute_stats: Vec::new(),
         primary_key: None,
         parents: Vec::new(),
         inherited_slots: Vec::new(),
@@ -336,40 +339,17 @@ pub(super) fn append(rows: &mut Vec<Vec<Value>>, bytes: &mut usize, row: Vec<Val
     Ok(())
 }
 
-fn stats(catalog: &Catalog) -> Result<Table> {
-    let mut rows = Vec::new();
-    let mut bytes = 0;
-    for (name, table) in &catalog.tables {
-        let Some((sample, counts)) = &table.null_counts else {
-            continue;
-        };
-        for (column, count) in table.columns.iter().zip(counts) {
-            append(
-                &mut rows,
-                &mut bytes,
-                vec![
-                    Value::Text("public".into()),
-                    Value::Text(name.clone()),
-                    Value::Text(column.name.clone()),
-                    Value::Bool(false),
-                    Value::Float4(super::super::float4::Float4::new(
-                        *count as f32 / *sample as f32,
-                    )),
-                ],
-            )?;
-        }
+impl ColumnCatalogs {
+    pub(super) fn include_temp_stats(&mut self, public: &Catalog, local: &Catalog) {
+        self.stats = CachedTable(OnceLock::from(
+            attribute_stats::view(public, Some(local))
+                .map(Box::new)
+                .map_err(Box::new),
+        ));
     }
-    Ok(relation(
-        "pg_stats",
-        &[
-            ("schemaname", Type::Name),
-            ("tablename", Type::Name),
-            ("attname", Type::Name),
-            ("inherited", Type::Bool),
-            ("null_frac", Type::Float4),
-        ],
-        rows,
-    ))
+    pub(super) fn invalidate_stats(&mut self) {
+        self.stats = Default::default();
+    }
 }
 
 // Generated catalogs are read-only. Build the unique key over the actual

@@ -1,6 +1,23 @@
 use super::*;
+use crate::sql::attribute_args;
 use crate::sql::{Column, Type, Value, bind, restore_args};
 use parser::{Expr, ExprKind, Item, Select};
+
+fn literal(arg: &Expr) -> bool {
+    match &arg.kind {
+        ExprKind::Cast(inner, ..) | ExprKind::UnaryPlus(inner) | ExprKind::UnaryMinus(inner) => {
+            literal(inner)
+        }
+        ExprKind::Array(items, _) => items.iter().all(literal),
+        ExprKind::Literal(..) => true,
+        _ => false,
+    }
+}
+
+enum Import {
+    Relation(restore_args::Stats),
+    Attribute(attribute_args::Stats),
+}
 
 impl Session {
     pub(super) async fn restore_stats(
@@ -19,9 +36,11 @@ impl Session {
         else {
             return Ok(None);
         };
-        let clear = match name.as_str() {
-            "pg_restore_relation_stats" => false,
-            "pg_clear_relation_stats" => true,
+        let (attribute, clear) = match name.as_str() {
+            "pg_restore_relation_stats" => (false, false),
+            "pg_clear_relation_stats" => (false, true),
+            "pg_restore_attribute_stats" => (true, false),
+            "pg_clear_attribute_stats" => (true, true),
             _ => return Ok(None),
         };
         if select.distinct
@@ -43,13 +62,7 @@ impl Session {
         let context = self.evaluation_context();
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
-            let mut inner = arg;
-            while let ExprKind::Cast(e, ..) | ExprKind::UnaryPlus(e) | ExprKind::UnaryMinus(e) =
-                &inner.kind
-            {
-                inner = e;
-            }
-            if !matches!(inner.kind, ExprKind::Literal(..)) {
+            if !literal(arg) {
                 return Err(SqlError::new(
                     "0A000",
                     "statistics updates require literal arguments",
@@ -59,7 +72,11 @@ impl Session {
             values.push((expr.ty, bind::evaluate(&expr, &[], &[], context)?));
         }
         let mut warnings = Vec::new();
-        let stats = restore_args::parse(clear, &values, &mut warnings);
+        let stats = if attribute {
+            attribute_args::parse(clear, &values, &mut warnings).map(Import::Attribute)
+        } else {
+            restore_args::parse(clear, &values, &mut warnings).map(Import::Relation)
+        };
         // Pair validation precedes relation lookup. Bounds are checked only once
         // the target and permissions have been resolved.
         self.notices.extend(
@@ -74,7 +91,11 @@ impl Session {
         let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership else {
             unreachable!()
         };
-        let temporary = stats.schema == "pg_temp";
+        let (schema, relation) = match &stats {
+            Import::Relation(args) => (&args.schema, &args.name),
+            Import::Attribute(args) => (&args.schema, &args.name),
+        };
+        let temporary = schema == "pg_temp";
         let catalog = if temporary {
             tx.temporary
                 .as_deref_mut()
@@ -82,7 +103,7 @@ impl Session {
         } else {
             &mut tx.working
         };
-        let (table, index) = catalog.stats_target(&stats.schema, &stats.name, context.role_oid)?;
+        let (table, index) = catalog.stats_target(schema, relation, context.role_oid)?;
         self.notices.extend(
             warnings
                 .into_iter()
@@ -90,13 +111,30 @@ impl Session {
                 .filter_map(|w| self.settings.warning(w)),
         );
 
-        catalog.set_relation_stats(
-            index.unwrap_or(table),
-            stats.pages,
-            stats.tuples,
-            stats.visible,
-            stats.frozen,
-        )?;
+        let oid = index.unwrap_or(table);
+        let success = match stats {
+            Import::Relation(args) => {
+                catalog.set_relation_stats(
+                    oid,
+                    args.pages,
+                    args.tuples,
+                    args.visible,
+                    args.frozen,
+                )?;
+                args.success
+            }
+            Import::Attribute(args) => {
+                let mut diagnostics = Vec::new();
+                let updated =
+                    catalog.update_attribute_stats(oid, args, clear, &mut diagnostics, context);
+                self.notices
+                    .extend(diagnostics.into_iter().filter_map(|mut warning| {
+                        warning.warning = true;
+                        self.settings.warning(warning)
+                    }));
+                updated?
+            }
+        };
         tx.executed = true;
         tx.lock_relations(
             std::iter::once(table).chain(index),
@@ -109,7 +147,7 @@ impl Session {
         let (ty, value) = if clear {
             (Type::Void, Value::Text(String::new()))
         } else {
-            (Type::Bool, Value::Bool(stats.success))
+            (Type::Bool, Value::Bool(success))
         };
         Ok(Some(Output {
             is_query: true,

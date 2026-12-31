@@ -392,6 +392,8 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
                 | "setval"
                 | "pg_restore_relation_stats"
                 | "pg_clear_relation_stats"
+                | "pg_clear_attribute_stats"
+                | "pg_restore_attribute_stats"
                 | "set_config"
         )
         || super::vector_functions::named(name).is_some()

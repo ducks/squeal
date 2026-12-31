@@ -76,6 +76,11 @@ impl Table {
                         .sum::<usize>()
             })
             + inheritance::bytes(&self.parents)
+            + self
+                .attribute_stats
+                .iter()
+                .map(attribute_stats::Entry::bytes)
+                .sum::<usize>()
             + self.inherited_slots.len()
             + self.declared_local.len()
             + self

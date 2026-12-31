@@ -1,5 +1,6 @@
 mod alter_default;
 mod alter_not_null;
+mod attribute_stats;
 mod brin;
 #[cfg(test)]
 mod capacity_tests;
@@ -413,6 +414,8 @@ struct Table {
     estimated_rows: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     null_counts: Option<(usize, Vec<usize>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attribute_stats: Vec<attribute_stats::Entry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     parents: Vec<String>,
     // Physical slots in merged parent order, omitted for a prefix layout.
@@ -983,6 +986,7 @@ impl Catalog {
                 || table
                     .estimated_rows
                     .is_some_and(|rows| rows > MAX_TABLE_ROWS)
+                || !attribute_stats::valid(table)
                 || table.null_counts.as_ref().is_some_and(|(sample, counts)| {
                     *sample == 0
                         || *sample > MAX_TABLE_ROWS
@@ -1947,6 +1951,7 @@ pub(super) fn execute_from(
                             *count += usize::from(matches!(value, Value::Null));
                         }
                     }
+                    table.attribute_stats.retain(|s| s.inherited);
                     table.null_counts = Some((table.rows.len(), counts));
                     for mut index in std::mem::take(&mut table.ordered_indexes) {
                         index.analyze(table, context.maintenance())?;
@@ -2528,6 +2533,7 @@ pub(super) fn execute_from(
                     options,
                     estimated_rows: None,
                     null_counts: None,
+                    attribute_stats: Vec::new(),
                     primary_key: None,
                     parents,
                     inherited_slots: Vec::new(),

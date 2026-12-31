@@ -620,6 +620,7 @@ impl Catalog {
             options: None,
             estimated_rows: None,
             null_counts: None,
+            attribute_stats: Vec::new(),
             primary_key: None,
             parents: Vec::new(),
             inherited_slots: Vec::new(),
