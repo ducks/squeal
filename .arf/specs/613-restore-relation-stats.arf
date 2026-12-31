@@ -1,0 +1,15 @@
+what = "Execute standalone pg_restore_relation_stats and pg_clear_relation_stats calls."
+why = "Statistics import needs real transactional writes to relation estimates."
+how = "Bind scalar arguments, resolve the target and owner, track locks and publish through transaction commit."
+backup = "Reject unsupported statement shapes and leave attribute statistics separate."
+[context]
+id = "613-restore-relation-stats"
+status = "complete"
+branch = "feat/restore-relation-stats-613"
+depends_on = ["589-stats-import","610-relstats-catalog","611-relstats-args","612-relstats-locks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/statistics/relation_stats.c"]
+acceptance = ["Verify relation statistics changes, warnings, rollback, lock visibility and restart against PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/restore_relation_stats.py","make lint"]
+evidence = ["docs/RESTORE-RELATION-STATS.md"]

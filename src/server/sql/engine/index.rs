@@ -289,7 +289,7 @@ pub(super) fn create(
                     ));
                 }
             }
-            owner.ordered_indexes.push(ordered_index::Definition::build(
+            let index = ordered_index::Definition::build(
                 ordered_index::Build {
                     name,
                     columns,
@@ -303,7 +303,13 @@ pub(super) fn create(
                     routines: Some(&catalog.routines),
                     ..context.maintenance()
                 },
-            )?);
+            )?;
+            let rows = index.positions.len();
+            let pages = 1 + index.allocation().div_ceil(8192) as i32;
+            owner.ordered_indexes.push(index);
+            if rows != 0 {
+                proposed.set_relation_stats(oid, Some(pages), Some(rows as f32), None, None)?;
+            }
         }
     }
     proposed.validate()?;
@@ -382,6 +388,7 @@ pub(super) fn drop(
         .retain(|index| index.name.as_ref() != name.name);
     proposed.relation_oids.remove(&name.name);
     proposed.relation_comments.remove(&identity.oid);
+    proposed.relation_estimates.remove(&identity.oid);
     proposed.description_catalog.take();
     proposed.validate()?;
     *catalog = proposed;

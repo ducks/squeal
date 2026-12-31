@@ -1,0 +1,15 @@
+what = "Validate relation statistics arguments and preserve partial updates."
+why = "PostgreSQL distinguishes recoverable warnings from invalid argument lists."
+how = "Validate typed pairs and clear requests before the transaction applies them."
+backup = "Keep attribute statistics and execution separate."
+[context]
+id = "611-relstats-args"
+status = "complete"
+branch = "feat/relstats-args-611"
+depends_on = ["589-stats-import"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/statistics/relation_stats.c","src/backend/statistics/stat_utils.c","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Exercise typed arguments, diagnostics, bounds and partial updates."]
+validation = ["cargo test --bin squeal restore_args","make lint"]
+evidence = ["docs/RELSTATS-ARGS.md"]

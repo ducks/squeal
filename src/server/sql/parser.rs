@@ -3086,6 +3086,7 @@ impl Parser<'_> {
         let names_by_slot: &[&str] = match name.as_str() {
             "random_normal" => &["mean", "stddev"],
             "random" => &["min", "max"],
+            "pg_clear_relation_stats" => &["schemaname", "relname"],
             _ => &["years", "months", "weeks", "days", "hours", "mins", "secs"],
         };
         let position = self.tokens[self.cursor - 2].position;
@@ -3149,6 +3150,13 @@ impl Parser<'_> {
         for (index, (_, arg)) in indices.into_iter().zip(supplied) {
             fields[index] = Some(arg);
         }
+        if name == "pg_clear_relation_stats" && fields.iter().any(Option::is_none) {
+            return Err(SqlError::new(
+                "42883",
+                "pg_clear_relation_stats requires schemaname and relname",
+            )
+            .at(position));
+        }
         if name == "random" {
             if fields.iter().all(Option::is_none) {
                 return Ok(ExprKind::Call(name, vec![]));
@@ -3174,7 +3182,10 @@ impl Parser<'_> {
     }
 
     fn call_arguments(&mut self, name: String) -> Result<ExprKind> {
-        if matches!(name.as_str(), "make_interval" | "random_normal" | "random") {
+        if matches!(
+            name.as_str(),
+            "make_interval" | "random_normal" | "random" | "pg_clear_relation_stats"
+        ) {
             return self.named_arguments(name);
         }
         if self.is("variadic") && super::ranges::multirange::builtin(&name).is_some() {

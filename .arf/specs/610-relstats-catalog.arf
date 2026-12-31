@@ -1,0 +1,15 @@
+what = "Persist relation statistics and expose pg_class estimates."
+why = "Statistics import needs separate table and index values with stable relation identities."
+how = "Keep per-OID overrides and invalidate them when relations are removed or estimates are refreshed."
+backup = "Retain existing estimates for untouched tables."
+[context]
+id = "610-relstats-catalog"
+status = "complete"
+branch = "feat/relstats-catalog-610"
+depends_on = ["589-stats-import"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/include/catalog/pg_class.h"]
+acceptance = ["Compare catalog defaults with PostgreSQL and verify independent, persisted estimates."]
+validation = ["cargo build --bin squeal && python3 tests/relation_estimates.py","cargo test --bin squeal relation_estimates","make lint"]
+evidence = ["docs/RELATION-ESTIMATES.md"]

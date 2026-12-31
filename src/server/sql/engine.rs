@@ -105,8 +105,10 @@ mod privileges;
 #[cfg(test)]
 mod read_perf_tests;
 mod recursive;
+mod relation_estimates;
 mod relation_identity;
 mod reloptions;
+mod restore_stats;
 mod routines;
 mod scoped;
 mod user_aggregates;
@@ -179,6 +181,8 @@ pub struct Catalog {
     materializations: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     range_keys: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -241,6 +245,7 @@ impl Default for Catalog {
             range_keys: BTreeMap::new(),
             hash_classes: Vec::new(),
             materializations: BTreeMap::new(),
+            relation_estimates: Default::default(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
@@ -293,6 +298,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             materializations: BTreeMap<String, String>,
             #[serde(default)]
             events: login::Events,
+            #[serde(default)]
+            relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -353,6 +360,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             range_keys: stored.range_keys,
             hash_classes: stored.hash_classes,
             materializations: stored.materializations,
+            relation_estimates: stored.relation_estimates,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
@@ -545,6 +553,13 @@ impl Catalog {
             }
             if let Some(updated) = source.tables.get(name) {
                 table.estimated_rows = updated.estimated_rows;
+                for key in std::iter::once(name.as_str()).chain(table.index_names()) {
+                    if let Some(oid) = self.relation_oids.get(key) {
+                        if !source.relation_estimates.contains_key(oid) {
+                            self.relation_estimates.remove(oid);
+                        }
+                    }
+                }
             }
         }
         self.class_catalog.take();
@@ -1174,6 +1189,7 @@ impl Catalog {
         }
         foreign_key::validate_metadata(self)?;
         self.validate_relation_state()?;
+        self.validate_estimates()?;
         let _ = self.default_ids()?;
         if bytes > MAX_CATALOG_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -1858,6 +1874,9 @@ pub(super) fn execute_from(
             table.heap = None;
             table.rebuild_with_context(context)?;
             table.estimated_rows = Some(table.rows.len());
+            catalog
+                .relation_estimates
+                .remove(&catalog.relation_oids[&name.name]);
             catalog.tables.insert(name.name, table);
             catalog.class_catalog.take();
             catalog.validate()?;
@@ -1872,6 +1891,7 @@ pub(super) fn execute_from(
                 for index in table.index_names() {
                     let old = catalog.relation_oids[index];
                     let new = catalog.reserve_relation_oid()?;
+                    catalog.relation_estimates.remove(&old);
                     catalog.remap_relation_oid(index, new)?;
                     if let Some(comments) = catalog.relation_comments.remove(&old) {
                         catalog.relation_comments.insert(new, comments);
@@ -1912,6 +1932,12 @@ pub(super) fn execute_from(
                 }
                 if vacuum {
                     vacuum::clean(table, parallel, context)?;
+                }
+                catalog.relation_estimates.remove(&oid);
+                for index in table.index_names() {
+                    catalog
+                        .relation_estimates
+                        .remove(&catalog.relation_oids[index]);
                 }
                 table.estimated_rows = Some(table.rows.len());
                 if analyze && !table.rows.is_empty() {

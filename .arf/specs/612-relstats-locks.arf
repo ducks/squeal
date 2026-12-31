@@ -1,0 +1,15 @@
+what = "Share transaction lock registration between explicit relation locks and statistics maintenance."
+why = "Statistics changes to an index hold ShareUpdateExclusiveLock on both the owning table and index."
+how = "Register resolved OIDs under the transaction guard, read them through pg_locks and restore lock sets at savepoints."
+backup = "Retain the serialized transaction model and keep SQL statistics function dispatch separate."
+[context]
+id = "612-relstats-locks"
+status = "complete"
+branch = "feat/relstats-locks-612"
+depends_on = ["254-relation-locks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/statistics/stat_utils.c","src/backend/statistics/relation_stats.c","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Check table and index visibility, repeated acquisitions, savepoint restoration, rollback and commit."]
+validation = ["cargo test --bin squeal relation_stats_locks","cargo build --bin squeal","python3 tests/relation_locks.py","make lint"]
+evidence = ["docs/RELSTATS-LOCKS.md"]
