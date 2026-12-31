@@ -268,6 +268,10 @@ impl Registry {
                 {
                     return Err(SqlError::new("0A000", "unsupported internal argument"));
                 }
+                if sql.plpgsql && sql.setof && !sql.outputs.is_empty() {
+                    parser::function::return_query(&definition.body, enums)?;
+                    continue;
+                }
                 if sql.setof && sql.outputs.is_empty() {
                     sql.set_source(&definition.body, enums)?;
                 } else if sql.internal {
@@ -458,6 +462,7 @@ fn supported(ty: Type) -> bool {
             | Type::Int8
             | Type::Text
             | Type::Bytea
+            | Type::Regclass
             | Type::Record
             | Type::Enum(_)
     )

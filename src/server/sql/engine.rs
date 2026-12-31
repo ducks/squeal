@@ -1656,8 +1656,12 @@ pub(super) fn execute_from(
             Ok(Output::command("CREATE FUNCTION"))
         }
         Statement::AggregateDdl(ddl) => Err(ddl.diagnose(catalog, context.search_path)),
-        Statement::DropFunction(name, types) => {
-            catalog.drop_function(name, types.as_deref(), context.search_path)?;
+        Statement::DropFunction(functions) => {
+            let mut staged = catalog.clone();
+            for (name, types) in functions {
+                staged.drop_function(name, types.as_deref(), context.search_path)?;
+            }
+            *catalog = staged;
             Ok(Output::command("DROP FUNCTION"))
         }
         Statement::CommentExtension(name, comment) => {
@@ -2878,6 +2882,43 @@ fn bind_source_columns<'a>(
 ) -> Result<(SourcePlan<'a>, Vec<usize>)> {
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
+    }
+    if let Source::Function(name, args) = &source {
+        if args.is_empty() && context.search_path.public_visible(None) {
+            for (_, d) in catalog.routines.named("public", name) {
+                let Some(sig) = d
+                    .sql
+                    .as_ref()
+                    .filter(|s| s.plpgsql && s.setof && s.args.is_empty() && !s.outputs.is_empty())
+                else {
+                    continue;
+                };
+                let query = super::parser::function::return_query(&d.body, catalog.enum_types())?;
+                let labels = sig.outputs.iter().map(|o| o.name.clone()).collect();
+                let plan = bind_derived(
+                    query,
+                    Some(name.clone()),
+                    super::parser::DerivedMode::Table,
+                    labels,
+                    catalog,
+                    qualifiers,
+                    context,
+                )?;
+                if plan
+                    .columns
+                    .iter()
+                    .map(|c| c.ty)
+                    .ne(sig.outputs.iter().map(|o| o.ty))
+                {
+                    return Err(SqlError::new(
+                        "42804",
+                        "structure of query does not match function result type",
+                    ));
+                }
+                let visible = (0..plan.columns.len()).collect();
+                return Ok((plan, visible));
+            }
+        }
     }
     let source = expand_set_source(source, catalog, context)?;
     let only = matches!(&source, Source::Only(..));

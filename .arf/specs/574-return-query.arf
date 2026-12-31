@@ -1,0 +1,15 @@
+what = "Support no-input PL/pgSQL RETURN QUERY functions with declared record outputs and atomic multi-function drops."
+why = "The truncate regression inspects surviving rows through a set-returning function."
+how = "Parse a single SELECT and bind its sources at invocation, checking declared output types."
+backup = "Reject unsupported procedural blocks."
+[context]
+id = "574-return-query"
+status = "complete"
+branch = "feat/return-query"
+depends_on = ["572-truncate-cascade"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/truncate.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/return_query.py","make lint"]
+evidence = ["docs/RETURN-QUERY.md"]

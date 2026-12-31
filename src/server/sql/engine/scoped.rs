@@ -233,7 +233,18 @@ impl Scope<'_> {
                     self.select(q)?
                 }
             }
-            Statement::CreateFunction(n, ..) | Statement::DropFunction(n, ..)
+            Statement::DropFunction(functions) if self.path.iter().any(|s| custom(s)) => {
+                if let Some(&schema) = self
+                    .path
+                    .iter()
+                    .find(|s| self.catalog.namespaces.oid(s).is_some())
+                {
+                    for (n, _) in functions {
+                        n.schema.get_or_insert_with(|| schema.into());
+                    }
+                }
+            }
+            Statement::CreateFunction(n, ..)
                 if n.schema.is_none() && self.path.iter().any(|s| custom(s)) =>
             {
                 if let Some(&schema) = self
