@@ -220,6 +220,9 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
                 (true, 3904) => Some(10079),
                 (true, 25 | 1043) => Some(10086),
                 (true, 603) => Some(10083),
+                (true, 604) => Some(10087),
+                (false, 604) => Some(10062),
+                (false, 718) => Some(10063),
                 (true, 600) => Some(10084),
                 (false, 600) => Some(10061),
                 (false, 603) => Some(10060),
@@ -257,7 +260,14 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
             .find(|i| i.name.as_ref() == index)
             .and_then(|i| i.order.as_ref())
             .and_then(|o| o[k].class);
-        btree_class::class_oid(oid, alt)
+        btree_class::class_oid(
+            if matches!(ty, Type::Range(_)) {
+                3831
+            } else {
+                oid
+            },
+            alt,
+        )
     }))
 }
 
