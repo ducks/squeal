@@ -1,4 +1,4 @@
-mod aggregate;
+pub(in crate::sql) mod aggregate;
 mod support_function;
 mod write_rule;
 use super::relation::RelationName;
@@ -5382,6 +5382,9 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.eat("aggregate") {
+                return self.rename_aggregate();
+            }
             if self.eat("database") {
                 return self.alter_database();
             }
