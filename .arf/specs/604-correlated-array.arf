@@ -1,0 +1,15 @@
+what = "Collect correlated unnest and integer series projections into arrays."
+why = "Procedure catalog checks compare vectors with filtered argument lists."
+how = "Bind outer columns and an integer series column, evaluating bounded projections and predicates per outer row."
+backup = "Keep unsupported row sources and clauses explicit."
+[context]
+id = "604-correlated-array"
+status = "complete"
+branch = "feat/correlated-array-604"
+depends_on = ["603-upstream-geometry"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Match the correlated argument array check and differential tests."]
+validation = ["make lint","python3 tests/array_row_functions.py"]
+evidence = ["docs/CORRELATED-ARRAYS.md","tests/array_row_functions.py"]

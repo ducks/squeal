@@ -69,6 +69,8 @@ pub enum ExprKind {
     InSelect(Box<Expr>, usize, bool),
     #[serde(skip)]
     ArrayProbe(Box<Expr>, usize),
+    #[serde(skip)]
+    ArrayRows(Option<Box<(String, String)>>, Vec<Expr>),
     ScalarArray(String, Box<Expr>, Box<Expr>, bool),
     Array(Vec<Expr>, Option<super::array::Element>),
 }
@@ -1826,7 +1828,74 @@ impl Parser<'_> {
         }
         let query = self.nested_select()?;
         self.expect(")")?;
+        if let Some(rows) = Self::array_rows(&query) {
+            return Ok(rows);
+        }
         self.array_probe(query)
+    }
+
+    fn array_rows(query: &Select) -> Option<ExprKind> {
+        let simple = |q: &Select| {
+            !q.distinct
+                && q.distinct_on.is_empty()
+                && q.unions.is_empty()
+                && q.memberships.is_empty()
+                && q.group_by.is_empty()
+                && q.having.is_none()
+                && q.order.is_empty()
+                && q.limit.is_none()
+                && q.offset.is_none()
+        };
+        if !simple(query) {
+            return None;
+        }
+        let [Item::Expr(projection, _)] = query.items.as_slice() else {
+            return None;
+        };
+        match query.sources.as_slice() {
+            [Source::TableFunction(TableFunction::Unnest, args, name, labels)]
+                if name == "unnest"
+                    && labels.is_empty()
+                    && args.len() == 1
+                    && query.filter.is_none()
+                    && matches!(&projection.kind,ExprKind::Column(None,column) if column=="unnest") =>
+            {
+                Some(ExprKind::ArrayRows(None, args.clone()))
+            }
+            // A column alias list wraps the series scan in SELECT *.
+            [Source::Derived(inner, Some(alias), DerivedMode::Table, labels)]
+                if simple(inner)
+                    && inner.filter.is_none()
+                    && matches!(inner.items.as_slice(), [Item::Star(None)]) =>
+            {
+                let ([Source::Series(_, bounds)], [column]) =
+                    (inner.sources.as_slice(), labels.as_slice())
+                else {
+                    return None;
+                };
+                if !(2..=3).contains(&bounds.len()) {
+                    return None;
+                }
+                let mut args = bounds.clone();
+                let position = projection.position;
+                if args.len() == 2 {
+                    args.push(Expr {
+                        kind: ExprKind::Literal(Value::Integer(1), Type::Int4),
+                        position,
+                    });
+                }
+                args.push(query.filter.clone().unwrap_or(Expr {
+                    kind: ExprKind::Literal(Value::Bool(true), Type::Bool),
+                    position,
+                }));
+                args.push(projection.clone());
+                Some(ExprKind::ArrayRows(
+                    Some(Box::new((alias.clone(), column.clone()))),
+                    args,
+                ))
+            }
+            _ => None,
+        }
     }
 
     // Project both columns once, so each outer array can select from
@@ -4241,7 +4310,9 @@ impl Parser<'_> {
                     let query = self.nested_select()?;
                     self.expect(")")?;
                     let alias = self.optional_relation_alias()?;
-                    if matches!(
+                    if let Some(kind) = Self::array_rows(&query) {
+                        items.push(Item::Expr(Expr { kind, position }, alias));
+                    } else if matches!(
                         query.filter.as_ref().map(|e| &e.kind),
                         Some(ExprKind::ScalarArray(..))
                     ) {
@@ -9168,6 +9239,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             validate_enum_expression(right, enums)
         }
         ExprKind::Array(args, _)
+        | ExprKind::ArrayRows(_, args)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)

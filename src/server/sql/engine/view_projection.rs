@@ -724,6 +724,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
             referenced_columns(b, used);
         }
         Kind::Txid(_, args)
+        | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::CorrelatedScalar(_, args, _)
@@ -885,6 +886,7 @@ fn rewrite(
             child(b)?;
         }
         Kind::Txid(_, args)
+        | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::CorrelatedScalar(_, args, _)
