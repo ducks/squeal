@@ -195,12 +195,42 @@ impl Scope<'_> {
         }
         Ok(())
     }
+    // Sequence arguments are regclass inputs. Resolve an unqualified literal
+    // in the same order as a FROM relation, including shadowing by tables.
+    fn sequence_argument(&self, arg: &mut Expr) -> Result<()> {
+        use crate::sql::parser::ExprKind;
+        let expr = match &mut arg.kind {
+            ExprKind::Cast(inner, Type::Regclass, ..) => inner,
+            _ => arg,
+        };
+        let ExprKind::Literal(Value::Text(text), Type::Unknown) = &mut expr.kind else {
+            return Ok(());
+        };
+        let Ok(mut name) = crate::sql::parser::parse_relation_name(text) else {
+            return Ok(());
+        };
+        if name.schema.is_none() && self.relation(&mut name, false)? {
+            // An unresolved scoped key means the path excludes public.
+            // Do not let the subsequent regclass conversion fall back to it.
+            let oid = self.catalog.relation_oids.get(&name.name).ok_or_else(|| {
+                SqlError::new("42P01", format!("relation \"{text}\" does not exist"))
+                    .at(expr.position)
+            })?;
+            expr.kind = ExprKind::Literal(Value::Relation(*oid), Type::Regclass);
+        }
+        Ok(())
+    }
     fn select(&self, q: &mut Select) -> Result<()> {
         if self.path.iter().any(|s| custom(s)) {
             for item in &mut q.items {
                 if let Item::Expr(expr, _) = item {
                     view_query::expressions(expr, &mut |expr| {
                         if let crate::sql::parser::ExprKind::Call(name, args) = &mut expr.kind {
+                            if crate::sql::sequence::call::function(name).is_some() {
+                                if let Some(arg) = args.first_mut() {
+                                    self.sequence_argument(arg)?;
+                                }
+                            }
                             if let Some(&schema) = self
                                 .path
                                 .iter()
@@ -258,6 +288,14 @@ impl Scope<'_> {
                     .find(|s| self.catalog.namespaces.oid(s).is_some())
                 {
                     n.schema = Some(schema.into());
+                }
+            }
+            Statement::CreateSequence(n, _) => {
+                self.relation(n, true)?;
+            }
+            Statement::DropSequence(n) => {
+                if self.relation(n, false)? {
+                    n.schema = Some("public".into());
                 }
             }
             Statement::Create(n, _, _, opts) => {
@@ -391,6 +429,7 @@ impl Catalog {
         }
         let mut staged = self.clone();
         let mut tables = Vec::new();
+        let mut sequences = Vec::new();
         let mut views = Vec::new();
         let mut dropped = Vec::new();
         for function in &functions {
@@ -411,6 +450,9 @@ impl Catalog {
             let kind = if self.views.contains_key(key) {
                 views.push(name);
                 "view"
+            } else if self.sequences.contains_key(key) {
+                sequences.push(name);
+                "sequence"
             } else if self.tables.contains_key(key) {
                 if self.materialized(key) {
                     staged.materialize(name, Materialize::Drop, EvaluationContext::default())?;
@@ -433,6 +475,12 @@ impl Catalog {
         }
         if !tables.is_empty() {
             drop_tables::execute(&mut staged, &tables, crate::sql::SearchPath::Public)?;
+        }
+        // Removing dependent tables first may also remove an owned sequence.
+        for name in sequences {
+            if staged.sequences.contains_key(&name.name) {
+                staged.drop_sequence(&name)?;
+            }
         }
         for function in functions {
             staged.drop_function(

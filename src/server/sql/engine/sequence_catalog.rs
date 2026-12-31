@@ -83,6 +83,60 @@ impl Catalog {
         Ok(())
     }
 
+    pub(super) fn sequence_label(&self, key: &str) -> Result<String> {
+        use crate::sql::regclass::quote;
+        let Some((namespace, raw)) = scoped::unpack(key) else {
+            return Ok(quote(key));
+        };
+        let schema = self
+            .namespaces
+            .grants()
+            .into_keys()
+            .find(|s| self.namespaces.oid(s) == Some(namespace))
+            .ok_or_else(|| limit("missing sequence schema"))?;
+        Ok(format!("{}.{}", quote(&schema), quote(raw)))
+    }
+
+    pub(super) fn drop_sequence(&mut self, name: &RelationName) -> Result<()> {
+        self.require_no_view_dependents(&name.name)?;
+        if self.views.contains_key(&name.name) {
+            return Err(
+                SqlError::new("42809", format!("\"{}\" is not a sequence", name.name))
+                    .hint("Use DROP VIEW to remove a view."),
+            );
+        }
+        if let Ok(id) = self.sequence_id(name) {
+            if self.tables.values().any(|table| {
+                table
+                    .defaults
+                    .values()
+                    .any(|default| default.sequence_id() == Some(id))
+            }) {
+                return Err(SqlError::new(
+                    "2BP01",
+                    format!(
+                        "cannot drop sequence {} because other objects depend on it",
+                        self.sequence_label(&name.name)?
+                    ),
+                ));
+            }
+        }
+        if self.tables.contains_key(&name.name) {
+            return Err(
+                SqlError::new("42809", format!("\"{}\" is not a sequence", name.name))
+                    .hint("Use DROP TABLE to remove a table."),
+            );
+        }
+        if !self.remove_sequence(&name.name) {
+            return Err(SqlError::new(
+                "42P01",
+                format!("sequence \"{name}\" does not exist"),
+            ));
+        }
+        self.class_catalog.take();
+        Ok(())
+    }
+
     pub(super) fn remove_sequence(&mut self, name: &str) -> bool {
         if self.sequences.remove(name).is_none() {
             return false;
@@ -130,11 +184,23 @@ impl Catalog {
         name: &RelationName,
         path: super::super::SearchPath,
     ) -> Result<u64> {
-        if path.public_visible(name.schema.as_deref()) {
-            if let Some(id) = self.sequence_ids.get(&name.name) {
+        let scoped;
+        let key = if let Some(schema) = name
+            .schema
+            .as_deref()
+            .filter(|s| *s != "public" && self.namespaces.oid(s).is_some())
+        {
+            scoped = self.schema_relation(schema, &name.name)?;
+            Some(scoped.as_str())
+        } else {
+            path.public_visible(name.schema.as_deref())
+                .then_some(name.name.as_str())
+        };
+        if let Some(key) = key {
+            if let Some(id) = self.sequence_ids.get(key) {
                 return Ok(*id);
             }
-            if self.tables.contains_key(&name.name) {
+            if self.tables.contains_key(key) {
                 return Err(SqlError::new(
                     "42809",
                     format!("\"{}\" is not a sequence", name.name),
