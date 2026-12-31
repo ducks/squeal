@@ -1,3 +1,6 @@
+mod binary_casts;
+pub(super) use binary_casts::BINARY_CASTS;
+
 use super::{
     bind::{self, Bound, Kind},
     enums,
