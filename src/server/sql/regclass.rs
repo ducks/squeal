@@ -162,6 +162,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 pub struct RelationNames {
     pub(crate) partition_keys: BTreeMap<u32, String>,
     pub(crate) partition_roots: BTreeMap<u32, u32>,
+    pub(crate) hash_class_validity: BTreeMap<u32, bool>,
     pub(crate) hash_keys: BTreeMap<u32, Vec<(super::Type, Option<u32>)>>,
     pub(crate) publishable: std::sync::Arc<std::collections::BTreeSet<u32>>,
     pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,

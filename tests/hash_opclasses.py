@@ -68,11 +68,15 @@ def observe(port, restart=False, native=False):
                   FROM pg_opclass c JOIN pg_amop o ON c.opcfamily=o.amopfamily
                   WHERE c.opcname IN {NAMES} ORDER BY c.opcname""")
         check(MEMBERS)
+        validation = f"SELECT opcname, amvalidate(oid) FROM pg_opclass WHERE opcname IN {NAMES} ORDER BY opcname"
+        check(validation)
         check("BEGIN")
         check("DROP FUNCTION part_hashint4_noop(int4,int8)")
+        check(validation)
         check(MEMBERS)
         check(f"SELECT opcname FROM pg_opclass WHERE opcname IN {NAMES} ORDER BY opcname")
         check("ROLLBACK")
+        check(validation)
         check(MEMBERS)
         events = client.parse(MEMBERS) + client.bind() + client.execute()
         assert not error_code(events) and rows(events) == records[-1][2], events
