@@ -446,6 +446,9 @@ impl Catalog {
                 }
                 if let Some(registry) = self.enums.as_mut() {
                     for def in registry.definitions.values_mut() {
+                        if def.composite_schema.as_ref() == Some(&old) {
+                            def.composite_schema = Some(new.clone());
+                        }
                         if def.companion_schema.as_ref() == Some(&old) {
                             def.companion_schema = Some(new.clone());
                         }
@@ -554,12 +557,12 @@ impl Catalog {
                     .enum_types()
                     .definitions
                     .values()
-                    .find(|def| def.companion_schema.as_ref() == Some(&name))
+                    .find(|def| def.array_schema() == Some(&name))
                 {
                     if cascade {
                         return Err(SqlError::new(
                             "0A000",
-                            "schema cascade through multiranges is unsupported",
+                            "schema cascade through user types is unsupported",
                         ));
                     }
                     let mut details = vec![format!(

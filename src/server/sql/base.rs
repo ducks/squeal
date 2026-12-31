@@ -166,7 +166,11 @@ pub fn name(ty: Type, types: &enums::Registry) -> String {
     }
     if let Type::Base(oid) | Type::Composite(oid) = ty {
         if let Some(d) = types.definitions.get(&oid) {
-            return super::regclass::quote(&d.name);
+            let name = super::regclass::quote(&d.name);
+            return match &d.composite_schema {
+                Some(schema) => format!("{}.{name}", super::regclass::quote(schema)),
+                None => name,
+            };
         }
     }
     ty.display_name().to_owned()

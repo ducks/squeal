@@ -1,0 +1,15 @@
+what = "Allow explicitly qualified composite types with JSONB fields in ordinary tables."
+why = "The stats_import regression stores a composite column in its first target table."
+how = "Resolve schema-qualified type and array identities through the catalog, validate permissions, and persist descriptors."
+backup = "Reject unsupported schema cascades and leave statistics import functions separate."
+[context]
+id = "589-stats-import"
+status = "complete"
+branch = "feat/stats-import"
+depends_on = ["577-composite-arrays"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/commands/typecmds.c"]
+acceptance = ["Verify schema isolation, catalog lookup and restart against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/scoped_composites.py","python3 tests/composite_arrays.py","make lint"]
+evidence = ["docs/SCOPED-COMPOSITES.md"]

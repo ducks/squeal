@@ -314,7 +314,7 @@ impl Catalog {
             .filter(|(oid, _)| ids.contains(&self.relation_owner(**oid)))
             .map(|(_, t)| {
                 (
-                    RelationName::new(None, t.name.clone()),
+                    RelationName::new(t.composite_schema.clone(), t.name.clone()),
                     t.relation.is_some(),
                 )
             })

@@ -78,11 +78,50 @@ impl Catalog {
                 ));
             }
         }
+        if let CastDdl(ddl) = statement {
+            use crate::sql::base::Ddl;
+            if let Ddl::Composite(name, _) = ddl.as_ref() {
+                let schema = name.schema.as_deref().unwrap_or("public");
+                if !self
+                    .namespaces
+                    .acls
+                    .schema_create(actor, schema, &self.namespaces)
+                {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("permission denied for schema {schema}"),
+                    ));
+                }
+                return Ok(());
+            }
+            if let Ddl::DropType(name, _) = ddl.as_ref() {
+                let schema = name.schema.as_deref().unwrap_or("public");
+                let acl = &self.namespaces.acls;
+                if !acl.schema_privilege(actor, schema, &self.namespaces, 1) {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("permission denied for schema {schema}"),
+                    ));
+                }
+                let id = self
+                    .enum_types()
+                    .resolve(name.schema.as_deref(), &name.name)
+                    .filter(|id| self.enum_types().base.composites.contains_key(id))
+                    .ok_or_else(|| {
+                        SqlError::new("0A000", "SET ROLE only supports dropping composite types")
+                    })?;
+                if !acl.inherits(actor, acl.owner_id(id)) {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("must be owner of type {name}"),
+                    ));
+                }
+            }
+        }
         if matches!(
             statement,
             CreateFunction(..) | CreateEnum(..) | CreateRange(..)
-        ) || matches!(statement,CastDdl(ddl) if matches!(ddl.as_ref(),crate::sql::base::Ddl::Composite(..)))
-        {
+        ) {
             if !self
                 .namespaces
                 .acls
@@ -304,7 +343,7 @@ impl Catalog {
             .enum_types()
             .definitions
             .values()
-            .filter_map(|def| def.companion_schema.as_ref())
+            .filter_map(|def| def.array_schema())
         {
             result.entry(schema.clone()).or_insert_with(|| {
                 let acl = &self.namespaces.acls;
@@ -326,11 +365,7 @@ impl Catalog {
         let mut types = self.enum_types().clone();
         if let Some(actor) = role.filter(|_| !types.definitions.is_empty()) {
             if !self.effective_role(role)?.1 {
-                for schema in types
-                    .definitions
-                    .values()
-                    .filter_map(|d| d.companion_schema.as_ref())
-                {
+                for schema in types.definitions.values().filter_map(|d| d.array_schema()) {
                     if !self
                         .namespaces
                         .acls

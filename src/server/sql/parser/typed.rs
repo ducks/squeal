@@ -27,19 +27,7 @@ impl Parser<'_> {
                 ));
             }
             let ty = self.datatype()?;
-            if !matches!(
-                ty,
-                Type::Int2
-                    | Type::Int4
-                    | Type::Int8
-                    | Type::Text
-                    | Type::Varchar(_)
-                    | Type::Bool
-                    | Type::Date
-                    | Type::Float4
-                    | Type::Float8
-                    | Type::Varbit(_)
-            ) {
+            if !crate::sql::record::composite_field(ty) {
                 return Err(SqlError::new("0A000", "unsupported composite field type"));
             }
             fields.push((col, ty));

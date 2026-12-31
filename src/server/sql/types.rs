@@ -810,7 +810,6 @@ impl Type {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Value {
-    #[serde(skip)]
     Record(Box<super::record::Record>),
     GeneratedExpression(Box<(String, String)>),
     Array(Box<super::array::Array>),
@@ -862,7 +861,7 @@ impl Value {
         match self {
             Self::Tid(b, o) => Some(format!("({b},{o})")),
             Self::GeneratedExpression(pair) => Some(pair.0.clone()),
-            Self::Record(value) => Some(value.output().to_owned()),
+            Self::Record(value) => Some(value.output(context)),
             Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
             Self::Jsonb(v) => Some(super::jsonb::output(v)),
@@ -1473,7 +1472,7 @@ pub fn cast_context(
                     super::timestamptz::output(value, context.timezone, context.date_style)
                 }
                 Value::GeneratedExpression(pair) => pair.0,
-                Value::Record(record) => record.output().to_owned(),
+                Value::Record(record) => record.output(context),
                 Value::Null => unreachable!(),
             };
             let mut end = text.len().min(63);
@@ -1483,7 +1482,7 @@ pub fn cast_context(
             text.truncate(end);
             Value::Text(text)
         }
-        (Value::Record(v), Type::Text) => Value::Text(v.output().to_owned()),
+        (Value::Record(v), Type::Text) => Value::Text(v.output(context)),
         (Value::Text(text), Type::Text) if source == Type::Name => Value::Text(text),
         (Value::Text(s), Type::Oid) => Value::Integer(super::oid::parse(&s)? as i64),
         (Value::Integer(i), Type::Oid) => {

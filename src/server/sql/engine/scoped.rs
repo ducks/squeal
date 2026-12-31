@@ -96,11 +96,16 @@ struct Scope<'a> {
 impl Scope<'_> {
     fn check_type_conflict(&self, schema: &str, name: &str, create: bool) -> Result<()> {
         if create
-            && self
+            && (self
                 .catalog
                 .enum_types()
                 .multirange_in(Some(schema), name)
                 .is_some()
+                || self
+                    .catalog
+                    .enum_types()
+                    .resolve(Some(schema), name)
+                    .is_some())
         {
             return Err(SqlError::new(
                 "42710",

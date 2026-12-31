@@ -3,6 +3,41 @@ use crate::sql::parser::typed::Typed;
 use crate::sql::regclass::quote;
 
 impl Catalog {
+    // Called on a staged catalog. A composite owns three distinct identities.
+    pub(super) fn create_composite(
+        &mut self,
+        name: RelationName,
+        fields: Vec<(String, Type)>,
+        actor: Option<u32>,
+    ) -> Result<()> {
+        let schema = name.schema.filter(|s| s != "public");
+        let key = self.schema_relation(schema.as_deref().unwrap_or("public"), &name.name)?;
+        if self.relation_oids.contains_key(&key) {
+            return Err(SqlError::new(
+                "42710",
+                format!(r#"type "{}" already exists"#, name.name),
+            ));
+        }
+        let oid = self.reserve_relation_oid()?;
+        self.reserve_relation_oid()?;
+        let relation = self.reserve_relation_oid()?;
+        let mut registry = self.enum_types().clone();
+        registry.insert_type(oid, name.name, Vec::new(), None, schema)?;
+        let def = registry.definitions.get_mut(&oid).expect("new composite");
+        def.assign_ids(oid)?;
+        def.relation = Some(relation);
+        registry.base.composites.insert(oid, fields);
+        registry.validate()?;
+        if self.metadata_bytes().saturating_add(registry.bytes() * 2) > MAX_BYTES {
+            return Err(limit("composite catalog exceeds memory budget"));
+        }
+        self.enums = Some(registry);
+        if let Some(owner) = actor {
+            self.namespaces.acls.own(oid, owner);
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_typed_tables(&self) -> Result<()> {
         let registry = self.enum_types();
         for (oid, fields) in &registry.base.composites {
@@ -15,21 +50,7 @@ impl Catalog {
                     .len()
                     != fields.len()
                 || fields.iter().any(|(name, ty)| {
-                    name.is_empty()
-                        || name.len() > 63
-                        || !matches!(
-                            ty,
-                            Type::Int2
-                                | Type::Int4
-                                | Type::Int8
-                                | Type::Text
-                                | Type::Varchar(_)
-                                | Type::Bool
-                                | Type::Date
-                                | Type::Float4
-                                | Type::Float8
-                                | Type::Varbit(_)
-                        )
+                    name.is_empty() || name.len() > 63 || !crate::sql::record::composite_field(*ty)
                 })
             {
                 return Err(limit("invalid composite definition"));
@@ -155,10 +176,9 @@ impl Catalog {
         dropped: &mut Vec<String>,
         context: EvaluationContext,
     ) -> Result<()> {
-        name.require_public_write()?;
         let id = self
             .enum_types()
-            .resolve(None, &name.name)
+            .resolve(name.schema.as_deref(), &name.name)
             .ok_or_else(|| limit("missing type"))?;
         let mut dependencies = BTreeMap::new();
         let mut tables = Vec::new();

@@ -411,7 +411,10 @@ impl Catalog {
             }
             if u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
                 || self.relation_oids.values().any(|value| value == oid)
-                || self.tables.contains_key(&definition.name)
+                || self.tables.contains_key(&self.schema_relation(
+                    definition.composite_schema.as_deref().unwrap_or("public"),
+                    &definition.name,
+                )?)
                 || (definition.multirange_oid.is_some()
                     && self.tables.contains_key(&self.schema_relation(
                         definition.companion_schema.as_deref().unwrap_or("public"),
@@ -480,7 +483,7 @@ impl Catalog {
             }
             Some(_) => 2,
         };
-        registry.insert_type(oid, name, labels, range)?;
+        registry.insert_type(oid, name, labels, range, None)?;
         registry
             .definitions
             .get_mut(&oid)
