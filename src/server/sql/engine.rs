@@ -201,6 +201,9 @@ pub struct Catalog {
     sequence_ids: BTreeMap<String, u64>,
     #[serde(default)]
     sequence_values: BTreeMap<u64, super::sequence::State>,
+    // Like newly created sequences, restarted values remain local until commit.
+    #[serde(skip)]
+    pub(super) restarted_sequences: BTreeMap<u64, u64>,
     ownership_format: Option<u8>,
     sequence_owners: BTreeMap<u64, sequence_ownership::Owner>,
     relation_format: Option<u8>,
@@ -248,6 +251,7 @@ impl Default for Catalog {
             next_sequence_id: Some(1),
             sequence_ids: BTreeMap::new(),
             sequence_values: BTreeMap::new(),
+            restarted_sequences: Default::default(),
             ownership_format: Some(1),
             sequence_owners: BTreeMap::new(),
             relation_format: Some(1),
@@ -358,6 +362,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             next_sequence_id: stored.next_sequence_id,
             sequence_ids: stored.sequence_ids.unwrap_or_default(),
             sequence_values: stored.sequence_values.unwrap_or_default(),
+            restarted_sequences: Default::default(),
             ownership_format: stored.ownership_format,
             sequence_owners: stored.sequence_owners.unwrap_or_default(),
             relation_format: stored.relation_format,
@@ -2523,8 +2528,8 @@ pub(super) fn execute_from(
             }
             Ok(Output::command(tag))
         }
-        Statement::Truncate(names) => {
-            truncate::execute(catalog, &names, context.search_path)?;
+        Statement::Truncate(names, restart) => {
+            truncate::execute(catalog, &names, context.search_path, restart)?;
             Ok(Output::command("TRUNCATE TABLE"))
         }
         Statement::Drop(names) => {

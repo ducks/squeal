@@ -105,12 +105,6 @@ impl Parser<'_> {
         }
         self.expect("as")?;
         if self.eat("identity") {
-            if self.is("(") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "identity sequence options are unsupported",
-                ));
-            }
             return Ok(if always {
                 Generation::Always
             } else {

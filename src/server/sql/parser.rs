@@ -375,7 +375,7 @@ pub struct CreateOptions {
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
-    pub serial: Vec<(String, Type)>,
+    pub serial: Vec<(String, super::sequence::Options)>,
     pub sequences: std::collections::BTreeMap<String, Expr>,
     pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
@@ -459,7 +459,7 @@ pub enum Statement {
     AttachIndex(RelationName, RelationName),
     IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName, &'static str, bool),
-    Truncate(Vec<RelationName>),
+    Truncate(Vec<RelationName>, bool),
     Checkpoint,
     Vacuum(Option<RelationName>, bool, Option<u16>),
     Analyze(Option<RelationName>),
@@ -5177,17 +5177,15 @@ impl Parser<'_> {
             while self.eat(",") {
                 names.push(self.relation_name()?);
             }
-            if self.eat("continue") {
+            let restart = self.eat("restart");
+            if restart || self.eat("continue") {
                 self.expect("identity")?;
             }
-            if self.is("restart") || self.is("cascade") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "TRUNCATE RESTART IDENTITY and CASCADE are not supported",
-                ));
+            if self.is("cascade") {
+                return Err(SqlError::new("0A000", "TRUNCATE CASCADE is not supported"));
             }
             self.eat("restrict");
-            return Ok(Statement::Truncate(names));
+            return Ok(Statement::Truncate(names, restart));
         }
         if self.eat("lock") {
             self.eat("table");
@@ -7031,7 +7029,13 @@ impl Parser<'_> {
                     None
                 };
                 let ty = if let Some(ty) = serial {
-                    options.serial.push((column.clone(), ty));
+                    options.serial.push((
+                        column.clone(),
+                        super::sequence::Options {
+                            ty: Some(ty),
+                            ..Default::default()
+                        },
+                    ));
                     ty
                 } else {
                     self.datatype()?
@@ -7162,7 +7166,24 @@ impl Parser<'_> {
                                 ));
                             }
                             nullability = Some(true);
-                            options.serial.push((column.clone(), ty));
+                            let mut sequence = if self.eat("(") {
+                                if self.is(")") {
+                                    return Err(self.fail("expected sequence option"));
+                                }
+                                let sequence = self.sequence_options()?;
+                                self.expect(")")?;
+                                if sequence.ty.is_some() {
+                                    return Err(SqlError::new(
+                                        "42601",
+                                        "conflicting or redundant options",
+                                    ));
+                                }
+                                sequence
+                            } else {
+                                super::sequence::Options::default()
+                            };
+                            sequence.ty = Some(ty);
+                            options.serial.push((column.clone(), sequence));
                         }
                         options.generated.insert(column.clone(), mode);
                         continue;
@@ -7881,7 +7902,7 @@ impl Parser<'_> {
     fn sequence_options(&mut self) -> Result<super::sequence::Options> {
         let mut options = super::sequence::Options::default();
         let mut seen = std::collections::BTreeSet::new();
-        while self.cursor < self.tokens.len() && !self.is(";") {
+        while self.cursor < self.tokens.len() && !self.is(";") && !self.is(")") {
             let position = self.tokens[self.cursor].position;
             let no = self.eat("no");
             let Some(Token {
@@ -8818,7 +8839,7 @@ pub(super) fn validate_enum_references(
         | Statement::CastDdl(_)
         | Statement::CreateEnum(_, _)
         | Statement::Checkpoint
-        | Statement::Truncate(_)
+        | Statement::Truncate(..)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
         | Statement::CreateTablespace(..)

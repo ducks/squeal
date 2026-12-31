@@ -104,7 +104,13 @@ pub(super) fn extras(
             for (&i, default) in &table.defaults {
                 if let Some(mode) = default.generation.as_ref().filter(|g| g.identity()) {
                     let column = &table.columns[i];
-                    options.serial.push((column.name.clone(), column.ty));
+                    let (_, sequence, _) = default
+                        .sequence_id()
+                        .and_then(|id| catalog.sequence(id))
+                        .ok_or_else(|| limit("identity sequence missing"))?;
+                    options
+                        .serial
+                        .push((column.name.clone(), sequence.options()));
                     options.generated.insert(column.name.clone(), mode.clone());
                 }
             }

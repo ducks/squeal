@@ -209,8 +209,8 @@ impl Definition {
         })
     }
 
-    pub fn valid(&self) -> bool {
-        Self::new(Options {
+    pub fn options(&self) -> Options {
+        Options {
             ty: Some(self.ty),
             start: Some(self.start),
             increment: Some(self.increment),
@@ -218,8 +218,10 @@ impl Definition {
             max: Some(Some(self.max)),
             cache: Some(self.cache),
             cycle: Some(self.cycle),
-        })
-        .is_ok_and(|definition| definition == *self)
+        }
+    }
+    pub fn valid(&self) -> bool {
+        Self::new(self.options()).is_ok_and(|definition| definition == *self)
     }
 
     pub fn bytes(&self, name: &str) -> usize {

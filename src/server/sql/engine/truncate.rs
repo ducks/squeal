@@ -4,6 +4,7 @@ pub(super) fn execute(
     catalog: &mut Catalog,
     names: &[RelationName],
     path: super::super::SearchPath,
+    restart: bool,
 ) -> Result<()> {
     let mut targets = BTreeSet::new();
     for name in names {
@@ -58,6 +59,19 @@ pub(super) fn execute(
         table.heap = None;
         table.estimated_rows = None;
         table.rebuild_indexes()?;
+    }
+    if restart {
+        for (&id, owner) in &candidate.sequence_owners {
+            if targets.contains(&owner.table) {
+                let (_, definition, _) = candidate
+                    .sequence(id)
+                    .ok_or_else(|| limit("owned sequence missing"))?;
+                candidate
+                    .sequence_values
+                    .insert(id, definition.initial_state());
+                *candidate.restarted_sequences.entry(id).or_default() += 1;
+            }
+        }
     }
     candidate.validate()?;
     *catalog = candidate;

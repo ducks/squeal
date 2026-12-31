@@ -241,7 +241,7 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
-            Drop(names) | Truncate(names) => {
+            Drop(names) | Truncate(names, _) => {
                 for name in names {
                     sources.table(self, name);
                 }

@@ -1,0 +1,15 @@
+what = "Restart owned sequences transactionally on TRUNCATE RESTART IDENTITY."
+why = "PostgreSQL restores the old sequence state on rollback."
+how = "Track restarted sequences in working catalogs and initialize identity starts from options."
+backup = "Reject unsupported sequence options."
+[context]
+id = "569-restart-identity"
+status = "complete"
+branch = "feat/restart-identity"
+depends_on = ["568-upstream-random"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/truncate.sql"]
+acceptance = ["Compare restart and rollback behavior with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/restart_identity.py","make lint"]
+evidence = ["docs/RESTART-IDENTITY.md"]

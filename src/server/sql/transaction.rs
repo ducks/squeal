@@ -145,6 +145,7 @@ impl Database {
     fn publish_transaction(&mut self, mut working: Catalog) -> Result<(), SqlError> {
         working.commit_enum_additions();
         working.merge_sequence_state(&self.catalog);
+        working.restarted_sequences.clear();
         working.merge_relation_allocator(&self.catalog);
         self.publish(working)
     }
@@ -384,13 +385,14 @@ fn publish_sequences(db: &mut Database, changes: SequenceChanges) -> Result<(), 
 fn mutate_sequence(
     committed: &mut Database,
     working: &mut Catalog,
-    currvals: &mut BTreeMap<u64, i64>,
-    last: &mut Option<u64>,
+    session: (&mut BTreeMap<u64, i64>, &mut Option<u64>),
+    points: &mut [Savepoint],
     id: u64,
     setting: Option<(i64, bool)>,
     changes: Option<&mut SequenceChanges>,
 ) -> Result<i64, SqlError> {
     committed.available()?;
+    let (currvals, last) = session;
     let (name, definition, provisional) = working.sequence(id).ok_or_else(|| {
         SqlError::new(
             "0A000",
@@ -406,10 +408,14 @@ fn mutate_sequence(
             "session sequence cache limit exceeded",
         ));
     }
-    let committed_state = changes
-        .as_ref()
-        .and_then(|map| map.get(&id).copied())
-        .or_else(|| committed.catalog.sequence(id).map(|(_, _, state)| state));
+    let committed_state = if working.restarted_sequences.contains_key(&id) {
+        None
+    } else {
+        changes
+            .as_ref()
+            .and_then(|map| map.get(&id).copied())
+            .or_else(|| committed.catalog.sequence(id).map(|(_, _, state)| state))
+    };
     let state = if let Some((value, called)) = setting {
         definition.set(&name, value, called)?
     } else {
@@ -425,6 +431,16 @@ fn mutate_sequence(
         }
     }
     working.set_sequence_state(id, state)?;
+    // A savepoint after the same restart sees subsequent nextval/setval calls.
+    // Earlier savepoints refer to a different sequence state.
+    if let Some(version) = working.restarted_sequences.get(&id) {
+        for point in points.iter_mut().rev() {
+            if point.working.restarted_sequences.get(&id) != Some(version) {
+                break;
+            }
+            point.working.set_sequence_state(id, state)?;
+        }
+    }
     if update_currval {
         currvals.insert(id, state.last_value);
     }
@@ -526,8 +542,8 @@ impl Session {
                     super::Value::Integer(mutate_sequence(
                         &mut tx.committed,
                         &mut tx.working,
-                        &mut self.sequence_currvals,
-                        &mut self.sequence_last,
+                        (&mut self.sequence_currvals, &mut self.sequence_last),
+                        &mut tx.points,
                         id,
                         setting,
                         None,
@@ -1179,8 +1195,8 @@ impl Session {
                         mutate_sequence(
                             &mut tx.committed,
                             working,
-                            &mut self.sequence_currvals,
-                            &mut self.sequence_last,
+                            (&mut self.sequence_currvals, &mut self.sequence_last),
+                            &mut tx.points,
                             id,
                             None,
                             Some(&mut changes),
@@ -1876,7 +1892,7 @@ impl Session {
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
         }
-        if let Statement::Drop(names) | Statement::Truncate(names) = &statement {
+        if let Statement::Drop(names) | Statement::Truncate(names, _) = &statement {
             let command = if matches!(statement, Statement::Drop(_)) {
                 "DROP TABLE"
             } else {
