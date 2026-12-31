@@ -1,0 +1,15 @@
+what = "Qualify the pinned truncate regression and verify the integrated SQL changes."
+why = "Foreign keys, triggers, sequences, partitions and PL/pgSQL functions must work together on unmodified queries."
+how = "Audit the standalone inputs, run both standalone suites and compare the full release schedule to milestone 568."
+backup = "Keep all dependency-blocked and skipped outputs outside the core count."
+[context]
+id = "576-upstream-truncate"
+status = "in_progress"
+branch = "feat/upstream-truncate"
+depends_on = ["569-restart-identity","570-truncate-trigger","571-partition-truncate","572-truncate-cascade","573-routine-inserts","574-return-query","575-join-tableoid"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/truncate.sql"]
+acceptance = ["Compare all qualified files with milestone 568, record remaining gaps."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/576-upstream-truncate.json"]

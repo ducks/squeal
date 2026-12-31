@@ -104,12 +104,20 @@ impl Call {
                     null = true;
                     None
                 }
-                ExprKind::Literal(Value::Text(name), Type::Unknown) => {
-                    Some(catalog.sequence_id_with_path(
-                        &crate::sql::parser::parse_relation_name(name)?,
-                        path,
-                    )?)
-                }
+                ExprKind::Literal(Value::Text(name), Type::Unknown) => Some(
+                    catalog
+                        .sequence_id_with_path(
+                            &crate::sql::parser::parse_relation_name(name)?,
+                            path,
+                        )
+                        .map_err(|error| {
+                            if error.code == "42P01" {
+                                error.at(args[0].position)
+                            } else {
+                                error
+                            }
+                        })?,
+                ),
                 ExprKind::Literal(Value::Relation(oid), Type::Regclass) => {
                     Some(catalog.sequence_id_for_oid(*oid)?)
                 }

@@ -25,7 +25,8 @@ pub(super) fn execute(
         }
         targets.insert(name.name.clone());
         if *only {
-            if catalog.partitions.roots.contains_key(&name.name) {
+            if catalog.partitioned(&name.name) || catalog.partitions.roots.contains_key(&name.name)
+            {
                 return Err(SqlError::new("42809","cannot truncate only a partitioned table").hint("Do not specify the ONLY keyword, or use TRUNCATE ONLY on the partitions directly."));
             }
         } else {
