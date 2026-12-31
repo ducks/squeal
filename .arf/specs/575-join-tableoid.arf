@@ -1,0 +1,15 @@
+what = "Support FULL JOIN USING on physical tables and project leaf tableoid."
+why = "Truncate verification reads qualified tableoid through a full join across partitions."
+how = "Reuse integer full join execution and carry hidden physical OIDs across inheritance scans."
+backup = "Reject unsupported join shapes explicitly."
+[context]
+id = "575-join-tableoid"
+status = "complete"
+branch = "feat/join-tableoid"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/truncate.sql"]
+acceptance = ["Compare tableoid and star projection across matched and unmatched rows with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/join_tableoid.py","python3 tests/predicate_plans.py","python3 tests/table_sampling.py","make lint"]
+evidence = ["docs/JOIN-TABLEOID.md"]

@@ -56,10 +56,11 @@ def observe(port, restart=False, native=False):
         compare("SELECT * FROM items a LEFT JOIN items b ON true "
                 "LEFT JOIN second c ON b.k=c.k LEFT JOIN items d ON c.v IS NULL "
                 "ORDER BY a.other,b.other,c.v,d.other")
+        compare("SELECT * FROM items FULL JOIN second USING (k) ORDER BY items.other,second.v")
+        compare("SELECT 'foo & bar'::tsquery && 'asd'")
         if native:
             assert error_code(query(client, 'SELECT * FROM items FULL JOIN second ON true')) == '0A000'
-            assert error_code(query(client, 'SELECT * FROM items FULL JOIN second USING (k)')) == '0A000'
-            for sql in ["SELECT 'foo & bar'::tsquery && 'asd'", "SELECT 3 && 1", "SELECT 42 &< 1"]:
+            for sql in ["SELECT 3 && 1", "SELECT 42 &< 1"]:
                 assert error_code(query(client, sql)) == '42883'
             if not restart:
                 assert error_code(query(client, 'CREATE TABLE copies (k int)')) is None
