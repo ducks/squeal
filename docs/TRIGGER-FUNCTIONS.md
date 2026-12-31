@@ -42,7 +42,7 @@ are checked during recovery. Catalogs without the field load with no routines.
 Older binaries cannot read this new field. The newly reserved pg_proc catalog
 name also rejects an old store containing a conflicting public relation.
 
-The native registry is limited to 128 functions. Body size is limited to 64 KiB,
+The native registry is limited to 256 functions and aggregates combined. Body size is limited to 64 KiB,
 including when validation is disabled. Existing catalog and snapshot budgets
 include the stored definitions and their generated catalog rows.
 
