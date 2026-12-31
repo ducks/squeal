@@ -93,6 +93,7 @@ impl Catalog {
         if let Some(id) = self.sequence_ids.remove(name) {
             self.sequence_values.remove(&id);
             self.sequence_owners.remove(&id);
+            self.restarted_sequences.remove(&id);
         }
         true
     }
@@ -173,6 +174,9 @@ impl Catalog {
                 .max(committed.next_sequence_id.unwrap_or(1)),
         );
         for (id, state) in &mut self.sequence_values {
+            if self.restarted_sequences.contains_key(id) {
+                continue;
+            }
             if let Some(latest) = committed.sequence_values.get(id) {
                 *state = *latest;
             }

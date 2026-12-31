@@ -375,7 +375,7 @@ pub struct CreateOptions {
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
-    pub serial: Vec<(String, Type)>,
+    pub serial: Vec<(String, super::sequence::Options)>,
     pub sequences: std::collections::BTreeMap<String, Expr>,
     pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
@@ -443,6 +443,7 @@ pub enum SqlPrepared {
 
 #[derive(Clone, Debug)]
 pub struct TruncateOptions {
+    pub restart: bool,
     pub only: Vec<bool>,
     pub cascade: bool,
 }
@@ -5194,14 +5195,9 @@ impl Parser<'_> {
                     break;
                 }
             }
-            if self.eat("continue") {
+            let restart = self.eat("restart");
+            if restart || self.eat("continue") {
                 self.expect("identity")?;
-            }
-            if self.is("restart") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "TRUNCATE RESTART IDENTITY is not supported",
-                ));
             }
             let cascade = self.eat("cascade");
             if !cascade {
@@ -5209,7 +5205,11 @@ impl Parser<'_> {
             }
             return Ok(Statement::Truncate(
                 names,
-                Box::new(TruncateOptions { only, cascade }),
+                Box::new(TruncateOptions {
+                    only,
+                    cascade,
+                    restart,
+                }),
             ));
         }
         if self.eat("lock") {
@@ -7054,7 +7054,13 @@ impl Parser<'_> {
                     None
                 };
                 let ty = if let Some(ty) = serial {
-                    options.serial.push((column.clone(), ty));
+                    options.serial.push((
+                        column.clone(),
+                        super::sequence::Options {
+                            ty: Some(ty),
+                            ..Default::default()
+                        },
+                    ));
                     ty
                 } else {
                     self.datatype()?
@@ -7185,7 +7191,24 @@ impl Parser<'_> {
                                 ));
                             }
                             nullability = Some(true);
-                            options.serial.push((column.clone(), ty));
+                            let mut sequence = if self.eat("(") {
+                                if self.is(")") {
+                                    return Err(self.fail("expected sequence option"));
+                                }
+                                let sequence = self.sequence_options()?;
+                                self.expect(")")?;
+                                if sequence.ty.is_some() {
+                                    return Err(SqlError::new(
+                                        "42601",
+                                        "conflicting or redundant options",
+                                    ));
+                                }
+                                sequence
+                            } else {
+                                super::sequence::Options::default()
+                            };
+                            sequence.ty = Some(ty);
+                            options.serial.push((column.clone(), sequence));
                         }
                         options.generated.insert(column.clone(), mode);
                         continue;
@@ -7912,7 +7935,7 @@ impl Parser<'_> {
     fn sequence_options(&mut self) -> Result<super::sequence::Options> {
         let mut options = super::sequence::Options::default();
         let mut seen = std::collections::BTreeSet::new();
-        while self.cursor < self.tokens.len() && !self.is(";") {
+        while self.cursor < self.tokens.len() && !self.is(";") && !self.is(")") {
             let position = self.tokens[self.cursor].position;
             let no = self.eat("no");
             let Some(Token {

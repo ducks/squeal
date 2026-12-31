@@ -1,5 +1,5 @@
 use super::*;
-use crate::sql::{parser::ExprKind, sequence::Options};
+use crate::sql::parser::ExprKind;
 
 pub(in super::super) fn needs_expansion(statement: &Statement) -> bool {
     matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || !options.references.is_empty() || options.primary.is_some() || options.like.iter().any(|c|c.indexes || c.comments || c.identity))
@@ -35,16 +35,10 @@ pub(in super::super) fn expand(
     let extras = table_like::extras(catalog, &name, &mut options, path)?;
     let mut staged = catalog.clone();
     let mut owners = Vec::new();
-    for (column, ty) in std::mem::take(&mut options.serial) {
+    for (column, sequence_options) in std::mem::take(&mut options.serial) {
         let sequence = sequence_name(&staged, &name.name, &column)?;
         execute(
-            Statement::CreateSequence(
-                sequence.clone(),
-                Options {
-                    ty: Some(ty),
-                    ..Default::default()
-                },
-            ),
+            Statement::CreateSequence(sequence.clone(), sequence_options),
             &mut staged,
         )?;
         let oid = staged.relation_oids[&sequence.name];
