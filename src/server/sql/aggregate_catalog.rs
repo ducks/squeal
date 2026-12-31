@@ -400,3 +400,10 @@ pub(super) fn describe(
             .join(", "),
     ))
 }
+
+pub(super) fn signatures() -> impl Iterator<Item = (u32, &'static str, &'static str)> {
+    data::PROCEDURES
+        .iter()
+        .chain(SUPPORT)
+        .map(|p| (p.0, p.1, p.9))
+}
