@@ -2940,10 +2940,14 @@ impl Parser<'_> {
                 if matches!((a.as_str(), b.as_str()), (":", "=") | ("=", ">")))
     }
 
-    fn interval_arguments(&mut self, name: String) -> Result<ExprKind> {
-        const NAMES: [&str; 7] = ["years", "months", "weeks", "days", "hours", "mins", "secs"];
+    fn named_arguments(&mut self, name: String) -> Result<ExprKind> {
+        let names_by_slot: &[&str] = match name.as_str() {
+            "random_normal" => &["mean", "stddev"],
+            "random" => &["min", "max"],
+            _ => &["years", "months", "weeks", "days", "hours", "mins", "secs"],
+        };
         let position = self.tokens[self.cursor - 2].position;
-        let mut fields: [Option<Expr>; 7] = Default::default();
+        let mut fields = vec![None; names_by_slot.len()];
         let mut supplied = Vec::new();
         let mut names = std::collections::BTreeSet::new();
         if !self.eat(")") {
@@ -2975,7 +2979,7 @@ impl Parser<'_> {
         let mut indices = Vec::new();
         for (i, (key, _)) in supplied.iter().enumerate() {
             let index = match key {
-                Some(key) => NAMES.iter().position(|&n| n == key),
+                Some(key) => names_by_slot.iter().position(|&n| n == key),
                 None => (i < fields.len()).then_some(i),
             };
             let Some(index) = index.filter(|n| !indices.contains(n)) else {
@@ -3003,11 +3007,23 @@ impl Parser<'_> {
         for (index, (_, arg)) in indices.into_iter().zip(supplied) {
             fields[index] = Some(arg);
         }
+        if name == "random" {
+            if fields.iter().all(Option::is_none) {
+                return Ok(ExprKind::Call(name, vec![]));
+            }
+            if fields.iter().any(Option::is_none) {
+                return Err(SqlError::new("42883", "random requires both min and max").at(position));
+            }
+        }
         let args = fields
             .into_iter()
-            .map(|arg| {
+            .enumerate()
+            .map(|(i, arg)| {
                 arg.unwrap_or(Expr {
-                    kind: ExprKind::Literal(Value::Integer(0), Type::Int4),
+                    kind: ExprKind::Literal(
+                        Value::Integer(i64::from(name == "random_normal" && i == 1)),
+                        Type::Int4,
+                    ),
                     position,
                 })
             })
@@ -3016,8 +3032,8 @@ impl Parser<'_> {
     }
 
     fn call_arguments(&mut self, name: String) -> Result<ExprKind> {
-        if name == "make_interval" {
-            return self.interval_arguments(name);
+        if matches!(name.as_str(), "make_interval" | "random_normal" | "random") {
+            return self.named_arguments(name);
         }
         if self.is("variadic") && super::ranges::multirange::builtin(&name).is_some() {
             self.cursor += 1;

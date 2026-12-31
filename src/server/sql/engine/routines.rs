@@ -26,6 +26,12 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
     };
     // Keep the SQL name tied to the executable inventory, including overloads.
     &[
+        (1598, "drandom", Float8, &[], b'v'),
+        (1599, "setseed", Type::Void, &[Float8], b'v'),
+        (6212, "drandom_normal", Float8, &[Float8, Float8], b'v'),
+        (6339, "int4random", Int4, &[Int4, Int4], b'v'),
+        (6340, "int8random", Int8, &[Int8, Int8], b'v'),
+        (6341, "numeric_random", Numeric, &[Numeric, Numeric], b'v'),
         (1610, "dpi", Float8, &[], b'i'),
         (1394, "float4abs", Float4, &[Float4], b'i'),
         (1395, "float8abs", Float8, &[Float8], b'i'),
@@ -107,7 +113,11 @@ fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
                 Value::Byte(volatility),
                 Value::Bool(!matches!(oid, 3528..=3531)),
                 Value::Bool(false),
-                Value::Byte(b's'),
+                Value::Byte(if matches!(oid, 1598 | 1599 | 6212 | 6339..=6341) {
+                    b'r'
+                } else {
+                    b's'
+                }),
                 Value::Byte(b'f'),
                 Value::Bool(
                     oid == Function::PartitionAncestors as u32

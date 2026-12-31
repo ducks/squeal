@@ -326,6 +326,13 @@ pub(super) fn validate_enum_references(
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random
+        | Kind::Identifier(
+            super::functions::Function::Random
+            | super::functions::Function::RandomNormal
+            | super::functions::Function::SetSeed,
+            _,
+            _,
+        )
         | Kind::ClockTimestamp
         | Kind::RandomUuid(_)
         | Kind::ColumnFunction(super::functions::Function::CurrTid, _)
@@ -2899,18 +2906,16 @@ fn bind_scalar(
                     label: "pi".into(),
                 });
             }
-            if super::functions::named(name) == Some(super::functions::Function::Random) {
-                if !args.is_empty() {
-                    return Err(
-                        SqlError::new("0A000", "only zero-argument random() is supported")
-                            .at(expr.position),
-                    );
-                }
-                return Ok(Bound {
-                    kind: Kind::Random,
-                    ty: Type::Float8,
-                    label: name.clone(),
-                });
+            if let Some(f @ (Function::Random | Function::RandomNormal | Function::SetSeed)) =
+                super::functions::named(name)
+            {
+                return super::random_call::bind(
+                    f,
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    expr.position,
+                    context,
+                );
             }
             if matches!(
                 name.as_str(),
@@ -3883,7 +3888,9 @@ fn evaluate_scalar(
     context: EvaluationContext,
 ) -> Result<Value> {
     let result = match &expr.kind {
-        Kind::Random => super::functions::random()?,
+        Kind::Random => {
+            super::random_call::evaluate(super::functions::Function::Random, &[], context)?
+        }
         Kind::ClockTimestamp => Value::Timestamptz(super::clock::MessageTime::now()?.micros()),
         Kind::RandomUuid(f @ super::functions::Function::UuidV7) => {
             super::uuid::evaluate(*f, None, context)?

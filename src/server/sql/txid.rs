@@ -85,12 +85,20 @@ static IDS: Mutex<History> = Mutex::new(History {
 
 #[derive(Default, Debug)]
 pub struct Transaction {
+    // Unlike the transaction identity this stream is shared across all
+    // transactions in one session. Rollback never rewinds an observed draw.
+    pub(super) random: Option<std::sync::Arc<super::random_stream::Stream>>,
     id: OnceLock<i64>,
     local_id: OnceLock<u64>,
     notices: Mutex<Vec<SqlError>>,
     copy_boundaries: Mutex<Option<Vec<usize>>>,
 }
 impl Transaction {
+    pub(super) fn for_session(random: &std::sync::Arc<super::random_stream::Stream>) -> Self {
+        let mut tx = Self::default();
+        tx.random = Some(std::sync::Arc::clone(random));
+        tx
+    }
     pub fn virtual_id(&self, session: i32) -> String {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);

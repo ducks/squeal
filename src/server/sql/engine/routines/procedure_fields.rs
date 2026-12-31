@@ -21,6 +21,8 @@ fn array(element: Element, values: Vec<Value>) -> Value {
 // Builtin signatures with named or OUT parameters in the pinned inventory.
 fn builtin_args(oid: u32) -> (&'static [i64], &'static [u8], &'static [&'static str]) {
     match oid {
+        6212 => (&[], b"", &["mean", "stddev"]),
+        6339..=6341 => (&[], b"", &["min", "max"]),
         3538 => (&[], b"", &["value", "delimiter"]),
         6211 => (
             &[25; 6],
@@ -119,10 +121,14 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
             .filter(|_| sig.is_some_and(|s| s.return_body))
             .map_or(Value::Null, |d| Value::Text(d.body.clone())),
     };
-    // Registered builtins and the supported DDL have no argument defaults.
+    // Like function bodies, parsed defaults are represented by SQL source.
     row.extend([
-        Value::Integer(0),
-        Value::Null,
+        Value::Integer(if oid == 6212 { 2 } else { 0 }),
+        if oid == 6212 {
+            Value::Text("0, 1".into())
+        } else {
+            Value::Null
+        },
         library.map_or(Value::Null, |s| Value::Text(s.into())),
         body,
     ]);
