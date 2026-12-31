@@ -129,7 +129,14 @@ impl Catalog {
         labels: Vec<String>,
         range_check: Option<crate::sql::domains::RangeCheck>,
     ) -> Result<()> {
-        if !path.public_visible(name.schema.as_deref()) {
+        let schema = name.schema.as_deref().filter(|s| *s != "public");
+        if matches!(
+            schema,
+            Some("pg_catalog" | "pg_temp" | "information_schema")
+        ) {
+            return Err(SqlError::new("0A000", "unsupported domain namespace"));
+        }
+        if schema.is_none() && !path.public_visible(name.schema.as_deref()) {
             return Err(SqlError::new(
                 "3F000",
                 "no schema has been selected to create in",
@@ -155,29 +162,42 @@ impl Catalog {
         } else {
             None
         };
-        let key = name.name.clone();
-        self.create_user_type(name, vec![], None)?;
-        let oid = self
-            .enum_types()
-            .resolve(Some("public"), &key)
-            .expect("new type");
-        let d = self
-            .enums
-            .as_mut()
-            .unwrap()
-            .definitions
-            .get_mut(&oid)
-            .unwrap();
+        let key = self.schema_relation(schema.unwrap_or("public"), &name.name)?;
+        if self.tables.contains_key(&key) || self.views.contains_key(&key) {
+            return Err(SqlError::new(
+                "42710",
+                format!(r#"type "{}" already exists"#, name.name),
+            ));
+        }
+        // The domain owns the immediately following OID for its array type.
+        let oid = self.reserve_relation_oid()?;
+        self.reserve_relation_oid()?;
+        let registry = self.enums.get_or_insert_with(Default::default);
+        registry.insert_type(oid, name.name, vec![], None, schema.map(str::to_owned))?;
+        let d = registry.definitions.get_mut(&oid).expect("inserted domain");
+        d.assign_ids(oid)?;
         d.enum_domain = domain;
         d.text_domain = base == Type::Text;
         d.range_check = range_check;
         d.scalar_domain = matches!(
             base,
-            Type::Bool | Type::Date | Type::Int4 | Type::Int4Range | Type::Int4MultiRange
+            Type::Bool
+                | Type::Date
+                | Type::Int4
+                | Type::Int4Range
+                | Type::Int4MultiRange
+                | Type::TsVector
         )
         .then_some(base);
         d.varchar_domain = base == Type::Varchar(None);
         d.int_array_domain = base == Type::Array(crate::sql::array::Element::Int4);
+        if self
+            .metadata_bytes()
+            .saturating_add(self.enum_types().bytes() * 2)
+            > MAX_BYTES
+        {
+            return Err(limit("enum catalog exceeds memory budget"));
+        }
         Ok(())
     }
 
@@ -188,11 +208,10 @@ impl Catalog {
         cascade: bool,
         notices: &mut Vec<crate::sql::Notice>,
     ) -> Result<()> {
-        name.require_public_write()?;
         let oid = self
             .enum_types()
             .resolve(name.schema.as_deref(), &name.name)
-            .filter(|_| path.public_visible(name.schema.as_deref()))
+            .filter(|_| name.schema.is_some() || path.public_visible(None))
             .ok_or_else(|| SqlError::new("42704", format!("type \"{name}\" does not exist")))?;
         if self.enum_types().domain(oid).is_none() {
             return Err(SqlError::new(

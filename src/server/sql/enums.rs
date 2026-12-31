@@ -55,6 +55,7 @@ pub struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relation: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Serialized field shared by scoped composites and domains.
     pub composite_schema: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_oid: Option<u32>,
@@ -312,6 +313,9 @@ impl Registry {
         if d.scalar_domain == Some(Type::Int4MultiRange) {
             return Some(super::domains::Domain::UserInt4MultiRange(oid));
         }
+        if d.scalar_domain == Some(Type::TsVector) {
+            return Some(super::domains::Domain::UserTsVector(oid));
+        }
         if d.scalar_domain == Some(Type::Bool) {
             return Some(super::domains::Domain::UserBool(oid));
         }
@@ -343,6 +347,7 @@ impl Registry {
                 | super::domains::Domain::UserInt4(oid)
                 | super::domains::Domain::UserInt4Range(oid)
                 | super::domains::Domain::UserInt4MultiRange(oid)
+                | super::domains::Domain::UserTsVector(oid)
                 | super::domains::Domain::UserBool(oid)
                 | super::domains::Domain::UserDate(oid)
                 | super::domains::Domain::UserVarchar(oid)
@@ -574,6 +579,7 @@ impl Registry {
                             | Type::Int4
                             | Type::Int4Range
                             | Type::Int4MultiRange
+                            | Type::TsVector
                     ) || definition.enum_domain.is_some()
                         || definition.varchar_domain
                         || definition.text_domain
@@ -643,7 +649,8 @@ impl Registry {
             }
             if let Some(schema) = definition.array_schema() {
                 if (definition.composite_schema.is_some()
-                    && (definition.relation.is_none() || definition.companion_schema.is_some()))
+                    && ((definition.relation.is_some() == self.domain(*oid).is_some())
+                        || definition.companion_schema.is_some()))
                     || (definition.companion_schema.is_some() && definition.companion.is_none())
                     || schema.is_empty()
                     || schema.len() > MAX_NAME

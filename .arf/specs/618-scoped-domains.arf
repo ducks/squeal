@@ -1,0 +1,15 @@
+what = "Support schema-qualified domains on integer, range, multirange and tsvector columns."
+why = "Column statistics can use a schema-local domain as the declared type."
+how = "Resolve domain identity in the registry namespace, preserve the underlying type and check storage through restart."
+backup = "Keep unsupported domain constraints and schema cascades explicit."
+[context]
+id = "618-scoped-domains"
+status = "complete"
+branch = "feat/scoped-domains-618"
+depends_on = ["471-multirange-domains","589-stats-import"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Compare scoped domains, duplicate names and writes through restart."]
+validation = ["cargo build --bin squeal && python3 tests/scoped_domains.py","make lint"]
+evidence = ["docs/SCOPED-DOMAINS.md"]
