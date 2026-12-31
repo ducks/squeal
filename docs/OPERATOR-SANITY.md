@@ -69,5 +69,6 @@ count directly with PostgreSQL and keeps both remaining limit checks.
 
 ```sh
 for t in aggregate_catalog bootstrap_catalog catalog_acl_arrays catalog_capacity_storage catalog_descriptions catalog_oid_indexes catalog_options catalog_sanity catalog_vectors collation_catalog column_catalogs companion_catalog constraint_catalog conversion_catalog index_catalog planner_catalog publication_catalogs toast_catalog comma_equijoin operator_sanity type_sanity type_discovery type_visibility create_cast routine_languages aggregate_registry; do
+    python3 "tests/$t.py" || exit 1
 done
 ```
