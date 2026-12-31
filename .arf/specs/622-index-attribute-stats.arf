@@ -1,0 +1,15 @@
+what = "Analyze, restore and clear statistics for ordered expression index keys."
+why = "Statistics import clones attribute statistics for both an ordinary table and its expression index."
+how = "Share attribute validation and projection while attaching each index key statistic to the index definition."
+backup = "Continue rejecting unsupported index kinds and unresolved attributes."
+[context]
+id = "622-index-attribute-stats"
+status = "complete"
+branch = "feat/index-attribute-stats-622"
+depends_on = ["621-statistic-catalog","239-index-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/commands/analyze.c","src/backend/statistics/attribute_stats.c"]
+acceptance = ["Compare analyzed, cleared and restored expression statistics with PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/index_attribute_stats.py","make lint"]
+evidence = ["docs/INDEX-ATTRIBUTE-STATS.md"]
