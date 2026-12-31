@@ -4,7 +4,7 @@ how = "Validate user-defined hash support signatures and compare three isolated 
 backup = "Retain the conservative dependency policy and exclude partial matches."
 [context]
 id = "609-upstream-operator-sanity"
-status = "in_progress"
+status = "complete"
 branch = "feat/upstream-operator-sanity-609"
 depends_on = ["604-correlated-array","605-operator-procs","606-operator-exists","607-class-validation","608-index-column-joins"]
 spec = ".arf/SPEC.md"

@@ -2,13 +2,13 @@
 
 ## In-memory SQL compatibility
 
-At e577d3dd, Squeal passed **123 of 235** unchanged PostgreSQL 18.7
-files in memory. Geometry joined all 122 passes from
-[milestone 595](../evidence/milestones/595-upstream-progress.json). Reaching 202 requires 79 more files.
+At 972d4b83, Squeal passed **124 of 235** unchanged PostgreSQL 18.7
+files in memory. The operator sanity file joined all 123 passes from
+[milestone 603](../evidence/milestones/603-upstream-geometry.json). Reaching 202 requires 78 more files.
 
-The release run returned pg_regress exit 1 with 110 output mismatches.
-Of the 125 raw matches, collate.icu.utf8 skipped its checks and
-select_distinct_on depends on a failed create_index. Two files failed
+The release run returned pg_regress exit 1 with 109 output mismatches.
+Of the 126 raw matches, collate.icu.utf8 skipped its checks and
+select_distinct_on depends on a failed create_index. One file failed
 directly and 110 were blocked. Both engines independently passed all
 89 standalone files. Squeal passed setup alone. The separate
 [btree_gin suite](SCALAR-GIN.md) retained 28 of 30 unchanged contrib passes.
@@ -16,26 +16,24 @@ directly and 110 were blocked. Both engines independently passed all
 The table counts added and removed lines in each diff. Only complete
 files with satisfied prerequisites count toward the score.
 
-| File | Milestone 595 | Milestone 603 |
+| File | Milestone 603 | Milestone 609 |
 | --- | ---: | ---: |
-| geometry | 2,222 | 0 |
-| opr_sanity | 311 | 50 |
+| opr_sanity | 50 | 0 |
 | stats_import | 1,097 | 1,097 |
 
-Three fresh servers passed setup, point, lseg, line, box, path, polygon,
-circle and geometry in sequence. The geometry output matched the pinned
-file byte for byte. Geometry remains outside the standalone set. It covers
-[lines](LINE-OPERATIONS.md), [segments and boxes](GEOMETRY-SEGMENTS.md),
-[paths](PATH-OPERATORS.md), [shape distances](SHAPE-DISTANCES.md),
-[GiST probes](REGION-GIST.md) and [sort ties](FLOAT-ORDER.md).
+Three fresh servers passed test_setup and opr_sanity in sequence.
+The full schedule produced the same byte-for-byte match. These checks
+exercise [correlated arrays](CORRELATED-ARRAYS.md), [operator procedure
+metadata](OPERATOR-PROCS.md), [correlated subqueries](OPERATOR-EXISTS.md),
+[built-in class validation](CLASS-VALIDATION.md) and [index class
+vectors](INDEX-COLUMN-CLASSES.md). User-defined hash classes require a
+support function with a compatible signature to pass validation. The
+hash tests cover removal and rollback of extended hash support.
 
-The expanded [operator catalog](OPERATOR-CATALOG.md) supports more
-strategy and commutator checks. The focused run had 45 differing lines.
-The full schedule also hit the cross-join row limit while comparing
-index columns with operator classes. Correlated queries and access method
-validation still have gaps. Restoring relation statistics remains unsupported.
+Restoring relation statistics remains unsupported. The standalone set
+still excludes opr_sanity.
 
-Integrated checks passed with 497 Rust tests, six ignored Rust tests,
+Integrated checks passed with 498 Rust tests, six ignored Rust tests,
 26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
 
 Even a score of 235/235 would establish only the behavior exercised by
@@ -45,7 +43,7 @@ under Squeal's [serialized transactions](TRANSACTIONS.md). Concurrency,
 [storage recovery](STORAGE.md), extensions and [performance](POSTGRES-BENCHMARK.md)
 each need independent evidence.
 
-The [recorded evidence](../evidence/milestones/603-upstream-geometry.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/609-upstream-operator-sanity.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
