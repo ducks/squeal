@@ -664,6 +664,7 @@ impl Catalog {
             "pg_database",
             "pg_inherits",
             "pg_stats",
+            "pg_statistic",
             "pg_opclass",
             "pg_opfamily",
             "pg_operator",

@@ -50,6 +50,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_prepared_xacts", 12090),
     ("pg_stat_wal_receiver", 12240),
     ("pg_policy", 3256),
+    ("pg_statistic", 2619),
     ("pg_statistic_ext", 3381),
     ("pg_tablespace", 1213),
     ("pg_type", 1247),

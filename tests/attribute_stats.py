@@ -10,7 +10,7 @@ from storage import Server
 from transaction_timeout_reference import reference
 
 
-def observe(port, restart=False):
+def observe(port, restart=False, physical=False):
     records = []
     with closing(Client(port)) as client:
         def check(sql, code=None):
@@ -25,6 +25,14 @@ def observe(port, restart=False):
             records.append((sql, fields if code is None else None, rows(events), messages))
 
         def inspect():
+            if physical:
+                fields = [f"{prefix}{i}" for prefix in ("stakind", "staop", "stacoll",
+                                                        "stanumbers", "stavalues")
+                          for i in range(1, 6)]
+                check("SELECT staattnum,stainherit,stanullfrac,stawidth,stadistinct," +
+                      ",".join(fields) + " FROM pg_statistic WHERE starelid = "
+                      "'metrics.samples'::regclass ORDER BY staattnum,stainherit")
+                return
             check("SELECT * FROM pg_stats WHERE schemaname='metrics' AND tablename='samples' "
                   "ORDER BY attname, inherited")
 
@@ -73,16 +81,18 @@ def observe(port, restart=False):
             check(clear)
             inspect()
             check("DROP TABLE metrics.samples")
+            if physical:
+                check("CREATE TABLE metrics.samples(id integer)")
             inspect()
     return records
 
 
-if __name__ == '__main__':
+def compare(physical=False):
     with tempfile.TemporaryDirectory(prefix='squeal-attributes-') as tmp:
         base = Path(tmp)
         pg = reference(base)
         try:
-            expected = observe(pg.port) + observe(pg.port, True)
+            expected = observe(pg.port, False, physical) + observe(pg.port, True, physical)
         finally:
             pg.kill()
         for layout, checkpoint in [('append', 1), ('preallocated', 1000)]:
@@ -90,9 +100,13 @@ if __name__ == '__main__':
             for restart in [False, True]:
                 server = Server(base / layout, base, layout=layout, checkpoint=checkpoint)
                 try:
-                    actual.extend(observe(server.port, restart))
+                    actual.extend(observe(server.port, restart, physical))
                 finally:
                     server.kill()
             for pair in zip(expected, actual, strict=True):
                 assert pair[0] == pair[1], pair
         print(len(expected), 'attribute statistics comparisons per WAL layout matched PostgreSQL')
+
+
+if __name__ == '__main__':
+    compare()

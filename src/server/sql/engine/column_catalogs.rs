@@ -34,6 +34,7 @@ pub(super) struct ColumnCatalogs {
     depends: CachedTable,
     authid: CachedTable,
     stats: CachedTable,
+    statistic: CachedTable,
     opclass: CachedTable,
     opfamily: CachedTable,
     operators: CachedTable,
@@ -142,9 +143,12 @@ impl ColumnCatalogs {
                     catalog.spaces.rows(),
                 )))
             }),
+            "pg_statistic" => self
+                .statistic
+                .get_or_init(|| attribute_stats::view(catalog, None, true).map(Box::new)),
             "pg_stats" => self
                 .stats
-                .get_or_init(|| attribute_stats::view(catalog, None).map(Box::new)),
+                .get_or_init(|| attribute_stats::view(catalog, None, false).map(Box::new)),
             "pg_amop" => self
                 .amop
                 .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
@@ -268,6 +272,7 @@ impl ColumnCatalogs {
             "pg_depend" => &mut self.depends,
             "pg_authid" => &mut self.authid,
             "pg_init_privs" => &mut self.initial,
+            "pg_statistic" => &mut self.statistic,
             "pg_stats" => &mut self.stats,
             "pg_amop" => &mut self.amop,
             "pg_operator" => &mut self.operators,
@@ -341,14 +346,20 @@ pub(super) fn append(rows: &mut Vec<Vec<Value>>, bytes: &mut usize, row: Vec<Val
 
 impl ColumnCatalogs {
     pub(super) fn include_temp_stats(&mut self, public: &Catalog, local: &Catalog) {
+        self.statistic = CachedTable(OnceLock::from(
+            attribute_stats::view(public, Some(local), true)
+                .map(Box::new)
+                .map_err(Box::new),
+        ));
         self.stats = CachedTable(OnceLock::from(
-            attribute_stats::view(public, Some(local))
+            attribute_stats::view(public, Some(local), false)
                 .map(Box::new)
                 .map_err(Box::new),
         ));
     }
     pub(super) fn invalidate_stats(&mut self) {
         self.stats = Default::default();
+        self.statistic = Default::default();
     }
 }
 
