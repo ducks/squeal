@@ -2189,9 +2189,8 @@ impl Parser<'_> {
             TokenKind::Symbol(s) if s == "|/" || s == "||/" => {
                 ExprKind::Call(s, vec![self.expr(7)?])
             }
-            TokenKind::Symbol(s) if s == "@@" => {
-                ExprKind::Call("center".into(), vec![self.expr(7)?])
-            }
+            TokenKind::Symbol(s) if s == "#" => ExprKind::Call("#".into(), vec![self.expr(7)?]),
+            TokenKind::Symbol(s) if s == "@@" => ExprKind::Call("@@".into(), vec![self.expr(7)?]),
             TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
             TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
             TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
@@ -2513,7 +2512,8 @@ impl Parser<'_> {
             if minimum <= 5 && (not_between || self.is("between")) {
                 self.cursor += if not_between { 2 } else { 1 };
                 if in_or_like_seen
-                    || !matches!(left.kind, ExprKind::Literal(..) | ExprKind::Column(..))
+                    || !(matches!(left.kind, ExprKind::Literal(..) | ExprKind::Column(..))
+                        || matches!(&left.kind, ExprKind::Binary(op,a,b) if op=="[]" && matches!(a.kind,ExprKind::Column(..))&&matches!(b.kind,ExprKind::Literal(..))))
                 {
                     return Err(self.fail("BETWEEN requires a literal or column"));
                 }

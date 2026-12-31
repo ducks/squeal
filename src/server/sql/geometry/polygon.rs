@@ -352,3 +352,21 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
 fn limit(msg: &str) -> SqlError {
     SqlError::new("54000", msg.to_string())
 }
+
+pub(super) fn to_circle(text: &str) -> Result<(Point, Float8)> {
+    let count = text.bytes().filter(|b| *b == b',').count().div_ceil(2);
+    let (_, pts) = reader(text, "polygon").path(count, false)?;
+    let n = Float8::new(count as f64);
+    let mut center = [Float8::new(0.0); 2];
+    for &pt in &pts {
+        center = spatial::transform("+", center, pt)?;
+    }
+    for coord in &mut center {
+        *coord = spatial::divide(*coord, n)?;
+    }
+    let mut radius = Float8::new(0.);
+    for pt in pts {
+        radius = spatial::add(radius, circle::distance(pt, center)?)?;
+    }
+    Ok((center, spatial::divide(radius, n)?))
+}

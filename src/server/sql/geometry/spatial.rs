@@ -17,6 +17,9 @@ pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, position: usize) -> 
         .at(position)
     };
     let (left, right, ty) = match op {
+        "+" | "-" | "*" | "/" => (POINT, POINT, POINT),
+        "?-" | "?|" | "<>" | "!=" => (POINT, POINT, Type::Bool),
+        "slope" => (POINT, POINT, Type::Float8),
         "[]" => (POINT, Type::Int4, Type::Float8),
         "<<" | ">>" | "<<|" | "|>>" | "~=" => (POINT, POINT, Type::Bool),
         "<->" => (POINT, POINT, Type::Float8),
@@ -107,9 +110,67 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
         ">>" => x > u + EPSILON,
         "<<|" => y + EPSILON < v,
         "|>>" => y > v + EPSILON,
-        "~=" if [x, y, u, v].iter().any(|f| f.is_nan()) => p == q,
-        "~=" => close(x, u) && close(y, v),
+        "~=" | "<>" | "!=" => {
+            let equal = if [x, y, u, v].iter().any(|f| f.is_nan()) {
+                p == q
+            } else {
+                close(x, u) && close(y, v)
+            };
+            equal == (op == "~=")
+        }
+        "?-" => close(y, v),
+        "?|" => close(x, u),
+        "slope" => {
+            return Ok(Value::Float8(if close(x, u) {
+                Float8::new(f64::INFINITY)
+            } else if close(y, v) {
+                Float8::new(0.)
+            } else {
+                divide(p[1].subtract(q[1])?, p[0].subtract(q[0])?)?
+            }));
+        }
+        "+" | "-" | "*" | "/" => return Ok(Value::Scalar(Point, point(transform(op, p, q)?))),
         "<->" => return Ok(Value::Float8(circle::distance(p, q)?)),
         _ => return Err(SqlError::new("XX000", "invalid point operator")),
     }))
+}
+
+pub(super) fn divide(a: Float8, b: Float8) -> Result<Float8> {
+    let Value::Float8(result) =
+        crate::sql::product::float_arithmetic("/", Value::Float8(a), Value::Float8(b))?
+    else {
+        unreachable!()
+    };
+    Ok(result)
+}
+
+pub(super) fn add(a: Float8, b: Float8) -> Result<Float8> {
+    a.subtract(Float8::new(-b.get()))
+}
+
+fn multiply(a: Float8, b: Float8) -> Result<Float8> {
+    let product = a.get() * b.get();
+    crate::sql::product::check(a.get(), b.get(), product)?;
+    Ok(Float8::new(product))
+}
+
+// PostgreSQL treats a point as a complex number for multiplication and
+// division. Check every intermediate, even when the final value would fit.
+pub(super) fn transform(op: &str, [x, y]: Point, [u, v]: Point) -> Result<Point> {
+    Ok(match op {
+        "+" => [add(x, u)?, add(y, v)?],
+        "-" => [x.subtract(u)?, y.subtract(v)?],
+        "*" => [
+            multiply(x, u)?.subtract(multiply(y, v)?)?,
+            add(multiply(x, v)?, multiply(y, u)?)?,
+        ],
+        "/" => {
+            let denominator = add(multiply(u, u)?, multiply(v, v)?)?;
+            [
+                divide(add(multiply(x, u)?, multiply(y, v)?)?, denominator)?,
+                divide(multiply(y, u)?.subtract(multiply(x, v)?)?, denominator)?,
+            ]
+        }
+        _ => return Err(SqlError::new("XX000", "invalid point transform")),
+    })
 }
