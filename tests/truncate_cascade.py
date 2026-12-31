@@ -15,10 +15,14 @@ def observe(port):
         def check(sql, code=None):
             events = query(client, sql)
             assert error_code(events) == code, (sql, events)
-            messages = [tuple(e["fields"].get(k) for k in "CMDH")
+            messages = [tuple(e["fields"].get(k) for k in "CMDHP")
                         for e in events if e["tag"] in ("E", "N")]
             results.append((sql, rows(events), messages))
 
+        check("CREATE TABLE parts (k int) PARTITION BY LIST (k)")
+        check("TRUNCATE ONLY parts", "42809")
+        check("DROP TABLE parts")
+        check("SELECT nextval('gone')", "42P01")
         check("CREATE TABLE root (id int PRIMARY KEY)")
         check("CREATE TABLE zed (id int PRIMARY KEY)")
         check("ALTER TABLE zed ADD FOREIGN KEY (id) REFERENCES root")

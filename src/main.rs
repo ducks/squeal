@@ -312,6 +312,7 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         }
         "jsonpath" => "standalone: path literals and input validation over a literal array",
         "jsonpath_encoding" => "standalone: UTF8 JSONPath literals without relation dependencies",
+        "truncate" => "standalone: creates its own tables, sequences, functions and triggers",
         "random" => {
             "standalone: defines local statistical test functions and generates samples without fixture tables"
         }
@@ -1132,6 +1133,7 @@ mod tests {
         let prior = vec!["test_setup".to_string(), "create_index".to_string()];
         assert!(standalone_audit("tstypes").is_some());
         assert!(standalone_audit("random").is_some());
+        assert!(standalone_audit("truncate").is_some());
         assert_eq!(dependencies("tablesample", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);

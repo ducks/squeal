@@ -250,9 +250,13 @@ pub(super) fn source<'a>(
 // Upgrade a physical input to carry the OID of each row's actual relation.
 // A derived input exposes only its selected columns.
 pub(super) fn full_join_input(plan: &mut SourcePlan<'_>, catalog: &Catalog) -> Result<()> {
-    if let SourceKind::Table(table, name) = &plan.kind
-        && catalog.tables.contains_key(name)
-    {
+    if let SourceKind::Table(table, name) = &plan.kind {
+        if !catalog.tables.contains_key(name) {
+            return Err(SqlError::new(
+                "0A000",
+                "FULL JOIN USING requires physical or derived tables",
+            ));
+        }
         plan.kind = SourceKind::Inherited(vec![Part {
             table,
             name: name.clone(),
