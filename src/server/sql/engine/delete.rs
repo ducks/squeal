@@ -15,10 +15,10 @@ pub(super) fn check_references(
     for (child, table) in &catalog.tables {
         for fk in table.foreign_keys.iter().filter(|fk| fk.parent == *oid) {
             // A single statement can remove both sides of a self-reference.
-            let children = if child == table_name {
-                after
+            let children: Box<dyn Iterator<Item = &Vec<Value>> + '_> = if child == table_name {
+                Box::new(after.iter())
             } else {
-                &table.rows
+                Box::new(catalog.partition_rows(child))
             };
             let mut needed = BTreeSet::new();
             for row in children {

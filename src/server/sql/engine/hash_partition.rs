@@ -7,6 +7,8 @@ pub(super) struct Partitions {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) indexes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) defaults: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) lists: BTreeSet<String>,
     pub(super) roots: BTreeMap<String, Vec<Key>>,
     pub(super) children: BTreeMap<String, (String, i64, i64)>,
@@ -16,6 +18,7 @@ impl Partitions {
     pub(super) fn empty(&self) -> bool {
         self.indexes.is_empty()
             && self.lists.is_empty()
+            && self.defaults.is_empty()
             && self.roots.is_empty()
             && self.children.is_empty()
     }
@@ -109,6 +112,12 @@ impl Catalog {
         Ok(())
     }
     pub(super) fn validate_hash_partitions(&self) -> Result<()> {
+        for n in &self.partitions.defaults {
+            if !matches!(self.partitions.children.get(n), Some((p,0,0)) if !self.partitions.roots.contains_key(p))
+            {
+                return Err(limit("invalid default partition"));
+            }
+        }
         for n in &self.partitions.lists {
             if self.partitions.roots.contains_key(n)
                 || self.range_keys.get(n).is_none_or(|k| k.len() != 1)

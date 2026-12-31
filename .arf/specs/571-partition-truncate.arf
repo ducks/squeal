@@ -1,0 +1,15 @@
+what = "Route inserts and enforce keys in nested range partition trees."
+why = "The PostgreSQL truncate regression exercises foreign keys on both sides of a partition hierarchy."
+how = "Reuse native leaf storage, recursive scans and catalog constraints."
+backup = "Reject unsupported partition forms explicitly."
+[context]
+id = "571-partition-truncate"
+status = "complete"
+branch = "feat/partition-truncate"
+depends_on = ["568-upstream-random"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/truncate.sql"]
+acceptance = ["Validate nested partition routing, references, duplicate prevention and joint drops."]
+validation = ["cargo build --bin squeal && python3 tests/partition_tree.py && python3 tests/partition_keys.py && python3 tests/partition_truncate.py", "make lint"]
+evidence = ["docs/PARTITION-TRUNCATE.md"]

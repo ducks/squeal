@@ -1,6 +1,77 @@
 use super::*;
 
 impl Catalog {
+    pub(super) fn partition_rows<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a Vec<Value>> {
+        let extra = if self.partitioned(name) {
+            self.descendants(name)
+        } else {
+            Vec::new()
+        };
+        self.tables[name].rows.iter().chain(
+            extra
+                .into_iter()
+                .filter(|n| self.partitions.children.contains_key(*n))
+                .flat_map(|n| self.tables[n].rows.iter()),
+        )
+    }
+
+    pub(super) fn inherit_partition_key(
+        &mut self,
+        name: &str,
+        context: EvaluationContext,
+    ) -> Result<()> {
+        let (parent, ..) = &self.partitions.children[name];
+        if self.partitioned(name) && self.partitions.children.contains_key(parent) {
+            return Err(SqlError::new(
+                "0A000",
+                "partition nesting beyond two levels is unsupported",
+            ));
+        }
+        let table = &self.tables[parent];
+        let Some(pk) = &table.primary_key else {
+            return Ok(());
+        };
+        if pk.deferred || !pk.include.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported partition primary key options",
+            ));
+        }
+        let base = pk.name.clone();
+        let columns = pk
+            .columns
+            .iter()
+            .map(|&i| table.columns[i].name.clone())
+            .collect();
+        let relation = RelationName::new(Some("public".into()), name.into());
+        let index = self.primary_key_name(&relation, None)?;
+        primary_key::add(self, relation, Some(index.clone()), columns, context)?;
+        self.partitions.indexes.insert(index, base);
+        Ok(())
+    }
+
+    fn default_child(&self, parent: &str) -> Option<&String> {
+        self.partitions.defaults.iter().find(|n| {
+            self.partitions
+                .children
+                .get(*n)
+                .is_some_and(|(p, ..)| p == parent)
+        })
+    }
+    pub(super) fn add_default_child(&mut self, name: &str, parents: &[String]) -> Result<()> {
+        let [parent] = parents else {
+            return Err(limit("missing default partition parent"));
+        };
+        self.range_key(parent)?;
+        if self.default_child(parent).is_some() {
+            return Err(SqlError::new("42P17", "default partition already exists"));
+        }
+        self.partitions.defaults.insert(name.into());
+        self.partitions
+            .children
+            .insert(name.into(), (parent.clone(), 0, 0));
+        Ok(())
+    }
     fn range_key(&self, parent: &str) -> Result<usize> {
         let unsupported =
             || SqlError::new("0A000", "range partition routing requires one integer key");
@@ -42,7 +113,12 @@ impl Catalog {
             ));
         }
         for (other, (p, start, end)) in &self.partitions.children {
-            if other != name && parent == p && lower < *end && *start < upper {
+            if other != name
+                && parent == p
+                && !self.partitions.defaults.contains(other)
+                && lower < *end
+                && *start < upper
+            {
                 return Err(SqlError::new(
                     "42P17",
                     format!("partition \"{name}\" would overlap partition \"{other}\""),
@@ -67,7 +143,21 @@ impl Catalog {
                 "partition bound is incompatible with partitioning method",
             ));
         }
-        self.check_range(name, parent, lower, upper)?;
+        let key = self.check_range(name, parent, lower, upper)?;
+        if let Some(default) = self.default_child(parent) {
+            if self.tables[default]
+                .rows
+                .iter()
+                .any(|r| matches!(r[key],Value::Integer(n) if (lower..upper).contains(&n)))
+            {
+                return Err(SqlError::new(
+                    "23514",
+                    format!(
+                        "updated partition constraint for default partition \"{default}\" would be violated by some row"
+                    ),
+                ));
+            }
+        }
         self.partitions
             .children
             .insert(name.into(), (parent.clone(), lower, upper));
@@ -80,23 +170,41 @@ impl Catalog {
         lower: i64,
         upper: i64,
     ) -> Result<()> {
-        let key = self.check_range(name, parent, lower, upper)?;
+        let default = self.partitions.defaults.contains(name);
+        let key = if default {
+            if self.default_child(parent).is_none_or(|d| d != name) || self.partitioned(name) {
+                return Err(limit("invalid default partition"));
+            }
+            self.range_key(parent)?
+        } else {
+            self.check_range(name, parent, lower, upper)?
+        };
         let t = self
             .tables
             .get(name)
             .ok_or_else(|| limit("missing range partition"))?;
         if let Some((root, start, end)) = self.partitions.children.get(parent) {
             let root_key = self.range_key(root)?;
-            if !self.partitions.lists.contains(parent)||self.partitioned(name)||t.rows.iter().any(|row|!matches!(row.get(root_key),Some(Value::Integer(n)) if (start..end).contains(&n))){return Err(limit("invalid nested partition"));}
+            if self.partitioned(name) || t.rows.iter().any(|row| {
+                !matches!(row.get(root_key), Some(Value::Integer(n)) if (start..end).contains(&n))
+            }) {
+                return Err(limit("invalid nested partition"));
+            }
         }
         if !matches!(t.parents.as_slice(),[p] if p==parent)
             || t.columns
                 .iter()
                 .map(|c| (&c.name, c.ty))
                 .ne(self.tables[parent].columns.iter().map(|c| (&c.name, c.ty)))
-            || t.rows.iter().any(
-                |row| !matches!(row.get(key),Some(Value::Integer(n)) if (lower..upper).contains(n)),
-            )
+            || t.rows.iter().any(|row| {
+                if default {
+                    self.partitions.children.values().any(|(p,start,end)| {
+                        p==parent && matches!(row.get(key), Some(Value::Integer(n)) if (start..end).contains(&n))
+                    })
+                } else {
+                    !matches!(row.get(key),Some(Value::Integer(n)) if (lower..upper).contains(n))
+                }
+            })
         {
             return Err(limit("invalid range partition"));
         }
@@ -108,7 +216,10 @@ impl Catalog {
             .partitions
             .children
             .iter()
-            .filter_map(|(name, (p, start, end))| (p == parent).then_some((*start, (*end, name))))
+            .filter_map(|(name, (p, start, end))| {
+                (p == parent && !self.partitions.defaults.contains(name))
+                    .then_some((*start, (*end, name)))
+            })
             .collect::<BTreeMap<_, _>>();
         let mut batches = BTreeMap::<&String, Vec<Vec<Value>>>::new();
         for row in rows {
@@ -118,15 +229,15 @@ impl Catalog {
                     format!("no partition of relation \"{parent}\" found for row"),
                 )
             };
-            let Value::Integer(n) = row[key] else {
-                return Err(missing());
-            };
-            let Some((_, (end, name))) = routes.range(..=n).next_back() else {
-                return Err(missing());
-            };
-            if n >= *end {
-                return Err(missing());
+            let name = match row[key] {
+                Value::Integer(n) => routes
+                    .range(..=n)
+                    .next_back()
+                    .and_then(|(_, (end, name))| (n < *end).then_some(*name)),
+                _ => None,
             }
+            .or_else(|| self.default_child(parent))
+            .ok_or_else(missing)?;
             batches.entry(name).or_default().push(row);
         }
         let mut candidate = self.clone();
