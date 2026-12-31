@@ -9,7 +9,7 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
     index_columns(catalog, t, name)
 }
 
-fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<Vec<Column>> {
+pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<Vec<Column>> {
     let attrs = if let Some(i) = t.primary_key.as_ref().filter(|i| i.name == name) {
         i.columns.iter().chain(&i.include).map(|x| x + 1).collect()
     } else if let Some(i) = t.unique_indexes.iter().find(|i| i.name == name) {

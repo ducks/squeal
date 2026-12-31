@@ -49,6 +49,8 @@ pub(super) struct Definition {
     pub(super) routine: Option<Box<Routine>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) statistics: Option<std::collections::BTreeMap<usize, i16>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) attribute_stats: Vec<attribute_stats::Entry>,
     pub(super) positions: Vec<usize>,
     // One key and starting position per distinct integer. Reconstruct from
     // validated positions on recovery rather than duplicating keys in WAL.
@@ -321,6 +323,7 @@ impl Definition {
             expressions: (!expressions.is_empty()).then(|| expressions.into_boxed_slice()),
             routine,
             statistics: None,
+            attribute_stats: Vec::new(),
             positions: Vec::new(),
             directory: OnceLock::new(),
             composites: OnceLock::new(),
@@ -362,17 +365,76 @@ impl Definition {
         Ok(())
     }
 
+    fn expression_type(&self, k: usize, table: &Table, rows: &KeyRows<'_>) -> Option<Type> {
+        let slot = *self.columns.get(k)?;
+        if slot >= table.columns.len() {
+            return rows.types.get(slot - table.columns.len()).copied();
+        }
+        self.order.as_ref()?.get(k)?.lower.then_some(Type::Text)
+    }
+
     pub(super) fn analyze(&mut self, table: &Table, context: EvaluationContext) -> Result<()> {
-        if self.routine.is_some() {
-            let rows = self.keys(table, &[], &self.positions, context)?;
-            let nulls = self
+        if self.positions.is_empty()
+            || (self.expressions.is_none()
+                && !self
+                    .order
+                    .as_ref()
+                    .is_some_and(|order| order.iter().any(|o| o.lower)))
+        {
+            return Ok(());
+        }
+        let rows = self.keys(table, &[], &self.positions, context)?;
+        for (k, &slot) in self.columns.iter().enumerate() {
+            let Some(ty) = self.expression_type(k, table, &rows) else {
+                continue;
+            };
+            if self.statistics.as_ref().and_then(|targets| targets.get(&k)) == Some(&0) {
+                continue;
+            }
+            let lower = slot < table.columns.len();
+            let mut values = self
                 .positions
                 .iter()
-                .filter(|p| rows.projected[**p].first() == Some(&Value::Null))
-                .count();
+                .map(|&p| rows.value(p, slot))
+                .filter(|v| **v != Value::Null)
+                .collect::<Vec<_>>();
+            let nulls = self.positions.len() - values.len();
+            let width = if ty.size() > 0 {
+                ty.size() as usize
+            } else {
+                values
+                    .iter()
+                    .map(|v| match v {
+                        Value::Text(s) => s.len() + 4,
+                        _ => 0,
+                    })
+                    .sum::<usize>()
+                    .checked_div(values.len())
+                    .unwrap_or(0)
+            };
+            let compare = |a: &Value, b: &Value| {
+                if lower {
+                    if let (Value::Text(a), Value::Text(b)) = (a, b) {
+                        let fold = |c: u8| c.to_ascii_lowercase();
+                        return a.bytes().map(fold).cmp(b.bytes().map(fold));
+                    }
+                }
+                crate::sql::order::compare(a, b)
+            };
+            values.sort_unstable_by(|a, b| compare(a, b));
+            values.dedup_by(|a, b| compare(a, b).is_eq());
             if let Some(routine) = &mut self.routine {
                 routine.null_counts = Some((self.positions.len(), nulls));
             }
+            self.attribute_stats
+                .retain(|s| s.inherited || s.column != k);
+            self.attribute_stats.push(attribute_stats::analyzed_key(
+                k,
+                self.positions.len(),
+                nulls,
+                width,
+                values.len(),
+            ));
         }
         Ok(())
     }
@@ -416,6 +478,11 @@ impl Definition {
             + std::mem::size_of_val(&self.positions)
             + self.fillfactor.map_or(0, |_| std::mem::size_of::<usize>())
             + self.statistics.as_ref().map_or(0, |s| 64 + s.len() * 32)
+            + self
+                .attribute_stats
+                .iter()
+                .map(attribute_stats::Entry::bytes)
+                .sum::<usize>()
             + self.routine.as_ref().map_or(0, |r| {
                 std::mem::size_of::<Routine>()
                     + 4 * (r.definition.body.len()
@@ -575,6 +642,7 @@ impl Definition {
             existing: &table.rows,
             staged,
             projected: Vec::new(),
+            types: Vec::new(),
         };
         let Some(expressions) = &self.expressions else {
             return Ok(rows);
@@ -610,6 +678,7 @@ impl Definition {
         let mut available = MAX_BYTES
             .checked_sub(count * std::mem::size_of::<Vec<Value>>())
             .ok_or_else(|| limit("btree projection budget exceeded"))?;
+        rows.types = keys.iter().map(|key| key.ty).collect();
         rows.projected.resize_with(count, Vec::new);
         for &position in positions {
             for key in &keys {
@@ -717,6 +786,11 @@ impl Definition {
             return Err(limit("invalid btree index positions"));
         }
         let keys = self.keys(table, &[], &self.positions, EvaluationContext::default())?;
+        if !attribute_stats::valid_entries(&self.attribute_stats, |k| {
+            self.expression_type(k, table, &keys)
+        }) {
+            return Err(limit("invalid expression index statistics"));
+        }
         if self.positions.windows(2).any(|pair| {
             !compare(
                 &self.columns,
@@ -818,6 +892,7 @@ struct KeyRows<'a> {
     existing: &'a [Vec<Value>],
     staged: &'a [Vec<Value>],
     projected: Vec<Vec<Value>>,
+    types: Vec<Type>,
 }
 
 impl KeyRows<'_> {

@@ -74,9 +74,16 @@ fn valid_array(a: &array::Array, e: Element) -> bool {
     a.dimensions.len() == 1 && !a.values.contains(&Value::Null) && array::valid(a, e)
 }
 pub(super) fn valid(t: &Table) -> bool {
+    valid_entries(&t.attribute_stats, |i| t.columns.get(i).map(|col| col.ty))
+}
+
+pub(super) fn valid_entries(
+    entries: &[Entry],
+    mut type_at: impl FnMut(usize) -> Option<Type>,
+) -> bool {
     let mut keys = BTreeSet::new();
-    for s in &t.attribute_stats {
-        let Some(col) = t.columns.get(s.column) else {
+    for s in entries {
+        let Some(column_type) = type_at(s.column) else {
             return false;
         };
         if !keys.insert((s.column, s.inherited)) {
@@ -95,7 +102,7 @@ pub(super) fn valid(t: &Table) -> bool {
             let ok = match (ty, v) {
                 (_, Value::Null) => i >= 3,
                 (Type::AnyArray, Value::Array(a)) => {
-                    element(name, col.ty).is_some_and(|e| valid_array(a, e))
+                    element(name, column_type).is_some_and(|e| valid_array(a, e))
                 }
                 (Type::Array(e), Value::Array(a)) => valid_array(a, *e),
                 _ => stored_value_valid(v, *ty),
@@ -118,6 +125,31 @@ pub(super) fn valid(t: &Table) -> bool {
     true
 }
 
+pub(super) fn analyzed_key(
+    column: usize,
+    total: usize,
+    nulls: usize,
+    width: usize,
+    distinct: usize,
+) -> Entry {
+    let mut fields = initial(nulls as f32 / total as f32);
+    fields[1] = Value::Integer(width as i64);
+    // The index covers the entire observed population. As in ANALYZE, large
+    // distinct counts are stored as a negative proportion of that population.
+    let estimate = if distinct * 10 > total {
+        -(distinct as f32 / total as f32)
+    } else {
+        distinct as f32
+    };
+    fields[2] = Value::Float4(Float4::new(estimate));
+    Entry {
+        column,
+        order: [0; 5],
+        inherited: false,
+        fields: Some(Box::new(fields)),
+    }
+}
+
 fn sample(t: &Table, i: usize) -> Option<Fields> {
     t.null_counts
         .as_ref()
@@ -132,7 +164,12 @@ pub(super) fn view(
     let mut bytes = 0;
     for db in std::iter::once(catalog).chain(temporary) {
         for (key, t) in &db.tables {
-            if t.null_counts.is_none() && t.attribute_stats.is_empty() {
+            if t.null_counts.is_none()
+                && t.attribute_stats.is_empty()
+                && t.ordered_indexes
+                    .iter()
+                    .all(|idx| idx.attribute_stats.is_empty())
+            {
                 continue;
             }
             let (schema, name) = if let Some((id, name)) = scoped::unpack(key) {
@@ -152,36 +189,59 @@ pub(super) fn view(
                     key.as_str(),
                 )
             };
-            for (i, c) in t.columns.iter().enumerate() {
-                for inherited in [false, true] {
-                    let entry = t
-                        .attribute_stats
-                        .iter()
-                        .find(|s| s.column == i && s.inherited == inherited);
-                    let fields = match entry {
-                        Some(entry) => entry.fields.as_deref().cloned(),
-                        None if !inherited => sample(t, i),
-                        _ => None,
-                    };
-                    let Some(values) = fields else {
-                        continue;
-                    };
-                    if physical {
-                        let order = entry.map_or([0; 5], |s| s.order);
-                        let row =
-                            slots::row(db.relation_oids[key], i, inherited, c.ty, order, values)?;
+            let mut emit = |key: &str,
+                            name: &str,
+                            columns: &[Column],
+                            entries: &[Entry],
+                            heap: bool|
+             -> Result<()> {
+                for (i, c) in columns.iter().enumerate() {
+                    for inherited in [false, true] {
+                        let entry = entries
+                            .iter()
+                            .find(|s| s.column == i && s.inherited == inherited);
+                        let fields = match entry {
+                            Some(entry) => entry.fields.as_deref().cloned(),
+                            None if !inherited && heap => sample(t, i),
+                            _ => None,
+                        };
+                        let Some(values) = fields else {
+                            continue;
+                        };
+                        if physical {
+                            let order = entry.map_or([0; 5], |s| s.order);
+                            let row = slots::row(
+                                db.relation_oids[key],
+                                i,
+                                inherited,
+                                c.ty,
+                                order,
+                                values,
+                            )?;
+                            column_catalogs::append(&mut rows, &mut bytes, row)?;
+                            continue;
+                        }
+                        let mut row = vec![
+                            Value::Text(schema.into()),
+                            Value::Text(name.into()),
+                            Value::Text(c.name.clone()),
+                            Value::Bool(inherited),
+                        ];
+                        row.extend(values);
                         column_catalogs::append(&mut rows, &mut bytes, row)?;
-                        continue;
                     }
-                    let mut row = vec![
-                        Value::Text(schema.into()),
-                        Value::Text(name.into()),
-                        Value::Text(c.name.clone()),
-                        Value::Bool(inherited),
-                    ];
-                    row.extend(values);
-                    column_catalogs::append(&mut rows, &mut bytes, row)?;
                 }
+                Ok(())
+            };
+            emit(key, name, &t.columns, &t.attribute_stats, true)?;
+            for idx in &t.ordered_indexes {
+                if idx.attribute_stats.is_empty() {
+                    continue;
+                }
+                let columns = index_attribute::index_columns(db, t, &idx.name)
+                    .ok_or_else(|| limit("missing index statistics columns"))?;
+                let name = scoped::unpack(&idx.name).map_or(idx.name.as_ref(), |(_, name)| name);
+                emit(&idx.name, name, &columns, &idx.attribute_stats, false)?;
             }
         }
     }
@@ -197,7 +257,7 @@ pub(super) fn view(
     columns.extend(FIELDS);
     Ok(column_catalogs::relation("pg_stats", &columns, rows))
 }
-fn column(t: &Table, args: &Stats, clear: bool) -> Result<usize> {
+fn column(columns: &[Column], args: &Stats, clear: bool) -> Result<usize> {
     let rel = &args.name;
     let action = if clear { "clear" } else { "modify" };
     let system = ["ctid", "xmin", "cmin", "xmax", "cmax", "tableoid"];
@@ -217,22 +277,24 @@ fn column(t: &Table, args: &Stats, clear: bool) -> Result<usize> {
             "must specify either \"attname\" or \"attnum\"",
         )),
         (Some(name), _) if system.contains(&name.as_str()) => Err(unavailable(name)),
-        (Some(name), _) => t
-            .columns
-            .iter()
-            .position(|c| c.name == *name)
-            .ok_or_else(|| {
-                SqlError::new(
-                    "42703",
-                    format!("column \"{name}\" of relation \"{rel}\" does not exist"),
-                )
-            }),
+        (Some(name), _) => columns.iter().position(|c| c.name == *name).ok_or_else(|| {
+            SqlError::new(
+                "42703",
+                format!("column \"{name}\" of relation \"{rel}\" does not exist"),
+            )
+        }),
         (_, Some(n @ -6..=-1)) => Err(unavailable(system[(-n - 1) as usize])),
-        (_, Some(n)) if n > 0 && n as usize <= t.columns.len() => Ok(n as usize - 1),
+        (_, Some(n)) if n > 0 && n as usize <= columns.len() => Ok(n as usize - 1),
         (_, Some(n)) => Err(SqlError::new(
             "42703",
             format!("column {n} of relation \"{rel}\" does not exist"),
         )),
+    }
+}
+fn entries_mut(table: &mut Table, index: Option<usize>) -> &mut Vec<Entry> {
+    match index {
+        Some(i) => &mut table.ordered_indexes[i].attribute_stats,
+        None => &mut table.attribute_stats,
     }
 }
 impl Catalog {
@@ -249,14 +311,42 @@ impl Catalog {
             .iter()
             .find_map(|(k, &id)| (id == oid).then_some(k))
             .ok_or_else(|| limit("unknown statistics relation"))?;
-        let t = self
-            .tables
-            .get_mut(key)
-            .ok_or_else(|| SqlError::new("0A000", "index column statistics are unsupported"))?;
-        let i = column(t, &args, clear)?;
+        let mut index = None;
+        let (owner, cols) = if let Some(t) = self.tables.get(key) {
+            (key.clone(), t.columns.clone())
+        } else {
+            let (owner, t, pos) = self
+                .tables
+                .iter()
+                .find_map(|(name, t)| {
+                    t.ordered_indexes
+                        .iter()
+                        .position(|i| i.name.as_ref() == key)
+                        .map(|pos| (name, t, pos))
+                })
+                .ok_or_else(|| SqlError::new("0A000", "unsupported index statistics target"))?;
+            index = Some(pos);
+            (
+                owner.clone(),
+                index_attribute::index_columns(self, t, key)
+                    .ok_or_else(|| limit("missing index columns"))?,
+            )
+        };
+        let i = column(&cols, &args, clear)?;
+        let t = &self.tables[&owner];
+        if let Some(pos) = index {
+            if t.ordered_indexes[pos].attributes(t.columns.len()).1.get(i) != Some(&0) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "statistics updates require expression index keys",
+                ));
+            }
+        }
+        let entries = index.map_or(&t.attribute_stats, |pos| {
+            &t.ordered_indexes[pos].attribute_stats
+        });
         let inherited = args.require_inherited()?;
-        let position = t
-            .attribute_stats
+        let position = entries
             .iter()
             .position(|s| s.column == i && s.inherited == inherited);
         let before = notices.len();
@@ -264,21 +354,23 @@ impl Catalog {
             None
         } else {
             let mut values = match position {
-                Some(n) => t.attribute_stats[n].fields.as_deref().cloned(),
-                None if !inherited => sample(t, i),
+                Some(n) => entries[n].fields.as_deref().cloned(),
+                None if !inherited && index.is_none() => sample(t, i),
                 _ => None,
             }
             .unwrap_or_else(|| initial(0.));
-            update(&mut values, &t.columns[i], args.values, notices, context)?;
+            update(&mut values, &cols[i], args.values, notices, context)?;
             Some(Box::new(values))
         };
         let order = match &fields {
-            Some(f) => slots::ordered(position.map_or([0; 5], |n| t.attribute_stats[n].order), f)?,
+            Some(f) => slots::ordered(position.map_or([0; 5], |n| entries[n].order), f)?,
             None => [0; 5],
         };
-        let old = position.map(|n| t.attribute_stats.remove(n));
-        if fields.is_some() || (!inherited && t.null_counts.is_some()) {
-            t.attribute_stats.push(Entry {
+        let mask = index.is_none() && !inherited && t.null_counts.is_some();
+        let entries = entries_mut(self.tables.get_mut(&owner).unwrap(), index);
+        let old = position.map(|n| entries.remove(n));
+        if fields.is_some() || mask {
+            entries.push(Entry {
                 column: i,
                 order,
                 inherited,
@@ -286,10 +378,9 @@ impl Catalog {
             });
         }
         if let Err(error) = self.validate_local() {
-            let t = self.tables.get_mut(key).unwrap();
-            t.attribute_stats
-                .retain(|s| s.column != i || s.inherited != inherited);
-            t.attribute_stats.extend(old);
+            let entries = entries_mut(self.tables.get_mut(&owner).unwrap(), index);
+            entries.retain(|s| s.column != i || s.inherited != inherited);
+            entries.extend(old);
             return Err(error);
         }
         self.column_catalogs.invalidate_stats();
