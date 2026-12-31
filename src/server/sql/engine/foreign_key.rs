@@ -73,7 +73,7 @@ pub(super) fn inline(
         reference.column,
         reference.parent,
         target,
-        DeleteAction::NoAction,
+        reference.on_delete,
     ))
 }
 
@@ -102,21 +102,21 @@ impl Definition {
             .ok_or_else(|| limit("invalid foreign key parent"))
     }
 
-    fn check_rows(
+    fn check_rows<'a>(
         &self,
         child: &str,
         field: &str,
         rows: &[Vec<Value>],
         parent: &str,
-        target: &Table,
-        staged: &[Vec<Value>],
+        target: impl Iterator<Item = &'a Vec<Value>>,
+        staged: &'a [Vec<Value>],
     ) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
         }
         // A self-reference can point forward within the same INSERT or COPY.
         let mut keys = BTreeSet::new();
-        for row in target.rows.iter().chain(staged) {
+        for row in target.chain(staged) {
             if let Some(value) = key(&row[self.parent_column])? {
                 keys.insert(value);
             }
@@ -289,8 +289,15 @@ pub(super) fn enforce(
     staged: &[Vec<Value>],
     pending: bool,
 ) -> Result<()> {
-    for fk in &catalog.tables[child].foreign_keys {
-        let (parent, table) = fk.parent(catalog)?;
+    let owners = std::iter::successors(Some(child), |name| {
+        catalog
+            .partitions
+            .children
+            .get(*name)
+            .map(|(p, ..)| p.as_str())
+    });
+    for fk in owners.flat_map(|name| &catalog.tables[name].foreign_keys) {
+        let (parent, _) = fk.parent(catalog)?;
         let extra = if pending && parent == child {
             staged
         } else {
@@ -301,7 +308,7 @@ pub(super) fn enforce(
             &catalog.tables[child].columns[fk.column].name,
             staged,
             parent,
-            table,
+            catalog.partition_rows(parent),
             extra,
         )?;
     }

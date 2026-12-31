@@ -2007,6 +2007,7 @@ pub(super) fn execute_from(
             let mut hash_ops = Vec::new();
             let mut list_key = false;
             let mut list_bound = false;
+            let mut default_bound = false;
             let mut range_bound = None;
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
@@ -2030,6 +2031,7 @@ pub(super) fn execute_from(
                         range_bound = options.range_bound;
                         list_key = options.list_key;
                         list_bound = options.list_bound;
+                        default_bound = options.default_bound;
                         hash_bound = options.hash_bound;
                         if options.if_not_exists && catalog.relation_oids.contains_key(&name.name) {
                             name.require_public_write()?;
@@ -2442,6 +2444,9 @@ pub(super) fn execute_from(
                 }
                 catalog.range_keys.insert(name.clone(), range_keys);
             }
+            if default_bound {
+                catalog.add_default_child(&name, &parents)?;
+            }
             if let Some(bound) = range_bound {
                 catalog.add_range_child(&name, &parents, bound, list_bound)?;
             }
@@ -2503,6 +2508,10 @@ pub(super) fn execute_from(
                         .expect("assigned constraint")
                         .local = local_required.contains(&created.columns[i].name);
                 }
+            }
+            if range_bound.is_some() || default_bound {
+                catalog.inherit_partition_key(&name, context)?;
+                return Ok(Output::command(tag));
             }
             if let Some(executed) = explain_data {
                 let mut lines = Vec::new();

@@ -333,6 +333,7 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug)]
 pub struct Reference {
+    pub on_delete: DeleteAction,
     pub name: Option<String>,
     pub column: String,
     pub parent: RelationName,
@@ -364,6 +365,7 @@ pub struct CreateOptions {
     pub exclusions: Vec<GistExclusion>,
     pub hash_ops: Vec<Option<String>>,
     pub range_bound: Option<(i64, i64)>,
+    pub default_bound: bool,
     pub list_key: bool,
     pub list_bound: bool,
     pub hash_bound: Option<(i64, i64)>,
@@ -4562,7 +4564,14 @@ impl Parser<'_> {
         self.expect("(")?;
         let referenced = self.identifier()?;
         self.expect(")")?;
-        let action = if self.eat("on") {
+        let action = self.delete_action()?;
+        Ok(Statement::AddForeignKey(
+            table, name, column, parent, referenced, action,
+        ))
+    }
+
+    fn delete_action(&mut self) -> Result<DeleteAction> {
+        Ok(if self.eat("on") {
             self.expect("delete")?;
             if self.eat("cascade") {
                 DeleteAction::Cascade
@@ -4576,10 +4585,7 @@ impl Parser<'_> {
             }
         } else {
             DeleteAction::NoAction
-        };
-        Ok(Statement::AddForeignKey(
-            table, name, column, parent, referenced, action,
-        ))
+        })
     }
 
     fn assignments(&mut self) -> Result<Assignments> {
@@ -6790,6 +6796,14 @@ impl Parser<'_> {
             if !temporary && self.eat("partition") {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
+                if self.eat("default") {
+                    let options = CreateOptions {
+                        parents: vec![parent],
+                        default_bound: true,
+                        ..Default::default()
+                    };
+                    return Ok(Statement::Create(name, vec![], vec![], Box::new(options)));
+                }
                 self.expect("for")?;
                 self.expect("values")?;
                 if self.is("in") || self.is("from") {
@@ -7133,6 +7147,7 @@ impl Parser<'_> {
                             None
                         };
                         options.references.push(Reference {
+                            on_delete: self.delete_action()?,
                             name: explicit,
                             column: column.clone(),
                             parent,
@@ -7310,6 +7325,7 @@ impl Parser<'_> {
                     || !options.parents.is_empty()
                     || !options.like.is_empty()
                     || options.primary.is_some()
+                        && (!options.hash_ops.is_empty() || options.deferred_primary)
                 {
                     return Err(SqlError::new(
                         "0A000",
@@ -7833,11 +7849,13 @@ impl Parser<'_> {
         };
         if !list_bound && self.eat("partition") {
             self.expect("by")?;
-            self.expect("list")?;
+            options.list_key = self.eat("list");
+            if !options.list_key {
+                self.expect("range")?;
+            }
             self.expect("(")?;
             options.range_keys.push(self.identifier()?);
             self.expect(")")?;
-            options.list_key = true;
         }
         Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
     }
