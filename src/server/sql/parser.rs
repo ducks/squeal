@@ -3150,18 +3150,38 @@ impl Parser<'_> {
             self.expect(")")?;
             return Ok(ExprKind::Call(name, args));
         }
-        Ok(ExprKind::Call(name, self.arguments()?))
+        let mut explicit = false;
+        let args = self.arguments_with_variadic(&mut explicit)?;
+        let label = if explicit {
+            format!("\0variadic.{name}")
+        } else {
+            name
+        };
+        Ok(ExprKind::Call(label, args))
     }
 
     fn arguments(&mut self) -> Result<Vec<Expr>> {
+        let mut explicit = false;
+        let args = self.arguments_with_variadic(&mut explicit)?;
+        if explicit {
+            return Err(self.fail("unexpected VARIADIC argument"));
+        }
+        Ok(args)
+    }
+
+    fn arguments_with_variadic(&mut self, explicit: &mut bool) -> Result<Vec<Expr>> {
         let mut values = Vec::new();
         if self.eat(")") {
             return Ok(values);
         }
         loop {
+            *explicit = self.eat("variadic");
             values.push(self.expr(0)?);
             if self.eat(")") {
                 break;
+            }
+            if *explicit {
+                return Err(self.fail("VARIADIC argument must be last"));
             }
             self.expect(",")?;
         }
@@ -3559,8 +3579,13 @@ impl Parser<'_> {
             }
             let args = self.arguments()?;
             if name.name == "generate_subscripts" {
+                let alias = self.optional_relation_alias()?;
+                let labels = self.column_aliases(alias.is_some())?;
+                if labels.len() > 1 {
+                    return Err(self.fail("generate_subscripts has one column"));
+                }
                 return Ok(Source::Subscripts(
-                    self.optional_relation_alias()?.unwrap_or(name.name),
+                    labels.into_iter().next().or(alias).unwrap_or(name.name),
                     args,
                 ));
             }

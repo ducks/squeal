@@ -1,5 +1,7 @@
 mod outputs;
 mod polymorphic;
+mod subscript_fold;
+mod variadic;
 use super::{
     bind::{self, Bound, Column, Kind},
     parser::{self, Item, Statement},
@@ -179,6 +181,7 @@ impl Registry {
                 return Err(SqlError::new("54000", "invalid event trigger definition"));
             }
             if let Some(sql) = &definition.sql {
+                sql.validate_variadic()?;
                 if !enums.valid_domain(sql.result)
                     || sql.args.iter().any(|(_, ty)| !enums.valid_domain(*ty))
                 {
@@ -402,6 +405,8 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub variadic: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<Output>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -604,7 +609,11 @@ impl Signature {
         &self,
         body: &str,
         enums: Option<&super::enums::Registry>,
-    ) -> Result<(Vec<Column>, parser::function::ScalarBody)> {
+    ) -> Result<(
+        Vec<Column>,
+        parser::function::ScalarBody,
+        Option<subscript_fold::Fold>,
+    )> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         let columns = self.input_columns()?;
@@ -612,6 +621,7 @@ impl Signature {
             return Ok((
                 columns,
                 parser::function::scalar_body(body, enums, &self.args)?,
+                None,
             ));
         }
         let Statement::Select(mut select) =
@@ -627,7 +637,6 @@ impl Signature {
             || select.distinct
             || !select.unions.is_empty()
             || !select.memberships.is_empty()
-            || !select.sources.is_empty()
             || select.filter.is_some()
             || select.having.is_some()
             || !select.group_by.is_empty()
@@ -636,6 +645,21 @@ impl Signature {
             || select.offset.is_some()
         {
             return Err(unsupported());
+        }
+        if !select.sources.is_empty() {
+            if !self.outputs.is_empty() || self.setof {
+                return Err(unsupported());
+            }
+            let (expr, fold) = subscript_fold::Fold::parse(select)?;
+            return Ok((
+                columns,
+                parser::function::ScalarBody {
+                    value: expr,
+                    execute_into: false,
+                    notice: None,
+                },
+                Some(fold),
+            ));
         }
         if self.outputs.len() > 1 || self.setof {
             let fields = select
@@ -658,6 +682,7 @@ impl Signature {
                     },
                     notice: None,
                 },
+                None,
             ));
         }
         let Some(Item::Expr(expr, _)) = select.items.pop() else {
@@ -670,6 +695,7 @@ impl Signature {
                 value: expr,
                 notice: None,
             },
+            None,
         ))
     }
 
@@ -689,6 +715,7 @@ impl Signature {
                     self.input_columns()?;
                 }
                 return Ok(ScalarProgram {
+                    fold: None,
                     block: Some(block),
                     value,
                     execute_into: false,
@@ -699,6 +726,7 @@ impl Signature {
         if self.result == Type::Void && self.plpgsql {
             if parser::function::empty_block(body)? {
                 return Ok(ScalarProgram {
+                    fold: None,
                     block: None,
                     execute_into: false,
                     notice: None,
@@ -734,6 +762,7 @@ impl Signature {
                 return Err(unsupported());
             }
             return Ok(ScalarProgram {
+                fold: None,
                 block: None,
                 execute_into: false,
                 notice: None,
@@ -744,7 +773,20 @@ impl Signature {
                 },
             });
         }
-        let (columns, body) = self.shape(body, enums)?;
+        let (mut columns, body, fold) = self.shape(body, enums)?;
+        let fold = fold
+            .map(|f| {
+                f.bind(
+                    self,
+                    &mut columns,
+                    BindingContext {
+                        routines: Some(registry),
+                        enums,
+                        ..Default::default()
+                    },
+                )
+            })
+            .transpose()?;
         if body.execute_into
             && (self.result != Type::Text || !self.outputs.is_empty() || self.setof)
         {
@@ -805,6 +847,7 @@ impl Signature {
             ));
         }
         Ok(ScalarProgram {
+            fold,
             block: None,
             execute_into: body.execute_into,
             value: bind::coerce(bound, self.result)?,
@@ -815,6 +858,7 @@ impl Signature {
 
 #[derive(Debug, Clone)]
 struct ScalarProgram {
+    fold: Option<Box<subscript_fold::Plan>>,
     block: Option<parser::scalar_block::Block>,
     execute_into: bool,
     notice: Option<(String, Bound)>,
@@ -857,6 +901,8 @@ fn bind_resolved<'a>(
     context: BindingContext,
     from: bool,
 ) -> Result<(Bound, Vec<Column>, bool)> {
+    let explicit = name.starts_with("\0variadic.");
+    let name = name.strip_prefix("\0variadic.").unwrap_or(name);
     let missing = || {
         let types = args
             .iter()
@@ -889,13 +935,27 @@ fn bind_resolved<'a>(
     let mut matches = Vec::new();
     let mut best = 0;
     for (oid, d) in candidates {
-        let types = d.types();
+        let expand = d.sql.as_ref().is_some_and(|s| s.variadic) && !explicit;
+        if explicit && !d.sql.as_ref().is_some_and(|s| s.variadic) {
+            continue;
+        }
+        let expanded;
+        let signature = if expand {
+            let Some(sig) = d.sql.as_ref().and_then(|s| s.expand(args.len())) else {
+                continue;
+            };
+            expanded = sig;
+            Some(&expanded)
+        } else {
+            d.sql.as_ref()
+        };
+        let types = signature.map_or_else(Vec::new, Signature::types);
         if args.len() != types.len()
             || (types.contains(&Type::AnyEnum)
                 && !args.iter().zip(&types).any(|(arg, t)| {
                     matches!(t, Type::AnyEnum | Type::AnyElement) && matches!(arg.ty, Type::Enum(_))
                 }))
-            || d.sql.as_ref().is_some_and(|sig| {
+            || signature.is_some_and(|sig| {
                 sig.polymorphic()
                     && sig
                         .specialize(&actual, context.enums)
@@ -921,6 +981,16 @@ fn bind_resolved<'a>(
         if exact == best {
             matches.push((oid, d, types));
         }
+    }
+    if !explicit {
+        // Non-variadic functions win over identical expanded signatures.
+        let fixed: Vec<_> = matches
+            .iter()
+            .filter(|(_, d, _)| !d.sql.as_ref().is_some_and(|s| s.variadic))
+            .map(|(_, _, t)| t.clone())
+            .collect();
+        matches
+            .retain(|(_, d, t)| !d.sql.as_ref().is_some_and(|s| s.variadic) || !fixed.contains(t));
     }
     // PostgreSQL biases an unknown literal toward the string category.
     for (index, arg) in args.iter().enumerate() {
@@ -962,6 +1032,13 @@ fn bind_resolved<'a>(
             "set-returning function requires a FROM source",
         ));
     }
+    let (args, actual) = if sql.variadic && !explicit {
+        let packed = sql.pack(args, context)?;
+        let types = packed.iter().map(|a| a.ty).collect();
+        (packed, types)
+    } else {
+        (args, actual)
+    };
     let mut arg_types = Vec::new();
     let specialized;
     let sql = if sql.polymorphic() {
@@ -1103,6 +1180,11 @@ impl Call {
             sql_calls: Some(count),
             ..context
         };
+        if let Some(fold) = &program.fold {
+            let mut row = values.to_vec();
+            row.push(fold.evaluate(values, context)?);
+            return bind::evaluate(&program.value, &row, values, context);
+        }
         if let Some(block) = &program.block {
             let slots = block.execute(values, context)?;
             return bind::evaluate(&program.value, &slots, values, context);

@@ -88,6 +88,7 @@ impl Signature {
             values.push(field);
         }
         Ok(ScalarProgram {
+            fold: None,
             block: None,
             execute_into: false,
             value: Bound {

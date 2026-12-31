@@ -52,6 +52,11 @@ fn user_args(sig: &Signature) -> [Value; 3] {
         .iter()
         .map(|(name, ty)| (name.as_deref().unwrap_or_default(), *ty, b'i'))
         .collect();
+    if sig.variadic {
+        if let Some(last) = args.last_mut() {
+            last.2 = b'v';
+        }
+    }
     for output in &sig.outputs {
         if let Some(i) = output.input {
             args[i].2 = b'b';
@@ -77,7 +82,7 @@ fn user_args(sig: &Signature) -> [Value; 3] {
     } else {
         Value::Null
     };
-    if sig.outputs.is_empty() {
+    if sig.outputs.is_empty() && !sig.variadic {
         return [Value::Null, Value::Null, names];
     }
     [
@@ -102,6 +107,9 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
     let oid = id as u32;
     let definition = catalog.routines.definitions.get(&oid);
     let sig = definition.and_then(|d| d.sql.as_ref());
+    if let Some(element) = sig.and_then(Signature::variadic_element) {
+        row[15] = Value::Integer(element.oid().into());
+    }
     let library = sig
         .and_then(|s| s.module.as_deref())
         .or_else(|| crate::sql::conversion_catalog::procedure(oid).map(|(_, library)| library))

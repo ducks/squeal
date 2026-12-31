@@ -1,0 +1,15 @@
+what = "Support polymorphic variadic SQL functions over generated array subscripts."
+why = "Aggregate definitions need working transition functions over arrays."
+how = "Bind variable arguments to a typed array, specialize SQL parameters and reduce generated subscripts."
+backup = "Reject unsupported signatures or query shapes explicitly."
+[context]
+id = "578-variadic-routines"
+status = "complete"
+branch = "feat/variadic-routines"
+depends_on = ["576-upstream-truncate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_aggregate.sql"]
+acceptance = ["Compare polymorphic function definitions and calls with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/variadic_routines.py","make lint"]
+evidence = ["docs/VARIADIC-ROUTINES.md"]

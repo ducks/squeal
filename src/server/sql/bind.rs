@@ -2549,13 +2549,14 @@ fn bind_scalar(
                 });
             }
             if context.search_path == super::SearchPath::Public {
+                let routine_name = name.strip_prefix("\0variadic.").unwrap_or(name);
                 if let Some(r) = context
                     .routines
-                    .filter(|r| r.named("public", name).next().is_some())
+                    .filter(|r| r.named("public", routine_name).next().is_some())
                 {
                     return super::routines::bind_call(
                         name,
-                        r.named("public", name),
+                        r.named("public", routine_name),
                         args.iter().map(child).collect::<Result<_>>()?,
                         context,
                     )
