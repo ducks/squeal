@@ -390,6 +390,8 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
                 | "currval"
                 | "lastval"
                 | "setval"
+                | "pg_restore_relation_stats"
+                | "pg_clear_relation_stats"
                 | "set_config"
         )
         || super::vector_functions::named(name).is_some()

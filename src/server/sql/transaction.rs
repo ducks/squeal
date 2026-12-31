@@ -5,6 +5,7 @@ pub(super) mod cursors;
 mod lock_timeout_tests;
 mod login;
 mod maintenance;
+mod restore_stats;
 mod sql_prepare;
 mod temporary;
 use super::notify;
@@ -1875,6 +1876,9 @@ impl Session {
             return Ok((output, None));
         }
         if let Statement::Select(select) = &statement {
+            if let Some(out) = self.restore_stats(select).await? {
+                return Ok((out, None));
+            }
             if let Some(out) = Box::pin(self.advisory_select(select)).await? {
                 return Ok((out, None));
             }

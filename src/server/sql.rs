@@ -94,7 +94,6 @@ mod regproc;
 pub(crate) mod regress_module;
 pub(crate) mod regtype;
 mod relation;
-#[allow(dead_code)]
 mod restore_args;
 pub(crate) mod routines;
 mod scalar_array;

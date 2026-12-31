@@ -108,6 +108,7 @@ mod recursive;
 mod relation_estimates;
 mod relation_identity;
 mod reloptions;
+mod restore_stats;
 mod routines;
 mod scoped;
 mod user_aggregates;
