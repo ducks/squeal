@@ -363,7 +363,7 @@ fn create_one(
                     Type::Text
                 } else if let Some((_, sql)) = expressions.iter().find(|(key, _)| *key == position)
                 {
-                    index_predicate::key(sql, &target.columns)?.ty
+                    index_predicate::key(sql, &target.columns, Some(catalog.enum_types()))?.ty
                 } else {
                     target.columns[columns[position]].ty
                 };
@@ -389,6 +389,7 @@ fn create_one(
                 target,
                 EvaluationContext {
                     routines: Some(&catalog.routines),
+                    enums: Some(catalog.enum_types()),
                     ..context.maintenance()
                 },
             )?;

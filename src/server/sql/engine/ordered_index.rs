@@ -54,6 +54,10 @@ pub(super) struct Definition {
     // validated positions on recovery rather than duplicating keys in WAL.
     #[serde(skip)]
     directory: OnceLock<Arc<Directory>>,
+    // Table-only write and sort paths do not hold the catalog. Reconstruct
+    // the needed row-type descriptors on recovery, just like the directory.
+    #[serde(skip)]
+    composites: OnceLock<Arc<crate::sql::enums::Registry>>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -319,9 +323,43 @@ impl Definition {
             statistics: None,
             positions: Vec::new(),
             directory: OnceLock::new(),
+            composites: OnceLock::new(),
         };
+        if let Some(registry) = context.enums {
+            index.bind_composites(table, registry)?;
+        }
         index.rebuild_with_context(table, context)?;
         Ok(index)
+    }
+
+    pub(super) fn bind_composites(
+        &self,
+        table: &Table,
+        registry: &crate::sql::enums::Registry,
+    ) -> Result<()> {
+        if self.expressions.is_none() || self.routine.is_some() {
+            return Ok(());
+        }
+        for column in &table.columns {
+            let Type::Composite(oid) = column.ty else {
+                continue;
+            };
+            let fields = self.composites.get_or_init(|| {
+                let mut snapshot = crate::sql::enums::Registry::default();
+                for c in &table.columns {
+                    if let Type::Composite(id) = c.ty {
+                        if let Some(desc) = registry.base.composites.get(&id) {
+                            snapshot.base.composites.insert(id, desc.clone());
+                        }
+                    }
+                }
+                Arc::new(snapshot)
+            });
+            if fields.base.composites.get(&oid) != registry.base.composites.get(&oid) {
+                return Err(limit("stale composite index descriptor"));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn analyze(&mut self, table: &Table, context: EvaluationContext) -> Result<()> {
@@ -386,6 +424,10 @@ impl Definition {
                     + 256
             });
         self.name.len()
+            + self
+                .composites
+                .get()
+                .map_or(0, |r| std::mem::size_of_val(r.as_ref()) + r.base.bytes())
             + self.directory_bytes()
             + self.include.as_deref().map_or(0, Included::bytes)
             + self.order.as_deref().map_or(0, std::mem::size_of_val)
@@ -556,7 +598,11 @@ impl Definition {
                         context.into(),
                     )
                 } else {
-                    index_predicate::key(sql, &table.columns)
+                    index_predicate::key(
+                        sql,
+                        &table.columns,
+                        self.composites.get().map(Arc::as_ref),
+                    )
                 }
             })
             .collect::<Result<Vec<_>>>()?;

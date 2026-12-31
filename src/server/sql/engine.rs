@@ -1054,6 +1054,7 @@ impl Catalog {
             }
             for index in &table.ordered_indexes {
                 let before = index.bytes();
+                index.bind_composites(table, self.enum_types())?;
                 index.validate(table)?;
                 // Recovery populates the derived key directory after the
                 // original metadata charge. Account for its allocation too.
