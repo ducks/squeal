@@ -442,6 +442,11 @@ pub enum SqlPrepared {
 }
 
 #[derive(Clone, Debug)]
+pub struct TruncateOptions {
+    pub only: Vec<bool>,
+    pub cascade: bool,
+}
+#[derive(Clone, Debug)]
 pub enum Statement {
     Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
@@ -459,7 +464,7 @@ pub enum Statement {
     AttachIndex(RelationName, RelationName),
     IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName, &'static str, bool),
-    Truncate(Vec<RelationName>),
+    Truncate(Vec<RelationName>, Box<TruncateOptions>),
     Checkpoint,
     Vacuum(Option<RelationName>, bool, Option<u16>),
     Analyze(Option<RelationName>),
@@ -521,10 +526,10 @@ pub enum Statement {
     AddKey(RelationName, Box<TableKey>),
     AddForeignKey(
         RelationName,
-        String,
+        Option<String>,
         String,
         RelationName,
-        String,
+        Option<String>,
         DeleteAction,
     ),
     CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
@@ -561,7 +566,7 @@ pub enum Statement {
         Vec<Option<String>>,
         Option<Box<Conflict>>,
     ),
-    Drop(Vec<RelationName>),
+    Drop(Vec<RelationName>, bool),
     DropSequence(RelationName),
     CopyFrom(
         RelationName,
@@ -4551,17 +4556,20 @@ impl Parser<'_> {
         table: RelationName,
         constraint: Option<String>,
     ) -> Result<Statement> {
-        let name = constraint
-            .ok_or_else(|| SqlError::new("0A000", "unnamed foreign keys are not supported"))?;
+        let name = constraint;
         self.expect("key")?;
         self.expect("(")?;
         let column = self.identifier()?;
         self.expect(")")?;
         self.expect("references")?;
         let parent = self.relation_name()?;
-        self.expect("(")?;
-        let referenced = self.identifier()?;
-        self.expect(")")?;
+        let referenced = if self.eat("(") {
+            let column = self.identifier()?;
+            self.expect(")")?;
+            Some(column)
+        } else {
+            None
+        };
         let action = if self.eat("on") {
             self.expect("delete")?;
             if self.eat("cascade") {
@@ -5173,21 +5181,36 @@ impl Parser<'_> {
         }
         if self.eat("truncate") {
             self.eat("table");
-            let mut names = vec![self.relation_name()?];
-            while self.eat(",") {
+            let mut names = Vec::new();
+            let mut only = Vec::new();
+            loop {
+                let single = self.eat("only");
                 names.push(self.relation_name()?);
+                only.push(single);
+                if !single {
+                    self.eat("*");
+                }
+                if !self.eat(",") {
+                    break;
+                }
             }
             if self.eat("continue") {
                 self.expect("identity")?;
             }
-            if self.is("restart") || self.is("cascade") {
+            if self.is("restart") {
                 return Err(SqlError::new(
                     "0A000",
-                    "TRUNCATE RESTART IDENTITY and CASCADE are not supported",
+                    "TRUNCATE RESTART IDENTITY is not supported",
                 ));
             }
-            self.eat("restrict");
-            return Ok(Statement::Truncate(names));
+            let cascade = self.eat("cascade");
+            if !cascade {
+                self.eat("restrict");
+            }
+            return Ok(Statement::Truncate(
+                names,
+                Box::new(TruncateOptions { only, cascade }),
+            ));
         }
         if self.eat("lock") {
             self.eat("table");
@@ -7665,10 +7688,11 @@ impl Parser<'_> {
                 }
                 names.push(self.relation_name()?);
             }
-            if !self.eat("cascade") {
+            let cascade = self.eat("cascade");
+            if !cascade {
                 self.eat("restrict");
             }
-            return Ok(Statement::Drop(names));
+            return Ok(Statement::Drop(names, cascade));
         }
         // Some valid SQL commands have no statement parser yet. Keep those
         // distinct from spellings that cannot begin an SQL statement.
@@ -8818,8 +8842,8 @@ pub(super) fn validate_enum_references(
         | Statement::CastDdl(_)
         | Statement::CreateEnum(_, _)
         | Statement::Checkpoint
-        | Statement::Truncate(_)
-        | Statement::Drop(_)
+        | Statement::Truncate(..)
+        | Statement::Drop(..)
         | Statement::DropSequence(_)
         | Statement::CreateTablespace(..)
         | Statement::DropTablespace(_)
@@ -9035,13 +9059,13 @@ mod foreign_key_tests {
                 table,
                 RelationName::new(Some("public".into()), "child".into())
             );
-            assert_eq!(name, "MyFK");
+            assert_eq!(name.as_deref(), Some("MyFK"));
             assert_eq!(column, "Ref");
             assert_eq!(
                 parent,
                 RelationName::new(Some("public".into()), "parent".into())
             );
-            assert_eq!(referenced, "id");
+            assert_eq!(referenced.as_deref(), Some("id"));
             assert_eq!(action, expected);
         }
     }
@@ -9050,12 +9074,8 @@ mod foreign_key_tests {
     fn rejects_unsupported_foreign_key_forms() {
         let sql = "ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES p (b)";
         assert!(matches!(parse(sql), Ok(Statement::AddForeignKey(..))));
-        for (before, after) in [
-            ("CONSTRAINT fk ", ""),
-            ("(a)", "(a, x)"),
-            ("(b)", "(b, y)"),
-            ("(b)", ""),
-        ] {
+        assert!(parse("ALTER TABLE c ADD FOREIGN KEY (a) REFERENCES p").is_ok());
+        for (before, after) in [("(a)", "(a, x)"), ("(b)", "(b, y)")] {
             assert!(parse(&sql.replace(before, after)).is_err());
         }
         for suffix in [

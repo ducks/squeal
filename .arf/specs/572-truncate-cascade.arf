@@ -1,0 +1,15 @@
+what = "Support explicit TRUNCATE ONLY and cascading foreign key targets and inherited table drop."
+why = "Truncation must preserve unrelated rows and report newly included dependents."
+how = "Resolve native target sets, order foreign-key traversal by relation identity, validate candidate catalog, and emit notices."
+backup = "Keep unsupported object dependencies explicit."
+[context]
+id = "572-truncate-cascade"
+status = "complete"
+branch = "feat/truncate-cascade"
+depends_on = ["568-upstream-random"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/truncate.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/truncate_cascade.py","make lint"]
+evidence = ["docs/TRUNCATE-CASCADE.md"]

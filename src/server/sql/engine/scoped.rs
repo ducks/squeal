@@ -320,7 +320,7 @@ impl Scope<'_> {
                     }
                 }
             }
-            Statement::Drop(names) | Statement::Truncate(names) => {
+            Statement::Drop(names, _) | Statement::Truncate(names, _) => {
                 for n in names {
                     self.relation(n, false)?;
                 }

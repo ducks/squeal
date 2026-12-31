@@ -154,7 +154,7 @@ impl Catalog {
                         })?
                 }
             }
-            Drop(names) => {
+            Drop(names, _) => {
                 for n in names {
                     self.check_relation_owner(actor, &n.name, "table")?
                 }

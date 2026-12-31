@@ -2523,11 +2523,14 @@ pub(super) fn execute_from(
             }
             Ok(Output::command(tag))
         }
-        Statement::Truncate(names) => {
-            truncate::execute(catalog, &names, context.search_path)?;
+        Statement::Truncate(names, options) => {
+            truncate::execute(catalog, &names, context.search_path, &options, notices)?;
             Ok(Output::command("TRUNCATE TABLE"))
         }
-        Statement::Drop(names) => {
+        Statement::Drop(mut names, cascade) => {
+            if cascade {
+                drop_tables::expand_inheritance(catalog, &mut names, notices);
+            }
             for name in &names {
                 catalog.require_ordinary(&name.name)?;
             }
