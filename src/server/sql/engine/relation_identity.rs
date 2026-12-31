@@ -209,7 +209,8 @@ impl Catalog {
         self.relation_oids
             .keys()
             .map(|name| entry_bytes(name))
-            .sum()
+            .sum::<usize>()
+            + self.relation_estimates.len() * 64
     }
 
     pub(in super::super) fn relation_identity(
@@ -423,7 +424,11 @@ impl Catalog {
         }
         self.class_catalog.take();
         self.column_catalogs = Default::default();
-        self.relation_oids.insert(name.into(), oid);
+        if let Some(old) = self.relation_oids.insert(name.into(), oid) {
+            if let Some(stats) = self.relation_estimates.remove(&old) {
+                self.relation_estimates.insert(oid, stats);
+            }
+        }
         self.next_relation_oid = Some(
             self.next_relation_oid
                 .unwrap_or(FIRST_USER_OID)

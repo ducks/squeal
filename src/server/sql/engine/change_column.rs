@@ -87,6 +87,7 @@ pub(super) fn execute(
                     .remove(&idx.name)
                     .ok_or_else(|| limit("missing index identity"))?;
                 staged.relation_comments.remove(&oid);
+                staged.relation_estimates.remove(&oid);
             }
         }
         t.gist_indexes
@@ -107,6 +108,7 @@ pub(super) fn execute(
                 .remove(&idx.name)
                 .ok_or_else(|| limit("missing index identity"))?;
             staged.relation_comments.remove(&oid);
+            staged.relation_estimates.remove(&oid);
         }
         t.unique_indexes.retain(|idx| !removed(idx));
         for idx in &mut t.unique_indexes {

@@ -114,6 +114,7 @@ pub(super) fn drop(
         .forget_replica_index(&constraint);
     if let Some(oid) = proposed.relation_oids.remove(&constraint) {
         proposed.relation_comments.remove(&oid);
+        proposed.relation_estimates.remove(&oid);
     }
     proposed.description_catalog.take();
     proposed.refresh_constraints(&name.name)?;

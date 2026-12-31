@@ -67,6 +67,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             b'i' | b'I' => methods.get(name).copied().unwrap_or(403),
             _ => 0,
         };
+        let estimates = catalog.estimates(oid, name, kind == b'i' && namespace != 11);
         vec![
             Value::Integer(oid.into()),
             Value::Text(
@@ -84,13 +85,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     .unwrap_or(0)
                     .into(),
             ),
-            Value::Float4(super::super::float4::Float4::new(
-                catalog
-                    .tables
-                    .get(name)
-                    .and_then(|t| t.estimated_rows)
-                    .map_or(-1.0, |n| n as f32),
-            )),
+            Value::Float4(super::super::float4::Float4::new(estimates.tuples)),
             if kind == b'i' {
                 Value::Null
             } else {
@@ -201,6 +196,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     .unwrap_or_else(|| type_metadata::row_type(oid))
                     .into(),
             ),
+            Value::Integer(estimates.pages.into()),
+            Value::Integer(estimates.visible.into()),
+            Value::Integer(estimates.frozen.into()),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -307,6 +305,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relpartbound", Type::PgNodeTree),
                 ("relnatts", Type::Int2),
                 ("reltype", Type::Oid),
+                ("relpages", Type::Int4),
+                ("relallvisible", Type::Int4),
+                ("relallfrozen", Type::Int4),
             ],
         ),
         rows: builtins
