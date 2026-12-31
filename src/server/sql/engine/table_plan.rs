@@ -223,6 +223,14 @@ fn simple(expr: &Bound) -> bool {
     }
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
+        Kind::GeometryProperty(
+            crate::sql::geometry::Property::Circle(crate::sql::functions::Function::CircleArea)
+            | crate::sql::geometry::Property::Center,
+            arg,
+        ) => simple(arg),
+        Kind::Binary(op, a, b) if op == "[]" && a.ty == crate::sql::geometry::spatial::POINT => {
+            simple(a) && simple(b)
+        }
         Kind::Is(arg, None, _) => simple(arg),
         Kind::Similar(args) if expr.ty == Type::Bool => args.iter().all(simple),
         // Zone conversion can be evaluated as a row filter. Only a bare
@@ -410,6 +418,9 @@ impl<'a> Plan<'a> {
                     return Some(plan);
                 }
                 if let Some(probe) = gist::Probe::resolve(table, term) {
+                    if scans.seqscan && probe.single_region_leaf(table) {
+                        return Some(plan);
+                    }
                     if !scans.indexscan && !probe.partitioned() {
                         return Some(plan);
                     }
@@ -709,7 +720,9 @@ impl<'a> Plan<'a> {
         }
         if let Some(condition) = self.rescan_key(parameters, context)? {
             if let Some(probe) = gist::Probe::resolve(self.table, &condition) {
-                if context.scans.indexscan || probe.partitioned() {
+                if !(context.scans.seqscan && probe.single_region_leaf(self.table))
+                    && (context.scans.indexscan || probe.partitioned())
+                {
                     return probe.scan(self.table, !context.scans.indexscan, &mut emit);
                 }
             }

@@ -272,6 +272,7 @@ pub(super) fn typed_expression(
         Kind::Literal(Value::Scalar(
             crate::sql::discovery::Kind::Point
             | crate::sql::discovery::Kind::Box
+            | crate::sql::discovery::Kind::Circle
             | crate::sql::discovery::Kind::Polygon
             | crate::sql::discovery::Kind::Interval,
             value,
@@ -400,6 +401,23 @@ pub(super) fn typed_expression(
                 "({})",
                 terms.join(if op == "or" { " OR " } else { " AND " })
             )
+        }
+        Kind::GeometryProperty(
+            crate::sql::geometry::Property::Circle(crate::sql::functions::Function::CircleArea),
+            arg,
+        ) => format!("area({})", render(arg)?),
+        Kind::GeometryProperty(crate::sql::geometry::Property::Center, arg)
+            if arg.ty == Type::Scalar(crate::sql::discovery::Kind::Polygon) =>
+        {
+            format!("poly_center({})", render(arg)?)
+        }
+        Kind::Binary(op, a, b) if op == "[]" && a.ty == crate::sql::geometry::spatial::POINT => {
+            let base = render(a)?;
+            if matches!(a.kind, Kind::Column(_)) {
+                format!("{base}[{}]", render(b)?)
+            } else {
+                format!("({base})[{}]", render(b)?)
+            }
         }
         Kind::Binary(op, a, b) => {
             let op = match op.as_str() {
