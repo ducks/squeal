@@ -203,8 +203,10 @@ pub(super) fn truncate(
             after: timing,
             args,
         } = trigger.when
-            && timing == after
         {
+            if timing != after {
+                continue;
+            }
             let body = &catalog.routines.definitions[&trigger.function].body;
             crate::sql::plpgsql::Program::compile(body)?.invoke_truncate(
                 catalog,
