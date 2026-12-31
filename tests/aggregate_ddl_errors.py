@@ -48,12 +48,17 @@ def observe(port, native=False):
             assert error_code(events), (sql, events)
             fields = next(e['fields'] for e in events if e['tag'] == 'E')
             results.append((sql, fields['C'], fields['M'], fields.get('P')))
+        for declaration, signature in [
+            ('(stype = int, basetype = int, sfunc = combine, finalfunc = abs)', '(int)'),
+            ('(stype = int2, basetype = int2, sfunc = int2pl, finalfunc = int2um)', '(int2)'),
+            ('(int) (stype = int, sfunc = int4pl)', '(int)'),
+            ("(*) (stype = int, sfunc = int4inc, initcond = '0')", '(*)'),
+        ]:
+            for sql in ["CREATE AGGREGATE test " + declaration, "DROP AGGREGATE test" + signature]:
+                events = query(client, sql)
+                assert error_code(events) is None, (sql, events)
         if native:
             for sql in [
-                'CREATE AGGREGATE test (stype = int, basetype = int, sfunc = combine, finalfunc = abs)',
-                'CREATE AGGREGATE test (stype = int2, basetype = int2, sfunc = int2pl, finalfunc = int2um)',
-                'CREATE AGGREGATE test (int) (stype = int, sfunc = int4pl)',
-                "CREATE AGGREGATE test (*) (stype = int, sfunc = int4inc, initcond = '0')",
                 'DROP AGGREGATE sum(int)',
                 'DROP AGGREGATE IF EXISTS test(int)',
             ]:

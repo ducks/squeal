@@ -3154,8 +3154,12 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(visible @ (Function::TableIsVisible | Function::TypeIsVisible)) =
-                named(name)
+            if let Some(
+                visible @ (Function::TableIsVisible
+                | Function::TypeIsVisible
+                | Function::RoutineIsVisible
+                | Function::RoutineArguments),
+            ) = named(name)
             {
                 let invalid = || {
                     SqlError::new("42883", format!("{name} requires one oid argument"))
@@ -3177,6 +3181,20 @@ fn bind_scalar(
                         | Type::Regtype
                 ) {
                     return Err(invalid());
+                }
+                if matches!(
+                    visible,
+                    Function::RoutineIsVisible | Function::RoutineArguments
+                ) {
+                    return Ok(Bound {
+                        kind: Kind::ColumnFunction(visible, vec![coerce(input, Type::Oid)?]),
+                        ty: if visible == Function::RoutineArguments {
+                            Type::Text
+                        } else {
+                            Type::Bool
+                        },
+                        label: name.clone(),
+                    });
                 }
                 let input = Box::new(coerce(input, Type::Oid)?);
                 return Ok(Bound {
@@ -5099,6 +5117,19 @@ fn evaluate_scalar(
             evaluate(a, row, parameters, context)?,
             evaluate(b, row, parameters, context)?,
         )?,
+        Kind::ColumnFunction(
+            f @ (super::functions::Function::RoutineIsVisible
+            | super::functions::Function::RoutineArguments),
+            args,
+        ) => match evaluate(&args[0], row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(id) => super::aggregate_catalog::describe(
+                id as u32,
+                *f == super::functions::Function::RoutineArguments,
+                context,
+            )?,
+            _ => return Err(SqlError::new("XX000", "expected function OID")),
+        },
         Kind::ColumnFunction(super::functions::Function::StatisticsColumns, args) => {
             // Missing statistics objects return SQL NULL. There is no CREATE
             // STATISTICS yet, so every OID misses the pg_statistic_ext catalog.

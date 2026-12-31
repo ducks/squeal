@@ -37,6 +37,8 @@ pub struct Registry {
     pub(super) comparisons: BTreeMap<u32, Comparison>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) operators: BTreeMap<u32, super::operator::Operator>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) aggregates: BTreeMap<u32, super::aggregate_catalog::Definition>,
     version: u8,
     pub definitions: BTreeMap<u32, Definition>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -50,6 +52,7 @@ pub struct Registry {
 impl PartialEq for Registry {
     fn eq(&self, other: &Self) -> bool {
         self.version == other.version
+            && self.aggregates == other.aggregates
             && self.definitions == other.definitions
             && self.comparisons == other.comparisons
             && self.operators == other.operators
@@ -62,6 +65,7 @@ impl Default for Registry {
     fn default() -> Self {
         Self {
             version: 1,
+            aggregates: Default::default(),
             definitions: BTreeMap::new(),
             comparisons: BTreeMap::new(),
             operators: BTreeMap::new(),
@@ -95,7 +99,16 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        1024 + (self.comparisons.len() + self.operators.len()) * 512
+        1024 + self
+            .aggregates
+            .values()
+            .map(|a| {
+                4096 + a.args.len() * 512
+                    + a.comment.as_ref().map_or(0, |s| s.len() * 4)
+                    + a.options.init.as_ref().map_or(0, |s| s.len() * 4)
+            })
+            .sum::<usize>()
+            + (self.comparisons.len() + self.operators.len()) * 512
             + self
                 .definitions
                 .values()
@@ -118,7 +131,7 @@ impl Registry {
         let mut names = BTreeSet::new();
         let mut programs = BTreeMap::new();
         let mut portals = BTreeMap::new();
-        if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
+        if self.version != 1 || self.definitions.len() + self.aggregates.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
         }
         super::operator::validate(self)?;

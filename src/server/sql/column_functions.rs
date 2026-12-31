@@ -159,7 +159,13 @@ pub(super) fn evaluate(
             }
         }
         (Function::ObjDescription, Value::Integer(oid), Value::Text(class)) => {
-            if class == "pg_class" {
+            if class == "pg_proc" {
+                context
+                    .routines
+                    .and_then(|r| r.aggregates.get(&(oid as u32)))
+                    .and_then(|a| a.comment.clone())
+                    .map_or(Value::Null, Value::Text)
+            } else if class == "pg_class" {
                 context
                     .relations
                     .and_then(|r| r.comments.get(&(oid as u32)))

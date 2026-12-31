@@ -21,6 +21,7 @@ fn array(element: Element, values: Vec<Value>) -> Value {
 // Builtin signatures with named or OUT parameters in the pinned inventory.
 fn builtin_args(oid: u32) -> (&'static [i64], &'static [u8], &'static [&'static str]) {
     match oid {
+        3971 | 3987 => (&[2281, 2276], b"iv", &[]),
         6212 => (&[], b"", &["mean", "stddev"]),
         6339..=6341 => (&[], b"", &["min", "max"]),
         3538 => (&[], b"", &["value", "delimiter"]),
@@ -163,7 +164,7 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
     // pg_proc.dat supplies builtin defaults of 1 and 0. CREATE FUNCTION
     // uses a language-dependent default cost and estimates 1000 set rows.
     let cost = match oid {
-        2079 | 2080 => 10.0,
+        2079..=2081 => 10.0,
         _ if definition.is_some()
             && !matches!(row[14], Value::Integer(INTERNAL_LANGUAGE | C_LANGUAGE)) =>
         {

@@ -274,8 +274,12 @@ pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32
         };
         if let Some((schema, name)) = target {
             if let Some(r) = context.routines {
-                let mut candidates = r.named(schema, name);
-                if let Some((oid, _)) = candidates.next() {
+                let mut candidates = r.named(schema, name).map(|(oid, _)| oid).chain(
+                    r.aggregates.iter().filter_map(|(&oid, a)| {
+                        (a.schema == schema && a.name == name).then_some(oid)
+                    }),
+                );
+                if let Some(oid) = candidates.next() {
                     if candidates.next().is_some() {
                         return Err(SqlError::new(
                             "42725",
@@ -360,6 +364,23 @@ pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32
     input(value)
 }
 pub fn output_with_context(oid: u32, context: EvaluationContext) -> String {
+    if let Some(a) = context.routines.and_then(|r| r.aggregates.get(&oid)) {
+        let name = super::regclass::quote(&a.name);
+        if context.search_path.public_visible(None)
+            && a.schema == "public"
+            && !context.routines.is_some_and(|r| {
+                r.aggregates
+                    .values()
+                    .filter(|b| b.schema == a.schema && b.name == a.name)
+                    .count()
+                    > 1
+                    || r.named(&a.schema, &a.name).next().is_some()
+            })
+        {
+            return name;
+        }
+        return format!("{}.{}", super::regclass::quote(&a.schema), name);
+    }
     if let Some(definition) = context.routines.and_then(|r| r.definitions.get(&oid)) {
         let quote = super::regclass::quote;
         return if definition.schema == "public"
