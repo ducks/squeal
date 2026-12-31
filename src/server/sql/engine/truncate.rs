@@ -116,6 +116,20 @@ pub(super) fn execute(
         table.rows = Default::default();
         table.heap = None;
         table.estimated_rows = None;
+        candidate
+            .relation_estimates
+            .remove(&candidate.relation_oids[name]);
+        for key in table.index_names() {
+            candidate.relation_estimates.insert(
+                candidate.relation_oids[key],
+                relation_estimates::Estimates {
+                    pages: 0,
+                    tuples: -1.0,
+                    visible: 0,
+                    frozen: 0,
+                },
+            );
+        }
         table.rebuild_indexes()?;
     }
     if options.restart {
