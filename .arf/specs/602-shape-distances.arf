@@ -1,0 +1,15 @@
+what = "Compute path and polygon distances using checked segment projections."
+why = "The geometry regression compares shape distances including degenerate edges and nested polygons."
+how = "Include closing edges only for closed shapes and check polygon overlap before minimizing edge distances."
+backup = "Reject excessive edge pair counts and retain explicit gaps for nonfinite polygon data."
+[context]
+id = "602-shape-distances"
+status = "complete"
+branch = "feat/shape-distances-602"
+depends_on = ["597-geometry-segments","599-path-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql","src/backend/utils/adt/geo_ops.c"]
+acceptance = ["Compare path and polygon distances against PostgreSQL including degenerate and nested shapes."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/shape_distances.py"]
+evidence = ["docs/SHAPE-DISTANCES.md"]

@@ -75,7 +75,10 @@ pub(super) fn property(op: Property, input: Value) -> Result<Value> {
         _ => Err(SqlError::new("XX000", "invalid geometric conversion")),
     }
 }
-pub(in crate::sql) fn accepts(op: &str, left: Type) -> bool {
+pub(in crate::sql) fn accepts(op: &str, left: Type, right: Type) -> bool {
+    if op == "<->" {
+        return left == PATH && matches!(right, PATH | Type::Unknown);
+    }
     left == PATH
         && matches!(
             op,
@@ -84,6 +87,7 @@ pub(in crate::sql) fn accepts(op: &str, left: Type) -> bool {
 }
 pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, pos: usize) -> Result<Bound> {
     let (rhs, ty) = match op {
+        "<->" => (PATH, Type::Float8),
         "+" if b.ty != POINT => (PATH, PATH),
         "+" | "-" | "*" | "/" => (POINT, PATH),
         "@>" => (POINT, Type::Bool),
@@ -114,6 +118,9 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
     };
     match b {
         Value::Scalar(Kind::Path, u) => {
+            if op == "<->" {
+                return shape_distance(&t, &u, false);
+            }
             let (n, m) = (count(&t), count(&u));
             Ok(Value::Bool(match op {
                 "=" => n == m,
@@ -155,4 +162,50 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
         }
         _ => Err(SqlError::new("XX000", "invalid path operand")),
     }
+}
+
+// Closed shapes start with the closing edge. A one-vertex open path
+// contributes no edges, while a one-vertex closed path has a zero-length edge.
+fn edges(points: &[Point], open: bool) -> impl Iterator<Item = [Point; 2]> + Clone + '_ {
+    let closing = (!open).then(|| [points[points.len() - 1], points[0]]);
+    closing
+        .into_iter()
+        .chain(points.windows(2).map(|w| [w[0], w[1]]))
+}
+
+pub(super) fn shape_distance(left: &str, right: &str, filled: bool) -> Result<Value> {
+    let (open_a, a) = decode(left)?;
+    let (open_b, b) = decode(right)?;
+    if (a.len() - usize::from(open_a)) * (b.len() - usize::from(open_b)) > 1_000_000 {
+        return Err(SqlError::new("54000", "shape distance exceeds work limit"));
+    }
+    if filled {
+        if a.iter().chain(&b).flatten().any(|x| !x.get().is_finite()) {
+            return Err(SqlError::new(
+                "0A000",
+                "nonfinite polygon predicates are not supported",
+            ));
+        }
+        // A polygon can be wholly within its partner, with no edge crossing.
+        if projection::contains(a[0], b.iter().copied())?
+            || projection::contains(b[0], a.iter().copied())?
+        {
+            return Ok(Value::Float8(Float8::new(0.)));
+        }
+        for p in edges(&a, false) {
+            for q in edges(&b, false) {
+                if segment::intersection(p, q)?.is_some() {
+                    return Ok(Value::Float8(Float8::new(0.)));
+                }
+            }
+        }
+    }
+    let mut best: Option<Float8> = None;
+    for p in edges(&a, open_a) {
+        for q in edges(&b, open_b) {
+            let d = segment::segment_distance(p, q)?;
+            best = Some(best.map_or(d, |old| old.min(d)));
+        }
+    }
+    Ok(best.map_or(Value::Null, Value::Float8))
 }

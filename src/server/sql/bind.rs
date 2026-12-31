@@ -1865,7 +1865,7 @@ fn bind_scalar(
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
             let mut b = child(b_expr)?;
-            if super::geometry::path::accepts(op, a.ty) {
+            if super::geometry::path::accepts(op, a.ty, b.ty) {
                 return super::geometry::path::bind_op(op, a, b, expr.position);
             }
             if let Some(ty) = super::geometry::lines::result(op, a.ty, b.ty) {
@@ -4427,7 +4427,7 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
-                _ if super::geometry::path::accepts(op, types.0) => {
+                _ if super::geometry::path::accepts(op, types.0, types.1) => {
                     super::geometry::path::evaluate(op, a, evaluate(b, row, parameters, context)?)?
                 }
                 _ if super::geometry::lines::result(op, types.0, types.1).is_some() => {

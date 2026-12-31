@@ -32,6 +32,7 @@ pub(super) fn constant(e: &Bound) -> bool {
 
 pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, pos: usize) -> Result<Bound> {
     let rhs = match (op, b.ty) {
+        ("<->", POLYGON | Type::Unknown) if a.ty == POLYGON => POLYGON,
         ("<->", POINT) => POINT,
         ("@>", POINT) => POINT,
         _ if op != "<->" && (b.ty == a.ty || b.ty == Type::Unknown) => a.ty,
@@ -335,6 +336,12 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
             ));
         }
         return Ok(Value::Bool(relation("@>", [lo, hi], [p, p])));
+    }
+    if op == "<->" {
+        if let (Value::Scalar(Kind::Polygon, s), Value::Scalar(Kind::Polygon, t)) = (&a, &b) {
+            return path::shape_distance(s, t, true);
+        }
+        return Err(SqlError::new("XX000", "invalid polygon distance operands"));
     }
     if !relation(op, bounds(&a)?, bounds(&b)?) {
         return Ok(Value::Bool(false));

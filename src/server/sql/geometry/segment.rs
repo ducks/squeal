@@ -72,7 +72,7 @@ pub(super) fn property(op: Property, text: &str) -> Result<Value> {
     })
 }
 
-fn intersection(a: Segment, b: Segment) -> Result<Option<Point>> {
+pub(super) fn intersection(a: Segment, b: Segment) -> Result<Option<Point>> {
     let line = |s: Segment| through(s[0], segment_slope(s, false)?);
     let Some(p) = crossing(line(a)?, line(b)?)? else {
         return Ok(None);
