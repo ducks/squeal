@@ -167,12 +167,13 @@ impl Database {
                 |step, staged| self.execute_working(staged, step, notices, context),
             );
         }
+        let partition_index = matches!(&statement,Statement::CreateIndex(_,table,_,parser::IndexKind::Ordinary{only:false,..},_) if working.partitioned(&table.name));
         let new_relation = match &statement {
             Statement::CreateView(name, ..) if !working.has_view(&name.name) => {
                 Some((name.name.clone(), false))
             }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
-            Statement::CreateIndex(name, table, columns, kind, _) => Some((
+            Statement::CreateIndex(name, table, columns, kind, _) if !partition_index => Some((
                 working.index_name(table, name.as_deref(), columns, kind)?,
                 false,
             )),
@@ -210,7 +211,8 @@ impl Database {
             _ => None,
         };
         // Reserve all identities for a multi-object DDL statement together across rollback.
-        let reserve_ids = matches!(&statement,Statement::CreateExtension(n,_,_) if n=="btree_gin")
+        let reserve_ids = partition_index
+            || matches!(&statement,Statement::CreateExtension(n,_,_) if n=="btree_gin")
             || matches!(
                 statement,
                 Statement::CastDdl(_)

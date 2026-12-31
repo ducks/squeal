@@ -14,7 +14,8 @@ CREATE INDEX ON ONLY defines the parent B-tree without automatically
 building child indexes. ALTER INDEX ATTACH PARTITION checks table ancestry,
 key layout and ordering before publication. A parent index is valid when
 every child has a valid matching attachment. Matching primary indexes are
-also recognized. Automatic recursive builds, expression-key attachment,
+also recognized. [Automatic recursive builds](PARTITION-OPTIONS.md) support
+simple ordered keys on existing partitions. Expression-key attachment
 and independent removal of attached indexes are outside the supported subset.
 
 Run python3 tests/partition_tree.py after building squeal for restart,

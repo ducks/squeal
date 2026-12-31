@@ -1,0 +1,15 @@
+what = "Honor storage options on partition children and build ordinary parent indexes on them."
+why = "The statistics import fixture creates an indexed range partition with autovacuum disabled."
+how = "Reuse table option handling, build child indexes and expose parent-child index membership."
+backup = "Reject unsupported recursive index definitions."
+[context]
+id = "615-partition-options"
+status = "complete"
+branch = "feat/partition-options-615"
+depends_on = ["293-partition-tree","613-restore-relation-stats"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/commands/indexcmds.c"]
+acceptance = ["Compare child options, index metadata and analyzed estimates to PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/partition_options.py","make lint"]
+evidence = ["docs/PARTITION-OPTIONS.md"]
