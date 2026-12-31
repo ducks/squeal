@@ -169,8 +169,12 @@ pub(in crate::sql) fn bind_relation(op: &str, a: Bound, b: Bound, pos: usize) ->
             .at(pos));
         }
     };
+    let mut b = bind::coerce(b, rhs)?;
+    if rhs == CIRCLE && super::polygon::constant(&b) {
+        b.kind = bind::Kind::Literal(bind::evaluate(&b, &[], &[], EvaluationContext::default())?);
+    }
     Ok(Bound {
-        kind: bind::Kind::Binary(op.into(), Box::new(a), Box::new(bind::coerce(b, rhs)?)),
+        kind: bind::Kind::Binary(op.into(), Box::new(a), Box::new(b)),
         ty: if transform {
             CIRCLE
         } else if op == "<->" {

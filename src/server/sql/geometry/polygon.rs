@@ -18,6 +18,18 @@ fn binary(name: &str, a: Bound, b: Bound, ty: Type, label: &str) -> Bound {
     }
 }
 
+pub(super) fn constant(e: &Bound) -> bool {
+    match &e.kind {
+        bind::Kind::Literal(_) => true,
+        bind::Kind::UnaryMinus(x) | bind::Kind::Cast(x, _) => constant(x),
+        bind::Kind::Geometry(Function::Point, x, y) => constant(x) && constant(y),
+        bind::Kind::Binary(op, x, y) if matches!(op.as_str(), "box" | "single_box" | "circle") => {
+            constant(x) && constant(y)
+        }
+        _ => false,
+    }
+}
+
 pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, pos: usize) -> Result<Bound> {
     let rhs = match (op, b.ty) {
         ("<->", POINT) => POINT,
@@ -35,17 +47,6 @@ pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, pos: usize) -> Resul
             .at(pos));
         }
     };
-    fn constant(e: &Bound) -> bool {
-        match &e.kind {
-            bind::Kind::Literal(_) => true,
-            bind::Kind::Cast(x, _) => constant(x),
-            bind::Kind::Geometry(Function::Point, x, y) => constant(x) && constant(y),
-            bind::Kind::Binary(op, x, y) if op == "box" || op == "single_box" => {
-                constant(x) && constant(y)
-            }
-            _ => false,
-        }
-    }
     let mut b = bind::coerce(b, rhs)?;
     if rhs == BOX && constant(&b) {
         b.kind = bind::Kind::Literal(bind::evaluate(
@@ -201,6 +202,16 @@ pub(in crate::sql) fn bounds(v: &Value) -> Result<Rect> {
     match v {
         Value::Scalar(Kind::Point, s) => Ok([spatial::coordinates(s)?; 2]),
         Value::Scalar(Kind::Box, s) => spatial::bounds(s),
+        Value::Scalar(Kind::Circle, s) => {
+            let (p, r) = reader(s, "circle").circle()?;
+            // The exact circle predicates allow an epsilon beyond tangency.
+            // Round bounds outward even when that epsilon is below one ULP.
+            let radius = r.get() + EPSILON + 4. * f64::EPSILON * r.get();
+            Ok([
+                p.map(|v| v.get() - radius - 4. * f64::EPSILON * v.get().abs()),
+                p.map(|v| v.get() + radius + 4. * f64::EPSILON * v.get().abs()),
+            ])
+        }
         Value::Scalar(Kind::Polygon, s) => Ok(envelope(&vertices(s)?)),
         _ => Err(limit("invalid geometric index key")),
     }

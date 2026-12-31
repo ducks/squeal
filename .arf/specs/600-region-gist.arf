@@ -1,0 +1,15 @@
+what = "Build bounded GiST indexes for circles and polygons and explain ordered spatial filters."
+why = "Geometry checks index creation and sorted scans on small shape tables."
+how = "Index conservative envelopes, recheck heap values and retain sequential scans on small tables."
+backup = "Exclude unsupported shape operations from index resolution."
+[context]
+id = "600-region-gist"
+status = "complete"
+branch = "feat/region-gist-600"
+depends_on = ["590-circle-predicates","592-point-distances"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql"]
+acceptance = ["Verify sequential and indexed results including false-positive envelope matches."]
+validation = ["make lint","cargo build --bin squeal","python3 tests/region_gist.py"]
+evidence = ["docs/REGION-GIST.md"]

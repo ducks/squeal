@@ -1,7 +1,7 @@
 // Native packed R-tree for point, box and range GiST predicates. Metadata is durable, the
 // searchable tree is derived from the same immutable row snapshot as the scan.
 use super::*;
-use crate::sql::discovery::Kind::{Box as BoxType, Point};
+use crate::sql::discovery::Kind::{Box as BoxType, Circle, Point, Polygon};
 use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
@@ -115,7 +115,7 @@ impl Tree {
                 Some(Value::Null) => None,
                 Some(Value::Int4Range(r)) => Some(range::point(*r)),
                 Some(Value::Int4MultiRange(m)) => Some(range::multi_point(m)),
-                Some(v @ Value::Scalar(Point | BoxType, _)) => {
+                Some(v @ Value::Scalar(Point | BoxType | Circle | Polygon, _)) => {
                     Some(crate::sql::geometry::polygon::bounds(v)?)
                 }
                 _ => return Err(limit("invalid GiST key")),
@@ -284,11 +284,16 @@ impl Definition {
         }
         if !matches!(
             table.columns.get(self.column).map(|c| c.ty),
-            Some(POINT | Type::Scalar(BoxType) | Type::Int4Range | Type::Int4MultiRange)
+            Some(
+                POINT
+                    | Type::Scalar(BoxType | Circle | Polygon)
+                    | Type::Int4Range
+                    | Type::Int4MultiRange
+            )
         ) {
             return Err(SqlError::new(
                 "0A000",
-                "GiST supports point, box, int4range or int4multirange columns",
+                "GiST supports point, box, circle, polygon, int4range or int4multirange columns",
             ));
         }
         self.tree(table)?;
@@ -379,7 +384,7 @@ impl<'a> Probe<'a> {
                 distance: None,
             });
         }
-        if crate::sql::geometry::polygon::region(left.ty)
+        if (crate::sql::geometry::polygon::region(left.ty) || left.ty == Type::Scalar(Circle))
             && left.ty == right.ty
             && !matches!(key, Value::Null)
             && matches!(
@@ -459,6 +464,13 @@ impl<'a> Probe<'a> {
         Some(probe)
     }
 
+    // A single leaf cannot prune any candidates. Avoid fetching and
+    // rechecking every heap row through a lossy region key in that case.
+    pub(super) fn single_region_leaf(&self, table: &Table) -> bool {
+        !self.index.partitioned
+            && table.rows.len() <= FANOUT
+            && matches!(self.key, Value::Scalar(Polygon | Circle, _))
+    }
     pub(super) fn name(&self) -> &str {
         &self.index.name
     }
@@ -484,6 +496,7 @@ impl<'a> Probe<'a> {
                 [p.map(|x| x - eps), p.map(|x| x + eps)]
             }
             Value::Scalar(BoxType, s) => spatial::bounds(s)?,
+            Value::Scalar(Polygon | Circle, _) => crate::sql::geometry::polygon::bounds(self.key)?,
             _ => return Err(limit("invalid GiST scan key")),
         };
         let tree = self.index.tree(table)?;
