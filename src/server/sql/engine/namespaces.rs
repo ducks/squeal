@@ -32,6 +32,11 @@ impl Default for Namespaces {
 }
 
 impl Namespaces {
+    pub(super) fn by_oid(&self, oid: u32) -> Option<&str> {
+        self.entries
+            .iter()
+            .find_map(|(name, &id)| (id == oid).then_some(name.as_str()))
+    }
     pub(super) fn oid(&self, name: &str) -> Option<u32> {
         match name {
             "public" => Some(2200),
@@ -122,6 +127,7 @@ impl Namespaces {
             options: None,
             estimated_rows: None,
             null_counts: None,
+            attribute_stats: Vec::new(),
             primary_key: None,
             parents: Vec::new(),
             inherited_slots: Vec::new(),

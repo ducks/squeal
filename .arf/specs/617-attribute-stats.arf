@@ -1,0 +1,15 @@
+what = "Import, inspect and clear persisted table column statistics."
+why = "The unchanged statistics regression reads back partial updates and malformed array warnings."
+how = "Resolve columns by name or number, store typed statistics with tables, project pg_stats and use existing transaction locks."
+backup = "Fail explicitly for unsupported targets, expressions and data types."
+[context]
+id = "617-attribute-stats"
+status = "complete"
+branch = "feat/attribute-stats-617"
+depends_on = ["613-restore-relation-stats","616-attribute-args"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/statistics/attribute_stats.c"]
+acceptance = ["Check warnings, partial updates, rollback, restart and clearing against PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/attribute_stats.py","make lint"]
+evidence = ["docs/ATTRIBUTE-STATS.md"]

@@ -5,6 +5,7 @@ pub(crate) mod array;
 mod array_cast;
 mod array_constructor;
 mod array_position;
+mod attribute_args;
 mod base;
 mod binary_string;
 mod bind;

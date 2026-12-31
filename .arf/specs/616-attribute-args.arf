@@ -1,0 +1,15 @@
+what = "Validate column statistics arguments for restore and clear."
+why = "The statistics importer needs typed pairs, required fields and recoverable warnings."
+how = "Check argument types and return validated values for column lookup and import."
+backup = "Keep column resolution and per-statistic checks in the execution layer."
+[context]
+id = "616-attribute-args"
+status = "complete"
+branch = "feat/attribute-args-616"
+depends_on = ["611-relstats-args"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/statistics/attribute_stats.c","src/backend/statistics/stat_utils.c","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Verify typed names and values, error order and warning preservation."]
+validation = ["cargo test --bin squeal attribute_args","make lint"]
+evidence = ["docs/ATTRIBUTE-ARGS.md"]

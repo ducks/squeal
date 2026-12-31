@@ -142,6 +142,14 @@ pub(super) fn execute(
     }
     t.heap = None;
     t.null_counts = None;
+    t.attribute_stats.retain(|s| s.column != i);
+    if target.is_none() {
+        for s in &mut t.attribute_stats {
+            if s.column > i {
+                s.column -= 1;
+            }
+        }
+    }
     t.rebuild_indexes()?;
     staged.ensure_toast(key)?;
     staged.refresh_constraints(key)?;

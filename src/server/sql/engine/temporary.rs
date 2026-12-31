@@ -147,6 +147,13 @@ impl Catalog {
     // and the regclass name map are required for metadata queries.
     pub(in crate::sql) fn with_temporary_classes(&self, local: &Catalog) -> Self {
         let mut view = self.clone();
+        if local
+            .tables
+            .values()
+            .any(|t| !t.attribute_stats.is_empty() || t.null_counts.is_some())
+        {
+            view.column_catalogs.include_temp_stats(self, local);
+        }
         let mut class = system_catalogs::classes(self);
         let extras = system_catalogs::classes(local);
         let mut rows = class.rows.to_vec();

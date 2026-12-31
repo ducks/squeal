@@ -3087,6 +3087,7 @@ impl Parser<'_> {
             "random_normal" => &["mean", "stddev"],
             "random" => &["min", "max"],
             "pg_clear_relation_stats" => &["schemaname", "relname"],
+            "pg_clear_attribute_stats" => &["schemaname", "relname", "attname", "inherited"],
             _ => &["years", "months", "weeks", "days", "hours", "mins", "secs"],
         };
         let position = self.tokens[self.cursor - 2].position;
@@ -3150,12 +3151,14 @@ impl Parser<'_> {
         for (index, (_, arg)) in indices.into_iter().zip(supplied) {
             fields[index] = Some(arg);
         }
-        if name == "pg_clear_relation_stats" && fields.iter().any(Option::is_none) {
-            return Err(SqlError::new(
-                "42883",
-                "pg_clear_relation_stats requires schemaname and relname",
-            )
-            .at(position));
+        if matches!(
+            name.as_str(),
+            "pg_clear_relation_stats" | "pg_clear_attribute_stats"
+        ) && fields.iter().any(Option::is_none)
+        {
+            return Err(
+                SqlError::new("42883", format!("{name} requires all named arguments")).at(position),
+            );
         }
         if name == "random" {
             if fields.iter().all(Option::is_none) {
@@ -3184,7 +3187,11 @@ impl Parser<'_> {
     fn call_arguments(&mut self, name: String) -> Result<ExprKind> {
         if matches!(
             name.as_str(),
-            "make_interval" | "random_normal" | "random" | "pg_clear_relation_stats"
+            "make_interval"
+                | "random_normal"
+                | "random"
+                | "pg_clear_relation_stats"
+                | "pg_clear_attribute_stats"
         ) {
             return self.named_arguments(name);
         }
