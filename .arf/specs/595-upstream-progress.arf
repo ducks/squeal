@@ -1,0 +1,15 @@
+what = "Measure the integrated geometry, procedure catalog and composite changes."
+why = "The three direct failures span several features. Verify their output and earlier qualified passes together."
+how = "Run the locked release against the full unmodified schedule and compare milestone 586."
+backup = "Keep incomplete files out of the qualified count."
+[context]
+id = "595-upstream-progress"
+status = "complete"
+branch = "feat/upstream-progress-595"
+depends_on = ["588-operator-sanity","589-stats-import","591-circle-transforms","592-point-distances","593-binary-cast-catalog","594-filtered-cross-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/geometry.sql","src/test/regress/sql/opr_sanity.sql","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Retain earlier qualified tests and document all three direct failure deltas."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/595-upstream-progress.json"]
