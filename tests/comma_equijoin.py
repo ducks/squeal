@@ -30,8 +30,9 @@ def observe(port, native=False):
         check("SELECT count(*) FROM t_left l,t_right r WHERE l.k=r.k")
         check("INSERT INTO t_left VALUES (NULL, 999)")
         check("SELECT count(*) FROM t_left l,t_right r WHERE l.k=r.k")
+        check("SELECT count(*) FROM t_left l,t_right r WHERE i < j AND l.k=r.k")
         if native:
-            for predicate in ["l.k <> r.k", "l.k=r.k AND i < j", "i < j AND l.k=r.k"]:
+            for predicate in ["l.k <> r.k", "l.k=r.k AND i < j"]:
                 events = query(client, f"SELECT count(*) FROM t_left l,t_right r WHERE {predicate}")
                 assert error_code(events) == '54000', events
         check("""SELECT t1.oid, t1.typname, p1.oid, p1.proname

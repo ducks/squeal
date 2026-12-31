@@ -1,0 +1,15 @@
+what = "Expose built-in comparison and shared implementation procedure metadata."
+why = "Pinned operator sanity queries require leakproof identities and type alias signatures."
+how = "Generate static descriptors from the pinned reference and verify the catalog independently."
+backup = "Do not add SQL execution for catalog-only signatures."
+[context]
+id = "588-operator-sanity"
+status = "complete"
+branch = "feat/operator-sanity"
+depends_on = ["505-type-sanity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare the leakproof and alias inventories with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/operator_sanity.py","make lint"]
+evidence = ["docs/OPERATOR-SANITY.md"]

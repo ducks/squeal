@@ -231,3 +231,14 @@ pub(super) fn rows() -> impl Iterator<Item = Vec<Value>> {
         },
     )
 }
+
+pub(super) fn overloaded(name: &str) -> bool {
+    data::OVERLOADED.contains(&name)
+}
+
+pub(super) fn planner_support(oid: u32) -> u32 {
+    data::SUPPORT
+        .iter()
+        .find_map(|&(id, support)| (id == oid).then_some(support))
+        .unwrap_or(0)
+}
