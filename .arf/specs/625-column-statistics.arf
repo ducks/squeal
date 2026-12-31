@@ -11,5 +11,5 @@ spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/stats_import.sql"]
 acceptance = ["Retain all 124 qualified passes and verify the statistics transfer independently."]
-validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-storage","make test-sql","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+validation = ["python3 tests/bootstrap_catalog.py","make lint","RUST_MIN_STACK=8388608 make test","make test-storage","make test-sql","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
 evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/625-column-statistics.json"]

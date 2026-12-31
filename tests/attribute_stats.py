@@ -45,6 +45,9 @@ def observe(port, restart=False, physical=False):
                  "schemaname=>'metrics',inherited=>false)")
         col = "'attname','id'"
         if not restart:
+            if physical:
+                check("SELECT indexrelid,indkey FROM pg_index "
+                      "WHERE indrelid='pg_statistic'::regclass AND indisprimary")
             check("CREATE SCHEMA metrics")
             check("CREATE TABLE metrics.samples(id int, tags text[], span int4range) "
                   "WITH (autovacuum_enabled=false)")
