@@ -265,6 +265,23 @@ impl Scope<'_> {
                 for parent in &mut opts.parents {
                     self.relation(parent, false)?;
                 }
+                for clause in &mut opts.like {
+                    // Temporary LIKE sources resolve in the session catalog.
+                    if n.schema.as_deref() == Some("pg_temp") {
+                        continue;
+                    }
+                    let original = clause.source.clone();
+                    if self.relation(&mut clause.source, false)? {
+                        if !self.catalog.relation_oids.contains_key(&clause.source.name) {
+                            return Err(SqlError::new(
+                                "42P01",
+                                format!("relation \"{original}\" does not exist"),
+                            )
+                            .at(clause.position));
+                        }
+                        clause.source.schema = Some("public".into());
+                    }
+                }
             }
             Statement::CreateView(n, q, ..) => {
                 self.relation(n, true)?;

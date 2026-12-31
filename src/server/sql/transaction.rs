@@ -589,6 +589,14 @@ impl Session {
                 *outer = path.to_owned();
             }
         }
+        // Pin session-local sources before resolving the persistent search path.
+        if let Statement::Create(_, _, _, options) = &mut statement {
+            for clause in &mut options.like {
+                if self.is_temporary(&clause.source) {
+                    clause.source.schema = Some("pg_temp".into());
+                }
+            }
+        }
         let named = !matches!(path, "" | "\"\"" | "public" | "\"$user\", public");
         if (named || sql.contains('.'))
             && !matches!(

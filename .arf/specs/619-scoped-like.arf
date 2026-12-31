@@ -1,0 +1,15 @@
+what = "Resolve CREATE TABLE LIKE sources in existing user schemas."
+why = "Statistics import clones a scoped table with composite, range and array columns."
+how = "Resolve each LIKE source with the same catalog and search path as inherited parents before copying descriptors."
+backup = "Keep temporary and unsupported relation forms explicit."
+[context]
+id = "619-scoped-like"
+status = "complete"
+branch = "feat/scoped-like-619"
+depends_on = ["101-table-like","589-stats-import"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/parser/parse_utilcmd.c"]
+acceptance = ["Compare scoped clones, shadowing, storage options and restart with PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/scoped_like.py","python3 tests/table_like.py","make lint"]
+evidence = ["docs/SCOPED-LIKE.md"]
