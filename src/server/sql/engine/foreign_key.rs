@@ -24,57 +24,15 @@ pub(super) fn key(value: &Value) -> Result<Option<Key<'_>>> {
     }
 }
 
-pub(super) fn inline(
-    catalog: &Catalog,
-    child: &RelationName,
-    reference: crate::sql::parser::Reference,
-    path: SearchPath,
-) -> Result<Statement> {
-    let target = if let Some(target) = reference.target {
-        target
-    } else {
-        let table = table_with_path(catalog, &reference.parent, path)?;
-        let pk = table.primary_key.as_ref().ok_or_else(|| {
-            SqlError::new(
-                "42704",
-                format!(
-                    "there is no primary key for referenced table \"{}\"",
-                    reference.parent.name
-                ),
-            )
-        })?;
-        let [column] = pk.columns.as_slice() else {
-            return Err(SqlError::new(
-                "42830",
-                "number of referencing and referenced columns for foreign key disagree",
-            ));
-        };
-        table.columns[*column].name.clone()
-    };
-    let name = if let Some(name) = reference.name {
-        name
-    } else {
-        let taken = &catalog.tables[&child.name].constraint_oids;
-        (0..=taken.len())
-            .map(|n| {
-                let suffix = if n == 0 {
-                    "fkey".into()
-                } else {
-                    format!("fkey{n}")
-                };
-                generated_object_name(&child.name, &reference.column, &suffix)
-            })
-            .find(|candidate| !taken.contains_key(candidate))
-            .ok_or_else(|| limit("foreign key name search exhausted"))?
-    };
-    Ok(Statement::AddForeignKey(
+pub(super) fn inline(child: &RelationName, reference: crate::sql::parser::Reference) -> Statement {
+    Statement::AddForeignKey(
         child.clone(),
-        name,
+        reference.name,
         reference.column,
         reference.parent,
-        target,
+        reference.target,
         DeleteAction::NoAction,
-    ))
+    )
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -167,9 +125,9 @@ fn supporting_keys<'a>(
 pub(super) fn add(
     catalog: &mut Catalog,
     child: RelationName,
-    name: String,
+    name: Option<String>,
     source: String,
-    (parent, target): (RelationName, String),
+    (parent, target): (RelationName, Option<String>),
     on_delete: DeleteAction,
     path: SearchPath,
 ) -> Result<Output> {
@@ -178,6 +136,43 @@ pub(super) fn add(
     let owner = table_with_path(catalog, &child, path)?;
     owner.reject_virtual()?;
     let referenced = table_with_path(catalog, &parent, path)?;
+    let target = if let Some(target) = target {
+        target
+    } else {
+        let table = referenced;
+        let pk = table.primary_key.as_ref().ok_or_else(|| {
+            SqlError::new(
+                "42704",
+                format!(
+                    "there is no primary key for referenced table \"{}\"",
+                    parent.name
+                ),
+            )
+        })?;
+        let [column] = pk.columns.as_slice() else {
+            return Err(SqlError::new(
+                "42830",
+                "number of referencing and referenced columns for foreign key disagree",
+            ));
+        };
+        table.columns[*column].name.clone()
+    };
+    let name = if let Some(name) = name {
+        name
+    } else {
+        let taken = &catalog.tables[&child.name].constraint_oids;
+        (0..=taken.len())
+            .map(|n| {
+                let suffix = if n == 0 {
+                    "fkey".into()
+                } else {
+                    format!("fkey{n}")
+                };
+                generated_object_name(&child.name, &source, &suffix)
+            })
+            .find(|candidate| !taken.contains_key(candidate))
+            .ok_or_else(|| limit("foreign key name search exhausted"))?
+    };
     let parent_column = column(referenced, &target)?;
     let key = supporting_keys(catalog, referenced, parent_column)
         .next()

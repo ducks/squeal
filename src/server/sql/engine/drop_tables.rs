@@ -97,3 +97,48 @@ pub(super) fn execute(
     catalog.description_catalog.take();
     Ok(())
 }
+
+pub(super) fn expand_inheritance(
+    catalog: &Catalog,
+    names: &mut Vec<RelationName>,
+    notices: &mut Vec<SqlError>,
+) {
+    let mut seen: BTreeSet<_> = names.iter().map(|n| n.name.clone()).collect();
+    let mut stack: Vec<_> = names.iter().rev().map(|n| n.name.clone()).collect();
+    let mut extra = Vec::new();
+    while let Some(parent) = stack.pop() {
+        if seen.insert(parent.clone()) {
+            extra.push(parent.clone());
+        } else if !names.iter().any(|n| n.name == parent) {
+            continue;
+        }
+        let mut children: Vec<_> = catalog
+            .tables
+            .iter()
+            .filter(|(n, t)| {
+                t.parents.contains(&parent)
+                    && !seen.contains(*n)
+                    && !catalog.partitions.children.contains_key(*n)
+            })
+            .map(|(n, _)| n.clone())
+            .collect();
+        children.sort_by_key(|n| std::cmp::Reverse(catalog.relation_oids.get(n)));
+        stack.extend(children);
+    }
+    let details: Vec<_> = extra
+        .iter()
+        .map(|n| format!("drop cascades to table {n}"))
+        .collect();
+    match details.as_slice() {
+        [] => return,
+        [line] => notices.push(SqlError::new("00000", line.clone())),
+        _ => notices.push(
+            SqlError::new(
+                "00000",
+                format!("drop cascades to {} other objects", details.len()),
+            )
+            .detail(details.join("\n")),
+        ),
+    }
+    names.extend(extra.into_iter().map(|n| RelationName::new(None, n)));
+}

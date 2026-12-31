@@ -92,7 +92,7 @@ pub(in super::super) fn expand(
         execute(step, &mut staged)?;
     }
     for reference in references {
-        let step = foreign_key::inline(&staged, &name, reference, path)?;
+        let step = foreign_key::inline(&name, reference);
         execute(step, &mut staged)?;
     }
     *catalog = staged;

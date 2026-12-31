@@ -1876,8 +1876,8 @@ impl Session {
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
         }
-        if let Statement::Drop(names) | Statement::Truncate(names) = &statement {
-            let command = if matches!(statement, Statement::Drop(_)) {
+        if let Statement::Drop(names, _) | Statement::Truncate(names, _) = &statement {
+            let command = if matches!(statement, Statement::Drop(..)) {
                 "DROP TABLE"
             } else {
                 "TRUNCATE"

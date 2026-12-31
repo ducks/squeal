@@ -121,7 +121,7 @@ impl Session {
                     && opts.parents.iter().all(owned)
                     && opts.like.iter().all(|item| owned(&item.source))
             }
-            Drop(names) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
+            Drop(names, _) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
             DropIndex(_) | DropView(..) | LockTable(..) => true,
             CreateView(_, q, _, false, _) => {
@@ -241,7 +241,7 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
-            Drop(names) | Truncate(names) => {
+            Drop(names, _) | Truncate(names, _) => {
                 for name in names {
                     sources.table(self, name);
                 }
