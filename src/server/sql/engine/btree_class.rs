@@ -17,78 +17,44 @@ struct Class {
     name: &'static str,
     oid: i64,
     input: i32,
-    family: i64,
-    family_name: &'static str,
     alternate: Option<TextOrder>,
 }
 
-const fn class(
-    name: &'static str,
-    oid: i64,
-    input: i32,
-    family: i64,
-    family_name: &'static str,
-    alternate: Option<TextOrder>,
-) -> Class {
+const fn class(name: &'static str, oid: i64, input: i32, alternate: Option<TextOrder>) -> Class {
     Class {
         name,
         oid,
         input,
-        family,
-        family_name,
         alternate,
     }
 }
 
 const CLASSES: &[Class] = &[
-    class("bool_ops", 10003, 16, 424, "bool_ops", None),
-    class(
-        "bpchar_ops",
-        10004,
-        1042,
-        426,
-        "bpchar_ops",
-        Some(TextOrder::Bpchar),
-    ),
-    class("date_ops", 3122, 1082, 434, "datetime_ops", None),
-    class("float4_ops", 10012, 700, 1970, "float_ops", None),
-    class("float8_ops", 3123, 701, 1970, "float_ops", None),
-    class("inet_ops", 10015, 869, 1974, "network_ops", None),
-    class("int2_ops", 1979, 21, 1976, "integer_ops", None),
-    class("int4_ops", 1978, 23, 1976, "integer_ops", None),
-    class("int8_ops", 3124, 20, 1976, "integer_ops", None),
-    class("macaddr8_ops", 10026, 774, 3371, "macaddr8_ops", None),
-    class("macaddr_ops", 10024, 829, 1984, "macaddr_ops", None),
-    class("name_ops", 10028, 19, 1994, "text_ops", None),
-    class("oid_ops", 1981, 26, 1989, "oid_ops", None),
-    class("range_ops", 10076, 3831, 3901, "range_ops", None),
-    class("multirange_ops", 10080, 4537, 4199, "multirange_ops", None),
-    class("text_ops", 3126, 25, 1994, "text_ops", None),
-    class(
-        "text_pattern_ops",
-        4217,
-        25,
-        2095,
-        "text_pattern_ops",
-        Some(TextOrder::TextPattern),
-    ),
-    class("tid_ops", 10050, 27, 2789, "tid_ops", None),
-    class("timestamp_ops", 3128, 1114, 434, "datetime_ops", None),
-    class("timestamptz_ops", 3127, 1184, 434, "datetime_ops", None),
-    class(
-        "varchar_ops",
-        10044,
-        25,
-        1994,
-        "text_ops",
-        Some(TextOrder::Varchar),
-    ),
+    class("bool_ops", 10003, 16, None),
+    class("bpchar_ops", 10004, 1042, Some(TextOrder::Bpchar)),
+    class("date_ops", 3122, 1082, None),
+    class("float4_ops", 10012, 700, None),
+    class("float8_ops", 3123, 701, None),
+    class("inet_ops", 10015, 869, None),
+    class("int2_ops", 1979, 21, None),
+    class("int4_ops", 1978, 23, None),
+    class("int8_ops", 3124, 20, None),
+    class("macaddr8_ops", 10026, 774, None),
+    class("macaddr_ops", 10024, 829, None),
+    class("name_ops", 10028, 19, None),
+    class("oid_ops", 1981, 26, None),
+    class("range_ops", 10076, 3831, None),
+    class("multirange_ops", 10080, 4537, None),
+    class("text_ops", 3126, 25, None),
+    class("text_pattern_ops", 4217, 25, Some(TextOrder::TextPattern)),
+    class("tid_ops", 10050, 27, None),
+    class("timestamp_ops", 3128, 1114, None),
+    class("timestamptz_ops", 3127, 1184, None),
+    class("varchar_ops", 10044, 25, Some(TextOrder::Varchar)),
     class(
         "varchar_pattern_ops",
         4218,
         25,
-        2095,
-        "text_pattern_ops",
         Some(TextOrder::VarcharPattern),
     ),
 ];
@@ -132,32 +98,6 @@ pub(super) fn resolve(catalog: &Catalog, spec: &IndexClass, ty: Type) -> Result<
         ));
     }
     Ok(class.alternate)
-}
-
-pub(super) fn append(name: &str, rows: &mut Vec<Vec<Value>>) {
-    use Value::{Integer as oid, Text};
-    for (i, c) in CLASSES.iter().enumerate() {
-        match name {
-            "pg_opclass" => rows.push(vec![
-                oid(c.oid),
-                oid(403),
-                Text(c.name.into()),
-                oid(11),
-                oid(c.family),
-                oid(c.input.into()),
-                Value::Bool(c.alternate.is_none() || c.alternate == Some(TextOrder::Bpchar)),
-                oid(if c.input == 19 { 2275 } else { 0 }),
-            ]),
-            "pg_opfamily" if !CLASSES[..i].iter().any(|other| other.family == c.family) => rows
-                .push(vec![
-                    oid(c.family),
-                    oid(403),
-                    Text(c.family_name.into()),
-                    oid(11),
-                ]),
-            _ => {}
-        }
-    }
 }
 
 pub(super) fn class_oid(input: i32, alternate: Option<TextOrder>) -> Option<i64> {

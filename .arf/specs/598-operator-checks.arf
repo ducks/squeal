@@ -1,0 +1,15 @@
+what = "Expose built-in operator signatures, commutators, negators and access method strategies."
+why = "Operator sanity depends on the relationships among pg_operator, pg_amop and pg_description."
+how = "Generate and verify descriptors from the pinned PostgreSQL catalog and retain dynamic entries."
+backup = "Keep catalog lookup separate from executable operator and access method support."
+[context]
+id = "598-operator-checks"
+status = "complete"
+branch = "feat/operator-checks-598"
+depends_on = ["593-binary-cast-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_operator.dat","src/include/catalog/pg_amop.dat","src/include/catalog/pg_amproc.dat","src/include/catalog/pg_opfamily.dat","src/include/catalog/pg_opclass.dat","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare pinned catalog descriptors and operator strategy joins against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/operator_catalog.py","make lint"]
+evidence = ["docs/OPERATOR-CATALOG.md"]

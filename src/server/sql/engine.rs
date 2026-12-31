@@ -75,6 +75,7 @@ pub(super) mod membership;
 #[cfg(test)]
 mod namespace_tests;
 mod operator;
+mod operator_data;
 mod ordered_index;
 mod partition_lookup;
 mod primary_key;
@@ -3363,10 +3364,12 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
                 && matches!(index.kind,Kind::Literal(Value::Integer(_))))
     };
     for (first, other) in [(a, b), (b, a)] {
+        if let (Some((l, r)), Some((x, y))) =
+            (probe_pair(first, width), equality_pair(other, width))
+        {
+            return Some((JoinProbe::Direct(JoinKey(l, Some(x))), JoinKey(r, Some(y))));
+        }
         if let Some((l, r)) = equality_pair(first, width) {
-            if let Some((x, y)) = equality_pair(other, width) {
-                return Some((JoinProbe::Direct(JoinKey(l, Some(x))), JoinKey(r, Some(y))));
-            }
             if let Some((array, scalar)) = membership_pair(other, width) {
                 return Some((JoinProbe::Any(l, array), JoinKey(r, Some(scalar))));
             }
@@ -3417,6 +3420,17 @@ fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
     {
         return;
     }
+    let key = predicate::secondary_key(filter, left.columns.len(), l, r, &a.rows, &b.rows)
+        .map(|second| Bound {
+            ty: Type::Bool,
+            kind: Kind::Binary(
+                "and".into(),
+                Box::new(key.clone()),
+                Box::new(second.clone()),
+            ),
+            label: "?column?".into(),
+        })
+        .unwrap_or_else(|| key.clone());
     let columns = left.columns.iter().chain(&right.columns).cloned().collect();
     let right = plan.plans.pop().unwrap();
     let left = plan.plans.pop().unwrap();
@@ -3425,7 +3439,7 @@ fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
         kind: SourceKind::Join(
             Box::new(left),
             Box::new(right),
-            key.clone(),
+            key,
             super::parser::JoinType::Inner,
         ),
     });

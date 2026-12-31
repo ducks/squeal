@@ -391,8 +391,10 @@ pub(super) fn integer_literal(expr: &Bound) -> Option<(usize, i64)> {
         return None;
     }
     for (x, y) in [(a, b), (b, a)] {
-        if let (Kind::Column(i), Kind::Literal(Value::Integer(n))) = (&x.kind, &y.kind) {
-            return Some((*i, *n));
+        if let (Some(i), Kind::Literal(Value::Integer(n))) = (integer_column(x), &y.kind) {
+            if x.ty != Type::Oid || matches!(x.kind, Kind::Column(_)) {
+                return Some((i, *n));
+            }
         }
     }
     None
@@ -493,4 +495,85 @@ pub(super) fn plan_chain(plan: &mut PreparedSelect<'_>) {
         };
     }
     plan.plans.push(left);
+}
+
+// Refine broad key buckets before materializing the joined rows. Walk only
+// the infallible prefix of the WHERE clause. Never prune on nullable keys.
+pub(super) fn secondary_key<'a>(
+    filter: &'a Bound,
+    width: usize,
+    l: usize,
+    r: usize,
+    left: &[Vec<Value>],
+    right: &[Vec<Value>],
+) -> Option<&'a Bound> {
+    fn collect<'a>(term: &'a Bound, width: usize, keys: &mut Vec<&'a Bound>) -> bool {
+        let Kind::Binary(op, a, b) = &term.kind else {
+            return false;
+        };
+        if op == "and" {
+            return collect(a, width, keys) && collect(b, width, keys);
+        }
+        if probe_pair(term, width).is_some() {
+            keys.push(term);
+            return true;
+        }
+        integer_comparison(term)
+            || (op == "="
+                && a.ty == Type::Char
+                && b.ty == Type::Char
+                && matches!(a.kind, Kind::Column(_))
+                && matches!(b.kind, Kind::Column(_)))
+    }
+    let mut keys = Vec::new();
+    collect(filter, width, &mut keys);
+    keys.into_iter().find(|term| {
+        equality_pair(term, width).is_some_and(|(i, j)| {
+            (i, j) != (l, r)
+                && left.iter().all(|row| row[i] != Value::Null)
+                && right.iter().all(|row| row[j] != Value::Null)
+        })
+    })
+}
+
+// A literal filter on the left input of a simple equijoin can be evaluated
+// before expanding the final buckets. Keep the ordinary WHERE recheck.
+pub(super) fn restrict_join(
+    plan: &SourcePlan<'_>,
+    filter: &Bound,
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Option<Vec<Vec<Value>>>> {
+    let SourceKind::Join(left, right, on, JoinType::Inner) = &plan.kind else {
+        return Ok(None);
+    };
+    let SourceKind::Table(table, _) = &right.kind else {
+        return Ok(None);
+    };
+    let width = left.columns.len();
+    if probe_pair(on, width).is_none() {
+        return Ok(None);
+    }
+    let local = |e: &Bound| {
+        matches!(e.ty, Type::Text | Type::Name) && matches!(e.kind,Kind::Column(i) if i<width)
+    };
+    let literal = |e: &Bound| {
+        matches!(e.ty, Type::Text | Type::Name) && matches!(e.kind, Kind::Literal(Value::Text(_)))
+    };
+    let eligible = match &filter.kind {
+        Kind::Binary(op, a, b) => op == "=" && local(a) && literal(b),
+        Kind::In(p) => local(&p.left) && p.groups.iter().flat_map(|g| &g.values).all(literal),
+        _ => false,
+    };
+    if !eligible {
+        return Ok(None);
+    }
+    let rows = source_rows(left, 1, parameters, context)?;
+    let mut selected = Vec::new();
+    for row in rows {
+        if bind::evaluate(filter, &row, parameters, context)? == Value::Bool(true) {
+            selected.push(row);
+        }
+    }
+    join_rows(selected, &table.rows, Some(on), parameters, None, context).map(Some)
 }

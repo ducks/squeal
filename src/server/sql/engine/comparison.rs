@@ -72,6 +72,10 @@ impl Catalog {
     }
 }
 
+// OID, name, merge/hash capability, then operand, result, peer and routine OIDs.
+#[derive(Clone, Copy)]
+pub(super) struct Builtin(pub u32, pub &'static str, pub bool, pub bool, pub [u32; 8]);
+
 pub(super) fn table(catalog: &Catalog) -> Table {
     let fields = [
         ("oid", Type::Oid),
@@ -92,56 +96,70 @@ pub(super) fn table(catalog: &Catalog) -> Table {
         ("tableoid", Type::Oid),
         ("ctid", crate::sql::tid::TYPE),
     ];
-    // Built-in bigint comparisons from pg_operator.dat share the catalog
-    // with comparisons added through CREATE OPERATOR.
     let table_oid = Value::Integer(2617);
-    let builtin = [
-        (410, "=", 410, 411, 467, 101, 105),
-        (411, "<>", 411, 410, 468, 102, 106),
-        (412, "<", 413, 415, 469, 103, 107),
-        (413, ">", 412, 414, 470, 104, 108),
-        (414, "<=", 415, 413, 471, 336, 386),
-        (415, ">=", 414, 412, 472, 337, 398),
-    ];
+    let builtin = operator_data::OPERATORS
+        .iter()
+        .map(|&Builtin(id, name, merge, hash, links)| (id, name, 11, 10, merge, hash, links));
     let custom = catalog.routines.comparisons.iter().map(|(&id, op)| {
         (
             id,
             op.name.as_str(),
-            op.commutator,
-            op.negator,
-            crate::sql::operator::comparison(&op.function),
-            0,
-            0,
+            2200,
+            10,
+            false,
+            false,
+            [
+                20,
+                20,
+                16,
+                op.commutator,
+                op.negator,
+                crate::sql::operator::comparison(&op.function),
+                0,
+                0,
+            ],
         )
     });
-    let mut rows: Vec<_> = builtin
-        .into_iter()
-        .chain(custom)
-        .enumerate()
-        .map(
-            |(i, (id, name, commutator, negator, code, restrict, join))| {
-                vec![
-                    Value::Integer(id.into()),
-                    Value::Text(name.into()),
-                    Value::Integer(if id < 16384 { 11 } else { 2200 }),
-                    Value::Integer(10),
-                    Value::Byte(b'b'),
-                    Value::Bool(id == 410),
-                    Value::Bool(id == 410),
-                    Value::Integer(20),
-                    Value::Integer(20),
-                    Value::Integer(16),
-                    Value::Integer(commutator.into()),
-                    Value::Integer(negator.into()),
-                    Value::Procedure(code),
-                    Value::Procedure(restrict),
-                    Value::Procedure(join),
-                    table_oid.clone(),
-                    Value::Tid(0, (i + 1) as u16),
-                ]
-            },
-        )
-        .collect();
+    let mut rows = Vec::new();
+    for (
+        id,
+        name,
+        namespace,
+        owner,
+        merge,
+        hash,
+        [
+            left,
+            right,
+            result,
+            commutator,
+            negator,
+            code,
+            restrict,
+            join,
+        ],
+    ) in builtin.chain(custom)
+    {
+        rows.push(vec![
+            Value::Integer(id.into()),
+            Value::Text(name.into()),
+            Value::Integer(namespace),
+            Value::Integer(owner),
+            Value::Byte(if left == 0 { b'l' } else { b'b' }),
+            Value::Bool(merge),
+            Value::Bool(hash),
+            Value::Integer(left.into()),
+            Value::Integer(right.into()),
+            Value::Integer(result.into()),
+            Value::Integer(commutator.into()),
+            Value::Integer(negator.into()),
+            Value::Procedure(code),
+            Value::Procedure(restrict),
+            Value::Procedure(join),
+            table_oid.clone(),
+            Value::Tid(0, (rows.len() + 1) as u16),
+        ]);
+    }
     for (&id, o) in &catalog.routines.operators {
         let oid = |v: u32| Value::Integer(v.into());
         let prefix = o.args[0] == Type::Unknown;

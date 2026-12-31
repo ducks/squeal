@@ -5,12 +5,24 @@ use super::*;
 const INPUTS: usize = 8;
 type Slot = (usize, usize);
 
-fn prefix(e: &Bound, ranges: &[std::ops::Range<usize>], keys: &mut Vec<(Slot, Slot)>) -> bool {
+fn prefix(
+    e: &Bound,
+    ranges: &[std::ops::Range<usize>],
+    keys: &mut Vec<(Slot, Slot)>,
+    context: EvaluationContext,
+) -> bool {
     let Kind::Binary(op, a, b) = &e.kind else {
         return false;
     };
     if op == "and" {
-        return prefix(a, ranges, keys) && prefix(b, ranges, keys);
+        return prefix(a, ranges, keys, context) && prefix(b, ranges, keys, context);
+    }
+    if op == "=" && a.ty == Type::Oid && b.ty == Type::Oid && matches!(a.kind, Kind::Column(_)) {
+        if let Kind::ScalarSelect(slot) = b.kind {
+            return context
+                .memberships
+                .is_some_and(|inputs| inputs.simple_lookup(slot));
+        }
     }
     let slot = |expr: &Bound| {
         let i = integer_column(expr)?;
@@ -36,6 +48,9 @@ pub(super) fn candidates(
     let Some(filter) = filter else {
         return Ok(None);
     };
+    if let [plan] = plans {
+        return predicate::restrict_join(plan, filter, parameters, context);
+    }
     if let [left, right] = plans {
         return filtered_pair(left, right, filter, parameters, context);
     }
@@ -66,7 +81,7 @@ pub(super) fn candidates(
         return Ok(None);
     }
     let mut keys = Vec::new();
-    prefix(filter, &ranges, &mut keys);
+    prefix(filter, &ranges, &mut keys, context);
     if keys.is_empty() {
         return Ok(None);
     }
