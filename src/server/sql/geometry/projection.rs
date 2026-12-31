@@ -16,7 +16,7 @@ fn canonical(x: Float8) -> Float8 {
     if x.get() == 0. { number(0.) } else { x }
 }
 
-fn through([x, y]: Point, slope: Float8) -> Result<Line> {
+pub(super) fn through([x, y]: Point, slope: Float8) -> Result<Line> {
     let (z, m) = (number(0.), number(-1.));
     if slope.get().is_infinite() {
         return Ok([m, z, x]);
@@ -66,7 +66,7 @@ fn line_projection(line: Line, p: Point) -> Result<(Float8, Point)> {
     Ok((distance(q, p)?, q))
 }
 
-fn on_segment([a, b]: Segment, p: Point) -> Result<bool> {
+pub(super) fn on_segment([a, b]: Segment, p: Point) -> Result<bool> {
     Ok(close(
         distance(p, a)?.get() + distance(p, b)?.get(),
         distance(a, b)?.get(),
@@ -115,7 +115,7 @@ pub(super) fn closest_to_line(segment: Segment, line: Line) -> Result<(Float8, P
     Ok(if d.get() < e.get() { (d, a) } else { (e, b) })
 }
 
-fn segment_projection(segment: Segment, p: Point) -> Result<(Float8, Point)> {
+pub(super) fn segment_projection(segment: Segment, p: Point) -> Result<(Float8, Point)> {
     let normal = through(p, segment_slope(segment, true)?)?;
     let (_, q) = closest_to_line(segment, normal)?;
     Ok((distance(q, p)?, q))
