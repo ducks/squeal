@@ -232,6 +232,62 @@ impl<'a> Inputs<'a> {
         }
     }
 
+    // A direct lookup with at most one matching row can be left for the
+    // final recheck while later equijoin keys are probed. Do not bypass a
+    // possible cardinality error or functions with observable side effects.
+    pub(super) fn simple_lookup(&self, slot: usize) -> bool {
+        let Some(plan) = self.plans.get(slot) else {
+            return false;
+        };
+        let [
+            SourcePlan {
+                kind: SourceKind::Table(table, _),
+                ..
+            },
+        ] = plan.plans.as_slice()
+        else {
+            return false;
+        };
+        let Some(Bound {
+            kind: Kind::Binary(op, a, b),
+            ..
+        }) = &plan.filter
+        else {
+            return false;
+        };
+        let (Kind::Column(i), Kind::Literal(value @ Value::Text(_))) = (&a.kind, &b.kind) else {
+            return false;
+        };
+        op == "="
+            && matches!(a.ty, Type::Name | Type::Text)
+            && a.ty == b.ty
+            && plan.outer_parameters.is_empty()
+            && plan.aggregates.is_empty()
+            && plan.group_by.is_empty()
+            && plan.having.is_none()
+            && plan.window.is_none()
+            && plan.order.is_empty()
+            && plan.offset.is_none()
+            && plan.count.is_none()
+            && plan.union.is_none()
+            && plan.memberships.is_empty()
+            && matches!(
+                plan.projections.as_slice(),
+                [Bound {
+                    kind: Kind::Column(_),
+                    ty: Type::Oid,
+                    ..
+                }]
+            )
+            && table
+                .rows
+                .iter()
+                .filter(|row| &row[*i] == value)
+                .take(2)
+                .count()
+                <= 1
+    }
+
     fn groups(
         &self,
         slot: usize,

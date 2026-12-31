@@ -366,30 +366,6 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
             })
         })
         .collect();
-    for (class, label, family, input) in [
-        (10077, "range_ops", 3903, 3831),
-        (10081, "multirange_ops", 4225, 4537),
-    ] {
-        match name {
-            "pg_opclass" => rows.push(vec![
-                oid(class),
-                oid(HASH_AM),
-                Value::Text(label.into()),
-                oid(11),
-                oid(family),
-                oid(input),
-                Value::Bool(true),
-                oid(0),
-            ]),
-            "pg_opfamily" => rows.push(vec![
-                oid(family),
-                oid(HASH_AM),
-                Value::Text(label.into()),
-                oid(11),
-            ]),
-            _ => {}
-        }
-    }
     if let Some(g) = &catalog.enum_types().scalar_gin {
         for (id, (label, input, ops)) in g.classes() {
             let ty = oid(input as u32);
@@ -432,7 +408,62 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
             }
         }
     }
-    btree_class::append(name, &mut rows);
+    match name {
+        "pg_opfamily" => {
+            for &(id, method, label) in operator_data::FAMILIES {
+                rows.push(vec![
+                    oid(id),
+                    oid(method),
+                    Value::Text(label.into()),
+                    oid(11),
+                ]);
+            }
+        }
+        "pg_amop" => {
+            for &[id, family, left, right, strategy, operator, method, sort] in
+                operator_data::STRATEGIES
+            {
+                rows.push(vec![
+                    oid(id),
+                    oid(family),
+                    oid(left),
+                    oid(right),
+                    Value::Integer(strategy.into()),
+                    Value::Byte(if sort == 0 { b's' } else { b'o' }),
+                    oid(operator),
+                    oid(method),
+                    oid(sort),
+                ]);
+            }
+        }
+        "pg_opclass" => {
+            for &(label, default, [id, method, family, input, key]) in operator_data::CLASSES {
+                rows.push(vec![
+                    oid(id),
+                    oid(method),
+                    Value::Text(label.into()),
+                    oid(11),
+                    oid(family),
+                    oid(input),
+                    Value::Bool(default),
+                    oid(key),
+                ]);
+            }
+        }
+        "pg_amproc" => {
+            for &[id, family, left, right, num, proc] in operator_data::PROCEDURES {
+                rows.push(vec![
+                    oid(id),
+                    oid(family),
+                    oid(left),
+                    oid(right),
+                    Value::Integer(num.into()),
+                    Value::Procedure(proc),
+                ]);
+            }
+        }
+        _ => {}
+    }
     column_catalogs::relation(name, fields, rows)
 }
 
