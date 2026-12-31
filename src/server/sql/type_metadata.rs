@@ -192,15 +192,17 @@ pub(super) fn name(oid: u32) -> Option<&'static str> {
         .map(|i| data::ROUTINES[i].1)
 }
 
+pub(super) fn raw_signatures() -> impl Iterator<Item = (u32, &'static str, &'static str)> {
+    data::ROUTINES.iter().map(|p| (p.0, p.1, p.8))
+}
+
+pub(super) fn argument_ids(args: &str) -> impl Iterator<Item = u32> {
+    args.split_ascii_whitespace()
+        .map(|oid| oid.parse().expect("catalog argument OID"))
+}
+
 pub(super) fn signatures() -> impl Iterator<Item = (u32, &'static str, impl Iterator<Item = u32>)> {
-    data::ROUTINES.iter().map(|p| {
-        (
-            p.0,
-            p.1,
-            p.8.split_ascii_whitespace()
-                .map(|oid| oid.parse().expect("catalog argument OID")),
-        )
-    })
+    raw_signatures().map(|(id, name, args)| (id, name, argument_ids(args)))
 }
 
 pub(super) fn lookup(name: &str) -> Option<u32> {

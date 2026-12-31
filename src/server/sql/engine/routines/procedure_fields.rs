@@ -22,6 +22,8 @@ fn array(element: Element, values: Vec<Value>) -> Value {
 fn builtin_args(oid: u32) -> (&'static [i64], &'static [u8], &'static [&'static str]) {
     match oid {
         3971 | 3987 => (&[2281, 2276], b"iv", &[]),
+        3217 | 3940 => (&[3802, 1009], b"iv", &["from_json", "path_elems"]),
+        3951 | 3953 => (&[114, 1009], b"iv", &["from_json", "path_elems"]),
         6212 => (&[], b"", &["mean", "stddev"]),
         6339..=6341 => (&[], b"", &["min", "max"]),
         3538 => (&[], b"", &["value", "delimiter"]),
@@ -110,6 +112,8 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
     let sig = definition.and_then(|d| d.sql.as_ref());
     if let Some(element) = sig.and_then(Signature::variadic_element) {
         row[15] = Value::Integer(element.oid().into());
+    } else if matches!(oid, 3217 | 3940 | 3951 | 3953) {
+        row[15] = Value::Integer(25);
     }
     let library = sig
         .and_then(|s| s.module.as_deref())

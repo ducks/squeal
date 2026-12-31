@@ -79,11 +79,15 @@ def extract(client):
     ids.update((6236, 6380))
     output.extend(['];', '#[rustfmt::skip]', 'pub(super) const ROUTINES: &[Routine] = &['])
     # Builtin leakproof, large-object and B-tree equal-image functions,
-    # plus scalar aliases sharing an implementation across different types.
+    # plus operator functions with independent comments and scalar aliases
+    # sharing an implementation across different types.
     # Constructors depend on per-range descriptors rather than aliases.
     extra = get("""SELECT oid, prosupport::oid FROM pg_proc p
                    WHERE pronamespace = 11 AND prolang = 12 AND prokind = 'f'
                      AND NOT proretset AND (proleakproof OR prosrc ~ '^be_lo'
+                     OR oid IN (SELECT o.oprcode FROM pg_operator o JOIN pg_description d
+                                ON d.classoid=1255 AND d.objoid=o.oprcode AND d.objsubid=0
+                                WHERE d.description <> 'implementation of ' || o.oprname || ' operator')
                      OR oid IN (SELECT amproc FROM pg_amproc JOIN pg_opfamily
                                 ON amprocfamily=pg_opfamily.oid
                                 WHERE opfmethod=403 AND amprocnum=4)

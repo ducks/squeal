@@ -1,0 +1,15 @@
+what = "Link built-in operators to procedure descriptions and render overloaded aggregate identities."
+why = "The pinned procedure catalog must resolve operator implementation links and overloaded signatures."
+how = "Generate descriptors from PostgreSQL 18.7 and compare linked metadata and regprocedure output."
+backup = "Keep missing execution or validation behavior explicit."
+[context]
+id = "605-operator-procs"
+status = "complete"
+branch = "feat/operator-procs-605"
+depends_on = ["598-operator-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare descriptions and overloaded aggregate identities against the pinned catalog."]
+validation = ["cargo build --bin squeal && python3 tests/operator_procs.py","make lint"]
+evidence = ["docs/OPERATOR-PROCS.md"]

@@ -116,7 +116,7 @@ impl Alias {
         let builtins = matches!(schema, "" | "pg_catalog");
         if self == Self::Procedure {
             if builtins {
-                for (id, proc_name, types) in super::type_metadata::signatures() {
+                for (id, proc_name, types) in catalog_signatures() {
                     if name == proc_name && types.eq(args.iter().copied()) {
                         return Ok(id);
                     }
@@ -201,7 +201,7 @@ impl Alias {
                 return super::regclass::quote(name);
             }
         } else if self == Self::Procedure {
-            if let Some((_, name, args)) = super::type_metadata::signatures().find(|p| p.0 == oid) {
+            if let Some((_, name, args)) = catalog_signatures().find(|p| p.0 == oid) {
                 let types = args
                     .map(|id| super::regtype::output(id, c))
                     .collect::<Vec<_>>()
@@ -365,4 +365,10 @@ pub fn resolve(input: Value, target: Type, soft: bool, c: EvaluationContext) -> 
         }
         r => r,
     }
+}
+
+fn catalog_signatures() -> impl Iterator<Item = (u32, &'static str, impl Iterator<Item = u32>)> {
+    super::type_metadata::raw_signatures()
+        .chain(super::aggregate_catalog::signatures())
+        .map(|(id, name, args)| (id, name, super::type_metadata::argument_ids(args)))
 }
