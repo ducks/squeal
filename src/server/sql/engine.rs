@@ -4960,14 +4960,7 @@ impl PreparedSelect<'_> {
                 }
                 std::cmp::Ordering::Equal
             };
-            if results
-                .first()
-                .is_some_and(|(_, keys, _)| matches!(keys.as_slice(), [Value::Inet(_)]))
-            {
-                super::network::short_sort(&mut results, compare)
-            } else {
-                results.sort_by(compare)
-            }
+            super::order::sort(&mut results, order, projections, compare);
         }
         if *distinct && physical.is_some() && groups.is_none() {
             // The plan requires the sort keys to cover all distinct columns.

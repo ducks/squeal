@@ -149,3 +149,130 @@ impl Key {
         }
     }
 }
+
+// Use bound key types so leading NULLs cannot change the algorithm.
+pub(super) fn sort<T>(
+    rows: &mut [T],
+    keys: &[(Key, bool)],
+    projections: &[Bound],
+    cmp: impl Fn(&T, &T) -> std::cmp::Ordering + Copy,
+) {
+    let kind = |key: &Key| match key {
+        Key::Expression(expr) => expr.ty,
+        Key::Output(i) => projections[*i].ty,
+    };
+    let partitioned = match keys {
+        [(key, _)] => kind(key) == Type::Inet,
+        [_, _, ..] => keys
+            .iter()
+            .all(|(key, _)| matches!(kind(key), Type::Float4 | Type::Float8)),
+        [] => return,
+    };
+    if partitioned {
+        partition_sort(rows, cmp)
+    } else {
+        rows.sort_by(cmp)
+    }
+}
+
+// PostgreSQL 18.7 sort_template.h packs ties into the middle partition.
+// Above 40 elements the pivot is a median of three sample medians.
+fn partition_sort<T>(mut rows: &mut [T], cmp: impl Fn(&T, &T) -> std::cmp::Ordering + Copy) {
+    loop {
+        let n = rows.len();
+        if n < 7 {
+            rows.sort_by(cmp);
+            return;
+        }
+        if rows.is_sorted_by(|a, b| cmp(a, b).is_le()) {
+            return;
+        }
+        let m = n / 2;
+        let last = n - 1;
+        let lt = |a: usize, b: usize| cmp(&rows[a], &rows[b]).is_lt();
+        let median = |a, b, c| {
+            if lt(a, b) {
+                if lt(b, c) {
+                    b
+                } else if lt(a, c) {
+                    c
+                } else {
+                    a
+                }
+            } else if lt(c, b) {
+                b
+            } else if lt(a, c) {
+                a
+            } else {
+                c
+            }
+        };
+        let pivot = if n == 7 {
+            m
+        } else if n <= 40 {
+            median(0, m, last)
+        } else {
+            let d = n / 8;
+            median(
+                median(0, d, 2 * d),
+                median(m - d, m, m + d),
+                median(last - 2 * d, last - d, last),
+            )
+        };
+        rows.swap(0, pivot);
+        let (mut a, mut b, mut c, mut d) = (1, 1, n - 1, n - 1);
+        loop {
+            while b <= c {
+                let ord = cmp(&rows[b], &rows[0]);
+                if ord.is_gt() {
+                    break;
+                }
+                if ord.is_eq() {
+                    rows.swap(a, b);
+                    a += 1;
+                }
+                b += 1;
+            }
+            while b <= c {
+                let ord = cmp(&rows[c], &rows[0]);
+                if ord.is_lt() {
+                    break;
+                }
+                if ord.is_eq() {
+                    rows.swap(c, d);
+                    d -= 1;
+                }
+                c -= 1;
+            }
+            if b > c {
+                break;
+            }
+            rows.swap(b, c);
+            b += 1;
+            c -= 1;
+        }
+        let left = b - a;
+        let right = d - c;
+        let k = a.min(left);
+        for i in 0..k {
+            rows.swap(i, b - k + i)
+        }
+        let k = (n - 1 - d).min(right);
+        for i in 0..k {
+            rows.swap(b + i, n - k + i)
+        }
+
+        // Only recurse into the smaller partition, bounding stack use even
+        // when the pivot repeatedly lands near one edge.
+        let (prefix, hi) = rows.split_at_mut(n - right);
+        let lo = &mut prefix[..left];
+        let (small, large) = if left <= right { (lo, hi) } else { (hi, lo) };
+        if small.len() > 1 {
+            partition_sort(small, cmp);
+        }
+        if large.len() <= 1 {
+            return;
+        }
+        rows = large;
+    }
+}
