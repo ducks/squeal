@@ -190,6 +190,16 @@ impl Settings {
         self.lock_timeout.millis
     }
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
+        use super::date::{Order, Style};
+        let (style, order) = self
+            .date_style
+            .split_once(", ")
+            .expect("validated DateStyle");
+        let order = match order {
+            "DMY" => Order::Dmy,
+            "YMD" => Order::Ymd,
+            _ => Order::Mdy,
+        };
         super::types::EvaluationContext {
             backend_pid: 0,
             resolver: None,
@@ -239,12 +249,13 @@ impl Settings {
             iso_interval: self.interval_style == "iso_8601",
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.interval_style == "postgres_verbose",
-            date_order: match self.date_style.split_once(", ").map(|(_, o)| o) {
-                Some("DMY") => super::date::Order::Dmy,
-                Some("YMD") => super::date::Order::Ymd,
-                _ => super::date::Order::Mdy,
+            date_order: order,
+            date_style: match style {
+                "Postgres" => Style::Postgres(order),
+                "SQL" => Style::Sql(order),
+                "German" => Style::German,
+                _ => Style::Iso,
             },
-            postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self
                 .extra_float_digits
                 .parse()
@@ -745,42 +756,30 @@ impl Settings {
                 let mut style = None;
                 let mut order = None;
                 for part in lower.split(',').map(str::trim) {
-                    match part {
-                        "iso" | "postgres" | "sql" | "german" => {
-                            if style.replace(part).is_some() {
-                                return Err(invalid());
-                            }
-                        }
-                        "mdy" | "dmy" | "ymd" => {
-                            if order.replace(part).is_some() {
-                                return Err(invalid());
-                            }
-                        }
+                    let (slot, option) = match part {
+                        "iso" => (&mut style, "ISO"),
+                        "postgres" => (&mut style, "Postgres"),
+                        "sql" => (&mut style, "SQL"),
+                        "german" => (&mut style, "German"),
+                        "mdy" | "us" | "noneuro" | "noneuropean" => (&mut order, "MDY"),
+                        "dmy" | "euro" | "european" => (&mut order, "DMY"),
+                        "ymd" => (&mut order, "YMD"),
                         _ => return Err(invalid()),
+                    };
+                    if slot.replace(option).is_some_and(|old| old != option) {
+                        return Err(invalid());
                     }
                 }
-                if matches!(style, Some("sql" | "german")) {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only ISO and Postgres date styles are supported",
-                    ));
-                }
-                let style = match style {
-                    Some("iso") => "ISO",
-                    Some("postgres") => "Postgres",
-                    None if self.date_style.starts_with("ISO") => "ISO",
-                    None => "Postgres",
-                    _ => unreachable!("validated date style"),
-                };
-                let order = order
-                    .map(str::to_ascii_uppercase)
-                    .unwrap_or_else(|| self.date_style.split_once(", ").unwrap().1.to_string());
-                if style == "Postgres" && order == "DMY" {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "Postgres date display does not support DMY order",
-                    ));
-                }
+                let (previous_style, previous_order) = self
+                    .date_style
+                    .split_once(", ")
+                    .expect("validated DateStyle");
+                let order = order.unwrap_or(if style == Some("German") {
+                    "DMY"
+                } else {
+                    previous_order
+                });
+                let style = style.unwrap_or(previous_style);
                 self.date_style = format!("{style}, {order}");
             }
             "search_path" => {
@@ -989,11 +988,8 @@ mod tests {
         current.assign("DateStyle", "Postgres, MDY").unwrap();
         let before = current.clone();
         assert_eq!(
-            current
-                .assign("DateStyle", "Postgres, DMY")
-                .unwrap_err()
-                .code,
-            "0A000"
+            current.assign("DateStyle", "DMY, MDY").unwrap_err().code,
+            "22023"
         );
         assert_eq!(
             current

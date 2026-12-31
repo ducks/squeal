@@ -1,3 +1,4 @@
+use super::date::{Order, Style};
 pub(super) mod calendar_input;
 use super::types::*;
 
@@ -230,7 +231,7 @@ pub fn round(value: i64, precision: Option<u8>) -> Result<i64> {
     Ok(rounded)
 }
 
-pub fn output(value: i64, postgres_style: bool) -> String {
+pub fn output(value: i64, style: Style) -> String {
     assert!(valid(value), "invalid timestamp reached output");
     if value == i64::MIN {
         return "-infinity".into();
@@ -238,11 +239,11 @@ pub fn output(value: i64, postgres_style: bool) -> String {
     if value == i64::MAX {
         return "infinity".into();
     }
-    output_local(value, postgres_style)
+    output_local(value, style)
 }
 
 // A displayed local date can cross the UTC input boundary by one day.
-pub(super) fn output_local(value: i64, postgres_style: bool) -> String {
+pub(super) fn output_local(value: i64, style: Style) -> String {
     let julian = value.div_euclid(DAY) + EPOCH_JULIAN;
     let time = value.rem_euclid(DAY);
     let (year, month, day) = julian_to_date(julian);
@@ -257,18 +258,20 @@ pub(super) fn output_local(value: i64, postgres_style: bool) -> String {
         time.push_str(fraction.trim_end_matches('0'));
     }
     let display_year = if year <= 0 { 1 - year } else { year };
-    let mut result = if postgres_style {
+    let mut result = if let Style::Postgres(order) = style {
         let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         let months = [
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
-        format!(
-            "{} {} {day:02} {time} {display_year:04}",
-            weekdays[((julian + 1) % 7) as usize],
-            months[(month - 1) as usize]
-        )
+        let weekday = weekdays[(julian + 1).rem_euclid(7) as usize];
+        let month = months[(month - 1) as usize];
+        if order == Order::Dmy {
+            format!("{weekday} {day:02} {month} {time} {display_year:04}")
+        } else {
+            format!("{weekday} {month} {day:02} {time} {display_year:04}")
+        }
     } else {
-        format!("{display_year:04}-{month:02}-{day:02} {time}")
+        format!("{} {time}", style.calendar(display_year, month, day))
     };
     if year <= 0 {
         result.push_str(" BC");
@@ -347,7 +350,7 @@ mod tests {
             ("294276-12-31 23:59:59.999999", END_TIMESTAMP - 1),
         ] {
             assert_eq!(input(text).unwrap(), expected, "{text}");
-            assert_eq!(output(expected, false), text);
+            assert_eq!(output(expected, Style::Iso), text);
         }
         for text in [
             "0001-01-01 00:00:00 BC",
@@ -355,7 +358,7 @@ mod tests {
             "2000-02-29 12:34:56.1234",
             "2400-02-29 00:00:00",
         ] {
-            assert_eq!(output(input(text).unwrap(), false), text);
+            assert_eq!(output(input(text).unwrap(), Style::Iso), text);
         }
         assert_eq!(
             input("2000-02-28 24:00").unwrap(),
@@ -416,7 +419,7 @@ mod tests {
             assert_eq!(round(value, Some(precision)).unwrap(), expected);
         }
         for value in [i64::MIN, i64::MAX] {
-            assert_eq!(input(&output(value, false)).unwrap(), value);
+            assert_eq!(input(&output(value, Style::Iso)).unwrap(), value);
             assert_eq!(round(value, Some(0)).unwrap(), value);
             assert!(valid(value));
         }
@@ -426,13 +429,19 @@ mod tests {
         assert!(!valid(END_TIMESTAMP + 1));
         assert_eq!(round(END_TIMESTAMP - 1, Some(0)).unwrap(), END_TIMESTAMP);
         assert_eq!(round(END_TIMESTAMP, Some(0)).unwrap(), END_TIMESTAMP);
-        assert_eq!(output(END_TIMESTAMP, false), "294277-01-01 00:00:00");
+        assert_eq!(output(END_TIMESTAMP, Style::Iso), "294277-01-01 00:00:00");
         assert_eq!(round(0, Some(7)).unwrap_err().code, "22023");
     }
 
     #[test]
     fn postgres_style_includes_weekday_and_preserves_fraction() {
-        assert_eq!(output(0, true), "Sat Jan 01 00:00:00 2000");
-        assert_eq!(output(-1, true), "Fri Dec 31 23:59:59.999999 1999");
+        assert_eq!(
+            output(0, Style::Postgres(Order::Mdy)),
+            "Sat Jan 01 00:00:00 2000"
+        );
+        assert_eq!(
+            output(-1, Style::Postgres(Order::Mdy)),
+            "Fri Dec 31 23:59:59.999999 1999"
+        );
     }
 }

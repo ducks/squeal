@@ -268,6 +268,7 @@ pub(super) fn typed_expression(
                 name
             }
         }
+        Kind::Literal(Value::Date(_)) => result_expression(expr, context)?,
         Kind::Literal(Value::Scalar(
             crate::sql::discovery::Kind::Point
             | crate::sql::discovery::Kind::Box

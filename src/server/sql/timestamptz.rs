@@ -1,3 +1,4 @@
+use super::date::Style;
 use super::{timestamp, timezone::TimeZone, types::*};
 
 pub fn valid(value: i64) -> bool {
@@ -202,19 +203,19 @@ pub(super) fn interpret(local: i64, name: &str, context: EvaluationContext) -> R
     Ok(value)
 }
 
-pub fn output(value: i64, zone: TimeZone, postgres_style: bool) -> String {
+pub fn output(value: i64, zone: TimeZone, style: Style) -> String {
     assert!(valid(value), "invalid timestamptz reached output");
     if value == i64::MIN || value == i64::MAX {
-        return timestamp::output(value, postgres_style);
+        return timestamp::output(value, style);
     }
     let (offset, abbreviation) = zone.offset(value).expect("bounded stored timestamptz");
     let local = value + i64::from(offset) * 1_000_000;
-    let mut result = timestamp::output_local(local, postgres_style);
+    let mut result = timestamp::output_local(local, style);
     let bc = result.ends_with(" BC");
     if bc {
         result.truncate(result.len() - 3);
     }
-    if postgres_style {
+    if style != Style::Iso {
         result.push(' ');
         result.push_str(&abbreviation);
     } else {
@@ -279,8 +280,10 @@ mod tests {
         );
         for zone in [TimeZone::Utc, TimeZone::LosAngeles] {
             for value in [MIN, END - 1, i64::MIN, i64::MAX] {
-                assert!(!output(value, zone, false).is_empty());
-                assert!(!output(value, zone, true).is_empty());
+                assert!(!output(value, zone, Style::Iso).is_empty());
+                assert!(
+                    !output(value, zone, Style::Postgres(crate::sql::date::Order::Mdy)).is_empty()
+                );
             }
         }
         assert_eq!(validate_input(MIN - 1).unwrap_err().code, "22008");
@@ -310,7 +313,7 @@ mod tests {
             TimeZone::Utc,
         ] {
             for value in [MIN, MIN + 1, MIN + 86_400_000_000 - 1] {
-                let text = output(value, zone, false);
+                let text = output(value, zone, Style::Iso);
                 assert_eq!(input(&text, TimeZone::Utc).unwrap(), value, "{text}");
             }
         }
@@ -351,7 +354,7 @@ mod tests {
         ] {
             let value = input(local, TimeZone::LosAngeles).unwrap();
             assert_eq!(value, timestamp::input(utc).unwrap());
-            assert_eq!(output(value, TimeZone::LosAngeles, false), rendered);
+            assert_eq!(output(value, TimeZone::LosAngeles, Style::Iso), rendered);
         }
     }
 
