@@ -3,13 +3,13 @@ use super::circle::distance;
 use super::spatial::{add, divide, multiply};
 use super::*;
 
-type Line = [Float8; 3];
-type Segment = [Point; 2];
+pub(super) type Line = [Float8; 3];
+pub(super) type Segment = [Point; 2];
 
 fn number(v: f64) -> Float8 {
     Float8::new(v)
 }
-fn zero(x: Float8) -> bool {
+pub(super) fn zero(x: Float8) -> bool {
     close(x.get(), 0.)
 }
 fn canonical(x: Float8) -> Float8 {
@@ -27,7 +27,7 @@ fn through([x, y]: Point, slope: Float8) -> Result<Line> {
     Ok([slope, m, canonical(y.subtract(multiply(slope, x)?)?)])
 }
 
-fn crossing([a, b, c]: Line, [u, v, w]: Line) -> Result<Option<Point>> {
+pub(super) fn crossing([a, b, c]: Line, [u, v, w]: Line) -> Result<Option<Point>> {
     if zero(b) {
         return if zero(v) {
             Ok(None)
@@ -46,7 +46,7 @@ fn crossing([a, b, c]: Line, [u, v, w]: Line) -> Result<Option<Point>> {
     Ok(Some([canonical(x), canonical(y)]))
 }
 
-fn on_line(line: Line, p: Point) -> Result<bool> {
+pub(super) fn on_line(line: Line, p: Point) -> Result<bool> {
     let [a, b, c] = line;
     Ok(zero(add(add(multiply(a, p[0])?, multiply(b, p[1])?)?, c)?))
 }
@@ -73,7 +73,7 @@ fn on_segment([a, b]: Segment, p: Point) -> Result<bool> {
     ))
 }
 
-fn segment_slope([[x, y], [u, v]]: Segment, normal: bool) -> Result<Float8> {
+pub(super) fn segment_slope([[x, y], [u, v]]: Segment, normal: bool) -> Result<Float8> {
     if close(x.get(), u.get()) {
         return Ok(number(if normal { 0. } else { f64::INFINITY }));
     }
@@ -87,28 +87,37 @@ fn segment_slope([[x, y], [u, v]]: Segment, normal: bool) -> Result<Float8> {
     }
 }
 
-// Snap intersections to a matching endpoint. If the perpendicular misses,
-// choose the endpoint nearest to it, breaking ties toward the second.
-fn closest_to_line(segment: Segment, line: Line) -> Result<Point> {
-    let [a, b] = segment;
-    if let Some(q) = crossing(through(a, segment_slope(segment, false)?)?, line)? {
-        if on_segment(segment, q)? {
-            for pt in segment {
-                if spatial::equal(pt, q) {
-                    return Ok(pt);
-                }
-            }
-            return Ok(q);
-        }
+// Snap intersections to matching endpoints to avoid rounding residue.
+pub(super) fn segment_crossing(segment: Segment, line: Line) -> Result<Option<Point>> {
+    let extended = through(segment[0], segment_slope(segment, false)?)?;
+    let Some(q) = crossing(extended, line)? else {
+        return Ok(None);
+    };
+    if !on_segment(segment, q)? {
+        return Ok(None);
     }
+    Ok(Some(
+        segment
+            .into_iter()
+            .find(|&pt| spatial::equal(pt, q))
+            .unwrap_or(q),
+    ))
+}
+
+// When the lines miss, break ties toward the second endpoint.
+pub(super) fn closest_to_line(segment: Segment, line: Line) -> Result<(Float8, Point)> {
+    if let Some(q) = segment_crossing(segment, line)? {
+        return Ok((number(0.), q));
+    }
+    let [a, b] = segment;
     let d = line_projection(line, a)?.0;
     let e = line_projection(line, b)?.0;
-    Ok(if d.get() < e.get() { a } else { b })
+    Ok(if d.get() < e.get() { (d, a) } else { (e, b) })
 }
 
 fn segment_projection(segment: Segment, p: Point) -> Result<(Float8, Point)> {
     let normal = through(p, segment_slope(segment, true)?)?;
-    let q = closest_to_line(segment, normal)?;
+    let (_, q) = closest_to_line(segment, normal)?;
     Ok((distance(q, p)?, q))
 }
 
