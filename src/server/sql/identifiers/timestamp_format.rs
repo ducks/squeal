@@ -7,6 +7,8 @@ use crate::sql::{
     types::*,
 };
 
+pub(super) mod input;
+
 const DAYS: [&str; 7] = [
     "Monday",
     "Tuesday",

@@ -7,6 +7,7 @@ use super::{
 
 mod formatting;
 mod timestamp_format;
+pub(super) use timestamp_format::input::parse as parse_datetime;
 
 const MAX_BYTES: usize = 1024 * 1024;
 
@@ -468,17 +469,7 @@ pub(super) fn evaluate(
             Ok(Value::Text(text.chars().skip(start).collect()))
         }
         (Function::ToDate, [Value::Text(input), Value::Text(mask)]) => {
-            if !mask.eq_ignore_ascii_case("YYYYMMDD") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "to_date supports the YYYYMMDD template",
-                ));
-            }
-            if input.len() != 8 || !input.bytes().all(|n| n.is_ascii_digit()) {
-                return Err(SqlError::new("22007", "expected eight digits for YYYYMMDD"));
-            }
-            super::date::input(&format!("{}-{}-{}", &input[..4], &input[4..6], &input[6..]))
-                .map(Value::Date)
+            parse_datetime(input, mask, context, true)
         }
         (Function::QuoteLiteral, [value]) => Ok(Value::Text(formatting::literal(
             &value
