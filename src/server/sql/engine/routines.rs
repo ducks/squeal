@@ -743,11 +743,26 @@ mod tests {
     #[test]
     fn count_limits_and_failed_replacement_leave_catalog_intact() {
         let mut catalog = Catalog::default();
-        for n in 0..super::super::super::routines::MAX_ROUTINES {
+        run(
+            "CREATE AGGREGATE sum_custom(int) (stype=int, sfunc=int4pl)",
+            &mut catalog,
+        )
+        .unwrap();
+        for n in 0..super::super::super::routines::MAX_ROUTINES - 1 {
             run(&format!("CREATE FUNCTION f{n}() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$"), &mut catalog).unwrap();
         }
         let before = serde_json::to_vec(&catalog).unwrap();
         assert_eq!(run("CREATE FUNCTION overflow() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$", &mut catalog).err().unwrap().code, "54000");
+        assert_eq!(
+            run(
+                "CREATE AGGREGATE overflow_agg(int) (stype=int,sfunc=int4pl)",
+                &mut catalog
+            )
+            .err()
+            .unwrap()
+            .code,
+            "54000"
+        );
         assert_eq!(run("CREATE OR REPLACE FUNCTION f0() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW;$$", &mut catalog).err().unwrap().code, "42601");
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
         let oid = catalog.function_oid("public", "f0", &[]);
