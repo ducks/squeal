@@ -203,6 +203,21 @@ impl Catalog {
         }
     }
 
+    // Dropping optional extended support leaves a storable class, but
+    // amvalidate requires a hash function for every operator input.
+    pub(super) fn hash_class_validity(&self) -> BTreeMap<u32, bool> {
+        let mut defaults = BTreeSet::new();
+        self.hash_classes
+            .iter()
+            .map(|class| {
+                (
+                    class.oid,
+                    class.support.is_some() && self.valid_hash_members(class, &mut defaults),
+                )
+            })
+            .collect()
+    }
+
     fn valid_hash_members(&self, class: &Definition, defaults: &mut BTreeSet<u32>) -> bool {
         let signature = class
             .support

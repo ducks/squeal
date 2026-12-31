@@ -1,0 +1,15 @@
+what = "Verify the unchanged opr_sanity regression."
+why = "Operator catalog, validation and query changes must work together with the earlier index fixtures."
+how = "Validate user-defined hash support signatures and compare three isolated runs and the full release schedule against milestone 603."
+backup = "Retain the conservative dependency policy and exclude partial matches."
+[context]
+id = "609-upstream-operator-sanity"
+status = "in_progress"
+branch = "feat/upstream-operator-sanity-609"
+depends_on = ["604-correlated-array","605-operator-procs","606-operator-exists","607-class-validation","608-index-column-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Verify unchanged opr_sanity and retain all 123 previously qualified matches."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/609-upstream-operator-sanity.json"]

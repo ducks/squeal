@@ -293,6 +293,13 @@ pub(super) fn evaluate(
             .enums
             .and_then(|r| r.scalar_gin.as_ref())
             .and_then(|g| g.validate_class(*id as u32))
+            .or_else(|| {
+                context
+                    .relations?
+                    .hash_class_validity
+                    .get(&(*id as u32))
+                    .copied()
+            })
             .or_else(|| super::engine::class_validation::validate(*id as u32))
             .map(Value::Bool)
             .ok_or_else(|| {

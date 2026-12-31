@@ -175,6 +175,7 @@ impl Catalog {
                 })
                 .collect(),
             partition_roots: self.partition_roots(),
+            hash_class_validity: self.hash_class_validity(),
             hash_keys: self.hash_keys(),
             routines: self.routines.clone(),
         }
