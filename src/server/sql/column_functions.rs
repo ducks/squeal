@@ -159,7 +159,13 @@ pub(super) fn evaluate(
             }
         }
         (Function::ObjDescription, Value::Integer(oid), Value::Text(class)) => {
-            if class == "pg_class" {
+            if class == "pg_proc" {
+                context
+                    .routines
+                    .and_then(|r| r.aggregates.get(&(oid as u32)))
+                    .and_then(|a| a.comment.clone())
+                    .map_or(Value::Null, Value::Text)
+            } else if class == "pg_class" {
                 context
                     .relations
                     .and_then(|r| r.comments.get(&(oid as u32)))
@@ -350,7 +356,10 @@ pub(super) fn format_type(
             format_type(kind.oid() as u32, None, context)?
         ));
     }
-    if let Some(super::array::Element::Enum(element, _)) = registry.enum_array(oid) {
+    if let Some(
+        super::array::Element::Enum(element, _) | super::array::Element::Composite(element, _),
+    ) = registry.enum_array(oid)
+    {
         return Ok(format!("{}[]", format_type(element, None, context)?));
     }
     if let Some(super::array::Element::Domain(d)) = registry.enum_array(oid) {

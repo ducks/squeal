@@ -250,10 +250,14 @@ impl Catalog {
                 "DROP CAST"
             }
             Ddl::DropFunction(name, args) => {
-                let Some([arg]) = args.as_deref() else {
-                    return Err(invalid());
-                };
-                let id = self.cast_function(&name, *arg)?;
+                let types = args.as_deref().ok_or_else(invalid)?;
+                let schema = self.function_schema(&name, context.search_path)?;
+                let id = self
+                    .function_oid(&schema, &name.name, types)
+                    .ok_or_else(|| {
+                        SqlError::new("42883", format!("function {name} does not exist"))
+                    })?;
+                staged.drop_dependent_aggregates(id, &mut dropped);
                 if let Some(types) = staged.enums.as_mut() {
                     types.base.casts.retain(|_, cast| {
                         if matches!(cast.method,Method::Function(f,_) if f==id) {

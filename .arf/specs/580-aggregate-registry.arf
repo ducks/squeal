@@ -1,0 +1,15 @@
+what = "Register persistent user aggregates, comments and function dependencies."
+why = "Declared aggregate functions need catalog identities and dependency checks."
+how = "Validate signatures and store declarations alongside routine metadata. Resolve catalog lookups by OID."
+backup = "Reject unsupported execution and unsafe dependencies explicitly."
+[context]
+id = "580-aggregate-registry"
+status = "complete"
+branch = "feat/aggregate-registry"
+depends_on = ["577-composite-arrays","578-variadic-routines","579-aggregate-signatures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_aggregate.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/aggregate_registry.py","make lint"]
+evidence = ["docs/AGGREGATE-REGISTRY.md"]

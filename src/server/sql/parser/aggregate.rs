@@ -27,25 +27,34 @@ pub(super) fn builtin_name(name: &str) -> bool {
     )
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ddl {
     Create(RelationName, Vec<Type>, Box<Options>, bool),
     Drop(RelationName, Vec<Type>),
-    Comment(RelationName, Vec<Type>),
+    Comment(RelationName, Vec<Type>, Option<String>),
+    Rename(RelationName, Vec<Type>, String),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Options {
-    state: Option<Type>,
-    transition: Option<RelationName>,
-    final_fn: Option<RelationName>,
-    init: Option<String>,
-    moving: Option<Type>,
-    forward: Option<RelationName>,
-    inverse: Option<RelationName>,
-    combine: Option<RelationName>,
-    serialize: Option<RelationName>,
-    deserialize: Option<RelationName>,
+    pub(in crate::sql) state: Option<Type>,
+    pub(in crate::sql) transition: Option<RelationName>,
+    pub(in crate::sql) final_fn: Option<RelationName>,
+    pub(in crate::sql) init: Option<String>,
+    pub(in crate::sql) moving: Option<Type>,
+    pub(in crate::sql) forward: Option<RelationName>,
+    pub(in crate::sql) inverse: Option<RelationName>,
+    pub(in crate::sql) combine: Option<RelationName>,
+    pub(in crate::sql) serialize: Option<RelationName>,
+    pub(in crate::sql) deserialize: Option<RelationName>,
+    pub(in crate::sql) direct: Option<usize>,
+    pub(in crate::sql) hypothetical: bool,
+    pub(in crate::sql) variadic: bool,
+    pub(in crate::sql) final_extra: bool,
+    pub(in crate::sql) final_modify: u8,
+    pub(in crate::sql) parallel: u8,
+    pub(in crate::sql) space: i32,
     legacy_missing: bool,
 }
 
@@ -70,24 +79,71 @@ impl Parser<'_> {
         self.datatype()
     }
 
-    fn aggregate_inputs(&mut self) -> Result<Vec<Type>> {
+    fn aggregate_inputs(&mut self, opts: &mut Options) -> Result<Vec<Type>> {
         let mut args = vec![];
-        if !self.eat("*") {
-            loop {
-                if args.len() == crate::sql::routines::MAX_ARGS {
-                    return Err(SqlError::new("54000", "too many aggregate arguments"));
-                }
-                if self.is("variadic") || self.is("order") {
-                    return Err(unsupported());
-                }
-                args.push(self.aggregate_type()?);
-                if !self.eat(",") {
-                    break;
+        if self.eat("*") {
+            self.expect(")")?;
+            return Ok(args);
+        }
+        loop {
+            if self.eat("order") {
+                self.expect("by")?;
+                if opts.direct.replace(args.len()).is_some() {
+                    return Err(self.fail("repeated ORDER BY"));
                 }
             }
+            let variadic = self.eat("variadic");
+            // A parameter name is optional. Prefer an actual type, including
+            // multi-token types like double precision, over a name.
+            let start = self.cursor;
+            let ty = match self.aggregate_type() {
+                Ok(ty) => ty,
+                Err(err) if err.code == "42704" && self.at_identifier() && !self.is("order") => {
+                    self.cursor = start;
+                    self.identifier()?;
+                    self.aggregate_type()?
+                }
+                Err(err) => return Err(err),
+            };
+            if variadic
+                && !matches!(
+                    ty,
+                    Type::Array(_) | Type::AnyArray | Type::AnyCompatibleArray | Type::Any
+                )
+            {
+                return Err(invalid("VARIADIC parameter must be an array"));
+            }
+            if opts.variadic {
+                // Variadic direct and ordered arguments share one catalog slot.
+                if !variadic || opts.direct != Some(args.len()) || args.last() != Some(&ty) {
+                    return Err(invalid(
+                        "VARIADIC parameter must be the last input parameter",
+                    ));
+                }
+                self.expect(")")?;
+                break;
+            }
+            if args.len() == crate::sql::routines::MAX_ARGS {
+                return Err(SqlError::new("54000", "too many aggregate arguments"));
+            }
+            opts.variadic = variadic;
+            args.push(ty);
+            if self.eat(")") {
+                break;
+            }
+            if !self.is("order") {
+                self.expect(",")?;
+            }
         }
-        self.expect(")")?;
         Ok(args)
+    }
+
+    fn aggregate_flag(&mut self) -> Result<bool> {
+        if !self.eat("=") || self.eat("true") {
+            return Ok(true);
+        }
+        self.expect("false")?;
+        Ok(false)
     }
 
     pub(super) fn create_aggregate(&mut self, replace: bool) -> Result<Statement> {
@@ -95,17 +151,23 @@ impl Parser<'_> {
         self.expect("(")?;
         let next = self.tokens.get(self.cursor + 1).map(|t| &t.kind);
         let legacy = matches!(next, Some(TokenKind::Symbol(s)) if s == "=");
+        let mut opts = Options {
+            parallel: b'u',
+            ..Options::default()
+        };
         let mut input = if legacy {
             None
         } else {
-            let args = self.aggregate_inputs()?;
+            let args = self.aggregate_inputs(&mut opts)?;
             self.expect("(")?;
             Some(args)
         };
-        let mut opts = Options::default();
+        opts.final_modify = if opts.direct.is_some() { b'w' } else { b'r' };
         loop {
             let option = self.identifier()?;
-            self.expect("=")?;
+            if !matches!(option.as_str(), "hypothetical" | "finalfunc_extra") {
+                self.expect("=")?;
+            }
             match option.as_str() {
                 "basetype" if legacy => {
                     let current = self.tokens.get(self.cursor).map(|t| &t.kind);
@@ -129,15 +191,36 @@ impl Parser<'_> {
                 "combinefunc" => opts.combine = Some(self.relation_name()?),
                 "serialfunc" => opts.serialize = Some(self.relation_name()?),
                 "deserialfunc" => opts.deserialize = Some(self.relation_name()?),
+                "sspace" => {
+                    opts.space = i32::try_from(self.sequence_integer()?)
+                        .map_err(|_| SqlError::new("22003", "integer out of range"))?
+                }
+                "hypothetical" => opts.hypothetical = self.aggregate_flag()?,
+                "finalfunc_extra" => opts.final_extra = self.aggregate_flag()?,
+                "finalfunc_modify" => {
+                    opts.final_modify = match self.identifier()?.as_str() {
+                        "read_only" => b'r',
+                        "shareable" => b's',
+                        "read_write" => b'w',
+                        _ => {
+                            return Err(SqlError::new(
+                                "42601",
+                                r#"parameter "finalfunc_modify" must be READ_ONLY, SHAREABLE, or READ_WRITE"#,
+                            ));
+                        }
+                    }
+                }
                 "parallel" => {
-                    if !matches!(
-                        self.identifier()?.as_str(),
-                        "safe" | "restricted" | "unsafe"
-                    ) {
-                        return Err(SqlError::new(
-                            "42601",
-                            "parameter \"parallel\" must be SAFE, RESTRICTED, or UNSAFE",
-                        ));
+                    opts.parallel = match self.identifier()?.as_str() {
+                        "safe" => b's',
+                        "restricted" => b'r',
+                        "unsafe" => b'u',
+                        _ => {
+                            return Err(SqlError::new(
+                                "42601",
+                                r#"parameter "parallel" must be SAFE, RESTRICTED, or UNSAFE"#,
+                            ));
+                        }
                     }
                 }
                 other if other.chars().any(char::is_uppercase) => {
@@ -174,12 +257,29 @@ impl Parser<'_> {
     pub(super) fn comment_aggregate(&mut self) -> Result<Statement> {
         let name = self.relation_name()?;
         self.expect("(")?;
-        let args = self.aggregate_inputs()?;
+        let args = self.aggregate_inputs(&mut Options::default())?;
         self.expect("is")?;
-        if !self.eat("null") {
-            self.string_literal()?;
-        }
-        Ok(Statement::AggregateDdl(Box::new(Ddl::Comment(name, args))))
+        let text = if self.eat("null") {
+            None
+        } else {
+            Some(self.string_literal()?)
+        };
+        Ok(Statement::AggregateDdl(Box::new(Ddl::Comment(
+            name, args, text,
+        ))))
+    }
+
+    pub(super) fn rename_aggregate(&mut self) -> Result<Statement> {
+        let name = self.relation_name()?;
+        self.expect("(")?;
+        let args = self.aggregate_inputs(&mut Options::default())?;
+        self.expect("rename")?;
+        self.expect("to")?;
+        Ok(Statement::AggregateDdl(Box::new(Ddl::Rename(
+            name,
+            args,
+            self.identifier()?,
+        ))))
     }
 
     pub(super) fn drop_aggregate(&mut self) -> Result<Statement> {
@@ -188,7 +288,7 @@ impl Parser<'_> {
         }
         let name = self.relation_name()?;
         self.expect("(")?;
-        let args = self.aggregate_inputs()?;
+        let args = self.aggregate_inputs(&mut Options::default())?;
         if !self.eat("cascade") {
             self.eat("restrict");
         }
@@ -197,12 +297,12 @@ impl Parser<'_> {
 }
 
 struct Function {
-    result: i32,
+    result: Type,
     strict: Option<bool>,
 }
 impl Function {
     fn check(&self, kind: &str, name: &RelationName, expected: Type) -> Result<()> {
-        if self.result != expected.oid() {
+        if self.result.oid() != expected.oid() {
             return Err(SqlError::new(
                 "42804",
                 format!(
@@ -222,9 +322,33 @@ fn support(
     args: &[Type],
 ) -> Result<Function> {
     if name.catalog_visible() {
-        if let Some((result, strict)) = crate::sql::aggregate_catalog::support(&name.name, args) {
+        use Type::*;
+        let builtin = match (name.name.as_str(), args) {
+            ("numeric_add", [Numeric, Numeric]) => Some((Numeric, true)),
+            ("numeric_out", [Numeric]) => Some((Cstring, true)),
+            ("ordered_set_transition" | "ordered_set_transition_multi", [Internal, _]) => {
+                Some((Internal, false))
+            }
+            ("percentile_disc_final", [Internal, Float8, ty]) => Some((*ty, false)),
+            ("rank_final", [Internal, Any]) => Some((Int8, false)),
+            _ => None,
+        };
+        if let Some((result, strict)) = builtin {
             return Ok(Function {
-                result: result as i32,
+                result,
+                strict: Some(strict),
+            });
+        }
+        if let Some((oid, strict)) = crate::sql::aggregate_catalog::support(&name.name, args) {
+            let result = args
+                .iter()
+                .copied()
+                .chain([Internal, AnyArray, AnyRange, AnyMultiRange, Numeric, Bytea])
+                .chain(crate::sql::functions::input_functions().map(|(ty, _)| ty))
+                .find(|ty| ty.oid() as u32 == oid)
+                .ok_or_else(unsupported)?;
+            return Ok(Function {
+                result,
                 strict: Some(strict),
             });
         }
@@ -248,10 +372,7 @@ fn support(
                         .map(|s| s.strict)
                 })
         };
-        return Ok(Function {
-            result: ty.oid(),
-            strict,
-        });
+        return Ok(Function { result: ty, strict });
     }
     if name.schema.is_none() && path == SearchPath::Public
         || name.schema.as_deref() == Some("public")
@@ -290,7 +411,7 @@ fn support(
                 ));
             }
             return Ok(Function {
-                result: sql.result.oid(),
+                result: sql.result,
                 strict: Some(sql.strict),
             });
         }
@@ -302,7 +423,7 @@ fn support(
 }
 
 impl Options {
-    fn validate(&self, catalog: &Catalog, path: SearchPath, input: &[Type]) -> Result<()> {
+    fn validate(&self, catalog: &Catalog, path: SearchPath, input: &[Type]) -> Result<Type> {
         let state = self
             .state
             .ok_or_else(|| invalid("aggregate stype must be specified"))?;
@@ -340,13 +461,43 @@ impl Options {
                 ));
             }
         }
+        let direct = self.direct.unwrap_or(0);
+        if direct > input.len()
+            || self.direct == Some(input.len()) && (!self.variadic || input.is_empty())
+        {
+            return Err(invalid("invalid number of aggregate direct arguments"));
+        }
+        if self.direct.is_some() && self.variadic && input.last() != Some(&Type::Any) {
+            return Err(SqlError::new(
+                "0A000",
+                "a variadic ordered-set aggregate must use VARIADIC type ANY",
+            ));
+        }
+        if self.hypothetical {
+            if self.direct.is_none() {
+                return Err(invalid("only ordered-set aggregates can be hypothetical"));
+            }
+            let n = input.len() - direct;
+            if n != 0
+                && (self.variadic || direct < n || input[direct - n..direct] != input[direct..])
+            {
+                return Err(invalid(
+                    "a hypothetical-set aggregate must have direct arguments matching its aggregated arguments",
+                ));
+            }
+        }
+        let aggregated = if self.direct == Some(input.len()) {
+            &input[direct - 1..]
+        } else {
+            &input[direct..]
+        };
         let lookup = |name: &RelationName, args: &[Type]| support(catalog, path, name, args);
         let check_transition = |ty: Type, func: &RelationName, init: bool| {
             let mut args = vec![ty];
-            args.extend_from_slice(input);
+            args.extend_from_slice(aggregated);
             let f = lookup(func, &args)?;
             f.check("transition", func, ty)?;
-            if f.strict == Some(true) && !init && input.first() != Some(&ty) {
+            if f.strict == Some(true) && !init && aggregated.first() != Some(&ty) {
                 return Err(invalid(
                     "must not omit initial value when transition function is strict and transition type is not compatible with input type",
                 ));
@@ -366,9 +517,23 @@ impl Options {
                 ));
             }
         }
-        if let Some(name) = &self.final_fn {
-            lookup(name, &[state])?;
-        }
+        let result = if let Some(name) = &self.final_fn {
+            let mut args = vec![state];
+            args.extend_from_slice(if self.final_extra {
+                input
+            } else {
+                &input[..direct]
+            });
+            let f = lookup(name, &args)?;
+            if self.final_extra && f.strict == Some(true) {
+                return Err(invalid(
+                    "final function with extra arguments must not be declared STRICT",
+                ));
+            }
+            f.result
+        } else {
+            state
+        };
         if let Some(name) = &self.combine {
             lookup(name, &[state, state])?.check("combine", name, state)?;
         }
@@ -376,7 +541,7 @@ impl Options {
             lookup(s, &[state])?.check("serialization", s, Type::Bytea)?;
             lookup(d, &[Type::Bytea, state])?.check("deserialization", d, state)?;
         }
-        Ok(())
+        Ok(result)
     }
 }
 
@@ -387,18 +552,18 @@ impl Ddl {
             .unwrap_or_else(unsupported)
     }
 
-    fn validate(&self, catalog: &Catalog, path: SearchPath) -> Result<()> {
+    pub(in crate::sql) fn validate(&self, catalog: &Catalog, path: SearchPath) -> Result<Type> {
         match self {
             Self::Create(name, args, opts, replace) => {
                 let schema = catalog.function_schema(name, path)?;
-                opts.validate(catalog, path, args)?;
+                let result = opts.validate(catalog, path, args)?;
                 if *replace && catalog.function_oid(&schema, &name.name, args).is_some() {
                     return Err(SqlError::new("42809", "cannot change routine kind")
                         .detail(format!("\"{}\" is a function.", name.name)));
                 }
-                Ok(())
+                Ok(result)
             }
-            Self::Drop(name, args) | Self::Comment(name, args) => {
+            Self::Drop(name, args) | Self::Rename(name, args, _) | Self::Comment(name, args, _) => {
                 if resolve(catalog, path, name, args)?.is_some() {
                     return Err(SqlError::new(
                         "42809",
@@ -422,5 +587,86 @@ impl Ddl {
                 ))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod aggregate_signatures {
+    use super::*;
+
+    fn ddl(sql: &str) -> Ddl {
+        let Statement::AggregateDdl(ddl) = parse(sql).unwrap() else {
+            panic!("expected aggregate definition")
+        };
+        *ddl
+    }
+
+    #[test]
+    fn ordered_inputs_and_options() {
+        let command = ddl(
+            "CREATE AGGREGATE quantile(double precision ORDER BY anyelement) (stype=internal, sfunc=ordered_set_transition, finalfunc=percentile_disc_final, finalfunc_extra=true, finalfunc_modify=read_write)",
+        );
+        assert_eq!(
+            command
+                .validate(&Catalog::default(), SearchPath::Public)
+                .unwrap(),
+            Type::AnyElement
+        );
+        let Ddl::Create(_, args, opts, _) = command else {
+            panic!()
+        };
+        assert_eq!(args, [Type::Float8, Type::AnyElement]);
+        assert_eq!(opts.direct, Some(1));
+        assert_eq!(opts.final_modify, b'w');
+        assert!(opts.final_extra);
+        let bytes = serde_json::to_vec(&opts).unwrap();
+        assert_eq!(serde_json::from_slice::<Options>(&bytes).unwrap(), *opts);
+    }
+
+    #[test]
+    fn variadic_identity_and_rename() {
+        let command = ddl(
+            r#"CREATE AGGREGATE position_in(VARIADIC "any" ORDER BY VARIADIC "any") (stype=internal, sfunc=ordered_set_transition_multi, finalfunc=rank_final, finalfunc_extra, hypothetical)"#,
+        );
+        assert_eq!(
+            command
+                .validate(&Catalog::default(), SearchPath::Public)
+                .unwrap(),
+            Type::Int8
+        );
+        let Ddl::Create(_, args, opts, _) = command else {
+            panic!()
+        };
+        assert_eq!(args, [Type::Any]);
+        assert_eq!(opts.direct, Some(1));
+        assert!(opts.variadic && opts.hypothetical);
+        let rename = ddl(
+            r#"ALTER AGGREGATE position_in(VARIADIC "any" ORDER BY VARIADIC "any") RENAME TO place"#,
+        );
+        assert!(matches!(rename,Ddl::Rename(_,types,new) if types==args && new=="place"));
+        let variadic = ddl(
+            "CREATE AGGREGATE smallest(VARIADIC vals anyarray) (stype=anyelement, sfunc=state_fn)",
+        );
+        assert!(
+            matches!(variadic,Ddl::Create(_,types,opts,_) if types==[Type::AnyArray] && opts.variadic)
+        );
+    }
+
+    #[test]
+    fn return_type_and_metadata() {
+        let catalog = Catalog::default();
+        let validate = |sql| ddl(sql).validate(&catalog, SearchPath::Public);
+        assert_eq!(validate("CREATE AGGREGATE mean (sfunc=int4_avg_accum,basetype=int4,stype=_int8,finalfunc=int8_avg,initcond1='{0,0}')").unwrap(),Type::Numeric);
+        assert_eq!(validate("CREATE AGGREGATE mean(numeric) (sfunc=numeric_avg_accum,stype=internal,finalfunc=numeric_avg)").unwrap(),Type::Numeric);
+        assert_eq!(validate("CREATE AGGREGATE total(numeric) (sfunc=numeric_add,stype=numeric,finalfunc=numeric_out)").unwrap(),Type::Cstring);
+        let cmd = ddl(
+            "CREATE AGGREGATE total(numeric) (sfunc=numeric_add,stype=numeric,sspace=1024,parallel=restricted)",
+        );
+        assert!(
+            matches!(cmd,Ddl::Create(_,_,opts,_) if opts.space==1024 && opts.parallel==b'r' && opts.final_modify==b'r')
+        );
+        assert!(
+            matches!(ddl("COMMENT ON AGGREGATE total(numeric) IS 'total amount'"),Ddl::Comment(_,_,Some(s)) if s=="total amount")
+        );
     }
 }

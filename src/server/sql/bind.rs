@@ -2457,6 +2457,30 @@ fn bind_scalar(
                     )
                     .map_err(|e| e.at(expr.position));
             }
+            if let ("array_append", [array, item]) = (name.as_str(), args.as_slice()) {
+                let array = child(array)?;
+                let item = child(item)?;
+                let missing = || {
+                    SqlError::new(
+                        "42883",
+                        "array_append requires a compatible array and element",
+                    )
+                };
+                let element = match array.ty {
+                    Type::Array(e) => e,
+                    Type::Unknown => super::array::Element::resolve(item.ty, context.enums)
+                        .ok_or_else(missing)?,
+                    _ => return Err(missing()),
+                };
+                let ty = Type::Array(element);
+                let array = coerce_with_context(array, ty, context)?;
+                let item = coerce_with_context(item, element.ty(), context)?;
+                return Ok(Bound {
+                    kind: Kind::Binary(name.clone(), Box::new(array), Box::new(item)),
+                    ty,
+                    label: name.clone(),
+                });
+            }
             if matches!(name.as_str(), "makeaclitem" | "array_fill") {
                 return super::acl_functions::bind_call(
                     name,
@@ -2549,13 +2573,14 @@ fn bind_scalar(
                 });
             }
             if context.search_path == super::SearchPath::Public {
+                let routine_name = name.strip_prefix("\0variadic.").unwrap_or(name);
                 if let Some(r) = context
                     .routines
-                    .filter(|r| r.named("public", name).next().is_some())
+                    .filter(|r| r.named("public", routine_name).next().is_some())
                 {
                     return super::routines::bind_call(
                         name,
-                        r.named("public", name),
+                        r.named("public", routine_name),
                         args.iter().map(child).collect::<Result<_>>()?,
                         context,
                     )
@@ -3129,8 +3154,12 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(visible @ (Function::TableIsVisible | Function::TypeIsVisible)) =
-                named(name)
+            if let Some(
+                visible @ (Function::TableIsVisible
+                | Function::TypeIsVisible
+                | Function::RoutineIsVisible
+                | Function::RoutineArguments),
+            ) = named(name)
             {
                 let invalid = || {
                     SqlError::new("42883", format!("{name} requires one oid argument"))
@@ -3152,6 +3181,20 @@ fn bind_scalar(
                         | Type::Regtype
                 ) {
                     return Err(invalid());
+                }
+                if matches!(
+                    visible,
+                    Function::RoutineIsVisible | Function::RoutineArguments
+                ) {
+                    return Ok(Bound {
+                        kind: Kind::ColumnFunction(visible, vec![coerce(input, Type::Oid)?]),
+                        ty: if visible == Function::RoutineArguments {
+                            Type::Text
+                        } else {
+                            Type::Bool
+                        },
+                        label: name.clone(),
+                    });
                 }
                 let input = Box::new(coerce(input, Type::Oid)?);
                 return Ok(Bound {
@@ -4172,6 +4215,12 @@ fn evaluate_scalar(
                         _ => unreachable!("bound dates"),
                     }
                 }
+                "array_append" => {
+                    let Type::Array(element) = types.0 else {
+                        unreachable!("bound array_append")
+                    };
+                    super::array::append(a, evaluate(b, row, parameters, context)?, element)?
+                }
                 "unnest_prefix" => super::array::prefix(a, evaluate(b, row, parameters, context)?)?,
                 "path_inter" => {
                     super::geometry::path_inter(a, evaluate(b, row, parameters, context)?)?
@@ -5068,6 +5117,19 @@ fn evaluate_scalar(
             evaluate(a, row, parameters, context)?,
             evaluate(b, row, parameters, context)?,
         )?,
+        Kind::ColumnFunction(
+            f @ (super::functions::Function::RoutineIsVisible
+            | super::functions::Function::RoutineArguments),
+            args,
+        ) => match evaluate(&args[0], row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(id) => super::aggregate_catalog::describe(
+                id as u32,
+                *f == super::functions::Function::RoutineArguments,
+                context,
+            )?,
+            _ => return Err(SqlError::new("XX000", "expected function OID")),
+        },
         Kind::ColumnFunction(super::functions::Function::StatisticsColumns, args) => {
             // Missing statistics objects return SQL NULL. There is no CREATE
             // STATISTICS yet, so every OID misses the pg_statistic_ext catalog.

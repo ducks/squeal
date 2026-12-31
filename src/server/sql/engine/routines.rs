@@ -81,6 +81,8 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
         (338, "amvalidate", Bool, &[Oid], b'v'),
         (2079, "pg_table_is_visible", Bool, &[Oid], b's'),
         (2080, "pg_type_is_visible", Bool, &[Oid], b's'),
+        (2081, "pg_function_is_visible", Bool, &[Oid], b's'),
+        (2162, "pg_get_function_arguments", Text, &[Oid], b's'),
         (3423, "pg_partition_tree", Record, &[Regclass], b'v'),
         (3352, "pg_get_partkeydef", Text, &[Oid], b's'),
         (3424, "pg_partition_root", Regclass, &[Regclass], b's'),
@@ -322,6 +324,7 @@ impl Catalog {
 
     pub(super) fn validate_routines(&self) -> Result<()> {
         self.routines.validate(self.enum_types())?;
+        self.validate_aggregates()?;
         for table in self.tables.values() {
             for index in &table.ordered_indexes {
                 if let Some(r) = &index.routine {
@@ -363,6 +366,12 @@ impl Catalog {
                 "0A000",
                 "function name conflicts with a built-in or extension signature",
             ));
+        }
+        if self
+            .aggregate_oid(&schema, &name.name, &body.types())
+            .is_some()
+        {
+            return Err(SqlError::new("42809", "cannot change routine kind"));
         }
         let old = self
             .routines
@@ -504,6 +513,17 @@ impl Catalog {
             first.map(|(oid, _)| oid)
         }
         .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
+        if self
+            .routines
+            .aggregates
+            .values()
+            .any(|a| a.functions.contains(&oid))
+        {
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop function {name} because other objects depend on it"),
+            ));
+        }
         for definition in self.materializations.values() {
             if view_query::StoredQuery::decode(definition.as_bytes())?.uses_function(oid) {
                 return Err(SqlError::new(
@@ -667,10 +687,16 @@ impl Catalog {
                     row
                 }))
                 .map(|mut row| {
-                    // No registered signature currently has a variadic argument.
+                    // User argument metadata is populated by procedure_fields::extend.
                     row.push(Value::Integer(0));
                     row
                 })
+                .chain(
+                    self.routines
+                        .aggregates
+                        .iter()
+                        .map(|(&oid, a)| a.procedure(oid)),
+                )
                 .chain(crate::sql::aggregate_catalog::procedures())
                 .chain(crate::sql::conversion_catalog::procedures())
                 .map(|mut row| {

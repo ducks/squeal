@@ -107,6 +107,7 @@ mod relation_identity;
 mod reloptions;
 mod routines;
 mod scoped;
+mod user_aggregates;
 pub(super) use routines::builtin_signatures;
 mod rows;
 pub(super) mod rules;
@@ -186,6 +187,8 @@ pub struct Catalog {
     temporary: Option<Box<temporary::Temporary>>,
     #[serde(skip)]
     routine_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
+    aggregate_table: std::sync::OnceLock<Box<Table>>,
     #[serde(default, skip_serializing_if = "tablespaces::Spaces::empty")]
     spaces: tablespaces::Spaces,
     namespaces: namespaces::Namespaces,
@@ -242,6 +245,7 @@ impl Default for Catalog {
             class_catalog: Default::default(),
             temporary: None,
             routine_catalog: Default::default(),
+            aggregate_table: Default::default(),
             spaces: Default::default(),
             namespaces: Default::default(),
             tables: BTreeMap::new(),
@@ -353,6 +357,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             class_catalog: Default::default(),
             temporary: None,
             routine_catalog: Default::default(),
+            aggregate_table: Default::default(),
             spaces: stored.spaces,
             namespaces: stored.namespaces,
             tables: stored.tables,
@@ -1247,6 +1252,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         (Value::Json(text), Type::Json) => super::json::validate(text).is_ok(),
         (Value::Jsonb(value), Type::Jsonb) => super::jsonb::valid(value),
         (Value::Date(value), Type::Date) => super::date::valid(*value),
+        (Value::Array(_), Type::Array(super::array::Element::Composite(..))) => false,
         (Value::Array(value), Type::Array(element)) => super::array::valid(value, element),
         _ => false,
     }
@@ -1318,6 +1324,14 @@ fn lookup_table<'a>(
         return Ok(catalog
             .class_catalog
             .get_or_init(|| Box::new(system_catalogs::classes(catalog))));
+    }
+    if name.catalog_visible()
+        && name.name == "pg_aggregate"
+        && !catalog.routines.aggregates.is_empty()
+    {
+        return Ok(catalog
+            .aggregate_table
+            .get_or_init(|| Box::new(catalog.user_aggregate_table())));
     }
     if name.catalog_visible() && name.name == "pg_proc" {
         return Ok(catalog
@@ -1660,7 +1674,7 @@ pub(super) fn execute_from(
             catalog.create_function(name, body, replace, context)?;
             Ok(Output::command("CREATE FUNCTION"))
         }
-        Statement::AggregateDdl(ddl) => Err(ddl.diagnose(catalog, context.search_path)),
+        Statement::AggregateDdl(ddl) => catalog.aggregate_ddl(*ddl, context.search_path),
         Statement::DropFunction(functions) => {
             let mut staged = catalog.clone();
             for (name, types) in functions {

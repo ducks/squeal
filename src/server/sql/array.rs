@@ -42,6 +42,7 @@ pub enum Element {
     Timestamp,
     Timestamptz,
     Enum(u32, u32),
+    Composite(u32, u32),
     UserMultiRange(MultiKind, u32),
     PgLsn,
     Uuid,
@@ -153,6 +154,7 @@ impl Element {
             Self::Date => Type::Date,
             Self::Timestamp => Type::Timestamp(None),
             Self::Timestamptz => Type::Timestamptz(None),
+            Self::Composite(oid, _) => Type::Composite(oid),
             Self::Enum(oid, _) => Type::Enum(oid),
             Self::UserMultiRange(kind, _) => Type::MultiRange(kind),
             Self::PgLsn => Type::PgLsn,
@@ -179,6 +181,9 @@ impl Element {
         }
     }
     pub fn resolve(ty: Type, registry: Option<&super::enums::Registry>) -> Option<Self> {
+        if let Type::Composite(id) = ty {
+            return registry?.array_element(id);
+        }
         if let Type::MultiRange(kind @ (MultiKind::User(..) | MultiKind::Text(_))) = ty {
             let element = registry?.array_element(kind.range().oid() as u32)?;
             return (element.ty() == ty).then_some(element);
@@ -239,7 +244,9 @@ impl Element {
             Self::Date => 1182,
             Self::Timestamp => 1115,
             Self::Timestamptz => 1185,
-            Self::Enum(_, oid) | Self::UserMultiRange(_, oid) => oid as i32,
+            Self::Composite(_, oid) | Self::Enum(_, oid) | Self::UserMultiRange(_, oid) => {
+                oid as i32
+            }
             Self::PgLsn => 3221,
             Self::Uuid => 2951,
             Self::Json => 199,
@@ -280,6 +287,7 @@ impl Element {
             Self::Timestamp => "_timestamp",
             Self::Timestamptz => "_timestamptz",
             Self::Enum(..) => "_enum",
+            Self::Composite(..) => "_record",
             Self::UserMultiRange(..) => "_multirange",
             Self::PgLsn => "_pg_lsn",
             Self::Uuid => "_uuid",
@@ -324,6 +332,7 @@ impl Element {
             Self::Timestamp => "timestamp without time zone[]",
             Self::Timestamptz => "timestamp with time zone[]",
             Self::Enum(..) => "enum[]",
+            Self::Composite(..) => "record[]",
             Self::UserMultiRange(..) => "multirange[]",
             Self::PgLsn => "pg_lsn[]",
             Self::Uuid => "uuid[]",
@@ -864,6 +873,27 @@ pub(super) fn prefix(prefix: Value, array: Value) -> Result<Value> {
         element: Element::Text,
     })))
 }
+pub(super) fn append(array: Value, item: Value, element: Element) -> Result<Value> {
+    if matches!(&array, Value::Array(a) if a.dimensions.len()>1) {
+        return Err(SqlError::new(
+            "22000",
+            "argument must be empty or one-dimensional array",
+        ));
+    }
+    let single = Array {
+        element,
+        dimensions: vec![Dimension {
+            length: 1,
+            lower: 1,
+        }],
+        values: vec![item],
+    };
+    if bytes(&single) > MAX_BYTES {
+        return Err(capacity("array memory limit exceeded"));
+    }
+    concat(array, Value::Array(Box::new(single)))
+}
+
 pub(super) fn concat(left: Value, right: Value) -> Result<Value> {
     let (mut a, b) = match (left, right) {
         (Value::Null, v) | (v, Value::Null) => return Ok(v),
@@ -941,6 +971,7 @@ pub fn valid(array: &Array, element: Element) -> bool {
     }
     if !array.values.iter().all(|value| match (value, element) {
         (Value::Null, _) | (Value::Integer(_), Element::Int8) => true,
+        (Value::Record(_), Element::Composite(..)) => true,
         (Value::Integer(value), Element::Int4) => i32::try_from(*value).is_ok(),
         (Value::Text(value), Element::Name) => !value.contains('\0') && value.len() <= 63,
         (Value::Text(value), Element::Text) => !value.contains('\0') && value.len() <= MAX_INPUT,
@@ -976,6 +1007,7 @@ pub fn heap_bytes(array: &Array) -> usize {
                     Value::Text(s) | Value::Json(s) | Value::Bits(s) | Value::Scalar(_, s) => {
                         s.capacity()
                     }
+                    Value::Record(v) => v.bytes(),
                     Value::Range(v) => v.bytes(),
                     Value::Int4MultiRange(_) | Value::MultiRange(_) => v.bytes(),
                     Value::Bytes(bytes) => bytes.capacity(),
@@ -1007,6 +1039,7 @@ pub fn bytes(array: &Array) -> usize {
             | Value::MultiRange(_)
             | Value::Int4MultiRange(_)
             | Value::Bits(_)
+            | Value::Record(_)
             | Value::Numeric(_) => value.bytes().saturating_mul(2).saturating_add(4),
             _ => 76,
         })
@@ -1251,6 +1284,7 @@ fn decode_element(
         }
         Element::TsQuery => Value::TsQuery(super::tsquery::from_binary(raw)?),
         Element::Enum(..)
+        | Element::Composite(..)
         | Element::UserMultiRange(..)
         | Element::Domain(_)
         | Element::Int4MultiRange

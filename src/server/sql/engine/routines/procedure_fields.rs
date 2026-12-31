@@ -21,6 +21,7 @@ fn array(element: Element, values: Vec<Value>) -> Value {
 // Builtin signatures with named or OUT parameters in the pinned inventory.
 fn builtin_args(oid: u32) -> (&'static [i64], &'static [u8], &'static [&'static str]) {
     match oid {
+        3971 | 3987 => (&[2281, 2276], b"iv", &[]),
         6212 => (&[], b"", &["mean", "stddev"]),
         6339..=6341 => (&[], b"", &["min", "max"]),
         3538 => (&[], b"", &["value", "delimiter"]),
@@ -52,6 +53,11 @@ fn user_args(sig: &Signature) -> [Value; 3] {
         .iter()
         .map(|(name, ty)| (name.as_deref().unwrap_or_default(), *ty, b'i'))
         .collect();
+    if sig.variadic {
+        if let Some(last) = args.last_mut() {
+            last.2 = b'v';
+        }
+    }
     for output in &sig.outputs {
         if let Some(i) = output.input {
             args[i].2 = b'b';
@@ -77,7 +83,7 @@ fn user_args(sig: &Signature) -> [Value; 3] {
     } else {
         Value::Null
     };
-    if sig.outputs.is_empty() {
+    if sig.outputs.is_empty() && !sig.variadic {
         return [Value::Null, Value::Null, names];
     }
     [
@@ -102,6 +108,9 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
     let oid = id as u32;
     let definition = catalog.routines.definitions.get(&oid);
     let sig = definition.and_then(|d| d.sql.as_ref());
+    if let Some(element) = sig.and_then(Signature::variadic_element) {
+        row[15] = Value::Integer(element.oid().into());
+    }
     let library = sig
         .and_then(|s| s.module.as_deref())
         .or_else(|| crate::sql::conversion_catalog::procedure(oid).map(|(_, library)| library))
@@ -155,7 +164,7 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
     // pg_proc.dat supplies builtin defaults of 1 and 0. CREATE FUNCTION
     // uses a language-dependent default cost and estimates 1000 set rows.
     let cost = match oid {
-        2079 | 2080 => 10.0,
+        2079..=2081 => 10.0,
         _ if definition.is_some()
             && !matches!(row[14], Value::Integer(INTERNAL_LANGUAGE | C_LANGUAGE)) =>
         {

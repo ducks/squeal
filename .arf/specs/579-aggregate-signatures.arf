@@ -1,0 +1,15 @@
+what = "Validate ordered-set and variadic aggregate definitions and preserve catalog options"
+why = "Modern and legacy aggregate DDL in create_aggregate exercises definition-time checks before execution"
+how = "Parse typed arguments and options and resolve support function signatures against native catalogs"
+backup = "Reject definitions and execution outside the verified scope explicitly"
+[context]
+id = "579-aggregate-signatures"
+status = "complete"
+branch = "feat/aggregate-signatures"
+depends_on = ["576-upstream-truncate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_aggregate.sql"]
+acceptance = ["Exercise ordered and variadic signatures and compare supported diagnostics with PostgreSQL 18.7."]
+validation = ["cargo test aggregate_signatures && cargo build --bin squeal && python3 tests/aggregate_ddl_errors.py && python3 tests/aggregate_ddl.py","make lint"]
+evidence = ["docs/AGGREGATE-SIGNATURES.md"]
