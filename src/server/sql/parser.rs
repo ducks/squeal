@@ -265,6 +265,10 @@ pub enum DeleteAction {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TriggerWhen {
+    Truncate {
+        after: bool,
+        args: Vec<String>,
+    },
     Events {
         after: bool,
         insert: bool,
@@ -6638,6 +6642,43 @@ impl Parser<'_> {
                 let after = self.eat("after");
                 if !after {
                     self.expect("before")?;
+                }
+                if self.eat("truncate") {
+                    self.expect("on")?;
+                    let table = self.relation_name()?;
+                    if self.eat("for") {
+                        self.eat("each");
+                        if self.eat("row") {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "TRUNCATE FOR EACH ROW triggers are not supported",
+                            ));
+                        }
+                        self.expect("statement")?;
+                    }
+                    self.expect("execute")?;
+                    if !self.eat("procedure") {
+                        self.expect("function")?;
+                    }
+                    let function = self.relation_name()?;
+                    self.expect("(")?;
+                    let mut args = Vec::new();
+                    if !self.eat(")") {
+                        loop {
+                            args.push(self.string_literal()?);
+                            if !self.eat(",") {
+                                break;
+                            }
+                        }
+                        self.expect(")")?;
+                    }
+                    return Ok(Statement::CreateTrigger(
+                        name,
+                        table,
+                        String::new(),
+                        TriggerWhen::Truncate { after, args },
+                        function,
+                    ));
                 }
                 let (mut insert, mut update, mut delete) = (false, false, false);
                 loop {

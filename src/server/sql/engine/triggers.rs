@@ -19,6 +19,9 @@ impl Definition {
             + self.update_column.len()
             + match &self.when {
                 TriggerWhen::Events { .. } => 0,
+                TriggerWhen::Truncate { args, .. } => {
+                    args.iter().map(|a| a.len() + size_of::<String>()).sum()
+                }
                 TriggerWhen::NotNull(name) => name.len(),
                 TriggerWhen::AnyInt(name, values) => {
                     name.len() + std::mem::size_of_val(values.as_slice())
@@ -28,7 +31,9 @@ impl Definition {
 
     fn field(&self, table: &Table) -> Result<usize> {
         let (name, values) = match &self.when {
-            TriggerWhen::Events { .. } => return Err(limit("trigger has no field")),
+            TriggerWhen::Events { .. } | TriggerWhen::Truncate { .. } => {
+                return Err(limit("trigger has no field"));
+            }
             TriggerWhen::NotNull(name) => (name, None),
             TriggerWhen::AnyInt(name, values) => (name, Some(values)),
         };
@@ -68,6 +73,16 @@ pub(super) fn validate(catalog: &Catalog, table: &Table) -> Result<()> {
                 .is_none_or(|d| d.sql.is_some() || d.event)
         {
             return Err(limit("invalid stored trigger identity or order"));
+        }
+        if let TriggerWhen::Truncate { args, .. } = &trigger.when {
+            if !trigger.update_column.is_empty()
+                || args.len() > 128
+                || args.iter().any(|a| a.contains('\0'))
+            {
+                return Err(limit("invalid truncate trigger arguments"));
+            }
+            previous = Some(&trigger.name);
+            continue;
         }
         if let TriggerWhen::Events {
             insert,
@@ -177,6 +192,33 @@ pub(super) fn drop_trigger(
     Ok(())
 }
 
+pub(super) fn truncate(
+    catalog: &mut Catalog,
+    table: &str,
+    after: bool,
+    context: EvaluationContext<'_>,
+) -> Result<()> {
+    for trigger in catalog.tables[table].triggers.clone() {
+        if let TriggerWhen::Truncate {
+            after: timing,
+            args,
+        } = trigger.when
+            && timing == after
+        {
+            let body = &catalog.routines.definitions[&trigger.function].body;
+            crate::sql::plpgsql::Program::compile(body)?.invoke_truncate(
+                catalog,
+                context,
+                table,
+                &trigger.name,
+                after,
+                args,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn has_after(table: &Table) -> bool {
     table
         .triggers
@@ -194,6 +236,9 @@ pub(super) fn retain(
     after: bool,
 ) -> Result<bool> {
     for trigger in &table.triggers {
+        if matches!(trigger.when, TriggerWhen::Truncate { .. }) {
+            continue;
+        }
         if let TriggerWhen::Events {
             insert,
             update,

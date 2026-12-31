@@ -1,0 +1,15 @@
+what = "Fire statement triggers before and after TRUNCATE."
+why = "TRUNCATE observers need statement metadata and table contents at each phase."
+how = "Evaluate supported trigger commands within the candidate catalog."
+backup = "Reject unsupported trigger commands explicitly."
+[context]
+id = "570-truncate-trigger"
+status = "complete"
+branch = "feat/truncate-trigger"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/truncate.sql"]
+acceptance = ["Compare supported statement triggers with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/truncate_trigger.py","python3 tests/row_trigger_events.py","make lint"]
+evidence = ["docs/TRUNCATE-TRIGGER.md"]

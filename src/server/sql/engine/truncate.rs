@@ -3,12 +3,12 @@ use super::*;
 pub(super) fn execute(
     catalog: &mut Catalog,
     names: &[RelationName],
-    path: super::super::SearchPath,
+    context: EvaluationContext<'_>,
 ) -> Result<()> {
     let mut targets = BTreeSet::new();
     for name in names {
         catalog.require_ordinary(&name.name)?;
-        require_writable_with_path(name, path, "relation")?;
+        require_writable_with_path(name, context.search_path, "relation")?;
         if catalog.views.contains_key(&name.name) || catalog.sequences.contains_key(&name.name) {
             return Err(SqlError::new(
                 "42809",
@@ -53,11 +53,17 @@ pub(super) fn execute(
     candidate.class_catalog.take();
     candidate.column_catalogs = Default::default();
     for name in &targets {
+        triggers::truncate(&mut candidate, name, false, context)?;
+    }
+    for name in &targets {
         let table = candidate.tables.get_mut(name).expect("validated table");
         table.rows = Default::default();
         table.heap = None;
         table.estimated_rows = None;
         table.rebuild_indexes()?;
+    }
+    for name in &targets {
+        triggers::truncate(&mut candidate, name, true, context)?;
     }
     candidate.validate()?;
     *catalog = candidate;

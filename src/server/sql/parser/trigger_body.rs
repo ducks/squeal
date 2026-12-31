@@ -22,7 +22,22 @@ pub(in crate::sql) fn parse(body: &str) -> Result<Program> {
         warnings: Vec::new(),
         memberships: None,
     };
-    if parser.is("declare") || parser.is("<<") {
+    let mut locals = Vec::new();
+    if parser.eat("declare") {
+        while !parser.is("begin") {
+            let name = parser.identifier()?;
+            if name.starts_with("tg_")
+                || locals.contains(&name)
+                || locals.len() >= 128
+                || parser.datatype()? != Type::Int8
+            {
+                return Err(unsupported());
+            }
+            parser.expect(";")?;
+            locals.push(name);
+        }
+    }
+    if parser.is("<<") {
         return Err(unsupported());
     }
     parser.expect("begin")?;
@@ -33,7 +48,10 @@ pub(in crate::sql) fn parse(body: &str) -> Result<Program> {
     if parser.cursor != parser.tokens.len() {
         return Err(parser.fail("unexpected syntax after function body"));
     }
-    Ok(Program { instructions })
+    Ok(Program {
+        instructions,
+        locals,
+    })
 }
 
 fn unsupported() -> SqlError {
@@ -71,6 +89,17 @@ fn statements(
             let nested = statements(parser, depth + 1, count)?;
             parser.expect("end")?;
             Instruction::Block(nested)
+        } else if parser.eat("execute") {
+            let sql = parser.expr(0)?;
+            parser.expect("into")?;
+            Instruction::ExecuteInto(sql, parser.identifier()?)
+        } else if parser.is("insert") {
+            let statement = parser.statement()?;
+            if !matches!(&statement, Statement::Insert(_,_,_,returning,None) if returning.is_empty())
+            {
+                return Err(unsupported());
+            }
+            Instruction::Insert(Box::new(statement))
         } else if parser.eat("new") {
             if !parser.eat(":") {
                 return Err(unsupported());

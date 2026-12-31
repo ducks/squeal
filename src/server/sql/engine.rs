@@ -2524,7 +2524,7 @@ pub(super) fn execute_from(
             Ok(Output::command(tag))
         }
         Statement::Truncate(names) => {
-            truncate::execute(catalog, &names, context.search_path)?;
+            truncate::execute(catalog, &names, context)?;
             Ok(Output::command("TRUNCATE TABLE"))
         }
         Statement::Drop(names) => {
