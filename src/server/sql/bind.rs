@@ -1737,6 +1737,14 @@ fn bind_scalar(
                     return super::operator::bind(name, vec![a, child(b)?], context);
                 }
             }
+            if a.ty == super::geometry::spatial::POINT
+                && matches!(
+                    op.as_str(),
+                    "+" | "-" | "*" | "/" | "<>" | "!=" | "?-" | "?|"
+                )
+            {
+                return super::geometry::spatial::bind_op(op, a, child(b)?, expr.position);
+            }
             if op == "overlaps" {
                 return temporal::bind(a, child(b)?, expr.position, context);
             }
@@ -2676,6 +2684,62 @@ fn bind_scalar(
                     args.iter().map(child).collect::<Result<Vec<_>>>()?,
                     context,
                 );
+            }
+            if let [left, right] = args.as_slice() {
+                let op = match name.as_str() {
+                    "ishorizontal" => Some("?-"),
+                    "isvertical" => Some("?|"),
+                    "slope" => Some("slope"),
+                    _ => None,
+                };
+                if let Some(op) = op {
+                    let mut result = super::geometry::spatial::bind_op(
+                        op,
+                        child(left)?,
+                        child(right)?,
+                        expr.position,
+                    )?;
+                    result.label = name.clone();
+                    return Ok(result);
+                }
+            }
+            if matches!(
+                name.as_str(),
+                "#" | "npoints" | "poly_center" | "@@" | "point"
+            ) && args.len() == 1
+            {
+                use super::discovery::Kind::{Circle, Path, Polygon};
+                use super::geometry::Property;
+                let input = child(&args[0])?;
+                let property = match (name.as_str(), input.ty) {
+                    ("#" | "npoints", Type::Scalar(Polygon | Path)) => Some(Property::PointCount),
+                    ("poly_center" | "@@" | "point", Type::Scalar(Polygon)) => {
+                        Some(Property::Center)
+                    }
+                    (
+                        "@@" | "point",
+                        Type::Scalar(super::discovery::Kind::Box | super::discovery::Kind::Lseg),
+                    ) => Some(Property::Center),
+                    ("@@" | "point", Type::Scalar(Circle)) => {
+                        Some(Property::Circle(Function::Center))
+                    }
+                    _ => None,
+                };
+                if let Some(property) = property {
+                    return Ok(Bound {
+                        kind: Kind::GeometryProperty(property, Box::new(input)),
+                        ty: if property == Property::PointCount {
+                            Type::Int4
+                        } else {
+                            super::geometry::spatial::POINT
+                        },
+                        label: if matches!(name.as_str(), "#" | "@@") {
+                            "?column?".into()
+                        } else {
+                            name.clone()
+                        },
+                    });
+                }
             }
             if matches!(name.as_str(), "circle" | "polygon" | "box") {
                 return super::geometry::polygon::constructor(
@@ -4229,6 +4293,15 @@ fn evaluate_scalar(
                         .contains(&Type::Scalar(super::discovery::Kind::Circle)) =>
                 {
                     super::geometry::circle::spatial(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "+" | "-" | "*" | "/" | "<>" | "!=" | "?-" | "?|" | "slope"
+                    if types.0 == super::geometry::spatial::POINT =>
+                {
+                    super::geometry::spatial::evaluate(
+                        op,
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                    )?
                 }
                 "+" | "-" if types.0 == Type::Date && temporal::clock(types.1) => {
                     temporal::combine_values(a, evaluate(b, row, parameters, context)?, op == "-")?

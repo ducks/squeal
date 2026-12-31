@@ -897,6 +897,21 @@ impl Value {
             Self::Scalar(super::discovery::Kind::Interval, v) if context.verbose_interval => {
                 Some(super::clock_types::verbose_zone_interval(v).unwrap_or_else(|_| v.clone()))
             }
+            Self::Scalar(k, v)
+                if context.extra_float_digits <= 0
+                    && matches!(
+                        k,
+                        super::discovery::Kind::Point
+                            | super::discovery::Kind::Box
+                            | super::discovery::Kind::Lseg
+                            | super::discovery::Kind::Line
+                            | super::discovery::Kind::Circle
+                            | super::discovery::Kind::Polygon
+                            | super::discovery::Kind::Path
+                    ) =>
+            {
+                Some(super::geometry::render(v, context.extra_float_digits))
+            }
             Self::Scalar(_, v) | Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output_with_context(*v, context)),

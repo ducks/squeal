@@ -380,6 +380,7 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Property {
     Circle(Function),
+    PointCount,
     Width,
     Height,
     Area,
@@ -425,6 +426,28 @@ pub(in crate::sql) fn property(op: Property, arg: Value) -> Result<Value> {
     }
     if arg == Value::Null {
         return Ok(Value::Null);
+    }
+    if let Value::Scalar(Kind::Polygon | Kind::Path, text) = &arg {
+        if op == Property::PointCount {
+            return Ok(Value::Integer(
+                text.bytes().filter(|b| *b == b',').count().div_ceil(2) as i64,
+            ));
+        }
+        if op == Property::Center {
+            return Ok(Value::Scalar(
+                Kind::Point,
+                point(polygon::to_circle(text)?.0),
+            ));
+        }
+    }
+    if let Value::Scalar(Kind::Lseg, text) = &arg {
+        let (_, pts) = reader(text, "lseg").path(2, true)?;
+        let [x, y] = spatial::transform("+", pts[0], pts[1])?;
+        let two = Float8::new(2.);
+        return Ok(Value::Scalar(
+            Kind::Point,
+            point([spatial::divide(x, two)?, spatial::divide(y, two)?]),
+        ));
     }
     let rect = polygon::bounds(&arg)?;
     Ok(Value::Float8(match op {
@@ -496,4 +519,22 @@ pub(super) fn path_inter(a: Value, b: Value) -> Result<Value> {
         b.windows(2)
             .any(|q| polygon::intersection(p[0], p[1], q[0], q[1]).is_some())
     })))
+}
+
+// Internal geometric scalars use lossless coordinates. Round each canonical
+// coordinate only at the text boundary, including exponent and special values.
+pub(super) fn render(text: &str, digits: i8) -> String {
+    let mut output = String::with_capacity(text.len());
+    let delimiter = |c: char| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '{' | '}' | ',');
+    for part in text.split_inclusive(delimiter) {
+        let (number, suffix) = part.split_at(part.trim_end_matches(delimiter).len());
+        if !number.is_empty() {
+            let Ok(value) = number.parse::<f64>() else {
+                return text.to_owned();
+            };
+            output.push_str(&float8::render(Float8::new(value), digits));
+        }
+        output.push_str(suffix);
+    }
+    output
 }

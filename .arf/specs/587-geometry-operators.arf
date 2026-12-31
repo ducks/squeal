@@ -1,0 +1,15 @@
+what = "Implement geometric point operators and shape centers."
+why = "Point arithmetic, slope and axis tests appear throughout the geometry regression."
+how = "Use typed geometric operands with checked float operations and session-aware output."
+backup = "Leave unsupported geometric combinations as explicit errors."
+[context]
+id = "587-geometry-operators"
+status = "complete"
+branch = "feat/geometry-operators"
+depends_on = ["180-polygon-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql","src/backend/utils/adt/geo_ops.c"]
+acceptance = ["Compare point operators and transformations to PostgreSQL and run the upstream prerequisites."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/geometry_operators.py"]
+evidence = ["docs/GEOMETRY-OPERATORS.md"]
