@@ -35,6 +35,16 @@ def observe(port):
             check(f"SELECT id,c <-> {poly},{poly} <-> c FROM rings ORDER BY id")
         check("SELECT circle '1e308,0,1e308' << circle '0,0,1'", "22003")
         check("SELECT circle '1,2,3' && point '(1,1)'", "42883")
+        check("SELECT box(c), c::box FROM rings ORDER BY id")
+        check("SELECT c::polygon, polygon(c) FROM rings WHERE id IN (1,2,4) ORDER BY id")
+        check("SELECT circle(box '((1,2),(3,5))'), box '((3,5),(1,2))'::circle")
+        check("SELECT polygon '((1,1),(1,3),(2,1))'::circle, circle(NULL::polygon)")
+        for op in ["+", "-", "*", "/"]:
+            check(f"SELECT id, c {op} point '(3,-4)' FROM rings ORDER BY id")
+            check(f"SELECT NULL::circle {op} point '(2,3)', circle '1,1,4' {op} NULL::point")
+        check("SELECT circle '1,2,3' / point '(0,0)'", "22012")
+        check("SELECT circle '0,0,1e308' * point '(2,0)'", "22003")
+        check("SELECT circle '1,2,0'::polygon", "0A000")
     return results
 
 

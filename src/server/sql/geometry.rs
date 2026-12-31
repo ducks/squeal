@@ -381,6 +381,8 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
 pub(crate) enum Property {
     Circle(Function),
     PointCount,
+    ToCircle,
+    InscribedBox,
     Width,
     Height,
     Area,
@@ -421,6 +423,9 @@ fn box_area(rect: polygon::Rect) -> Result<Float8> {
 }
 
 pub(in crate::sql) fn property(op: Property, arg: Value) -> Result<Value> {
+    if matches!(op, Property::ToCircle | Property::InscribedBox) {
+        return circle::convert(arg);
+    }
     if let Property::Circle(f) = op {
         return circle::property(f, arg);
     }

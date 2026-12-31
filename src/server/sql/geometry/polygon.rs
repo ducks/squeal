@@ -72,6 +72,18 @@ pub(in crate::sql) fn constructor(name: &str, mut args: Vec<Bound>, pos: usize) 
     let invalid =
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(pos);
     if args.len() == 1 {
+        let property = match (name, args[0].ty) {
+            ("circle", BOX | POLYGON) => Some((Property::ToCircle, CIRCLE)),
+            ("box", CIRCLE) => Some((Property::InscribedBox, BOX)),
+            _ => None,
+        };
+        if let Some((op, ty)) = property {
+            return Ok(Bound {
+                kind: bind::Kind::GeometryProperty(op, Box::new(args.pop().unwrap())),
+                ty,
+                label: name.into(),
+            });
+        }
         match name {
             "polygon" => args.insert(
                 0,
