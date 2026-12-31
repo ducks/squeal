@@ -53,9 +53,46 @@ pub(super) fn resolve_exists(
                 return Err(limit("cross join column limit exceeded"));
             }
         }
-        crate::sql::parser::exists::extend_keys(query, outer, |name| {
+        let bare_outer = |name: &str| {
             !inner.contains(name) && visible.iter().any(|&index| columns[index].name == name)
-        })
+        };
+        crate::sql::parser::exists::extend_keys(query, outer, bare_outer)?;
+        if outer.is_empty() {
+            return Ok(());
+        }
+        let Some(mut filter) = query.filter.take() else {
+            return Ok(());
+        };
+        let mut correlated = false;
+        view_query::expressions(&mut filter, &mut |e| {
+            correlated |= match &e.kind {
+                ExprKind::Column(Some(q), _) => !query.sources.iter().any(|s| local(s, q)),
+                ExprKind::Column(None, n) => bare_outer(n),
+                _ => false,
+            };
+            Ok(())
+        })?;
+        if correlated {
+            // The remaining predicate depends on the outer row. Restore all
+            // equality tests so the parameterized scan checks the same row.
+            let keys = query.items.split_off(query.items.len() - outer.len());
+            for (key, probe) in keys.into_iter().zip(outer.drain(..)).rev() {
+                let Item::Expr(key, _) = key else {
+                    return Err(limit("invalid EXISTS key"));
+                };
+                let eq = Expr {
+                    position: key.position,
+                    kind: ExprKind::Binary("=".into(), Box::new(key), Box::new(probe)),
+                };
+                filter = Expr {
+                    position: eq.position,
+                    kind: ExprKind::Binary("and".into(), Box::new(eq), Box::new(filter)),
+                };
+            }
+            query.exists_keys = Some(0);
+        }
+        query.filter = Some(filter);
+        Ok(())
     };
     for item in &mut select.items {
         if let Item::Expr(expr, _) = item {
@@ -333,7 +370,7 @@ pub(super) fn outer_parameters(
             | ExprKind::UnaryMinus(a)
             | ExprKind::UnaryPlus(a)
             | ExprKind::Not(a) => child(a)?,
-            ExprKind::Call(_, args) | ExprKind::Coalesce(args) => {
+            ExprKind::Call(_, args) | ExprKind::RoutineCall(_, args) | ExprKind::Coalesce(args) => {
                 for arg in args {
                     child(arg)?;
                 }

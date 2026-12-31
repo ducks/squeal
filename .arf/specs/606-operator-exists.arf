@@ -1,0 +1,15 @@
+what = "Resolve correlated coercion calls in EXISTS predicates."
+why = "Operator family consistency checks compare types across the inner and outer scans."
+how = "Bind outer references in function arguments and compare catalog and user rows to PostgreSQL."
+backup = "Retain explicit unsupported errors for unhandled correlation patterns."
+[context]
+id = "606-operator-exists"
+status = "complete"
+branch = "feat/operator-exists-606"
+depends_on = ["598-operator-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare both upstream opclass coverage queries and nonempty anti joins."]
+validation = ["cargo build --bin squeal && python3 tests/operator_exists.py","make lint"]
+evidence = ["docs/OPERATOR-EXISTS.md"]
