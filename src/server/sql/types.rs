@@ -39,7 +39,7 @@ pub struct EvaluationContext<'a> {
     pub verbose_interval: bool,
     pub standard_interval: bool,
     pub date_order: super::date::Order,
-    pub postgres_date_style: bool,
+    pub date_style: super::date::Style,
     pub extra_float_digits: i8,
     pub allow_in_place_tablespaces: bool,
     pub check_function_bodies: bool,
@@ -75,7 +75,7 @@ impl Default for EvaluationContext<'_> {
             verbose_interval: false,
             standard_interval: false,
             date_order: Default::default(),
-            postgres_date_style: false,
+            date_style: Default::default(),
             extra_float_digits: 1,
             allow_in_place_tablespaces: false,
             scans: Default::default(),
@@ -146,7 +146,7 @@ impl<'a> EvaluationContext<'a> {
             bytea_escape: self.bytea_escape,
             iso_interval: self.iso_interval,
             date_order: self.date_order,
-            postgres_date_style: self.postgres_date_style,
+            date_style: self.date_style,
             extra_float_digits: self.extra_float_digits,
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             scans: self.scans,
@@ -163,7 +163,7 @@ pub struct BindingContext<'a> {
     pub(super) view_descriptors: bool,
     pub database: Option<&'a str>,
     pub date_order: super::date::Order,
-    pub postgres_date_style: bool,
+    pub date_style: super::date::Style,
     pub transaction_timestamp: Option<i64>,
     pub abbreviation_set: super::timezone::Abbreviations,
     pub verbose_interval: bool,
@@ -196,7 +196,7 @@ impl<'a> BindingContext<'a> {
             search_path: self.search_path,
             timezone: self.timezone,
             date_order: self.date_order,
-            postgres_date_style: self.postgres_date_style,
+            date_style: self.date_style,
             transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
@@ -209,7 +209,7 @@ impl<'a> BindingContext<'a> {
             search_path: self.search_path,
             timezone: self.timezone,
             date_order: self.date_order,
-            postgres_date_style: self.postgres_date_style,
+            date_style: self.date_style,
             transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
@@ -230,7 +230,7 @@ impl<'a> BindingContext<'a> {
             search_path: self.search_path,
             timezone: self.timezone,
             date_order: self.date_order,
-            postgres_date_style: self.postgres_date_style,
+            date_style: self.date_style,
             transaction_timestamp: self.transaction_timestamp,
             abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
@@ -255,7 +255,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             search_path: context.search_path,
             timezone: context.timezone,
             date_order: context.date_order,
-            postgres_date_style: context.postgres_date_style,
+            date_style: context.date_style,
             transaction_timestamp: context.transaction_timestamp,
             abbreviation_set: context.abbreviation_set,
             verbose_interval: context.verbose_interval,
@@ -868,7 +868,7 @@ impl Value {
             Self::Jsonb(v) => Some(super::jsonb::output(v)),
             Self::RawText(v) => Some(String::from_utf8_lossy(v).into_owned()),
             Self::Bytes(v) => Some(super::bytea::output(v, context.bytea_escape)),
-            Self::Date(v) => Some(super::date::output(*v, context.postgres_date_style)),
+            Self::Date(v) => Some(super::date::output(*v, context.date_style)),
             Self::Null => None,
             Self::Bool(v) => Some(if *v { "t" } else { "f" }.into()),
             Self::Integer(v) => Some(v.to_string()),
@@ -908,11 +908,11 @@ impl Value {
                 context.relations,
                 context.search_path,
             )),
-            Self::Timestamp(v) => Some(super::timestamp::output(*v, context.postgres_date_style)),
+            Self::Timestamp(v) => Some(super::timestamp::output(*v, context.date_style)),
             Self::Timestamptz(v) => Some(super::timestamptz::output(
                 *v,
                 context.timezone,
-                context.postgres_date_style,
+                context.date_style,
             )),
         }
     }
@@ -1339,7 +1339,7 @@ pub fn cast_context(
             Value::Date(super::date::input_with_context(&value, context)?)
         }
         (Value::Date(value), Type::Text) => {
-            Value::Text(super::date::output(value, context.postgres_date_style))
+            Value::Text(super::date::output(value, context.date_style))
         }
         (Value::Date(value), Type::Timestamp(_)) => {
             Value::Timestamp(super::date::to_timestamp(value)?)
@@ -1389,7 +1389,7 @@ pub fn cast_context(
             Value::Timestamp(super::timestamp::round(value, precision)?)
         }
         (Value::Timestamp(value), Type::Text) => {
-            Value::Text(super::timestamp::output(value, context.postgres_date_style))
+            Value::Text(super::timestamp::output(value, context.date_style))
         }
         (Value::Text(value), Type::Cstring) => Value::Text(value),
         (Value::Text(value), Type::Text) if source == Type::Cstring => Value::Text(value),
@@ -1421,7 +1421,7 @@ pub fn cast_context(
                 Value::Array(value) => super::array::output(&value, context),
                 Value::Inet(value) => value.output(false),
                 Value::Jsonb(value) => super::jsonb::output(&value),
-                Value::Date(value) => super::date::output(value, context.postgres_date_style),
+                Value::Date(value) => super::date::output(value, context.date_style),
                 Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),
                 Value::Scalar(_, text)
                 | Value::Bits(text)
@@ -1452,12 +1452,10 @@ pub fn cast_context(
                 Value::Relation(value) => {
                     super::regclass::output_with_path(value, context.relations, context.search_path)
                 }
-                Value::Timestamp(value) => {
-                    super::timestamp::output(value, context.postgres_date_style)
-                }
+                Value::Timestamp(value) => super::timestamp::output(value, context.date_style),
                 Value::Timetz(value) => value.output(),
                 Value::Timestamptz(value) => {
-                    super::timestamptz::output(value, context.timezone, context.postgres_date_style)
+                    super::timestamptz::output(value, context.timezone, context.date_style)
                 }
                 Value::GeneratedExpression(pair) => pair.0,
                 Value::Record(record) => record.output().to_owned(),
@@ -1627,24 +1625,46 @@ pub fn compare_values(
         let right = cast_context(right.clone(), right_type, Type::Float8, false, context)?;
         return Ok(Some(left.cmp(&right)));
     }
-    if is_timezone_comparison(left_type, right_type) {
-        let left = cast_context(
-            left.clone(),
-            left_type,
-            Type::Timestamptz(None),
-            false,
-            context,
-        )?;
-        let right = cast_context(
-            right.clone(),
-            right_type,
-            Type::Timestamptz(None),
-            false,
-            context,
-        )?;
-        Ok(Some(left.cmp(&right)))
+    if mixed_datetime(left_type, right_type) {
+        // Compare in a wider domain than the cast target. Finite dates can
+        // exceed timestamp's upper bound, and offsets can cross either end.
+        let zoned = is_timezone_comparison(left_type, right_type);
+        let a = temporal_key(left, zoned, context)?;
+        let b = temporal_key(right, zoned, context)?;
+        Ok(Some(a.cmp(&b)))
     } else {
         Ok(Some(left.cmp(right)))
+    }
+}
+
+pub(super) fn mixed_datetime(left: Type, right: Type) -> bool {
+    is_timezone_comparison(left, right)
+        || matches!(
+            (left, right),
+            (Type::Date, Type::Timestamp(_)) | (Type::Timestamp(_), Type::Date)
+        )
+}
+
+fn temporal_key(value: &Value, zoned: bool, context: EvaluationContext) -> Result<i128> {
+    let local = match value {
+        Value::Date(i32::MIN) | Value::Timestamp(i64::MIN) | Value::Timestamptz(i64::MIN) => {
+            return Ok(i128::MIN);
+        }
+        Value::Date(i32::MAX) | Value::Timestamp(i64::MAX) | Value::Timestamptz(i64::MAX) => {
+            return Ok(i128::MAX);
+        }
+        Value::Date(days) => i128::from(*days) * 86_400_000_000,
+        Value::Timestamp(v) => i128::from(*v),
+        Value::Timestamptz(v) => return Ok(i128::from(*v)),
+        _ => return Err(SqlError::new("XX000", "expected a date or timestamp")),
+    };
+    if !zoned || local >= i128::from(super::timestamp::END_TIMESTAMP) {
+        return Ok(local);
+    }
+    match context.timezone.local_to_utc(local as i64) {
+        Ok(v) => Ok(i128::from(v)),
+        Err(err) if err.code == "22008" && local > 0 => Ok(i128::MAX - 1),
+        Err(err) => Err(err),
     }
 }
 
@@ -1680,7 +1700,14 @@ fn cast_timestamptz(
                 super::timestamptz::from_timestamp(
                     super::date::to_timestamp(value)?,
                     context.timezone,
-                )?,
+                )
+                .map_err(|error| {
+                    if error.code == "22008" {
+                        SqlError::new("22008", "date out of range for timestamp")
+                    } else {
+                        error
+                    }
+                })?,
                 precision,
             )?))
         }
@@ -1697,7 +1724,7 @@ fn cast_timestamptz(
             Value::Text(super::timestamptz::output(
                 value,
                 context.timezone,
-                context.postgres_date_style,
+                context.date_style,
             )),
             Type::Text,
             target,

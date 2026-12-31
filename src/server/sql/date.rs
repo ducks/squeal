@@ -2,6 +2,28 @@ use super::types::*;
 mod fields;
 pub use fields::Order;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Style {
+    #[default]
+    Iso,
+    Postgres(Order),
+    Sql(Order),
+    German,
+}
+
+impl Style {
+    pub(super) fn calendar(self, year: i64, month: i64, day: i64) -> String {
+        match self {
+            Self::Iso => format!("{year:04}-{month:02}-{day:02}"),
+            Self::Postgres(Order::Dmy) => format!("{day:02}-{month:02}-{year:04}"),
+            Self::Postgres(_) => format!("{month:02}-{day:02}-{year:04}"),
+            Self::Sql(Order::Dmy) => format!("{day:02}/{month:02}/{year:04}"),
+            Self::Sql(_) => format!("{month:02}/{day:02}/{year:04}"),
+            Self::German => format!("{day:02}.{month:02}.{year:04}"),
+        }
+    }
+}
+
 const EPOCH: i64 = 2_451_545;
 const DAY: i64 = 86_400_000_000;
 pub const MIN: i32 = -2_451_545;
@@ -113,7 +135,7 @@ fn decode_day(original: &str, context: EvaluationContext, first_day: i32) -> Res
     Ok(value as i32)
 }
 
-pub fn output(value: i32, postgres_style: bool) -> String {
+pub fn output(value: i32, style: Style) -> String {
     if value == i32::MIN {
         return "-infinity".into();
     }
@@ -122,11 +144,7 @@ pub fn output(value: i32, postgres_style: bool) -> String {
     }
     let (year, month, day) = super::timestamp::julian_to_date(value as i64 + EPOCH);
     let display_year = if year <= 0 { 1 - year } else { year };
-    let mut text = if postgres_style {
-        format!("{month:02}-{day:02}-{display_year:04}")
-    } else {
-        format!("{display_year:04}-{month:02}-{day:02}")
-    };
+    let mut text = style.calendar(display_year, month, day);
     if year <= 0 {
         text.push_str(" BC");
     }
@@ -380,8 +398,8 @@ mod tests {
     fn date_range_and_negative_timestamp_floor_are_independent() {
         assert_eq!(input("4714-11-24 BC").unwrap(), MIN);
         assert_eq!(input("5874897-12-31").unwrap(), END - 1);
-        assert_eq!(output(MIN, false), "4714-11-24 BC");
-        assert_eq!(output(END - 1, false), "5874897-12-31");
+        assert_eq!(output(MIN, Style::Iso), "4714-11-24 BC");
+        assert_eq!(output(END - 1, Style::Iso), "5874897-12-31");
         assert_eq!(from_timestamp(-1), -1);
         assert_eq!(from_timestamp(-DAY), -1);
         assert_eq!(from_timestamp(-DAY - 1), -2);

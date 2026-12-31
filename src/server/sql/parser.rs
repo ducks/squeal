@@ -2356,7 +2356,11 @@ impl Parser<'_> {
         })
     }
 
-    fn between(&mut self, left: Expr, position: usize) -> Result<Expr> {
+    fn between(&mut self, left: Expr, position: usize, negated: bool) -> Result<Expr> {
+        let symmetric = self.eat("symmetric");
+        if !symmetric {
+            self.eat("asymmetric");
+        }
         let lo = self.expr(6)?;
         self.expect("and")?;
         let hi = self.expr(6)?;
@@ -2364,11 +2368,35 @@ impl Parser<'_> {
             position,
             kind: ExprKind::Binary(op.into(), Box::new(a), Box::new(b)),
         };
-        Ok(part(
-            "and",
-            part(">=", left.clone(), lo),
-            part("<=", left, hi),
-        ))
+        let (join, low, high, outer) = if negated {
+            ("or", "<", ">", "and")
+        } else {
+            ("and", ">=", "<=", "or")
+        };
+        let bounds = |a, b| {
+            part(
+                join,
+                part(low, left.clone(), a),
+                part(high, left.clone(), b),
+            )
+        };
+        if symmetric {
+            // Keep the duplicated operands small when expanding both orders.
+            if ![&lo, &hi].iter().all(|e| {
+                matches!(
+                    e.kind,
+                    ExprKind::Literal(..) | ExprKind::Column(..) | ExprKind::Parameter(..)
+                )
+            }) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "symmetric bounds require literals, columns or parameters",
+                ));
+            }
+            Ok(part(outer, bounds(lo.clone(), hi.clone()), bounds(hi, lo)))
+        } else {
+            Ok(bounds(lo, hi))
+        }
     }
     fn in_subquery(&mut self, left: Expr, operator_position: usize, negated: bool) -> Result<Expr> {
         let query = self.nested_select()?;
@@ -2480,14 +2508,17 @@ impl Parser<'_> {
                 };
                 continue;
             }
-            if minimum <= 5 && self.eat("between") {
+            let not_between = self.is("not")
+                && matches!(self.tokens.get(self.cursor+1).map(|t|&t.kind),Some(TokenKind::Word(w)) if w=="between");
+            if minimum <= 5 && (not_between || self.is("between")) {
+                self.cursor += if not_between { 2 } else { 1 };
                 if in_or_like_seen
                     || !matches!(left.kind, ExprKind::Literal(..) | ExprKind::Column(..))
                 {
                     return Err(self.fail("BETWEEN requires a literal or column"));
                 }
                 in_or_like_seen = true;
-                left = self.between(left, position)?;
+                left = self.between(left, position, not_between)?;
                 continue;
             }
             let negated = self.is("not")

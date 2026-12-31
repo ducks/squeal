@@ -1193,7 +1193,8 @@ pub(super) fn comparison(
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => {
             Type::Oid
         }
-        (Type::Timestamp(_), Type::Timestamp(_)) => Type::Timestamp(None),
+        (Type::Timestamp(_), Type::Timestamp(_) | Type::Date)
+        | (Type::Date, Type::Timestamp(_)) => Type::Timestamp(None),
         (Type::Timestamptz(_), Type::Timestamptz(_))
         | (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
         | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => Type::Timestamptz(None),
@@ -1236,7 +1237,7 @@ pub(super) fn comparison(
             ));
         }
     };
-    if !is_timezone_comparison(a.ty, b.ty) {
+    if !mixed_datetime(a.ty, b.ty) {
         a = coerce_with_context(a, target, context)?;
         b = coerce_with_context(b, target, context)?;
     }

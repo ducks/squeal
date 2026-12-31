@@ -1,0 +1,15 @@
+what = "Match date and timestamp comparisons, BETWEEN behavior and date formatting."
+why = "Overflowing coercions must not fail comparisons that PostgreSQL can order."
+how = "Compare native mixed-type operations and plans to PostgreSQL and preserve DateStyle where required."
+backup = "Reject unsupported temporal operations explicitly."
+[context]
+id = "584-temporal-comparisons"
+status = "complete"
+branch = "feat/temporal-comparisons"
+depends_on = ["581-upstream-create-aggregate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/horology.sql"]
+acceptance = ["Verify the temporal comparisons and formats segment in horology with the date, timestamp and interval fixtures."]
+validation = ["cargo build --bin squeal && python3 tests/temporal_comparisons.py","make lint"]
+evidence = ["docs/TEMPORAL-COMPARISONS.md"]
