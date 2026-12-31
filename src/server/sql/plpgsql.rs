@@ -1,4 +1,6 @@
+use super::array::{Array, Dimension, Element};
 use super::bind::{self, Column};
+use super::engine::{self, Catalog};
 use super::parser::{self, Expr, ExprKind};
 use super::types::*;
 
@@ -15,6 +17,8 @@ pub(super) enum Action {
 
 #[derive(Clone, Debug)]
 pub(super) enum Instruction {
+    ExecuteInto(Expr, String),
+    Insert(Box<parser::Statement>),
     Return(Action),
     Raise(String),
     Notice(String, Vec<Expr>),
@@ -29,6 +33,7 @@ pub(super) enum Instruction {
 
 #[derive(Clone, Debug)]
 pub(super) struct Program {
+    pub(super) locals: Vec<String>,
     pub(super) instructions: Vec<Instruction>,
 }
 
@@ -78,7 +83,81 @@ impl Program {
             });
             values.push(Value::Text(value.into()));
         }
-        execute(&self.instructions, &columns, &values, context)?.ok_or_else(|| {
+        self.run(&mut columns, &mut values, context, None)
+    }
+
+    pub(super) fn invoke_truncate(
+        &self,
+        catalog: &mut Catalog,
+        context: EvaluationContext<'_>,
+        table: &str,
+        name: &str,
+        after: bool,
+        args: Vec<String>,
+    ) -> Result<()> {
+        let mut columns = Vec::new();
+        let mut values = Vec::new();
+        for (key, text, ty) in [
+            ("tg_op", "TRUNCATE", Type::Text),
+            ("tg_level", "STATEMENT", Type::Text),
+            (
+                "tg_when",
+                if after { "AFTER" } else { "BEFORE" },
+                Type::Text,
+            ),
+            ("tg_table_name", table, Type::Name),
+            ("tg_name", name, Type::Name),
+        ] {
+            columns.push(Column {
+                qualifier: None,
+                name: key.into(),
+                ty,
+            });
+            values.push(Value::Text(text.into()));
+        }
+        columns.push(Column {
+            qualifier: None,
+            name: "tg_nargs".into(),
+            ty: Type::Int4,
+        });
+        values.push(Value::Integer(args.len() as i64));
+        columns.push(Column {
+            qualifier: None,
+            name: "tg_argv".into(),
+            ty: Type::Array(Element::Text),
+        });
+        values.push(if args.is_empty() {
+            Value::Null
+        } else {
+            Value::Array(Box::new(Array {
+                element: Element::Text,
+                dimensions: vec![Dimension {
+                    length: args.len(),
+                    lower: 0,
+                }],
+                values: args.into_iter().map(Value::Text).collect(),
+            }))
+        });
+        self.run(&mut columns, &mut values, context, Some(catalog))?;
+        Ok(())
+    }
+
+    fn run(
+        &self,
+        columns: &mut Vec<Column>,
+        values: &mut Vec<Value>,
+        context: EvaluationContext<'_>,
+        catalog: Option<&mut Catalog>,
+    ) -> Result<Action> {
+        for name in &self.locals {
+            columns.push(Column {
+                qualifier: None,
+                name: name.clone(),
+                ty: Type::Int8,
+            });
+            values.push(Value::Null);
+        }
+        execute(&self.instructions, columns, values, context, catalog)?.ok_or_else(|| {
             SqlError::new(
                 "2F005",
                 "control reached end of trigger procedure without RETURN",
@@ -114,7 +193,7 @@ pub(super) fn validate_condition(expr: &Expr, depth: usize) -> Result<()> {
         ExprKind::Column(Some(qualifier), _) if matches!(qualifier.as_str(), "new" | "old") => {
             Ok(())
         }
-        ExprKind::Column(None, name) if matches!(name.as_str(), "tg_op" | "tg_when") => Ok(()),
+        ExprKind::Column(None, _) => Ok(()),
         ExprKind::In(value, args, _) => {
             child(value)?;
             args.iter().try_for_each(child)
@@ -129,7 +208,7 @@ pub(super) fn validate_condition(expr: &Expr, depth: usize) -> Result<()> {
         ExprKind::Binary(op, left, right)
             if matches!(
                 op.as_str(),
-                "and" | "or" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
+                "[]" | "and" | "or" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
             ) =>
         {
             child(left)?;
@@ -142,14 +221,106 @@ pub(super) fn validate_condition(expr: &Expr, depth: usize) -> Result<()> {
     }
 }
 
-fn execute(
-    instructions: &[Instruction],
+fn statement_only() -> SqlError {
+    SqlError::new("0A000", "SQL in row trigger bodies is not supported")
+}
+
+fn command_text(
+    expr: &Expr,
     columns: &[Column],
     row: &[Value],
     context: EvaluationContext<'_>,
+) -> Result<String> {
+    let text = match &expr.kind {
+        ExprKind::Binary(op, l, r) if op == "||" => {
+            command_text(l, columns, row, context)? + &command_text(r, columns, row, context)?
+        }
+        ExprKind::Call(name, args) if name == "quote_ident" && args.len() == 1 => {
+            super::regclass::quote(&command_text(&args[0], columns, row, context)?)
+        }
+        ExprKind::RoutineCall(name, args)
+            if name.schema.is_none() && name.name == "quote_ident" && args.len() == 1 =>
+        {
+            super::regclass::quote(&command_text(&args[0], columns, row, context)?)
+        }
+        _ => {
+            validate_condition(expr, 0)?;
+            let bound = bind::bind_with_context(expr, columns, context.into())?;
+            match bind::evaluate(&bound, row, &[], context)? {
+                Value::Text(s) => s,
+                Value::Null => {
+                    return Err(SqlError::new(
+                        "22004",
+                        "query string argument of EXECUTE is null",
+                    ));
+                }
+                _ => return Err(SqlError::new("0A000", "trigger EXECUTE requires text")),
+            }
+        }
+    };
+    if text.len() > MAX_BODY_BYTES {
+        return Err(SqlError::new("54000", "trigger query too long"));
+    }
+    Ok(text)
+}
+
+fn execute(
+    instructions: &[Instruction],
+    columns: &[Column],
+    row: &mut [Value],
+    context: EvaluationContext<'_>,
+    mut catalog: Option<&mut Catalog>,
 ) -> Result<Option<Action>> {
     for instruction in instructions {
         let action = match instruction {
+            Instruction::ExecuteInto(sql, target) => {
+                let catalog = catalog.as_deref_mut().ok_or_else(statement_only)?;
+                let index = columns
+                    .iter()
+                    .position(|c| c.name == *target && c.ty == Type::Int8)
+                    .ok_or_else(|| {
+                        SqlError::new("42601", format!("\"{target}\" is not a known variable"))
+                    })?;
+                let text = command_text(sql, columns, row, context)?;
+                let stmt = parser::parse_with_path(&text, context.enums, context.search_path)?;
+                if !matches!(stmt, parser::Statement::Select(_)) {
+                    return Err(SqlError::new("0A000", "trigger EXECUTE requires SELECT"));
+                }
+                let output = engine::execute_with_context(stmt, catalog, context)?;
+                if output.columns.len() != 1
+                    || !matches!(output.columns[0].ty, Type::Int2 | Type::Int4 | Type::Int8)
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "trigger EXECUTE requires one integer column",
+                    ));
+                }
+                row[index] = output
+                    .rows
+                    .into_iter()
+                    .next()
+                    .and_then(|mut r| r.pop())
+                    .unwrap_or(Value::Null);
+                None
+            }
+            Instruction::Insert(stmt) => {
+                let catalog = catalog.as_deref_mut().ok_or_else(statement_only)?;
+                let mut stmt = *stmt.clone();
+                let parser::Statement::Insert(_, _, inputs, ..) = &mut stmt else {
+                    unreachable!()
+                };
+                for expr in inputs.iter_mut().flatten() {
+                    if matches!(expr.kind, ExprKind::Default) {
+                        continue;
+                    }
+                    validate_condition(expr, 0)?;
+                    let bound = bind::bind_with_context(expr, columns, context.into())?;
+                    expr.kind =
+                        ExprKind::Literal(bind::evaluate(&bound, row, &[], context)?, bound.ty);
+                }
+                engine::execute_with_context(stmt, catalog, context)?;
+                None
+            }
             Instruction::Return(action) => Some(*action),
             Instruction::Raise(message) => return Err(SqlError::new("P0001", message)),
             Instruction::Repack(expr) => {
@@ -166,7 +337,7 @@ fn execute(
                         "null record assignment is not supported",
                     ));
                 };
-                let width = columns.len() - 2;
+                let width = columns.iter().take_while(|c| c.qualifier.is_some()).count();
                 if width != record.len()
                     || (0..width).any(|i| record.field(i + 1) != Some((columns[i].ty, &row[i])))
                 {
@@ -206,7 +377,9 @@ fn execute(
                 None
             }
             Instruction::Null => None,
-            Instruction::Block(nested) => execute(nested, columns, row, context)?,
+            Instruction::Block(nested) => {
+                execute(nested, columns, row, context, catalog.as_deref_mut())?
+            }
             Instruction::If {
                 branches,
                 otherwise,
@@ -237,7 +410,7 @@ fn execute(
                         }
                     }
                 }
-                execute(selected, columns, row, context)?
+                execute(selected, columns, row, context, catalog.as_deref_mut())?
             }
         };
         if action.is_some() {

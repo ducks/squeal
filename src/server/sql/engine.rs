@@ -2533,7 +2533,7 @@ pub(super) fn execute_from(
             Ok(Output::command(tag))
         }
         Statement::Truncate(names, options) => {
-            truncate::execute(catalog, &names, context.search_path, &options, notices)?;
+            truncate::execute(catalog, &names, context, &options, notices)?;
             Ok(Output::command("TRUNCATE TABLE"))
         }
         Statement::Drop(mut names, cascade) => {
