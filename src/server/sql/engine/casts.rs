@@ -361,6 +361,18 @@ impl Catalog {
 pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
     let mut rows = Vec::new();
     let oid = |v: u32| Value::Integer(v.into());
+    if name == "pg_cast" {
+        rows.extend(base::BINARY_CASTS.iter().map(|&(id, from, to, context)| {
+            vec![
+                oid(id),
+                oid(from),
+                oid(to),
+                oid(0),
+                Value::Byte(context),
+                Value::Byte(b'b'),
+            ]
+        }));
+    }
     for (&id, c) in &catalog.enum_types().base.casts {
         if name == "pg_cast" {
             let (f, method) = match c.method {

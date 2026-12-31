@@ -133,26 +133,11 @@ fn binary_coercible(source: i64, target: i64, context: EvaluationContext) -> Res
         ));
     }
     // Implicit binary casts in pg_cast.dat. Assignment casts are excluded.
-    const REG_TYPES: &[i64] = &[
-        24, 2202, 2203, 2204, 2205, 2206, 3734, 3769, 4089, 4096, 4191,
-    ];
-    Ok(match (source, target) {
-        (23, 26)
-        | (24, 2202)
-        | (2202, 24)
-        | (2203, 2204)
-        | (2204, 2203)
-        | (25, 1042 | 1043)
-        | (1043, 25 | 1042)
-        | (194, 25)
-        | (3361 | 3402 | 5017, 17)
-        | (650, 869)
-        | (1560, 1562)
-        | (1562, 1560) => true,
-        (23 | 26, t) => REG_TYPES.contains(&t),
-        (s, 26) => REG_TYPES.contains(&s),
-        _ => false,
-    })
+    Ok(super::base::BINARY_CASTS
+        .iter()
+        .any(|&(_, from, to, mode)| {
+            mode == b'i' && source == i64::from(from) && target == i64::from(to)
+        }))
 }
 
 pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext) -> Result<Value> {
