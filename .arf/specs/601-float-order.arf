@@ -1,0 +1,15 @@
+what = "Match the pinned in-memory tie order for multiple floating sort keys."
+why = "Distinct values can compare equal on every sort key, including infinite and NaN coordinates."
+how = "Share the three-way partition sort, add nine-sample pivots and limit recursion to smaller partitions."
+backup = "Keep unsupported sort modes outside the claim."
+[context]
+id = "601-float-order"
+status = "complete"
+branch = "feat/float-order-601"
+depends_on = ["596-geometry-lines"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql","src/include/lib/sort_template.h"]
+acceptance = ["Compare tie ordering on varying input sizes against PostgreSQL and check the circle distance output."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/float_order.py"]
+evidence = ["docs/FLOAT-ORDER.md"]
