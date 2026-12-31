@@ -563,7 +563,14 @@ impl Catalog {
                     .enum_types()
                     .definitions
                     .values()
-                    .find(|def| def.array_schema() == Some(&name))
+                    // An explicitly named multirange companion may belong to
+                    // a range outside this schema. Keep that dependency guarded.
+                    .find(|def| {
+                        def.array_schema() == Some(&name)
+                            && (!cascade
+                                || def.composite_schema.is_none()
+                                || self.namespaces.scoped.contains_key(&name))
+                    })
                 {
                     if cascade {
                         return Err(SqlError::new(

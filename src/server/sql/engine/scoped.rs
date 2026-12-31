@@ -413,6 +413,35 @@ impl Scope<'_> {
 }
 
 impl Catalog {
+    fn guard_type_dependents(&self, ids: &BTreeSet<u32>) -> Result<()> {
+        let depends = |ty: Type| ids.contains(&(ty.oid() as u32));
+        let blocked = || SqlError::new("2BP01", "schema types have external dependents");
+        for query in self.views.values().chain(self.materializations.values()) {
+            let view = view_query::StoredQuery::decode(query.as_bytes())?;
+            if view.columns().iter().any(|col| depends(col.ty)) {
+                return Err(blocked());
+            }
+        }
+        if self
+            .tables
+            .values()
+            .any(|t| t.columns.iter().any(|c| depends(c.ty)))
+            || self
+                .routines
+                .definitions
+                .values()
+                .filter_map(|f| f.sql.as_ref())
+                .any(|sig| {
+                    depends(sig.result)
+                        || sig.types().into_iter().any(depends)
+                        || sig.outputs.iter().any(|c| depends(c.ty))
+                })
+        {
+            return Err(blocked());
+        }
+        Ok(())
+    }
+
     pub(super) fn clear_scope(
         &mut self,
         schema: &str,
@@ -431,10 +460,16 @@ impl Catalog {
         let functions = self
             .routines
             .definitions
-            .values()
-            .filter(|d| d.namespace == oid)
+            .iter()
+            .filter(|(_, d)| d.namespace == oid)
             .collect::<Vec<_>>();
-        if names.is_empty() && functions.is_empty() {
+        let types = self
+            .enum_types()
+            .definitions
+            .iter()
+            .filter(|(_, d)| d.composite_schema.as_deref() == Some(schema))
+            .collect::<Vec<_>>();
+        if names.is_empty() && functions.is_empty() && types.is_empty() {
             return Ok(());
         }
         if !cascade {
@@ -448,21 +483,38 @@ impl Catalog {
         let mut tables = Vec::new();
         let mut sequences = Vec::new();
         let mut views = Vec::new();
-        let mut dropped = Vec::new();
-        for function in &functions {
+        // Remove dependents first, but report explicit objects in allocation
+        // order. Internal indexes, array types and partitions follow the owner.
+        let mut dropped = BTreeMap::new();
+        let in_scope = |name: &str| unpack(name).is_some_and(|(sid, _)| sid == oid);
+        if self
+            .partitions
+            .children
+            .iter()
+            .any(|(child, (parent, ..))| in_scope(parent) != in_scope(child))
+        {
+            return Err(SqlError::new(
+                "2BP01",
+                "cannot cascade through a partition in another schema",
+            ));
+        }
+        for &(id, function) in &functions {
             let types = function
                 .types()
                 .iter()
                 .map(|t| t.display_name())
                 .collect::<Vec<_>>()
                 .join(",");
-            dropped.push(format!(
-                "drop cascades to function {}.{}({types})",
-                crate::sql::regclass::quote(schema),
-                crate::sql::regclass::quote(&function.name)
-            ));
+            dropped.insert(
+                *id,
+                format!(
+                    "drop cascades to function {}.{}({types})",
+                    crate::sql::regclass::quote(schema),
+                    crate::sql::regclass::quote(&function.name)
+                ),
+            );
         }
-        for (key, raw) in names.values() {
+        for (&id, (key, raw)) in &names {
             let name = RelationName::new(None, key.clone());
             let kind = if self.views.contains_key(key) {
                 views.push(name);
@@ -481,11 +533,23 @@ impl Catalog {
             } else {
                 continue;
             };
-            dropped.push(format!(
-                "drop cascades to {kind} {}.{}",
-                crate::sql::regclass::quote(schema),
-                crate::sql::regclass::quote(raw)
-            ))
+            if self.partitions.children.contains_key(key)
+                || self
+                    .sequence_ids
+                    .get(key)
+                    .and_then(|id| self.sequence_owners.get(id))
+                    .is_some_and(|owner| in_scope(&owner.table))
+            {
+                continue;
+            }
+            dropped.insert(
+                id,
+                format!(
+                    "drop cascades to {kind} {}.{}",
+                    crate::sql::regclass::quote(schema),
+                    crate::sql::regclass::quote(raw)
+                ),
+            );
         }
         for name in views.into_iter().rev() {
             staged.drop_view(name, crate::sql::SearchPath::Public, false, &mut Vec::new())?
@@ -499,13 +563,53 @@ impl Catalog {
                 staged.drop_sequence(&name)?;
             }
         }
-        for function in functions {
+        for (_, function) in functions.into_iter().rev() {
             staged.drop_function(
                 RelationName::new(Some(schema.into()), function.name.clone()),
                 Some(&function.types()),
                 crate::sql::SearchPath::Public,
             )?;
         }
+        // Type drops use RESTRICT after the local relations and routines are
+        // gone. A surviving dependency must abort the staged schema change.
+        if !types.is_empty() {
+            let ids = types
+                .iter()
+                .flat_map(|&(id, d)| std::iter::once(*id).chain(d.array_oid))
+                .collect();
+            staged.guard_type_dependents(&ids)?;
+        }
+        for (&id, def) in types.into_iter().rev() {
+            let name = RelationName::new(Some(schema.into()), def.name.clone());
+            if self.enum_types().domain(id).is_some() {
+                staged.drop_domain(name, crate::sql::SearchPath::Public, false, &mut Vec::new())?;
+            } else if self.enum_types().base.composites.contains_key(&id) {
+                staged.drop_composite(
+                    name,
+                    false,
+                    &mut Vec::new(),
+                    EvaluationContext::default(),
+                )?;
+            } else {
+                return Err(SqlError::new("0A000", "unsupported schema type dependency"));
+            }
+            dropped.insert(
+                id,
+                format!(
+                    "drop cascades to type {}.{}",
+                    crate::sql::regclass::quote(schema),
+                    crate::sql::regclass::quote(&def.name)
+                ),
+            );
+        }
+        staged.class_catalog.take();
+        staged.enum_type_catalog.take();
+        staged.column_catalogs = Default::default();
+        staged.routine_catalog.take();
+        staged.routines.invalidate();
+        staged
+            .validate()
+            .map_err(|_| SqlError::new("2BP01", "schema contains unsupported dependents"))?;
         if names
             .values()
             .any(|(key, _)| staged.relation_oids.contains_key(key))
@@ -515,6 +619,7 @@ impl Catalog {
                 "schema contains unsupported dependents",
             ));
         }
+        let mut dropped = dropped.into_values().collect::<Vec<_>>();
         if dropped.len() == 1 {
             notices.push(SqlError::new("00000", dropped.remove(0)))
         } else if !dropped.is_empty() {

@@ -1,0 +1,15 @@
+what = "Drop scoped domains and composites alongside their tables on schema cascade."
+why = "A schema can contain multiple dependent tables, partition children, sequences, views, functions and types."
+how = "Stage the drop, reject surviving dependencies and order reported objects by identity."
+backup = "Reject cross-schema dependencies without modifying the original catalog."
+[context]
+id = "623-schema-cascade"
+status = "complete"
+branch = "feat/schema-cascade-623"
+depends_on = ["614-scoped-sequences","615-partition-options","618-scoped-domains","619-scoped-like"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/dependency.c","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Compare mixed object notice ordering, rollback, cleanup and recovery against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/schema_cascade.py","make lint"]
+evidence = ["docs/SCHEMA-CASCADE.md"]
