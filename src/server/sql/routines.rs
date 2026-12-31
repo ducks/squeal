@@ -513,6 +513,7 @@ pub(super) fn scalar(expr: &Bound) -> bool {
             }
             Kind::RangeCall(_, args)
             | Kind::MultiRange(_, args)
+            | Kind::ArrayRows(_, args)
             | Kind::ArrayConstructor(_, args, _)
             | Kind::SqlCall(_, args)
             | Kind::BitString(_, args)

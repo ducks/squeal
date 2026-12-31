@@ -96,6 +96,7 @@ pub enum Kind {
     NumericInput(Vec<Bound>),
     VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
     ArrayInput(Vec<Bound>),
+    ArrayRows(super::array::Element, Vec<Bound>),
     ArrayConstructor(super::array::Element, Vec<Bound>, bool),
     MultiRange(super::int4range::multirange::Op, Vec<Bound>),
     NumericCall(super::numeric::rounding::Op, Vec<Bound>),
@@ -244,6 +245,7 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::Txid(_, args)
+        | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)
@@ -386,6 +388,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TimestampAge(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::Txid(_, args)
+        | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)
@@ -903,6 +906,7 @@ pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
             variable_position(left).or_else(|| args.iter().find_map(variable_position))
         }
         ExprKind::Array(args, _)
+        | ExprKind::ArrayRows(_, args)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
@@ -2226,6 +2230,15 @@ fn bind_scalar(
                 })
                 .collect::<Result<_>>()?;
             (Kind::Exists(*slot, probes), Type::Bool, "exists".into())
+        }
+        ExprKind::ArrayRows(local, args) => {
+            return super::array_constructor::bind_rows(
+                local.as_deref(),
+                args,
+                columns,
+                context,
+                |arg, scope| bind_depth(arg, scope, depth + 1, inaccessible, aliases, context),
+            );
         }
         ExprKind::ArrayProbe(outer, slot) => {
             let Some([ty, key]) = context.membership_types.get(*slot).map(Vec::as_slice) else {
@@ -4287,6 +4300,9 @@ fn evaluate_scalar(
         }
         Kind::In(plan) => super::in_list::evaluate(plan, row, parameters, context)?,
         Kind::ScalarArray(plan) => super::scalar_array::evaluate(plan, row, parameters, context)?,
+        Kind::ArrayRows(element, args) => {
+            super::array_constructor::evaluate_rows(*element, args, row, parameters, context)?
+        }
         Kind::ArrayConstructor(element, args, nested) => {
             super::array_constructor::evaluate(*element, args, *nested, row, parameters, context)?
         }

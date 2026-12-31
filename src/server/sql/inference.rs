@@ -222,6 +222,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             }
         }
         ExprKind::Array(args, _)
+        | ExprKind::ArrayRows(_, args)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
@@ -343,6 +344,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(b)?;
         }
         Kind::Txid(_, args)
+        | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)

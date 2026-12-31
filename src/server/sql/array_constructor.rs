@@ -158,3 +158,120 @@ pub fn evaluate(
     }
     Ok(Value::Array(Box::new(result)))
 }
+
+// Unnest has one input. Series has start, stop and step in the outer scope,
+// followed by the predicate and projection in the extended scope.
+pub fn bind_rows(
+    local: Option<&(String, String)>,
+    args: &[Expr],
+    columns: &[bind::Column],
+    context: BindingContext,
+    child: impl Fn(&Expr, &[bind::Column]) -> Result<Bound>,
+) -> Result<Bound> {
+    let unsupported = || SqlError::new("0A000", "unsupported ARRAY subquery element type");
+    let (element, inputs) = if let Some((alias, name)) = local {
+        let mut inputs = Vec::new();
+        for arg in &args[..3] {
+            let bound = child(arg, columns)?;
+            if !matches!(bound.ty, Type::Int2 | Type::Int4 | Type::Unknown) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "ARRAY series requires integer bounds",
+                ));
+            }
+            inputs.push(bind::coerce_mode_with_context(
+                bound,
+                Type::Int4,
+                false,
+                context,
+            )?);
+        }
+        let mut scope = columns.to_vec();
+        scope.push(bind::Column {
+            qualifier: Some(alias.clone()),
+            name: name.clone(),
+            ty: Type::Int4,
+        });
+        inputs.push(bind::boolean_expr(child(&args[3], &scope)?)?);
+        let projection = child(&args[4], &scope)?;
+        let element = Element::resolve(projection.ty, context.enums).ok_or_else(unsupported)?;
+        inputs.push(projection);
+        (element, inputs)
+    } else {
+        let input = child(&args[0], columns)?;
+        let element = match input.ty {
+            Type::Array(e) => e,
+            ty => super::discovery::vector_element(ty).ok_or_else(unsupported)?,
+        };
+        (element, vec![input])
+    };
+    Ok(Bound {
+        kind: Kind::ArrayRows(element, inputs),
+        ty: Type::Array(element),
+        label: "array".into(),
+    })
+}
+
+pub fn evaluate_rows(
+    element: Element,
+    args: &[Bound],
+    row: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Value> {
+    let capacity = || SqlError::new("0A000", "ARRAY subquery exceeds native resource limits");
+    let eval = |arg| bind::evaluate(arg, row, parameters, context);
+    let values = if let [input] = args {
+        match eval(input)? {
+            Value::Null => Vec::new(),
+            Value::Array(a) => a.values,
+            Value::Scalar(_, text) => super::discovery::vector_values(&text)?,
+            _ => return Err(SqlError::new("XX000", "invalid unnest input")),
+        }
+    } else {
+        let mut values = Vec::new();
+        if let (Value::Integer(mut i), Value::Integer(stop), Value::Integer(step)) =
+            (eval(&args[0])?, eval(&args[1])?, eval(&args[2])?)
+        {
+            if step == 0 {
+                return Err(SqlError::new("22023", "step size cannot equal zero"));
+            }
+            // Bounds are int4, so the distance and final increment fit in i64.
+            if (stop - i) / step >= 10_000 {
+                return Err(capacity());
+            }
+            let mut extended = row.to_vec();
+            let mut bytes = 0;
+            while if step > 0 { i <= stop } else { i >= stop } {
+                extended.push(Value::Integer(i));
+                if bind::evaluate(&args[3], &extended, parameters, context)? == Value::Bool(true) {
+                    let value = bind::evaluate(&args[4], &extended, parameters, context)?;
+                    bytes += value.bytes() + 64;
+                    if bytes > 32 * 1024 * 1024 {
+                        return Err(capacity());
+                    }
+                    values.push(value);
+                }
+                extended.pop();
+                i += step;
+            }
+        }
+        values
+    };
+    let mut dimensions = Vec::new();
+    if !values.is_empty() {
+        dimensions.push(Dimension {
+            length: values.len(),
+            lower: 1,
+        });
+    }
+    let result = Array {
+        element,
+        dimensions,
+        values,
+    };
+    if !super::array::valid(&result, element) {
+        return Err(capacity());
+    }
+    Ok(Value::Array(Box::new(result)))
+}

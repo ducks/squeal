@@ -600,6 +600,7 @@ fn resolve_expr_collect(
             }
         }
         ExprKind::Array(args, _)
+        | ExprKind::ArrayRows(_, args)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)

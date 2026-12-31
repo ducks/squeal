@@ -42,3 +42,37 @@ The membership suite matched 32 observations. The first arm of the
 captured tracking query executed on a copy of the Discourse restore
 and returned zero rows. Nonempty groups are exercised separately in
 the differential test.
+
+## Arrays from row functions
+
+A sole `unnest` target flattens an array or vector in storage order and
+resets the result's lower bound to one. An integer `generate_series` scan
+with a table and column alias can project scalar expressions and filter
+rows against the outer query. NULL inputs and empty scans yield empty
+arrays. Each series scan allows up to 10,000 rows before filtering.
+The existing array size limits apply. This path excludes grouping,
+sorting, joins, pagination and nested subqueries.
+
+```sql
+SELECT id, ARRAY(SELECT vals[i] FROM generate_series(1, array_length(vals, 1)) g(i)
+                 WHERE modes IS NULL OR modes[i] IN ('i', 'b', 'v'))
+FROM inputs;
+```
+
+Slice 604 matched eight PostgreSQL 18.7 observations and rejected a
+10,001-row scan even with a false predicate. The 39 previous correlated
+ARRAY observations and the array constructor suite also passed.
+The unchanged `test_setup opr_sanity` run matched the procedure argument
+array comparison, including its zero-row output. Three errors remain
+for operator class validation and references to outer aliases `c1` and
+`a1`. There is no additional upstream file pass for this change.
+
+```sh
+cargo build --bin squeal
+python3 tests/array_row_functions.py
+python3 tests/correlated_arrays.py
+python3 tests/array_constructors.py
+make lint
+# Local pg_regress driver for test_setup and opr_sanity
+bash /tmp/sqopr.sh target/debug/squeal
+```
