@@ -128,7 +128,15 @@ pub(in crate::sql) fn compile(
         }
     } else {
         p.expect("return")?;
-        let expr = scope.expression(&mut p)?;
+        // Scalar RETURN expressions can only see parameters and locals.
+        // A free column would require SQL execution outside this scope.
+        let expr = scope.expression(&mut p).map_err(|error| {
+            if error.code == "42703" {
+                unsupported()
+            } else {
+                error
+            }
+        })?;
         p.expect(";")?;
         assignment_cast(expr, sig.result)?
     };
