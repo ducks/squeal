@@ -20,6 +20,11 @@ NUM = 'CREATE AGGREGATE total(numeric) (stype=internal, sfunc=numeric_avg_accum,
 MOV = 'CREATE AGGREGATE total(float8) (stype=float8, sfunc=float8pl, '
 SER = 'serialfunc=numeric_avg_serialize, deserialfunc=numeric_avg_deserialize'
 CASES = [
+    NUM + 'finalfunc_modify=wrong)',
+    MOV + 'hypothetical)',
+    'CREATE AGGREGATE position_of(int ORDER BY text) (stype=internal, sfunc=ordered_set_transition_multi, hypothetical)',
+    'CREATE AGGREGATE position_of(int ORDER BY variadic text[]) (stype=internal, sfunc=ordered_set_transition_multi)',
+    'CREATE AGGREGATE position_of(int) (stype=int, sfunc=int4pl, finalfunc=int4pl, finalfunc_extra)',
     NUM + 'serialfunc=numeric_avg_serialize)',
     NUM + 'deserialfunc=numeric_avg_deserialize)',
     NUM + 'serialfunc=numeric_avg_deserialize, deserialfunc=numeric_avg_deserialize)',
