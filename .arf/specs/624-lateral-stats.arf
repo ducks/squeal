@@ -1,0 +1,15 @@
+what = "Execute lateral pg_restore_attribute_stats calls with projected row arguments."
+why = "A statistics transfer reads typed pg_stats fields from a source relation and updates another."
+how = "Bind input expressions in a read-only SELECT, materialize once, and apply validated updates in transaction order."
+backup = "Reject unsupported projection shapes or side-effecting expressions."
+[context]
+id = "624-lateral-stats"
+status = "complete"
+branch = "feat/lateral-stats-624"
+depends_on = ["621-statistic-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql"]
+acceptance = ["Copy statistics between tables and test atomic failure, filtering and rollback."]
+validation = ["cargo build --bin squeal","python3 tests/lateral_stats.py","make lint"]
+evidence = ["docs/LATERAL-STATS.md"]
