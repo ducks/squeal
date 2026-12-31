@@ -158,7 +158,7 @@ pub(in crate::sql) fn construct(op: &str, a: Value, b: Value) -> Result<Value> {
     }
 }
 
-fn vertices(s: &str) -> Result<Vec<XY>> {
+pub(super) fn vertices(s: &str) -> Result<Vec<XY>> {
     let n = s.bytes().filter(|&b| b == b',').count().div_ceil(2);
     let (_, points) = reader(s, "polygon").path(n, false)?;
     let pts: Vec<_> = points.into_iter().map(|p| p.map(Float8::get)).collect();
@@ -279,7 +279,7 @@ fn same(a: &[XY], b: &[XY]) -> bool {
             })
         })
 }
-fn distance(p: XY, pts: &[XY]) -> Result<Float8> {
+pub(super) fn distance(p: XY, pts: &[XY]) -> Result<Float8> {
     if inside(p, pts) {
         return Ok(Float8::new(0.0));
     }

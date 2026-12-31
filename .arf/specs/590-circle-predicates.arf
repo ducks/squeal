@@ -1,0 +1,15 @@
+what = "Implement circle predicates, distances and point containment."
+why = "The geometry regression needs exact circle relations across joins."
+how = "Bind typed spatial operators and compare results to the pinned reference."
+backup = "Leave unsupported combinations explicit and geometry outside the pass count."
+[context]
+id = "590-circle-predicates"
+status = "complete"
+branch = "feat/circle-predicates"
+depends_on = ["586-upstream-horology"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql"]
+acceptance = ["Verify circle predicates, distances and containment against PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal","python3 tests/circle_predicates.py"]
+evidence = ["docs/CIRCLE-PREDICATES.md"]

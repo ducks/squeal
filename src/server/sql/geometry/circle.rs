@@ -115,3 +115,120 @@ pub(super) fn evaluate(function: Function, a: &str, b: &str) -> Result<Value> {
         _ => unreachable!(),
     }))
 }
+
+const CIRCLE: Type = Type::Scalar(Kind::Circle);
+const POLYGON: Type = Type::Scalar(Kind::Polygon);
+use super::spatial::POINT;
+
+pub(in crate::sql) fn candidate(op: &str, left: Type) -> bool {
+    match left {
+        CIRCLE => matches!(
+            op,
+            "<<" | ">>"
+                | "&<"
+                | "&>"
+                | "<<|"
+                | "|>>"
+                | "&<|"
+                | "|&>"
+                | "~="
+                | "&&"
+                | "<@"
+                | "@>"
+                | "<->"
+        ),
+        POINT => matches!(op, "<@" | "<->"),
+        POLYGON => op == "<->",
+        _ => false,
+    }
+}
+
+pub(in crate::sql) fn bind_relation(op: &str, a: Bound, b: Bound, pos: usize) -> Result<Bound> {
+    let rhs = match (a.ty, op, b.ty) {
+        (CIRCLE, "<->", CIRCLE | Type::Unknown) => {
+            return super::bind(Function::CircleDistance, a, b, "?column?", pos);
+        }
+        (CIRCLE, "<->" | "@>", POINT) => POINT,
+        (CIRCLE, "<->", POLYGON) => POLYGON,
+        (_, _, CIRCLE | Type::Unknown) => CIRCLE,
+        _ => {
+            return Err(SqlError::new(
+                "42883",
+                format!(
+                    "operator does not exist: {} {op} {}",
+                    a.ty.display_name(),
+                    b.ty.display_name()
+                ),
+            )
+            .at(pos));
+        }
+    };
+    Ok(Bound {
+        kind: bind::Kind::Binary(op.into(), Box::new(a), Box::new(bind::coerce(b, rhs)?)),
+        ty: if op == "<->" {
+            Type::Float8
+        } else {
+            Type::Bool
+        },
+        label: "?column?".into(),
+    })
+}
+
+fn add(x: Float8, y: Float8) -> Result<Float8> {
+    x.subtract(Float8::new(-y.get()))
+}
+
+fn relation(op: &str, (p, r): (Point, Float8), (q, s): (Point, Float8)) -> Result<bool> {
+    let axis = usize::from(op.contains('|'));
+    let (x, y) = (p[axis], q[axis]);
+    Ok(match op {
+        "~=" => {
+            let same_point = if p.iter().chain(&q).any(|v| v.get().is_nan()) {
+                p == q
+            } else {
+                (0..2).all(|i| close(p[i].get(), q[i].get()))
+            };
+            same_point && (r == s || close(r.get(), s.get()))
+        }
+        "&&" => distance(p, q)?.get() <= add(r, s)?.get() + EPSILON,
+        "@>" => distance(p, q)?.get() <= r.subtract(s)?.get() + EPSILON,
+        "<@" => distance(p, q)?.get() <= s.subtract(r)?.get() + EPSILON,
+        "<<" | "<<|" => add(x, r)?.get() + EPSILON < y.subtract(s)?.get(),
+        ">>" | "|>>" => x.subtract(r)?.get() > add(y, s)?.get() + EPSILON,
+        "&<" | "&<|" => add(x, r)?.get() <= add(y, s)?.get() + EPSILON,
+        "&>" | "|&>" => x.subtract(r)?.get() + EPSILON >= y.subtract(s)?.get(),
+        _ => return Err(SqlError::new("XX000", "invalid circle relation")),
+    })
+}
+
+pub(in crate::sql) fn spatial(op: &str, a: Value, b: Value) -> Result<Value> {
+    let (text, other) = match (a, b) {
+        (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Scalar(Kind::Circle, t), v) | (v, Value::Scalar(Kind::Circle, t)) => (t, v),
+        _ => return Err(SqlError::new("XX000", "expected circle operand")),
+    };
+    let (p, r) = reader(&text, "circle").circle()?;
+    let d = match other {
+        Value::Scalar(Kind::Circle, t) => {
+            return Ok(Value::Bool(relation(
+                op,
+                (p, r),
+                reader(&t, "circle").circle()?,
+            )?));
+        }
+        Value::Scalar(Kind::Point, t) => distance(p, reader(&t, "point").pair()?)?,
+        Value::Scalar(Kind::Polygon, t) => {
+            super::polygon::distance(p.map(Float8::get), &super::polygon::vertices(&t)?)?
+        }
+        _ => return Err(SqlError::new("XX000", "invalid circle operand")),
+    };
+    if op != "<->" {
+        return Ok(Value::Bool(d.get() <= r.get()));
+    }
+    let gap = d.subtract(r)?;
+    Ok(Value::Float8(if gap.get() < 0. {
+        Float8::new(0.)
+    } else {
+        gap
+    }))
+}
