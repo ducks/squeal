@@ -1,0 +1,15 @@
+what = "Measure the integrated column statistics transfer against unchanged PostgreSQL 18.7."
+why = "Statistics catalogs, schema dependencies and row-driven updates interact in the full schedule."
+how = "Run three fresh stats_import pairs and the full release schedule, then compare each qualified file to milestone 613."
+backup = "Exclude partial files and account separately for reference, storage and extension results."
+[context]
+id = "625-column-statistics"
+status = "in_progress"
+branch = "feat/column-statistics-625"
+depends_on = ["614-scoped-sequences","615-partition-options","616-attribute-args","617-attribute-stats","618-scoped-domains","619-scoped-like","620-composite-index","621-statistic-catalog","622-index-attribute-stats","623-schema-cascade","624-lateral-stats"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Retain all 124 qualified passes and verify the statistics transfer independently."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-storage","make test-sql","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/625-column-statistics.json"]
