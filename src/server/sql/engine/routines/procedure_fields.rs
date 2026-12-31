@@ -180,7 +180,7 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
     let support = match oid {
         2147 | 2803 => 6236, // count
         6179 => 6380,        // array_subscript_handler
-        _ => 0,
+        _ => crate::sql::type_metadata::planner_support(oid),
     };
     row.extend([
         Value::Integer(catalog.namespaces.acls.owner_id(oid).into()),

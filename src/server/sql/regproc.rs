@@ -43,9 +43,24 @@ pub fn input(value: &str) -> Result<u32> {
         return Ok(oid);
     }
     // Overloaded PostgreSQL functions cannot be resolved by name alone.
-    if name.is_some_and(|name| {
-        matches!(
-            name.as_str(),
+    if name.is_some_and(|name| overloaded(name)) {
+        return Err(SqlError::new(
+            "42725",
+            format!("more than one function named \"{value}\""),
+        ));
+    }
+    name.and_then(|name| {
+        super::functions::named(name)
+            .map(|function| function as u32)
+            .or_else(|| super::type_metadata::lookup(name))
+    })
+    .ok_or_else(|| SqlError::new("42883", format!("function \"{value}\" does not exist")))
+}
+
+fn overloaded(name: &str) -> bool {
+    super::type_metadata::overloaded(name)
+        || matches!(
+            name,
             "substr"
                 | "trunc"
                 | "area"
@@ -81,18 +96,6 @@ pub fn input(value: &str) -> Result<u32> {
                 | "to_tsquery"
                 | "ts_rank_cd"
         )
-    }) {
-        return Err(SqlError::new(
-            "42725",
-            format!("more than one function named \"{value}\""),
-        ));
-    }
-    name.and_then(|name| {
-        super::functions::named(name)
-            .map(|function| function as u32)
-            .or_else(|| super::type_metadata::lookup(name))
-    })
-    .ok_or_else(|| SqlError::new("42883", format!("function \"{value}\" does not exist")))
 }
 
 pub fn output(value: u32) -> String {
@@ -104,43 +107,7 @@ pub fn output(value: u32) -> String {
     }
     if value == 0 {
         "-".into()
-    } else if let Some(
-        name @ ("substr"
-        | "trunc"
-        | "area"
-        | "center"
-        | "point"
-        | "lseg"
-        | "has_schema_privilege"
-        | "format"
-        | "regexp_match"
-        | "regexp_matches"
-        | "regexp_split_to_array"
-        | "regexp_split_to_table"
-        | "regexp_count"
-        | "regexp_instr"
-        | "regexp_like"
-        | "regexp_substr"
-        | "regexp_replace"
-        | "position"
-        | "bit_count"
-        | "get_bit"
-        | "set_bit"
-        | "md5"
-        | "pg_get_expr"
-        | "enum_range"
-        | "abs"
-        | "pg_size_pretty"
-        | "gcd"
-        | "lcm"
-        | "char_length"
-        | "octet_length"
-        | "setweight"
-        | "to_tsvector"
-        | "to_tsquery"
-        | "ts_rank_cd"),
-    ) = super::functions::name_for_oid(value)
-    {
+    } else if let Some(name) = super::functions::name_for_oid(value).filter(|n| overloaded(n)) {
         format!("pg_catalog.{}", super::regclass::quote(name))
     } else {
         super::functions::name_for_oid(value)

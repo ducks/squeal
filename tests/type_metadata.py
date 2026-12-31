@@ -78,6 +78,27 @@ def extract(client):
     # Planner support for count and the array subscript handler.
     ids.update((6236, 6380))
     output.extend(['];', '#[rustfmt::skip]', 'pub(super) const ROUTINES: &[Routine] = &['])
+    # Builtin leakproof, large-object and B-tree equal-image functions,
+    # plus scalar aliases sharing an implementation across different types.
+    # Constructors depend on per-range descriptors rather than aliases.
+    extra = get("""SELECT oid, prosupport::oid FROM pg_proc p
+                   WHERE pronamespace = 11 AND prolang = 12 AND prokind = 'f'
+                     AND NOT proretset AND (proleakproof OR prosrc ~ '^be_lo'
+                     OR oid IN (SELECT amproc FROM pg_amproc JOIN pg_opfamily
+                                ON amprocfamily=pg_opfamily.oid
+                                WHERE opfmethod=403 AND amprocnum=4)
+                     OR (prosrc !~ 'range_constructor' AND EXISTS (
+                         SELECT FROM pg_proc t WHERE t.prosrc=p.prosrc
+                           AND t.prokind='f' AND t.prolang=12
+                           AND (t.proargtypes != p.proargtypes OR t.prorettype != p.prorettype))))
+                   ORDER BY oid""")
+    # The executable builtin, input and aggregate catalogs own these OIDs.
+    existing = {60, 84, 1195, 1196, 2035, 2036, 2939, 4300, 5055, 6226}
+    for oid, support in extra:
+        if int(oid) not in existing:
+            ids.add(int(oid))
+        if int(support):
+            ids.add(int(support))
     procs = get(f"""SELECT oid,{SUPPORT} FROM pg_proc
                    WHERE oid IN ({','.join(map(str, sorted(ids)))}) AND pronamespace=11
                    AND prokind='f' AND NOT proretset AND NOT prosecdef ORDER BY oid""")
@@ -88,6 +109,17 @@ def extract(client):
             assert args == '2281' and result in ('269', '325')
         output.append(f'    Routine({oid}, "{name}", {result}, "{src}", b\'{volatility}\', '
                       f'{boolean(strict)}, b\'{parallel}\', {boolean(leak)}, "{args}"),')
+    output.extend(['];', '#[rustfmt::skip]', 'pub(super) const SUPPORT: &[(u32, u32)] = &['])
+    for oid, support in extra:
+        if int(support):
+            output.append(f'    ({oid}, {support}),')
+    overloaded = get(f"""SELECT DISTINCT proname FROM pg_proc p
+                         WHERE oid IN ({','.join(map(str, sorted(ids)))})
+                         AND EXISTS (SELECT FROM pg_proc t WHERE p.proname=t.proname
+                                     AND p.oid!=t.oid AND p.pronamespace=t.pronamespace)
+                         ORDER BY proname""")
+    output.extend(['];', '#[rustfmt::skip]', 'pub(super) const OVERLOADED: &[&str] = &['])
+    output.extend(f'    "{name}",' for name, in overloaded)
     return '\n'.join(output + ['];', ''])
 
 
