@@ -1,6 +1,51 @@
 use super::*;
 use crate::sql::{order, parser::WindowOrder};
 
+// Keep window operands local to SELECT targets. Binding them with ordinary
+// scalar calls would also allow them in WHERE, defaults or aggregate inputs.
+pub(super) fn arithmetic(
+    expr: &Expr,
+    columns: &[Column],
+    aliases: &BTreeMap<String, String>,
+    context: BindingContext,
+    depth: usize,
+) -> Result<Option<Bound>> {
+    use crate::sql::parser::ExprKind;
+    if depth > 64 {
+        return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+    }
+    let nested = |e| arithmetic(e, columns, aliases, context, depth + 1);
+    match &expr.kind {
+        ExprKind::Call(name, _) if name == "\0row_number" => Ok(Some(Bound {
+            ty: Type::Int8,
+            kind: Kind::RowNumber,
+            label: "row_number".into(),
+        })),
+        ExprKind::Cast(inner, ty, ..) => nested(inner)?
+            .map(|value| bind::coerce_mode_with_context(value, *ty, true, context))
+            .transpose(),
+        ExprKind::Binary(op, a, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "^") => {
+            let (left, right) = (nested(a)?, nested(b)?);
+            if left.is_none() && right.is_none() {
+                return Ok(None);
+            }
+            let operand = |bound: Option<Bound>, source| match bound {
+                Some(value) => Ok(value),
+                None => bind::bind_with_aliases(source, columns, aliases, context),
+            };
+            bind::arithmetic(
+                op,
+                operand(left, a)?,
+                operand(right, b)?,
+                expr.position,
+                context,
+            )
+            .map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
 pub(super) struct Plan {
     key: Key,
     lag: bool,

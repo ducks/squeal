@@ -173,7 +173,19 @@ pub(super) fn bind_aggregate(
     let ExprKind::Call(name, args) = &expr.kind else {
         return Ok(None);
     };
-    let bind_arg = |arg| bind::bind_with_aliases(arg, columns, aliases, context);
+    let bind_arg = |arg| {
+        bind::bind_with_aliases(arg, columns, aliases, context).map_err(|e| {
+            if e.code == "42P20" {
+                SqlError::new(
+                    "42803",
+                    "aggregate function calls cannot contain window function calls",
+                )
+                .at(arg.position)
+            } else {
+                e
+            }
+        })
+    };
     let (name, args, filter) = if let Some(aggregate) = name.strip_prefix("\0filtered.") {
         let Some((predicate, args)) = args.split_last() else {
             return Err(SqlError::new("42601", "missing FILTER predicate"));

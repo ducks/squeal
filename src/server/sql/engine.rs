@@ -4015,6 +4015,7 @@ fn prepare_select_arm<'a>(
     };
     let mut aggregates = Vec::new();
     let mut window = None;
+    let mut window_arithmetic = false;
     let mut expansions = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
     let mut positions = Vec::new();
@@ -4170,7 +4171,13 @@ fn prepare_select_arm<'a>(
                     &mut aggregates,
                 )? {
                     Some(total) => total,
-                    None => bind::bind_with_aliases(&expr, &columns, &aliases, binding)?,
+                    None => match window::arithmetic(&expr, &columns, &aliases, binding, 0)? {
+                        Some(value) => {
+                            window_arithmetic = true;
+                            value
+                        }
+                        None => bind::bind_with_aliases(&expr, &columns, &aliases, binding)?,
+                    },
                 };
                 if let Some(alias) = alias {
                     bound.label = alias;
@@ -4183,6 +4190,14 @@ fn prepare_select_arm<'a>(
             }
         }
         positions.resize(projections.len(), position);
+    }
+    if window_arithmetic
+        && (window.is_some() || !expansions.is_empty() || !select.group_by.is_empty())
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "row number arithmetic with ordering windows, set expansion or grouping is unsupported",
+        ));
     }
     if projections.len() > MAX_SOURCE_COLUMNS {
         return Err(limit("projection column limit exceeded"));

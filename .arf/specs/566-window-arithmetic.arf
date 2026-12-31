@@ -1,0 +1,15 @@
+what = "Support row number arithmetic in projected and aggregated queries."
+why = "Distribution checks in the pinned random regression compare ordered sample values with a running row number."
+how = "Parse and bind row number expressions, expose them in window execution and compare derived aggregate expressions."
+backup = "Keep unsupported window shapes explicit and record remaining restrictions."
+[context]
+id = "566-window-arithmetic"
+status = "complete"
+branch = "feat/window-arithmetic"
+depends_on = ["563-upstream-search-sampling"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/random.sql"]
+acceptance = ["Compare ordered CTEs with arithmetic row numbers and nested aggregates on both engines."]
+validation = ["cargo build --bin squeal && python3 tests/window_arithmetic.py","make lint"]
+evidence = ["docs/WINDOW-ARITHMETIC.md"]
