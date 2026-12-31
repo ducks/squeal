@@ -36,6 +36,9 @@ pub(super) fn candidates(
     let Some(filter) = filter else {
         return Ok(None);
     };
+    if let [left, right] = plans {
+        return filtered_pair(left, right, filter, parameters, context);
+    }
     if !(3..=INPUTS).contains(&plans.len()) {
         return Ok(None);
     }
@@ -165,6 +168,110 @@ pub(super) fn candidates(
             }
         }
         result.push(row);
+    }
+    Ok(Some(result))
+}
+
+// Only push comparisons whose operands cannot perform work on behalf of the
+// caller (such as nextval), raise a cast error or depend on the other input.
+fn local_column(filter: &Bound) -> Option<usize> {
+    fn column(expr: &Bound) -> Option<usize> {
+        match &expr.kind {
+            Kind::Column(i) => Some(*i),
+            Kind::Binary(op, base, index)
+                if op == "[]"
+                    && base.ty == crate::sql::geometry::spatial::POINT
+                    && matches!(index.kind, Kind::Literal(Value::Integer(_))) =>
+            {
+                column(base)
+            }
+            _ => None,
+        }
+    }
+    fn constant(expr: &Bound) -> bool {
+        match &expr.kind {
+            Kind::Literal(_) => true,
+            Kind::Cast(inner, _) if expr.ty == Type::Float8 => {
+                matches!(inner.kind, Kind::Literal(Value::Integer(_)))
+            }
+            _ => false,
+        }
+    }
+    let Kind::Binary(op, a, b) = &filter.kind else {
+        return None;
+    };
+    if op == "and" {
+        let i = local_column(a)?;
+        return (local_column(b)? == i).then_some(i);
+    }
+    if !matches!(op.as_str(), "=" | "<" | ">" | "<=" | ">=")
+        || ![a.ty, b.ty].iter().all(|ty| {
+            matches!(
+                ty,
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Float4
+            )
+        })
+    {
+        return None;
+    }
+    if constant(b) {
+        column(a)
+    } else if constant(a) {
+        column(b)
+    } else {
+        None
+    }
+}
+
+fn filtered_pair(
+    left: &SourcePlan<'_>,
+    right: &SourcePlan<'_>,
+    filter: &Bound,
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Option<Vec<Vec<Value>>>> {
+    let (SourceKind::Table(a, _), SourceKind::Table(b, _)) = (&left.kind, &right.kind) else {
+        return Ok(None);
+    };
+    let Some(i) = local_column(filter) else {
+        return Ok(None);
+    };
+    // Preserve the original candidate limit even for very selective filters.
+    if a.rows.len().saturating_mul(b.rows.len()) > MAX_ROWS
+        || a.rows.is_empty()
+        || b.rows.is_empty()
+    {
+        return Ok(None);
+    }
+    let mut lhs = a.rows.to_vec();
+    let mut rhs = b.rows.to_vec();
+    let (rows, pad) = if i < left.columns.len() {
+        (&mut lhs, 0)
+    } else {
+        (&mut rhs, left.columns.len())
+    };
+    let mut input = vec![Value::Null; pad];
+    let mut selected = Vec::new();
+    for row in std::mem::take(rows) {
+        input.extend(row);
+        let keep = bind::evaluate(filter, &input, parameters, context)? == Value::Bool(true);
+        if keep {
+            selected.push(input.split_off(pad));
+        } else {
+            input.truncate(pad);
+        }
+    }
+    *rows = selected;
+    // Materialize the smaller input on the inside, as for unfiltered scans.
+    let reverse = lhs.len() < rhs.len();
+    if reverse {
+        std::mem::swap(&mut lhs, &mut rhs);
+    }
+    let mut result = join_rows(lhs, &rhs, None, parameters, None, context)?;
+    if reverse {
+        for row in &mut result {
+            row.rotate_left(right.columns.len());
+        }
     }
     Ok(Some(result))
 }
