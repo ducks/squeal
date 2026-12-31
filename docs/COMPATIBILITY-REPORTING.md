@@ -2,29 +2,40 @@
 
 ## In-memory SQL compatibility
 
-At 474c3b42, Squeal passed **118 of 235** unchanged PostgreSQL 18.7
-files in memory. [Text search](TEXT-SEARCH-TYPES.md) and
-[table sampling](TABLE-SAMPLING.md) added two passes since
-[milestone 558](../evidence/milestones/558-upstream-catalog-checks.json).
-Reaching 202 requires 84 more files.
+At 80b92292, Squeal passed **119 of 235** unchanged PostgreSQL 18.7
+files in memory. The random file joined all 118 passes from
+[milestone 563](../evidence/milestones/563-upstream-search-sampling.json). Reaching 202 requires 83 more files.
 
-Both engines independently passed all 86 standalone files, including
-tstypes. Squeal passed setup alone. The tablesample file uses person and
-tenk1 from test_setup. The full run finished with pg_regress exit 1 and
-115 output mismatches. Two of the 120 raw matches are excluded.
-collate.icu.utf8 skipped its checks and select_distinct_on depends on
-a failed create_index. 4 files failed directly and 113 were blocked.
+Both engines independently passed all 87 standalone files. Squeal passed
+setup alone. The full run finished with pg_regress exit 1 and 114 output
+mismatches. Two of the 121 raw matches are excluded. collate.icu.utf8
+skipped its checks and select_distinct_on depends on a failed create_index.
+Four files failed directly and 112 were blocked. The separate
+[btree_gin suite](SCALAR-GIN.md) retained 28 of 30 unchanged contrib passes.
 
-The separate [btree_gin suite](SCALAR-GIN.md) went from 0 to 28 of 30
-unchanged contrib files. Both release binary hashes match their respective
-core reports. The PostgreSQL reference passed all 30 on both runs.
-Neither contrib nor reference results contribute to the 118 core passes.
-[Aggregate validation](AGGREGATE-DDL.md) improved diagnostics while
-create_aggregate still differs.
-The first integrated run dropped a bpchar cast in verbose EXPLAIN.
-Restoring the qualified cast brought expressions back to an exact match.
+The random file creates its own functions and generates all input rows.
+[Session random functions](RANDOM-FUNCTIONS.md) share a
+[seeded stream](RANDOM-STREAM.md). The five distribution checks use
+[procedural assignments](SCALAR-ASSIGNMENTS.md) and
+[window arithmetic](WINDOW-ARITHMETIC.md) on ordered samples.
+Three isolated runs on fresh servers also matched the pinned output.
+The integration checks caught and fixed a regression in the case file.
+The compiler now preserves domain casts in single-assignment functions.
 
-The [recorded evidence](../evidence/milestones/563-upstream-search-sampling.json) includes the commands, complete pass lists,
+Run this command three times for independent random file checks.
+
+```sh
+target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile random --timeout-secs 900
+```
+
+Even a score of 235/235 would establish only the behavior exercised by
+this schedule and configuration. For example, two writers can pass
+single-session SQL tests and still encounter different blocking behavior
+under Squeal's [serialized transactions](TRANSACTIONS.md). Concurrency,
+[storage recovery](STORAGE.md), extensions and [performance](POSTGRES-BENCHMARK.md)
+each need independent evidence.
+
+The [recorded evidence](../evidence/milestones/568-upstream-random.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
