@@ -2,30 +2,35 @@
 
 ## In-memory SQL compatibility
 
-At 80b92292, Squeal passed **119 of 235** unchanged PostgreSQL 18.7
-files in memory. The random file joined all 118 passes from
-[milestone 563](../evidence/milestones/563-upstream-search-sampling.json). Reaching 202 requires 83 more files.
+At 201452e6, Squeal passed **120 of 235** unchanged PostgreSQL 18.7
+files in memory. The truncate file joined all 119 passes from
+[milestone 568](../evidence/milestones/568-upstream-random.json). Reaching 202 requires 82 more files.
 
-Both engines independently passed all 87 standalone files. Squeal passed
-setup alone. The full run finished with pg_regress exit 1 and 114 output
-mismatches. Two of the 121 raw matches are excluded. collate.icu.utf8
+Both engines independently passed all 88 standalone files. Squeal passed
+setup alone. The full run finished with pg_regress exit 1 and 113 output
+mismatches. Two of the 122 raw matches are excluded. collate.icu.utf8
 skipped its checks and select_distinct_on depends on a failed create_index.
-Four files failed directly and 112 were blocked. The separate
+Four files failed directly and 111 were blocked. The separate
 [btree_gin suite](SCALAR-GIN.md) retained 28 of 30 unchanged contrib passes.
 
-The random file creates its own functions and generates all input rows.
-[Session random functions](RANDOM-FUNCTIONS.md) share a
-[seeded stream](RANDOM-STREAM.md). The five distribution checks use
-[procedural assignments](SCALAR-ASSIGNMENTS.md) and
-[window arithmetic](WINDOW-ARITHMETIC.md) on ordered samples.
+The truncate file creates its own tables, sequences, triggers and routines.
+It checks [cascading foreign keys](TRUNCATE-CASCADE.md),
+[identity restarts](RESTART-IDENTITY.md) and [statement triggers](TRUNCATE-TRIGGER.md).
+The [partition tests](PARTITION-TRUNCATE.md) use [procedural inserts](ROUTINE-INSERTS.md)
+and [RETURN QUERY](RETURN-QUERY.md) with a [full join](JOIN-TABLEOID.md)
+to identify the rows and partitions that survived each operation.
 Three isolated runs on fresh servers also matched the pinned output.
-The integration checks caught and fixed a regression in the case file.
-The compiler now preserves domain casts in single-assignment functions.
 
-Run this command three times for independent random file checks.
+The integrated checks passed with 493 Rust tests, six ignored Rust tests,
+26 Python unit tests, 2,108 SQL comparisons and 205 storage checks. The unit
+test for NATURAL FULL JOIN now checks the merged key and all 101 rows.
+Run the focused comparisons after building the debug server.
 
 ```sh
-target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile random --timeout-secs 900
+cargo build --bin squeal
+for t in truncate_cascade restart_identity truncate_trigger partition_truncate routine_inserts return_query join_tableoid; do
+  python3 "tests/$t.py" || exit 1
+done
 ```
 
 Even a score of 235/235 would establish only the behavior exercised by
@@ -35,7 +40,7 @@ under Squeal's [serialized transactions](TRANSACTIONS.md). Concurrency,
 [storage recovery](STORAGE.md), extensions and [performance](POSTGRES-BENCHMARK.md)
 each need independent evidence.
 
-The [recorded evidence](../evidence/milestones/568-upstream-random.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/576-upstream-truncate.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
