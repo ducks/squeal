@@ -2,8 +2,8 @@
 
 ## In-memory SQL compatibility
 
-At a66dc7ec, Squeal passed **124 of 235** unchanged PostgreSQL 18.7
-files in memory. All 124 files from [milestone 609](../evidence/milestones/609-upstream-operator-sanity.json) still pass.
+At a8885c1f, Squeal passed **124 of 235** unchanged PostgreSQL 18.7
+files in memory. All 124 files from [milestone 613](../evidence/milestones/613-restore-relation-stats.json) still pass.
 Reaching 202 requires 78 more files.
 
 The release run returned pg_regress exit 1 with 109 output mismatches.
@@ -16,18 +16,25 @@ directly and 110 were blocked. Both engines independently passed all
 The table counts added and removed lines in each diff. Only complete
 files with satisfied prerequisites count toward the score.
 
-| File | Milestone 609 | Milestone 613 |
+| File | Milestone 613 | [Milestone 625](../evidence/milestones/625-column-statistics.json) |
 | --- | ---: | ---: |
 | opr_sanity | 0 | 0 |
-| stats_import | 1,097 | 765 |
+| stats_import | 765 | 30 |
 
-[Relation statistics](RESTORE-RELATION-STATS.md) now support partial updates,
-clear, transaction rollback and temporary relations. The full schedule
-and three fresh runs with test_setup produced identical stats_import output.
-The partition child storage option, schema-qualified sequence and attribute
-statistics still differ. This file receives no pass credit.
+The [lateral transfer](LATERAL-STATS.md) copied statistics for five
+[table columns](ATTRIBUTE-STATS.md) and one
+[expression index](INDEX-ATTRIBUTE-STATS.md) to the clone.
+The [catalog](STATISTIC-CATALOG.md) comparisons found no differences in
+either direction. Three fresh runs with test_setup produced the same
+stats_import output as the full schedule.
 
-Integrated checks passed with 505 Rust tests, six ignored Rust tests,
+The remaining cases invoke PL/pgSQL from UUID domain checks during import.
+They require rejecting an attempt to alter an active table and detecting
+a column removed by DROP DOMAIN CASCADE. The missing functions and domains
+also change the final [schema cleanup](SCHEMA-CASCADE.md) notice.
+The file still fails and receives no pass credit.
+
+Integrated checks passed with 510 Rust tests, six ignored Rust tests,
 26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
 
 Even a score of 235/235 would establish only the behavior exercised by
