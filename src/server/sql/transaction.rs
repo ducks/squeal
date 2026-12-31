@@ -1,6 +1,7 @@
 mod advisory;
 mod copy_export;
 pub(super) mod cursors;
+mod lateral_stats;
 #[cfg(test)]
 mod lock_timeout_tests;
 mod login;
@@ -1886,6 +1887,9 @@ impl Session {
             return Ok((output, None));
         }
         if let Statement::Select(select) = &statement {
+            if let Some(out) = Box::pin(self.lateral_stats(select, failure)).await? {
+                return Ok((out, None));
+            }
             if let Some(out) = self.restore_stats(select).await? {
                 return Ok((out, None));
             }
