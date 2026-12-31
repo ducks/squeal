@@ -1211,6 +1211,9 @@ impl Parser<'_> {
                 TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
                 _ => unreachable!("user datatype ends with its identifier"),
             },
+            Type::Array(super::array::Element::Composite(oid, _)) if !internal_name => {
+                self.enums.unwrap().definitions[&oid].name.clone()
+            }
             Type::Array(super::array::Element::Enum(oid, _)) if !internal_name => self
                 .enums
                 .and_then(|r| r.definition(oid))

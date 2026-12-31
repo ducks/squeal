@@ -251,6 +251,9 @@ impl Registry {
     }
     pub(super) fn array_element(&self, oid: u32) -> Option<super::array::Element> {
         if let Some(def) = self.definitions.get(&oid) {
+            if self.base.composites.contains_key(&oid) {
+                return Some(super::array::Element::Composite(oid, def.array_oid?));
+            }
             if let Some(mid) = def.multirange_oid {
                 return Some(super::array::Element::UserMultiRange(
                     self.multirange(mid)?,
@@ -323,6 +326,9 @@ impl Registry {
             }
             Type::Base(id) => self.base.types.contains_key(&id),
             Type::Composite(id) => self.base.composites.contains_key(&id),
+            Type::Array(e @ super::array::Element::Composite(id, _)) => {
+                self.array_element(id) == Some(e)
+            }
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserEnum(oid, _)
                 | super::domains::Domain::UserInt4(oid)

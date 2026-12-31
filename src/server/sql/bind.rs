@@ -2457,6 +2457,30 @@ fn bind_scalar(
                     )
                     .map_err(|e| e.at(expr.position));
             }
+            if let ("array_append", [array, item]) = (name.as_str(), args.as_slice()) {
+                let array = child(array)?;
+                let item = child(item)?;
+                let missing = || {
+                    SqlError::new(
+                        "42883",
+                        "array_append requires a compatible array and element",
+                    )
+                };
+                let element = match array.ty {
+                    Type::Array(e) => e,
+                    Type::Unknown => super::array::Element::resolve(item.ty, context.enums)
+                        .ok_or_else(missing)?,
+                    _ => return Err(missing()),
+                };
+                let ty = Type::Array(element);
+                let array = coerce_with_context(array, ty, context)?;
+                let item = coerce_with_context(item, element.ty(), context)?;
+                return Ok(Bound {
+                    kind: Kind::Binary(name.clone(), Box::new(array), Box::new(item)),
+                    ty,
+                    label: name.clone(),
+                });
+            }
             if matches!(name.as_str(), "makeaclitem" | "array_fill") {
                 return super::acl_functions::bind_call(
                     name,
@@ -4171,6 +4195,12 @@ fn evaluate_scalar(
                         }
                         _ => unreachable!("bound dates"),
                     }
+                }
+                "array_append" => {
+                    let Type::Array(element) = types.0 else {
+                        unreachable!("bound array_append")
+                    };
+                    super::array::append(a, evaluate(b, row, parameters, context)?, element)?
                 }
                 "unnest_prefix" => super::array::prefix(a, evaluate(b, row, parameters, context)?)?,
                 "path_inter" => {

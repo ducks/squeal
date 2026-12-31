@@ -179,17 +179,15 @@ impl Catalog {
         let mut functions = Vec::new();
         for (&oid, f) in &self.routines.definitions {
             if let Some(sig) = &f.sql {
-                if sig.result == Type::Composite(id) || sig.types().contains(&Type::Composite(id)) {
+                let references = |ty| matches!(ty, Type::Composite(oid)|Type::Array(crate::sql::array::Element::Composite(oid,_)) if oid==id);
+                if references(sig.result)
+                    || sig.types().into_iter().any(references)
+                    || sig.outputs.iter().any(|out| references(out.ty))
+                {
                     let args = sig
                         .types()
                         .iter()
-                        .map(|t| {
-                            if *t == Type::Composite(id) {
-                                quote(&name.name)
-                            } else {
-                                t.display_name().to_owned()
-                            }
-                        })
+                        .map(|t| crate::sql::base::name(*t, self.enum_types()))
                         .collect::<Vec<_>>()
                         .join(",");
                     dependencies.insert(oid, format!("function {}({args})", quote(&f.name)));
