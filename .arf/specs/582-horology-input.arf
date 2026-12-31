@@ -1,0 +1,15 @@
+what = "Parse timestamp and time literal forms and report invalid datetime inputs."
+why = "The beginning of the PostgreSQL horology regression exercises combined date, time and zone fields."
+how = "Extend the native datetime parser and compare literal values and errors with PostgreSQL."
+backup = "Reject unsupported fields explicitly."
+[context]
+id = "582-horology-input"
+status = "complete"
+branch = "feat/horology-input"
+depends_on = ["581-upstream-create-aggregate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/horology.sql"]
+acceptance = ["Compare literal inputs and diagnostics against the pinned PostgreSQL release."]
+validation = ["cargo build --bin squeal && python3 tests/horology_input.py","make lint"]
+evidence = ["docs/HOROLOGY-INPUT.md"]

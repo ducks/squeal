@@ -64,7 +64,7 @@ pub(super) fn decode(
     }
     if let Some((y, ordinal)) = text
         .split_once('.')
-        .filter(|(y, d)| y.len() >= 3 && d.len() == 3)
+        .filter(|(y, d)| y.len() >= 3 && d.len() == 3 && !d.contains('.'))
     {
         let y = number(y)?;
         let n = number(ordinal)?;
@@ -84,7 +84,7 @@ pub(super) fn decode(
             )
         } else {
             // A delimited date is scanned as one token, unlike whitespace-separated fields.
-            let delim = text.chars().find(|c| matches!(c, '-' | '/'));
+            let delim = text.chars().find(|c| matches!(c, '-' | '/' | '.'));
             let parts: Vec<_> = if let Some(c) = delim {
                 text.split(c).take(4).collect()
             } else {

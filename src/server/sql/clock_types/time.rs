@@ -40,7 +40,14 @@ pub(in crate::sql) fn parse_parts(original: &str, ty: &str) -> Result<Parts> {
     let mut text = lower.as_str();
     let mut midnight = None;
     if let Some((date, rest)) = text.split_once(|c: char| c.is_ascii_whitespace()) {
-        if date.matches('-').count() == 2 && !date.contains(':') {
+        if date
+            .strip_prefix('j')
+            .is_some_and(|j| !j.is_empty() && j.bytes().all(|b| b.is_ascii_digit()))
+        {
+            let day = crate::sql::date::input(date).map_err(|_| field())?;
+            midnight = Some(crate::sql::date::to_timestamp(day).map_err(|_| field())?);
+            text = rest.trim_ascii_start();
+        } else if date.matches('-').count() == 2 && !date.contains(':') {
             midnight = Some(timestamp::input(date).map_err(|error| {
                 if error.code == "22008" {
                     field()
@@ -50,6 +57,10 @@ pub(in crate::sql) fn parse_parts(original: &str, ty: &str) -> Result<Parts> {
             })?);
             text = rest.trim_ascii_start();
         }
+    }
+    // ISO 8601 permits an explicit time designator, also after a date.
+    if let Some(clock) = text.strip_prefix('t') {
+        text = clock.trim_ascii_start();
     }
     let end = text
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, ':' | '.')))
