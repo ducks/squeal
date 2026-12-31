@@ -4,7 +4,7 @@ how = "Run all six prerequisites with horology, run both standalone suites and c
 backup = "Keep all dependency-blocked and skipped outputs outside the core count."
 [context]
 id = "586-upstream-horology"
-status = "in_progress"
+status = "complete"
 branch = "feat/upstream-horology"
 depends_on = ["582-horology-input","583-temporal-overlaps","584-temporal-comparisons","585-datetime-templates"]
 spec = ".arf/SPEC.md"

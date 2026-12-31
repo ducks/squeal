@@ -2,28 +2,24 @@
 
 ## In-memory SQL compatibility
 
-At 36303037, Squeal passed **121 of 235** unchanged PostgreSQL 18.7
-files in memory. The create_aggregate file joined all 120 passes from
-[milestone 576](../evidence/milestones/576-upstream-truncate.json). Reaching 202 requires 81 more files.
+At 1091f9b6, Squeal passed **122 of 235** unchanged PostgreSQL 18.7
+files in memory. The horology file joined all 121 passes from
+[milestone 581](../evidence/milestones/581-upstream-create-aggregate.json). Reaching 202 requires 80 more files.
 
 Both engines independently passed all 89 standalone files. Squeal passed
-setup alone. The full run finished with pg_regress exit 1 and 112 output
-mismatches. Two of the 123 raw matches are excluded. collate.icu.utf8
+setup alone. The full run finished with pg_regress exit 1 and 111 output
+mismatches. Two of the 124 raw matches are excluded. collate.icu.utf8
 skipped its checks and select_distinct_on depends on a failed create_index.
-Four files failed directly and 110 were blocked. The separate
+Three files failed directly and 110 were blocked. The separate
 [btree_gin suite](SCALAR-GIN.md) retained 28 of 30 unchanged contrib passes.
 
-The create_aggregate file defines its own types and functions. It covers
-[composite arrays](COMPOSITE-ARRAYS.md), [variadic routines](VARIADIC-ROUTINES.md),
-[aggregate signatures](AGGREGATE-SIGNATURES.md) and the
-[aggregate registry](AGGREGATE-REGISTRY.md). Three isolated runs on fresh
-servers also matched the pinned output. The file checks definition and
-catalog operations. Execution of newly defined aggregates remains unsupported.
-
-The first integrated run hit the previous 128-entry registry limit in
-truncate, compression_pglz and event_trigger_login. The registry now allows
-256 functions and aggregates combined. A mixed-catalog test checks atomic
-overflow and replacement at capacity. All three files passed on the rerun.
+The horology file exercises [temporal literals](HOROLOGY-INPUT.md),
+[period overlaps and clock arithmetic](TEMPORAL-OVERLAPS.md),
+[comparisons and date display order](TEMPORAL-COMPARISONS.md)
+and [date and timestamp templates](DATETIME-TEMPLATES.md).
+Three fresh servers also passed date, time, timetz, timestamp, timestamptz,
+interval and horology in sequence. These dependencies keep horology outside
+the standalone set. Locale support and time zone coverage remain limited.
 
 The integrated checks passed with 496 Rust tests, six ignored Rust tests,
 26 Python unit tests, 2,108 SQL comparisons and 205 storage tests. Run the
@@ -31,7 +27,7 @@ focused comparisons after building the debug server.
 
 ```sh
 cargo build --bin squeal
-for t in aggregate_registry composite_arrays variadic_routines aggregate_catalog aggregate_ddl aggregate_ddl_errors routine_languages catalog_descriptions; do
+for t in datetime_templates horology_input temporal_comparisons temporal_overlaps; do
     python3 "tests/$t.py" || exit 1
 done
 ```
@@ -43,7 +39,7 @@ under Squeal's [serialized transactions](TRANSACTIONS.md). Concurrency,
 [storage recovery](STORAGE.md), extensions and [performance](POSTGRES-BENCHMARK.md)
 each need independent evidence.
 
-The [recorded evidence](../evidence/milestones/581-upstream-create-aggregate.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/586-upstream-horology.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
