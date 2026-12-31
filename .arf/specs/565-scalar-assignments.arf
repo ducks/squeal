@@ -1,0 +1,15 @@
+what = "Support local scalar initialization and assignment of queries in PL/pgSQL functions."
+why = "Native SQL functions must compute query expressions which reference typed local variables."
+how = "Parse bounded declarations and assignment statements, execute read-only subqueries with local bindings and enforce scalar cardinality."
+backup = "Reject unsupported procedural statements explicitly."
+[context]
+id = "565-scalar-assignments"
+status = "complete"
+branch = "feat/scalar-assignments"
+depends_on = ["563-upstream-search-sampling"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/random.sql"]
+acceptance = ["Compare assignment with generated rows and local declarations to PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/scalar_assignments.py","make lint"]
+evidence = ["docs/SCALAR-ASSIGNMENTS.md"]
