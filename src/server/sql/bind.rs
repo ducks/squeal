@@ -2294,6 +2294,12 @@ fn bind_scalar(
                 context,
             );
         }
+        ExprKind::Call(name, _) if name == "\0row_number" => {
+            return Err(
+                SqlError::new("42P20", "window function not allowed in this context")
+                    .at(expr.position),
+            );
+        }
         ExprKind::Call(name, args) if name == "\0similar" => {
             return super::similar::bind(
                 args.iter().map(child).collect::<Result<_>>()?,

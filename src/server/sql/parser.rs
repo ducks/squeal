@@ -2902,6 +2902,16 @@ impl Parser<'_> {
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
         let result = self.call_arguments(name)?;
+        // An empty window needs no ordering plan. Parse it before the
+        // infix tail so it can itself be an arithmetic operand.
+        if matches!(&result,ExprKind::Call(name,args) if name=="row_number" && args.is_empty())
+            && self.is("over")
+            && matches!(self.tokens.get(self.cursor+1..self.cursor+3),
+                Some([Token {kind:TokenKind::Symbol(a),..},Token {kind:TokenKind::Symbol(b),..}]) if a=="(" && b==")")
+        {
+            self.cursor += 3;
+            return Ok(ExprKind::Call("\0row_number".into(), Vec::new()));
+        }
         if !self.is("filter")
             || !matches!(self.tokens.get(self.cursor+1).map(|t|&t.kind),Some(TokenKind::Symbol(s)) if s=="(")
         {
@@ -3734,9 +3744,47 @@ impl Parser<'_> {
         Ok(())
     }
 
+    // A chain of single consumers can be lowered to derived scans without
+    // copying or evaluating any volatile CTE more than once.
+    fn cte_chain(mut inputs: Vec<Source>, mut outer: Select) -> Result<Select> {
+        let invalid = || {
+            SqlError::new(
+                "0A000",
+                "expected a single direct scan of the previous WITH query",
+            )
+        };
+        if inputs.len() > 6 {
+            return Err(SqlError::new("54000", "WITH scan nesting limit exceeded"));
+        }
+        if !outer.unions.is_empty() || !outer.memberships.is_empty() {
+            return Err(invalid());
+        }
+        let mut consumer = &mut outer;
+        while let Some(input) = inputs.pop() {
+            let Source::Derived(query, Some(name), ..) = input else {
+                unreachable!()
+            };
+            let [Source::Table(table, alias)] = consumer.sources.as_mut_slice() else {
+                return Err(invalid());
+            };
+            if table.schema.is_some() || table.name != name {
+                return Err(invalid());
+            }
+            let alias = alias.take().unwrap_or(name);
+            consumer.sources[0] =
+                Source::Derived(query, Some(alias), DerivedMode::Table, Vec::new());
+            let Source::Derived(next, ..) = &mut consumer.sources[0] else {
+                unreachable!()
+            };
+            consumer = next;
+        }
+        Ok(outer)
+    }
+
     fn nonrecursive_ctes(&mut self) -> Result<Select> {
         let mut names = std::collections::BTreeSet::new();
         let mut sources = Vec::new();
+        let mut independent = true;
         loop {
             let name = self.identifier()?;
             if !names.insert(name.clone()) {
@@ -3818,8 +3866,12 @@ impl Parser<'_> {
                 }
                 return Ok(outer);
             }
-            if query.sources.iter().any(|source| !matches!(source,Source::Table(table,_) if table.schema.is_some() || !names.contains(&table.name))) || !query.unions.is_empty() || !query.memberships.is_empty() {
-                return Err(SqlError::new("0A000","expected independent WITH inputs"));
+            independent &= query.sources.iter().all(|source| match source {
+                Source::Table(table, _) => table.schema.is_some() || !names.contains(&table.name),
+                _ => false,
+            });
+            if !query.unions.is_empty() || !query.memberships.is_empty() {
+                return Err(SqlError::new("0A000", "expected independent WITH inputs"));
             }
             sources.push(Source::Derived(
                 Box::new(query),
@@ -3832,6 +3884,18 @@ impl Parser<'_> {
             }
         }
         self.expect("select")?;
+        if !self.is("(")
+            || !self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|t| matches!(&t.kind,TokenKind::Word(w) if w=="select"))
+        {
+            let outer = self.select()?;
+            return Self::cte_chain(sources, outer);
+        }
+        if !independent {
+            return Err(SqlError::new("0A000", "expected independent WITH inputs"));
+        }
         let mut items = Vec::new();
         let mut used = std::collections::BTreeSet::new();
         loop {
@@ -4108,7 +4172,13 @@ impl Parser<'_> {
                 items.push(Item::Star(Some(name)));
             } else {
                 let expr = self.expr(0)?;
-                if matches!(&expr.kind, ExprKind::Call(name, args) if matches!(name.as_str(),"row_number"|"rank") && args.is_empty())
+                if matches!(&expr.kind, ExprKind::Call(name, _) if name=="\0row_number") {
+                    items.push(Item::RowNumber(
+                        self.optional_relation_alias()?,
+                        expr.position,
+                        None,
+                    ));
+                } else if matches!(&expr.kind, ExprKind::Call(name, args) if matches!(name.as_str(),"row_number"|"rank") && args.is_empty())
                 {
                     let rank = matches!(&expr.kind,ExprKind::Call(name,_) if name=="rank");
                     if !self.eat("over") {
