@@ -2,9 +2,9 @@
 
 ## In-memory SQL compatibility
 
-At 972d4b83, Squeal passed **124 of 235** unchanged PostgreSQL 18.7
-files in memory. The operator sanity file joined all 123 passes from
-[milestone 603](../evidence/milestones/603-upstream-geometry.json). Reaching 202 requires 78 more files.
+At a66dc7ec, Squeal passed **124 of 235** unchanged PostgreSQL 18.7
+files in memory. All 124 files from [milestone 609](../evidence/milestones/609-upstream-operator-sanity.json) still pass.
+Reaching 202 requires 78 more files.
 
 The release run returned pg_regress exit 1 with 109 output mismatches.
 Of the 126 raw matches, collate.icu.utf8 skipped its checks and
@@ -16,24 +16,18 @@ directly and 110 were blocked. Both engines independently passed all
 The table counts added and removed lines in each diff. Only complete
 files with satisfied prerequisites count toward the score.
 
-| File | Milestone 603 | Milestone 609 |
+| File | Milestone 609 | Milestone 613 |
 | --- | ---: | ---: |
-| opr_sanity | 50 | 0 |
-| stats_import | 1,097 | 1,097 |
+| opr_sanity | 0 | 0 |
+| stats_import | 1,097 | 765 |
 
-Three fresh servers passed test_setup and opr_sanity in sequence.
-The full schedule produced the same byte-for-byte match. These checks
-exercise [correlated arrays](CORRELATED-ARRAYS.md), [operator procedure
-metadata](OPERATOR-PROCS.md), [correlated subqueries](OPERATOR-EXISTS.md),
-[built-in class validation](CLASS-VALIDATION.md) and [index class
-vectors](INDEX-COLUMN-CLASSES.md). User-defined hash classes require a
-support function with a compatible signature to pass validation. The
-hash tests cover removal and rollback of extended hash support.
+[Relation statistics](RESTORE-RELATION-STATS.md) now support partial updates,
+clear, transaction rollback and temporary relations. The full schedule
+and three fresh runs with test_setup produced identical stats_import output.
+The partition child storage option, schema-qualified sequence and attribute
+statistics still differ. This file receives no pass credit.
 
-Restoring relation statistics remains unsupported. The standalone set
-still excludes opr_sanity.
-
-Integrated checks passed with 498 Rust tests, six ignored Rust tests,
+Integrated checks passed with 505 Rust tests, six ignored Rust tests,
 26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
 
 Even a score of 235/235 would establish only the behavior exercised by
@@ -43,7 +37,7 @@ under Squeal's [serialized transactions](TRANSACTIONS.md). Concurrency,
 [storage recovery](STORAGE.md), extensions and [performance](POSTGRES-BENCHMARK.md)
 each need independent evidence.
 
-The [recorded evidence](../evidence/milestones/609-upstream-operator-sanity.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/613-restore-relation-stats.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 

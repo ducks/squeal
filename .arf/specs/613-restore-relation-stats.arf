@@ -4,7 +4,7 @@ how = "Bind scalar arguments, resolve the target and owner, track locks and publ
 backup = "Reject unsupported statement shapes and leave attribute statistics separate."
 [context]
 id = "613-restore-relation-stats"
-status = "in_progress"
+status = "complete"
 branch = "feat/restore-relation-stats-613"
 depends_on = ["589-stats-import","610-relstats-catalog","611-relstats-args","612-relstats-locks"]
 spec = ".arf/SPEC.md"
