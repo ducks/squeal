@@ -7033,6 +7033,7 @@ impl Parser<'_> {
                     let options = CreateOptions {
                         parents: vec![parent],
                         default_bound: true,
+                        reloptions: self.partition_storage()?,
                         ..Default::default()
                     };
                     return Ok(Statement::Create(name, vec![], vec![], Box::new(options)));
@@ -7057,6 +7058,7 @@ impl Parser<'_> {
                     Box::new(CreateOptions {
                         parents: vec![parent],
                         hash_bound: Some((modulus, remainder)),
+                        reloptions: self.partition_storage()?,
                         ..Default::default()
                     }),
                 ));
@@ -8074,6 +8076,14 @@ impl Parser<'_> {
         }
         Ok(options)
     }
+    fn partition_storage(&mut self) -> Result<Vec<(String, String)>> {
+        if self.eat("with") {
+            self.storage_options(false)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
     fn integer_partition(&mut self, name: RelationName, parent: RelationName) -> Result<Statement> {
         let list_bound = self.eat("in");
         let bounds = if list_bound {
@@ -8121,6 +8131,7 @@ impl Parser<'_> {
             options.range_keys.push(self.identifier()?);
             self.expect(")")?;
         }
+        options.reloptions = self.partition_storage()?;
         Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
     }
     fn index_fillfactor(&mut self) -> Result<u8> {

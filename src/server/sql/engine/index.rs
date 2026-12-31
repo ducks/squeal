@@ -81,6 +81,101 @@ pub(super) fn create(
     kind: IndexKind,
     context: EvaluationContext,
 ) -> Result<Output> {
+    if let IndexKind::Ordinary {
+        only: false,
+        predicate,
+        expressions,
+        order,
+        ..
+    } = &kind
+    {
+        if catalog.partitioned(&relation.name) && catalog.has_children(&relation.name) {
+            if predicate.is_some()
+                || !expressions.is_empty()
+                || order.len() != columns.len()
+                || order.iter().any(|o| o.lower)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "recursive indexes require simple column keys",
+                ));
+            }
+            let root = catalog.index_name(&relation, name.as_deref(), &columns, &kind)?;
+            let mut staged = catalog.clone();
+            create_one(
+                &mut staged,
+                Some(root.clone()),
+                relation.clone(),
+                columns.clone(),
+                kind.clone(),
+                context,
+            )?;
+            let mut parents = BTreeMap::from([(relation.name.clone(), root)]);
+            // Descendants are in parent-first order. Install links only in the
+            // staged catalog, so any failed build rolls back the whole tree.
+            for child in catalog.descendants(&relation.name) {
+                let Some((parent, ..)) = catalog.partitions.children.get(child) else {
+                    continue;
+                };
+                let base = parents
+                    .get(parent)
+                    .ok_or_else(|| limit("missing partition index parent"))?;
+                let parent_index = staged.tables[parent]
+                    .ordered_indexes
+                    .iter()
+                    .find(|i| i.name.as_ref() == base)
+                    .ok_or_else(|| limit("missing ordered parent index"))?;
+                let existing = staged.tables[child].ordered_indexes.iter().find(|i| {
+                    i.columns == parent_index.columns
+                        && i.order == parent_index.order
+                        && i.predicate.is_none()
+                        && i.expressions.is_none()
+                        && i.include.is_none()
+                        && !staged.partitions.indexes.contains_key(i.name.as_ref())
+                });
+                let index = if let Some(index) = existing {
+                    if staged.partitioned(child) {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "reusing an existing subpartition index tree is unsupported",
+                        ));
+                    }
+                    index.name.to_string()
+                } else {
+                    let table = RelationName::new(Some("public".into()), child.to_owned());
+                    let index = staged.index_name(&table, None, &columns, &kind)?;
+                    create_one(
+                        &mut staged,
+                        Some(index.clone()),
+                        table,
+                        columns.clone(),
+                        kind.clone(),
+                        context,
+                    )?;
+                    index
+                };
+                staged
+                    .partitions
+                    .indexes
+                    .insert(index.clone(), base.clone());
+                parents.insert(child.to_owned(), index);
+            }
+            staged.validate()?;
+            *catalog = staged;
+            return Ok(Output::command("CREATE INDEX"));
+        }
+    }
+    create_one(catalog, name, relation, columns, kind, context)
+}
+
+fn create_one(
+    catalog: &mut Catalog,
+    name: Option<String>,
+    relation: RelationName,
+    columns: Vec<String>,
+    kind: IndexKind,
+    context: EvaluationContext,
+) -> Result<Output> {
     require_writable_with_path(&relation, context.search_path, "table")?;
     let name = catalog.index_name(&relation, name.as_deref(), &columns, &kind)?;
     require_writable(&RelationName::new(None, name.clone()))?;
@@ -256,19 +351,12 @@ pub(super) fn create(
         }
         IndexKind::Ordinary {
             fillfactor,
-            only,
+            only: _,
             classes,
             predicate,
             mut order,
             expressions,
         } => {
-            if !only && catalog.partitioned(&relation.name) && catalog.has_children(&relation.name)
-            {
-                return Err(SqlError::new(
-                    "0A000",
-                    "recursive partition index creation is not supported",
-                ));
-            }
             for class in classes {
                 let position = class.position;
                 let ty = if order[position].lower {
