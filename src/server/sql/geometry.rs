@@ -1,5 +1,6 @@
 // Bounded geometric text I/O following PostgreSQL 18.7 geo_ops.c.
 pub(super) mod circle;
+pub(super) mod lines;
 pub(super) mod polygon;
 mod projection;
 pub(super) mod spatial;
@@ -382,6 +383,8 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
 pub(crate) enum Property {
     Circle(Function),
     PointCount,
+    LineHorizontal,
+    LineVertical,
     ToCircle,
     InscribedBox,
     Width,
@@ -432,6 +435,12 @@ pub(in crate::sql) fn property(op: Property, arg: Value) -> Result<Value> {
     }
     if arg == Value::Null {
         return Ok(Value::Null);
+    }
+    if let Value::Scalar(Kind::Line, text) = &arg {
+        let [a, b, _] = reader(text, "line").line()?;
+        return Ok(Value::Bool(projection::zero(
+            if op == Property::LineHorizontal { a } else { b },
+        )));
     }
     if let Value::Scalar(Kind::Polygon | Kind::Path, text) = &arg {
         if op == Property::PointCount {

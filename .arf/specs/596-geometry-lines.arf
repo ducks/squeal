@@ -1,0 +1,15 @@
+what = "Compute line predicates, intersections, distances and closest points."
+why = "The geometry regression needs both infinite lines and bounded line segments."
+how = "Use checked coefficient arithmetic and point projections."
+backup = "Keep unsupported shape combinations explicit."
+[context]
+id = "596-geometry-lines"
+status = "complete"
+branch = "feat/geometry-lines-596"
+depends_on = ["592-point-distances"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql","src/backend/utils/adt/geo_ops.c"]
+acceptance = ["Compare line operations against PostgreSQL and check geometry prerequisites."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/line_operations.py"]
+evidence = ["docs/LINE-OPERATIONS.md"]

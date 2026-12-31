@@ -1418,6 +1418,29 @@ fn bind_scalar(
     let coerce = |expr, target| coerce_with_context(expr, target, context);
     let coerce_mode =
         |expr, target, explicit| coerce_mode_with_context(expr, target, explicit, context);
+    if let ExprKind::Call(name, args) = &expr.kind {
+        if let [arg] = args.as_slice() {
+            if let Some(property) = super::geometry::lines::axis(name) {
+                let input = child(arg)?;
+                if input.ty == Type::Scalar(super::discovery::Kind::Line)
+                    || name.starts_with("line_") && input.ty == Type::Unknown
+                {
+                    return Ok(Bound {
+                        kind: Kind::GeometryProperty(
+                            property,
+                            Box::new(coerce(input, Type::Scalar(super::discovery::Kind::Line))?),
+                        ),
+                        ty: Type::Bool,
+                        label: if name.starts_with("\0prefix.") {
+                            "?column?".into()
+                        } else {
+                            name.clone()
+                        },
+                    });
+                }
+            }
+        }
+    }
     let (kind, ty, label) = match &expr.kind {
         ExprKind::Default => {
             return Err(
@@ -1823,6 +1846,9 @@ fn bind_scalar(
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
             let mut b = child(b_expr)?;
+            if let Some(ty) = super::geometry::lines::result(op, a.ty, b.ty) {
+                return super::geometry::lines::binary(op, a, b, ty, "?column?");
+            }
             if super::geometry::circle::candidate(op, a.ty)
                 && [a.ty, b.ty].contains(&Type::Scalar(super::discovery::Kind::Circle))
             {
@@ -2689,6 +2715,19 @@ fn bind_scalar(
                 );
             }
             if let [left, right] = args.as_slice() {
+                if let Some((op, l, r)) = super::geometry::lines::function(name) {
+                    let a = child(left)?;
+                    let b = child(right)?;
+                    if [a.ty, b.ty].contains(&Type::Scalar(super::discovery::Kind::Line))
+                        || !matches!(name.as_str(), "isparallel" | "isperp")
+                    {
+                        let a = coerce(a, l)?;
+                        let b = coerce(b, r)?;
+                        let ty = super::geometry::lines::result(op, l, r)
+                            .expect("line function signature");
+                        return super::geometry::lines::binary(op, a, b, ty, name);
+                    }
+                }
                 let op = match name.as_str() {
                     "ishorizontal" => Some("?-"),
                     "isvertical" => Some("?|"),
@@ -4291,6 +4330,9 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                _ if super::geometry::lines::result(op, types.0, types.1).is_some() => {
+                    super::geometry::lines::evaluate(op, a, evaluate(b, row, parameters, context)?)?
+                }
                 _ if super::geometry::circle::candidate(op, types.0)
                     && [types.0, types.1]
                         .contains(&Type::Scalar(super::discovery::Kind::Circle)) =>
