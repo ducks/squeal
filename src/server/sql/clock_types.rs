@@ -297,6 +297,18 @@ impl Interval {
             let signed = |n: i128| if force_negative { -n.abs() } else { n };
             let mut duration = None;
             while let Some(word) = words.next() {
+                // A sign separated from a number by whitespace belongs to that number.
+                let joined;
+                let word = if matches!(word, "-" | "+") {
+                    let number = words
+                        .next()
+                        .filter(|s| s.as_bytes().first().is_some_and(u8::is_ascii_digit))
+                        .ok_or_else(syntax)?;
+                    joined = format!("{word}{number}");
+                    &joined[..]
+                } else {
+                    word
+                };
                 if let Some((first, rest)) = word.split_once(':') {
                     // A decimal before the first colon ends the unsigned number
                     // token. The following clock makes that number a day field.

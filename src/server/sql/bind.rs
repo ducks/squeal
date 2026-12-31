@@ -1,4 +1,5 @@
 mod column_hint;
+mod temporal;
 use super::parser::{Expr, ExprKind};
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -931,6 +932,12 @@ pub(super) fn arithmetic(
     if matches!(b.ty, Type::IntervalModified(_)) {
         b = coerce_with_context(b, super::clock_types::INTERVAL, context)?;
     }
+    if op == "+" && b.ty == Type::Date && temporal::clock(a.ty) {
+        std::mem::swap(&mut a, &mut b);
+    }
+    if matches!(op, "+" | "-") && a.ty == Type::Date && temporal::clock(b.ty) {
+        return temporal::combine(a, b, op == "-", position);
+    }
     if a.ty == super::money::TYPE || b.ty == super::money::TYPE {
         return super::money::bind_binary(op, a, b, position, context);
     }
@@ -1729,6 +1736,9 @@ fn bind_scalar(
                     return super::operator::bind(name, vec![a, child(b)?], context);
                 }
             }
+            if op == "overlaps" {
+                return temporal::bind(a, child(b)?, expr.position, context);
+            }
             if op == "unnest_prefix" {
                 let ty = Type::Array(super::array::Element::Text);
                 let b = coerce(child(b)?, ty)?;
@@ -2417,6 +2427,14 @@ fn bind_scalar(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
+            if name == "timestamptz" && args.len() == 2 {
+                let date = coerce_with_context(child(&args[0])?, Type::Date, context)?;
+                let clock = child(&args[1])?;
+                let timestamp = temporal::combine(date, clock, false, expr.position)?;
+                let mut bound = coerce_with_context(timestamp, Type::Timestamptz(None), context)?;
+                bound.label = name.clone();
+                return Ok(bound);
+            }
             if let Some(op) = super::xml_mapping::resolve(name) {
                 return super::xml_mapping::bind(
                     name,
@@ -4194,9 +4212,15 @@ fn evaluate_scalar(
             )
         }
         Kind::Binary(op, a, b) => {
+            if op == "overlaps" {
+                return temporal::overlaps(a, b, row, parameters, context);
+            }
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "+" | "-" if types.0 == Type::Date && temporal::clock(types.1) => {
+                    temporal::combine_values(a, evaluate(b, row, parameters, context)?, op == "-")?
+                }
                 "-" if types == (Type::Date, Type::Date) => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,

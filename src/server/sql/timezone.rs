@@ -11,6 +11,7 @@ pub enum TimeZone {
     Utc,
     LosAngeles,
     Named(&'static str),
+    Rules([u8; 31]),
     Fixed(i32), // seconds east of UTC
     Posix {
         east: i32,
@@ -88,6 +89,19 @@ impl TimeZone {
             let zone = Self::Fixed((micros / 1_000_000) as i32);
             return (zone.setting() == name).then_some(zone);
         }
+        // POSIX names count offsets west of UTC and may include DST rules.
+        // Keep the session setting bounded, without interning client strings.
+        if name.len() <= 31
+            && name.is_ascii()
+            && name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && name.bytes().any(|b| b.is_ascii_digit())
+            && !name.contains('\0')
+            && jiff::tz::TimeZone::posix(name).is_ok()
+        {
+            let mut spec = [0; 31];
+            spec[..name.len()].copy_from_slice(name.as_bytes());
+            return Some(Self::Rules(spec));
+        }
         if name.contains('/') {
             return views::canonical(name).ok()?.map(Self::Named);
         }
@@ -113,6 +127,7 @@ impl TimeZone {
 
     pub fn setting(self) -> String {
         match self {
+            Self::Rules(spec) => String::from_utf8_lossy(&spec).trim_end_matches('\0').into(),
             Self::Utc => "UTC".into(),
             Self::LosAngeles => "America/Los_Angeles".into(),
             Self::Named(name) => name.into(),
@@ -139,6 +154,10 @@ impl TimeZone {
         }
     }
 
+    fn rules(self) -> Result<jiff::tz::TimeZone> {
+        jiff::tz::TimeZone::posix(&self.setting())
+            .map_err(|_| SqlError::new("22023", "invalid POSIX time zone"))
+    }
     pub fn local_to_utc(self, value: i64) -> Result<i64> {
         if self == Self::Utc {
             return Ok(value);
@@ -155,15 +174,19 @@ impl TimeZone {
         let local: DateTime = jiff::tz::TimeZone::UTC.to_datetime(instant(value - delta)?);
         // PostgreSQL chooses the pre-transition offset in a gap and the
         // post-transition offset in an overlap. Both yield the later instant.
-        let utc = los_angeles()
-            .to_ambiguous_timestamp(local)
-            .later()
-            .map_err(|_| {
-                SqlError::new(
-                    "0A000",
-                    "timestamp exceeds supported timezone conversion range",
-                )
-            })?;
+        let rules;
+        let zone = if matches!(self, Self::Rules(_)) {
+            rules = self.rules()?;
+            &rules
+        } else {
+            los_angeles()
+        };
+        let utc = zone.to_ambiguous_timestamp(local).later().map_err(|_| {
+            SqlError::new(
+                "0A000",
+                "timestamp exceeds supported timezone conversion range",
+            )
+        })?;
         (utc.as_microsecond() - UNIX_EPOCH_MICROS)
             .checked_add(delta)
             .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))
@@ -180,7 +203,11 @@ impl TimeZone {
             return Ok((east, String::new()));
         }
         let now = instant(value - cycle(value))?;
-        let zone = if let Self::Named(name) = self {
+        let rules;
+        let zone = if matches!(self, Self::Rules(_)) {
+            rules = self.rules()?;
+            &rules
+        } else if let Self::Named(name) = self {
             views::at(name, now)?
         } else {
             los_angeles()

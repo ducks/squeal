@@ -1104,6 +1104,32 @@ pub fn cast_context(
     {
         return super::timetz::from_instant(value, target, context);
     }
+    if source == Type::Scalar(super::discovery::Kind::Time)
+        && target.base_type() == super::clock_types::INTERVAL
+    {
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Scalar(_, text) => {
+                super::discovery::Kind::Interval.parse(&text, target.typmod())
+            }
+            _ => Err(SqlError::new("XX000", "invalid clock value")),
+        };
+    }
+    if matches!(source, Type::Timestamp(_) | Type::Timetz(_))
+        && target.base_type() == Type::Scalar(super::discovery::Kind::Time)
+    {
+        let micros = match value {
+            Value::Timestamp(i64::MIN | i64::MAX) | Value::Null => return Ok(Value::Null),
+            Value::Timestamp(t) => t.rem_euclid(86_400_000_000),
+            Value::Timetz(t) => t.micros,
+            _ => return Err(SqlError::new("XX000", "invalid temporal value")),
+        };
+        let time = super::timestamp::round(micros, target.typmod().try_into().ok())?;
+        return Ok(Value::Scalar(
+            super::discovery::Kind::Time,
+            super::clock_types::format_clock(time.into()),
+        ));
+    }
     if matches!(source, Type::Timetz(_)) || matches!(target, Type::Timetz(_)) {
         return super::timetz::cast(value, source, target, explicit, context);
     }
@@ -1500,6 +1526,11 @@ pub fn cast_context(
 }
 
 pub fn validate_timestamp_cast(source: Type, target: Type) -> Result<()> {
+    if matches!(source, Type::Timestamp(_))
+        && target.base_type() == Type::Scalar(super::discovery::Kind::Time)
+    {
+        return Ok(());
+    }
     let source = source.string_cast_type();
     let target = target.string_cast_type();
     if matches!(source, Type::Timestamptz(_))

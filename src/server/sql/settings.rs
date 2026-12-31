@@ -731,7 +731,7 @@ impl Settings {
                 };
             }
             "TimeZone" => {
-                self.timezone = super::timezone::TimeZone::from_setting(&lower)
+                self.timezone = super::timezone::TimeZone::from_setting(value.trim())
                     .ok_or_else(|| {
                         if lower.parse::<f64>().is_ok_and(|n| !n.is_finite()) {
                             invalid().detail("UTC timezone offset is out of range.")
