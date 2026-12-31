@@ -293,7 +293,7 @@ impl Registry {
                     sql.shape(&definition.body, Some(enums))?;
                 } else {
                     if definition
-                        .table_command(Some(enums), super::SearchPath::Public)?
+                        .table_commands(Some(enums), super::SearchPath::Public)?
                         .is_some()
                     {
                         continue;
@@ -1195,16 +1195,15 @@ pub(super) struct Comparison {
 }
 
 impl Definition {
-    pub(super) fn table_command(
+    pub(super) fn table_commands(
         &self,
         enums: Option<&super::enums::Registry>,
         path: super::SearchPath,
-    ) -> Result<Option<Statement>> {
+    ) -> Result<Option<Vec<Statement>>> {
         let Some(sig) = &self.sql else {
             return Ok(None);
         };
-        if sig.plpgsql
-            || sig.internal
+        if sig.internal
             || sig.module.is_some()
             || sig.result != Type::Void
             || sig.setof
@@ -1214,10 +1213,13 @@ impl Definition {
         {
             return Ok(None);
         }
+        if sig.plpgsql {
+            return parser::function::insert_block(&self.body, enums, path);
+        }
         let stmt = parser::parse_with_path(&self.body, enums, path)?;
         if matches!(&stmt,Statement::CreateAs(name,_,_,opts,_) if name.schema.is_none()&&!opts.explain)
         {
-            return Ok(Some(stmt));
+            return Ok(Some(vec![stmt]));
         }
         Err(SqlError::new(
             "0A000",

@@ -1124,6 +1124,56 @@ impl Session {
         )
     }
 
+    fn start_implicit(
+        &mut self,
+        committed: OwnedMutexGuard<Database>,
+        started_at: super::clock::MessageTime,
+    ) {
+        let working = committed.catalog.clone();
+        self.settings.begin();
+        self.ownership = Ownership::Implicit(Transaction {
+            reads: None,
+            identity: super::txid::Transaction::for_session(&self.random),
+            held: Default::default(),
+            relations: Default::default(),
+            notifications: Vec::new(),
+            cursors: std::mem::take(&mut self.held_cursors),
+            temporary: self.temporary.clone(),
+            started_at,
+            committed,
+            working,
+            dirty: false,
+            points: Vec::new(),
+            failed: false,
+            executed: false,
+        });
+    }
+
+    async fn execute_table_call(
+        &mut self,
+        call: TableCall,
+        idle: bool,
+        failure: &mut Option<SqlError>,
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
+        for command in call.commands {
+            if let Err(error) = Box::pin(self.execute_statement(command)).await {
+                *failure = Some(error);
+                return Ok((void_result(call.label, None), None));
+            }
+        }
+        let value = if call.plpgsql {
+            super::Value::Text(String::new())
+        } else {
+            super::Value::Null
+        };
+        let output = void_result(call.label, Some(value));
+        if idle {
+            super::encoding::check_output(&output, self.client_encoding(), self.command_context())?;
+            self.sync().await?;
+        }
+        Ok((output, None))
+    }
+
     pub async fn start_extended_command(&mut self) -> Result<(), SqlError> {
         if self.status() == b'E' {
             return Err(Self::aborted());
@@ -1138,24 +1188,7 @@ impl Session {
                     .message_time
                     .map_or_else(super::clock::MessageTime::now, Ok)?;
                 let committed = self.lock().await?;
-                let working = committed.catalog.clone();
-                self.settings.begin();
-                self.ownership = Ownership::Implicit(Transaction {
-                    reads: None,
-                    identity: super::txid::Transaction::for_session(&self.random),
-                    held: Default::default(),
-                    relations: Default::default(),
-                    notifications: Vec::new(),
-                    cursors: std::mem::take(&mut self.held_cursors),
-                    temporary: self.temporary.clone(),
-                    started_at,
-                    committed,
-                    working,
-                    dirty: false,
-                    points: Vec::new(),
-                    failed: false,
-                    executed: false,
-                });
+                self.start_implicit(committed, started_at);
                 Ok(())
             }
         }
@@ -1981,7 +2014,7 @@ impl Session {
         {
             user.clone_from(&self.user);
         }
-        let mut write = matches!(
+        let write = matches!(
             statement,
             Statement::CreateTablespace(..)
                 | Statement::DropTablespace(_)
@@ -2111,14 +2144,11 @@ impl Session {
             }
             Ok::<_, SqlError>(output)
         };
-        let mut void_label = None;
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                if let Some((command, label)) = table_call(&statement, &tx.working, context)? {
-                    statement = command;
-                    write = true;
-                    void_label = Some(label);
+                if let Some(call) = table_call(&statement, &tx.working, context)? {
+                    return self.execute_table_call(call, false, failure).await;
                 }
                 notice = notice_for(&tx.working, &statement);
                 if let Statement::Select(select) = statement {
@@ -2160,13 +2190,7 @@ impl Session {
                     },
                 );
                 notices.extend(tx.identity.take_notices());
-                let output = match result {
-                    Err(e) if void_label.is_some() => {
-                        *failure = Some(e);
-                        return Ok((void_result(void_label.unwrap(), false), notice));
-                    }
-                    result => result?,
-                };
+                let output = result?;
                 context.check_timeout()?;
                 if let Some(target) = analyzed {
                     // pg_class estimates survive rollback. Column samples do not.
@@ -2183,10 +2207,12 @@ impl Session {
             }
             Ownership::Idle => {
                 let mut catalog = self.lock().await?;
-                if let Some((command, label)) = table_call(&statement, &catalog.catalog, context)? {
-                    statement = command;
-                    write = true;
-                    void_label = Some(label);
+                if let Some(call) = table_call(&statement, &catalog.catalog, context)? {
+                    let started_at = self
+                        .message_time
+                        .map_or_else(super::clock::MessageTime::now, Ok)?;
+                    self.start_implicit(catalog, started_at);
+                    return self.execute_table_call(call, true, failure).await;
                 }
                 notice = notice_for(&catalog.catalog, &statement);
                 if let Statement::Select(select) = statement {
@@ -2224,15 +2250,7 @@ impl Session {
                             txid: Some(&identity),
                             ..context
                         },
-                    );
-                    let output = match output {
-                        Err(e) if void_label.is_some() => {
-                            identity.complete(false);
-                            *failure = Some(e);
-                            return Ok((void_result(void_label.unwrap(), false), notice));
-                        }
-                        result => result?,
-                    };
+                    )?;
                     notices.extend(identity.take_notices());
                     super::encoding::check_output(&output, self.client_encoding(), context)?;
                     context.check_timeout()?;
@@ -2255,19 +2273,21 @@ impl Session {
                     .filter_map(|n| self.settings.warning(n)),
             );
         }
-        if let Some(name) = void_label {
-            let result = void_result(name, true);
-            return Ok((result, notice));
-        }
         Ok((output, notice))
     }
+}
+
+struct TableCall {
+    commands: Vec<Statement>,
+    label: String,
+    plpgsql: bool,
 }
 
 fn table_call(
     stmt: &Statement,
     catalog: &Catalog,
     context: super::EvaluationContext,
-) -> Result<Option<(Statement, String)>, SqlError> {
+) -> Result<Option<TableCall>, SqlError> {
     let Statement::Select(query) = stmt else {
         return Ok(None);
     };
@@ -2297,12 +2317,16 @@ fn table_call(
     let Some(oid) = registry.resolve_signature("public", name, &[]) else {
         return Ok(None);
     };
-    let command = registry.definitions[&oid]
-        .table_command(Some(catalog.enum_types()), context.search_path)?;
-    Ok(command.map(|stmt| (stmt, alias.clone().unwrap_or_else(|| name.clone()))))
+    let routine = &registry.definitions[&oid];
+    let commands = routine.table_commands(Some(catalog.enum_types()), context.search_path)?;
+    Ok(commands.map(|commands| TableCall {
+        commands,
+        label: alias.clone().unwrap_or_else(|| name.clone()),
+        plpgsql: routine.sql.as_ref().is_some_and(|sql| sql.plpgsql),
+    }))
 }
 
-fn void_result(name: String, success: bool) -> Output {
+fn void_result(name: String, value: Option<super::Value>) -> Output {
     let mut result = Output::command("SELECT 1");
     result.is_query = true;
     result.columns.push(super::bind::Column {
@@ -2310,8 +2334,8 @@ fn void_result(name: String, success: bool) -> Output {
         name,
         ty: super::Type::Void,
     });
-    if success {
-        result.rows.push(vec![super::Value::Null]);
+    if let Some(value) = value {
+        result.rows.push(vec![value]);
     }
     result
 }

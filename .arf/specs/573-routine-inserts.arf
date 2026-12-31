@@ -1,0 +1,15 @@
+what = "Execute PL/pgSQL void functions containing INSERT statements."
+why = "Upstream truncate uses a helper that populates related tables in one call."
+how = "Parse bounded INSERT blocks and execute commands against a shared transaction catalog."
+backup = "Reject unsupported function bodies and call shapes."
+[context]
+id = "573-routine-inserts"
+status = "complete"
+branch = "feat/routine-inserts"
+depends_on = ["568-upstream-random"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/truncate.sql"]
+acceptance = ["Compare inserts and rollback against PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/routine_inserts.py && python3 tests/ctas_functions.py","make lint"]
+evidence = ["docs/ROUTINE-INSERTS.md"]

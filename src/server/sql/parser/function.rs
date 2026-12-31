@@ -580,3 +580,35 @@ pub(in crate::sql) fn dynamic_select(source: &str, path: crate::sql::SearchPath)
     }
     Ok(expr)
 }
+
+pub(in crate::sql) fn insert_block(
+    source: &str,
+    enums: Option<&crate::sql::enums::Registry>,
+    path: crate::sql::SearchPath,
+) -> Result<Option<Vec<Statement>>> {
+    let mut p = statement_parser(source, enums, path)?;
+    if !p.eat("begin") || !p.is("insert") {
+        return Ok(None);
+    }
+    let mut commands = Vec::new();
+    while p.is("insert") {
+        if commands.len() >= crate::sql::plpgsql::MAX_STATEMENTS {
+            return Err(SqlError::new("54000", "too many block statements"));
+        }
+        let command = p.statement()?;
+        if !matches!(&command, Statement::Insert(_, _, _, returning, _) if returning.is_empty()) {
+            return Err(SqlError::new(
+                "0A000",
+                "expected INSERT VALUES without RETURNING",
+            ));
+        }
+        p.expect(";")?;
+        commands.push(command);
+    }
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.fail("trailing function body clauses"));
+    }
+    Ok(Some(commands))
+}
