@@ -8,6 +8,7 @@ const EPOCH: i64 = 2_451_545;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Function {
     Epoch,
+    Parse,
     MakeDate,
     MakeInterval,
     MakeTime,
@@ -36,6 +37,7 @@ pub(super) fn bind(
             clock_types::INTERVAL,
             &[Int4, Int4, Int4, Int4, Int4, Int4, Float8],
         ),
+        ("to_timestamp", [_, _]) => (Function::Parse, Timestamptz(None), &[Text, Text]),
         ("to_timestamp", [_]) => (Function::Epoch, Timestamptz(None), &[Float8]),
         ("make_date", [_, _, _]) => (Function::MakeDate, Date, &[Int4; 3]),
         ("make_timestamp", [_, _, _, _, _, _]) => (
@@ -391,6 +393,9 @@ pub(super) fn evaluate(
                 Float8(s),
             ],
         ) => clock_types::make_interval([*y, *m, *w, *d, *h, *min], s.get()),
+        (Function::Parse, [Text(input), Text(mask)]) => {
+            crate::sql::identifiers::parse_datetime(input, mask, context, false)
+        }
         (Function::Epoch, [Float8(input)]) => {
             let seconds = input.get();
             if seconds.is_nan() {

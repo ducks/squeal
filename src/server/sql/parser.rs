@@ -5796,7 +5796,12 @@ impl Parser<'_> {
             }));
         }
         if self.eat("show") {
-            let name = self.identifier()?;
+            let name = if self.eat("time") {
+                self.expect("zone")?;
+                "timezone".into()
+            } else {
+                self.identifier()?
+            };
             return Ok(Statement::Setting(super::settings::SettingsCommand::Show {
                 name,
             }));

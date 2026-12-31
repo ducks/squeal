@@ -1,0 +1,15 @@
+what = "Parse date and timestamp templates with PostgreSQL field and timezone rules."
+why = "Formatted temporal input needs precise values and diagnostics."
+how = "Tokenize masks, resolve calendar fields and apply timezone offsets before conversion."
+backup = "Reject unsupported formats and inconsistent fields explicitly."
+[context]
+id = "585-datetime-templates"
+status = "complete"
+branch = "feat/datetime-templates"
+depends_on = ["581-upstream-create-aggregate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/horology.sql"]
+acceptance = ["Compare supported queries with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/datetime_templates.py","make lint"]
+evidence = ["docs/DATETIME-TEMPLATES.md"]
