@@ -1,0 +1,15 @@
+what = "Evaluate path measurements, point transformations and path and polygon conversions."
+why = "The geometry regression exercises open and closed paths and their vertex counts."
+how = "Use checked point arithmetic and bounded canonical path output."
+backup = "Keep unsupported combinations explicit and do not qualify partial geometry runs."
+[context]
+id = "599-path-operators"
+status = "complete"
+branch = "feat/path-operators-599"
+depends_on = ["591-circle-transforms"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql"]
+acceptance = ["Compare open and closed paths, counts, errors and geometric conversions with PostgreSQL."]
+validation = ["make lint","cargo build --bin squeal","python3 tests/path_operators.py"]
+evidence = ["docs/PATH-OPERATORS.md"]

@@ -499,7 +499,10 @@ pub fn coerce_mode_with_context(
     {
         return super::geometry::polygon::constructor("box", vec![expr], 0);
     }
-    if explicit && super::geometry::circle::conversion(expr.ty, target) {
+    if explicit
+        && (super::geometry::circle::conversion(expr.ty, target)
+            || super::geometry::path::conversion(expr.ty, target))
+    {
         return super::geometry::polygon::constructor(target.name(), vec![expr], 0);
     }
     // An oidvector is an oid array with a zero lower bound. Convert its
@@ -1849,6 +1852,9 @@ fn bind_scalar(
             if op == "#" && a.ty == super::geometry::segment::LSEG {
                 return Err(SqlError::new("42883",format!("operator does not exist: lseg # {}",b.ty.display_name())).at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
             }
+            if super::geometry::path::accepts(op, a.ty) {
+                return super::geometry::path::bind_op(op, a, b, expr.position);
+            }
             if super::geometry::circle::candidate(op, a.ty)
                 && [a.ty, b.ty].contains(&Type::Scalar(super::discovery::Kind::Circle))
             {
@@ -2433,6 +2439,17 @@ fn bind_scalar(
                 ),
             });
         }
+        ExprKind::Call(name, args) if name == "\0prefix.@-@" && args.len() == 1 => {
+            let input = child(&args[0])?;
+            if input.ty == super::geometry::path::PATH {
+                return Ok(super::geometry::path::measure(
+                    input,
+                    super::geometry::Property::PathLength,
+                    "?column?",
+                ));
+            }
+            return super::operator::bind("@-@", vec![input], context);
+        }
         ExprKind::Call(name, args) if name == "\0prefix.!!" => {
             return super::tsvector::edit::bind(
                 "!!",
@@ -2807,7 +2824,7 @@ fn bind_scalar(
                     });
                 }
             }
-            if matches!(name.as_str(), "circle" | "polygon" | "box") {
+            if matches!(name.as_str(), "circle" | "polygon" | "box" | "path") {
                 return super::geometry::polygon::constructor(
                     name,
                     args.iter().map(child).collect::<Result<_>>()?,
@@ -3616,6 +3633,13 @@ fn bind_scalar(
                     .at(expr.position));
                 };
                 let input = child(arg)?;
+                if input.ty == super::geometry::path::PATH && function == Function::CircleArea {
+                    return Ok(super::geometry::path::measure(
+                        input,
+                        super::geometry::Property::Area,
+                        name,
+                    ));
+                }
                 if input.ty == Type::Scalar(super::discovery::Kind::Box)
                     && matches!(function, Function::CircleArea | Function::Center)
                 {
@@ -3760,6 +3784,13 @@ fn bind_scalar(
                 }
                 if name == "length" && input.ty == super::geometry::segment::LSEG {
                     return Ok(super::geometry::segment::unary(name, input));
+                }
+                if function == Function::Length && input.ty == super::geometry::path::PATH {
+                    return Ok(super::geometry::path::measure(
+                        input,
+                        super::geometry::Property::PathLength,
+                        name,
+                    ));
                 }
                 if function == Function::Length && input.ty.is_bits() {
                     return super::bits::bind("length", vec![input], expr.position, context);
@@ -4364,6 +4395,9 @@ fn evaluate_scalar(
                         evaluate(b, row, parameters, context)?,
                     )?
                 }
+                _ if super::geometry::path::accepts(op, types.0) => {
+                    super::geometry::path::evaluate(op, a, evaluate(b, row, parameters, context)?)?
+                }
                 _ if super::geometry::circle::candidate(op, types.0)
                     && [types.0, types.1]
                         .contains(&Type::Scalar(super::discovery::Kind::Circle)) =>
@@ -4437,11 +4471,13 @@ fn evaluate_scalar(
                 {
                     super::geometry::box_compare(op, a, evaluate(b, row, parameters, context)?)?
                 }
-                "circle" | "polygon" | "box" | "single_box" => super::geometry::polygon::construct(
-                    op,
-                    a,
-                    evaluate(b, row, parameters, context)?,
-                )?,
+                "circle" | "polygon" | "box" | "path" | "single_box" => {
+                    super::geometry::polygon::construct(
+                        op,
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                    )?
+                }
                 "<<" | ">>" | "&<" | "&>" | "&<|" | "|&>" | "&&" | "~=" | "<<|" | "|>>" | "<@"
                 | "@>" | "<->"
                     if super::geometry::polygon::region(types.0) =>
