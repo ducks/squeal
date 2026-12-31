@@ -1247,6 +1247,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         (Value::Json(text), Type::Json) => super::json::validate(text).is_ok(),
         (Value::Jsonb(value), Type::Jsonb) => super::jsonb::valid(value),
         (Value::Date(value), Type::Date) => super::date::valid(*value),
+        (Value::Array(_), Type::Array(super::array::Element::Composite(..))) => false,
         (Value::Array(value), Type::Array(element)) => super::array::valid(value, element),
         _ => false,
     }

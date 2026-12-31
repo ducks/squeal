@@ -1,0 +1,15 @@
+what = "Support arrays of named composite values in SQL routines."
+why = "Transition functions append typed rows to arrays of named records."
+how = "Resolve composite identities and evaluate row construction and array append through native SQL."
+backup = "Reject unsupported array operations explicitly."
+[context]
+id = "577-composite-arrays"
+status = "complete"
+branch = "feat/composite-arrays"
+depends_on = ["576-upstream-truncate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_aggregate.sql"]
+acceptance = ["Compare native SQL function behavior to PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal && python3 tests/composite_arrays.py","python3 tests/composite_ranges.py","make lint"]
+evidence = ["docs/COMPOSITE-ARRAYS.md"]

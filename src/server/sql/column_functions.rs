@@ -350,7 +350,10 @@ pub(super) fn format_type(
             format_type(kind.oid() as u32, None, context)?
         ));
     }
-    if let Some(super::array::Element::Enum(element, _)) = registry.enum_array(oid) {
+    if let Some(
+        super::array::Element::Enum(element, _) | super::array::Element::Composite(element, _),
+    ) = registry.enum_array(oid)
+    {
         return Ok(format!("{}[]", format_type(element, None, context)?));
     }
     if let Some(super::array::Element::Domain(d)) = registry.enum_array(oid) {
