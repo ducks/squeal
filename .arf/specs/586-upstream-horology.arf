@@ -1,0 +1,15 @@
+what = "Qualify the pinned horology regression and verify the integrated SQL changes."
+why = "Temporal literals, arithmetic, comparisons and formatting must work together on unmodified queries."
+how = "Run all six prerequisites with horology, run both standalone suites and compare the full release schedule to milestone 581."
+backup = "Keep all dependency-blocked and skipped outputs outside the core count."
+[context]
+id = "586-upstream-horology"
+status = "complete"
+branch = "feat/upstream-horology"
+depends_on = ["582-horology-input","583-temporal-overlaps","584-temporal-comparisons","585-datetime-templates"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/horology.sql"]
+acceptance = ["Compare all qualified files with milestone 581, record remaining gaps."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/586-upstream-horology.json"]

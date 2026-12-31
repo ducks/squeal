@@ -33,7 +33,6 @@ pub fn valid(value: i32) -> bool {
     value == i32::MIN || value == i32::MAX || (MIN..END).contains(&value)
 }
 
-#[cfg(test)]
 pub fn input(original: &str) -> Result<i32> {
     input_with_context(original, EvaluationContext::default())
 }
