@@ -483,6 +483,22 @@ pub fn coerce_mode_with_context(
     if matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)) {
         return super::base::coerce(expr, target, explicit, context);
     }
+    if explicit
+        && expr.ty == super::geometry::segment::LSEG
+        && target == super::geometry::spatial::POINT
+    {
+        return Ok(Bound {
+            ty: target,
+            label: expr.label.clone(),
+            kind: Kind::GeometryProperty(super::geometry::Property::Center, Box::new(expr)),
+        });
+    }
+    if explicit
+        && expr.ty == super::geometry::spatial::POINT
+        && target == super::geometry::segment::BOX
+    {
+        return super::geometry::polygon::constructor("box", vec![expr], 0);
+    }
     if explicit && super::geometry::circle::conversion(expr.ty, target) {
         return super::geometry::polygon::constructor(target.name(), vec![expr], 0);
     }
@@ -1823,6 +1839,16 @@ fn bind_scalar(
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
             let mut b = child(b_expr)?;
+            if let Some(ty) = super::geometry::segment::signature(op, a.ty, b.ty) {
+                return Ok(Bound {
+                    ty,
+                    label: "?column?".into(),
+                    kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                });
+            }
+            if op == "#" && a.ty == super::geometry::segment::LSEG {
+                return Err(SqlError::new("42883",format!("operator does not exist: lseg # {}",b.ty.display_name())).at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+            }
             if super::geometry::circle::candidate(op, a.ty)
                 && [a.ty, b.ty].contains(&Type::Scalar(super::discovery::Kind::Circle))
             {
@@ -2369,6 +2395,43 @@ fn bind_scalar(
                 .at(expr.position));
             }
             return Ok(input);
+        }
+        ExprKind::Call(name, args)
+            if args.len() == 1
+                && matches!(
+                    name.as_str(),
+                    "\0prefix.?|"
+                        | "\0prefix.?-"
+                        | "\0prefix.@-@"
+                        | "@-@"
+                        | "isvertical"
+                        | "ishorizontal"
+                        | "lseg_length"
+                        | "lseg_vertical"
+                        | "lseg_horizontal"
+                )
+                && child(&args[0])?.ty == super::geometry::segment::LSEG =>
+        {
+            return Ok(super::geometry::segment::unary(name, child(&args[0])?));
+        }
+        ExprKind::Call(name, args)
+            if args.len() == 1
+                && matches!(name.as_str(), "diagonal" | "lseg")
+                && child(&args[0])?.ty == super::geometry::segment::BOX =>
+        {
+            return Ok(super::geometry::segment::unary(name, child(&args[0])?));
+        }
+        ExprKind::Call(name, args) if name == "bound_box" && args.len() == 2 => {
+            let ty = super::geometry::segment::BOX;
+            return Ok(Bound {
+                ty,
+                label: name.clone(),
+                kind: Kind::Binary(
+                    name.clone(),
+                    Box::new(coerce(child(&args[0])?, ty)?),
+                    Box::new(coerce(child(&args[1])?, ty)?),
+                ),
+            });
         }
         ExprKind::Call(name, args) if name == "\0prefix.!!" => {
             return super::tsvector::edit::bind(
@@ -3695,6 +3758,9 @@ fn bind_scalar(
                     };
                     return op.bind(name, vec![input], context);
                 }
+                if name == "length" && input.ty == super::geometry::segment::LSEG {
+                    return Ok(super::geometry::segment::unary(name, input));
+                }
                 if function == Function::Length && input.ty.is_bits() {
                     return super::bits::bind("length", vec![input], expr.position, context);
                 }
@@ -4291,6 +4357,13 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                _ if super::geometry::segment::signature(op, types.0, types.1).is_some() => {
+                    super::geometry::segment::evaluate(
+                        op,
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                    )?
+                }
                 _ if super::geometry::circle::candidate(op, types.0)
                     && [types.0, types.1]
                         .contains(&Type::Scalar(super::discovery::Kind::Circle)) =>

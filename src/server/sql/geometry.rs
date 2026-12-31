@@ -2,6 +2,7 @@
 pub(super) mod circle;
 pub(super) mod polygon;
 mod projection;
+pub(super) mod segment;
 pub(super) mod spatial;
 use super::bind::{self, Bound};
 use super::discovery::Kind;
@@ -382,6 +383,10 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
 pub(crate) enum Property {
     Circle(Function),
     PointCount,
+    Vertical,
+    Horizontal,
+    SegmentLength,
+    Diagonal,
     ToCircle,
     InscribedBox,
     Width,
@@ -447,13 +452,10 @@ pub(in crate::sql) fn property(op: Property, arg: Value) -> Result<Value> {
         }
     }
     if let Value::Scalar(Kind::Lseg, text) = &arg {
-        let (_, pts) = reader(text, "lseg").path(2, true)?;
-        let [x, y] = spatial::transform("+", pts[0], pts[1])?;
-        let two = Float8::new(2.);
-        return Ok(Value::Scalar(
-            Kind::Point,
-            point([spatial::divide(x, two)?, spatial::divide(y, two)?]),
-        ));
+        return segment::property(op, text);
+    }
+    if let (Property::Diagonal, Value::Scalar(Kind::Box, text)) = (op, &arg) {
+        return segment::property(op, text);
     }
     let rect = polygon::bounds(&arg)?;
     Ok(Value::Float8(match op {

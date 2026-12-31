@@ -1,0 +1,15 @@
+what = "Support geometric segment comparisons, projections, intersections and box operations."
+why = "The geometry regression combines segments and boxes across joins."
+how = "Reuse checked projections, transforms and tolerant point comparisons."
+backup = "Keep unsupported signatures explicit and geometry excluded while sections still fail."
+[context]
+id = "597-geometry-segments"
+status = "complete"
+branch = "feat/geometry-segments-597"
+depends_on = ["592-point-distances"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/geometry.sql","src/backend/utils/adt/geo_ops.c"]
+acceptance = ["Compare the segment and box operators against PostgreSQL, including degenerate and null operands."]
+validation = ["make lint","cargo build --bin squeal && python3 tests/geometry_segments.py"]
+evidence = ["docs/GEOMETRY-SEGMENTS.md"]

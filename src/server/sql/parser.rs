@@ -2801,7 +2801,10 @@ impl Parser<'_> {
             left = Expr {
                 position: if (operator == "-"
                     && matches!(left.kind, ExprKind::Cast(_, Type::Date, ..)))
-                    || matches!(operator, "+" | "~" | "!~" | "||" | "<" | ">" | "<=" | ">=")
+                    || matches!(
+                        operator,
+                        "+" | "#" | "~" | "!~" | "||" | "<" | ">" | "<=" | ">="
+                    )
                     || matches!(left.kind, ExprKind::Row(_))
                     || matches!(right.kind, ExprKind::Row(_))
                 {
