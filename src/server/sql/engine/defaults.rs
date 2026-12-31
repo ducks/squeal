@@ -430,7 +430,8 @@ impl StoredDefault {
                     .iter()
                     .find_map(|(name, &id)| (Some(id) == self.sequence_id).then_some(name))
                     .ok_or_else(|| limit("missing default sequence"))?;
-                format!("nextval({}::regclass)", quoted_literal(&quote(name)))
+                let qualified = catalog.sequence_label(name)?;
+                format!("nextval({}::regclass)", quoted_literal(&qualified))
             }
             Some(Source::NextvalNull) => "nextval(NULL::regclass)".into(),
             Some(Source::RandomUuid) => "gen_random_uuid()".into(),

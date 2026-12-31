@@ -1,0 +1,15 @@
+what = "Store and resolve sequences in explicitly named user schemas."
+why = "The statistics import suite uses a scoped sequence to check relation-kind errors."
+how = "Reuse schema identities for sequence creation, lookup, deletion and dependent schema cleanup."
+backup = "Reject unsupported dependencies and retain bounded identifiers."
+[context]
+id = "614-scoped-sequences"
+status = "complete"
+branch = "feat/scoped-sequences-614"
+depends_on = ["613-restore-relation-stats"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/commands/sequence.c"]
+acceptance = ["Check qualified calls, rollback, restart, statistics errors and schema cleanup against PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/scoped_sequences.py","make lint"]
+evidence = ["docs/SCOPED-SEQUENCES.md"]

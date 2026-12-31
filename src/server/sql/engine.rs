@@ -2679,41 +2679,7 @@ pub(super) fn execute_from(
         }
         Statement::DropSequence(name) => {
             require_writable_with_path(&name, context.search_path, "sequence")?;
-            catalog.require_no_view_dependents(&name.name)?;
-            if catalog.views.contains_key(&name.name) {
-                return Err(
-                    SqlError::new("42809", format!("\"{}\" is not a sequence", name.name))
-                        .hint("Use DROP VIEW to remove a view."),
-                );
-            }
-            if let Ok(id) = catalog.sequence_id(&name) {
-                if catalog.tables.values().any(|table| {
-                    table
-                        .defaults
-                        .values()
-                        .any(|default| default.sequence_id() == Some(id))
-                }) {
-                    return Err(SqlError::new(
-                        "2BP01",
-                        format!(
-                            "cannot drop sequence {} because other objects depend on it",
-                            name.name
-                        ),
-                    ));
-                }
-            }
-            if catalog.tables.contains_key(&name.name) {
-                return Err(
-                    SqlError::new("42809", format!("\"{}\" is not a sequence", name.name))
-                        .hint("Use DROP TABLE to remove a table."),
-                );
-            }
-            if !catalog.remove_sequence(&name.name) {
-                return Err(SqlError::new(
-                    "42P01",
-                    format!("sequence \"{name}\" does not exist"),
-                ));
-            }
+            catalog.drop_sequence(&name)?;
             Ok(Output::command("DROP SEQUENCE"))
         }
         statement @ Statement::Mutation(..) => {
