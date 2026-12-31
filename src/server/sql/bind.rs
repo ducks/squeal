@@ -1852,7 +1852,7 @@ fn bind_scalar(
             if op == "#" && a.ty == super::geometry::segment::LSEG {
                 return Err(SqlError::new("42883",format!("operator does not exist: lseg # {}",b.ty.display_name())).at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
             }
-            if super::geometry::path::accepts(op, a.ty) {
+            if super::geometry::path::accepts(op, a.ty, b.ty) {
                 return super::geometry::path::bind_op(op, a, b, expr.position);
             }
             if super::geometry::circle::candidate(op, a.ty)
@@ -4395,7 +4395,7 @@ fn evaluate_scalar(
                         evaluate(b, row, parameters, context)?,
                     )?
                 }
-                _ if super::geometry::path::accepts(op, types.0) => {
+                _ if super::geometry::path::accepts(op, types.0, types.1) => {
                     super::geometry::path::evaluate(op, a, evaluate(b, row, parameters, context)?)?
                 }
                 _ if super::geometry::circle::candidate(op, types.0)
