@@ -667,7 +667,7 @@ impl Catalog {
                     row
                 }))
                 .map(|mut row| {
-                    // No registered signature currently has a variadic argument.
+                    // User argument metadata is populated by procedure_fields::extend.
                     row.push(Value::Integer(0));
                     row
                 })

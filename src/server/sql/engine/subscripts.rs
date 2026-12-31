@@ -5,7 +5,7 @@ use super::super::{
 };
 use super::*;
 
-pub(super) fn bind(
+pub(in crate::sql) fn bind(
     query: &Select,
     alias: Option<String>,
     columns: &[Column],
