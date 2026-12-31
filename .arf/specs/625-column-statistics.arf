@@ -4,7 +4,7 @@ how = "Run three fresh stats_import pairs and the full release schedule, then co
 backup = "Exclude partial files and account separately for reference, storage and extension results."
 [context]
 id = "625-column-statistics"
-status = "in_progress"
+status = "complete"
 branch = "feat/column-statistics-625"
 depends_on = ["614-scoped-sequences","615-partition-options","616-attribute-args","617-attribute-stats","618-scoped-domains","619-scoped-like","620-composite-index","621-statistic-catalog","622-index-attribute-stats","623-schema-cascade","624-lateral-stats"]
 spec = ".arf/SPEC.md"
