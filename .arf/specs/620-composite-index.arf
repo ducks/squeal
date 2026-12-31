@@ -1,0 +1,15 @@
+what = "Evaluate immutable Boolean B-tree expressions on named composite fields."
+why = "The statistics suite builds expression indexes on a composite column."
+how = "Use existing ordered indexes and bind immutable arithmetic and comparisons with checked field identity."
+backup = "Reject unsupported key expressions and stale field descriptors."
+[context]
+id = "620-composite-index"
+status = "complete"
+branch = "feat/composite-index-620"
+depends_on = ["589-stats-import"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/commands/indexcmds.c"]
+acceptance = ["Verify creation, key maintenance, invalid inputs and restart against PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/composite_index.py","make lint"]
+evidence = ["docs/COMPOSITE-INDEX.md"]

@@ -885,7 +885,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     B(false),
                     B(table.replica_index() == Some(index)),
                     index_attribute::predicate(table, index),
-                    index_attribute::classes(table, index, &attributes[..keys]),
+                    index_attribute::classes(catalog, table, index, &attributes[..keys]),
                     index_attribute::collations(catalog, table, index, &attributes[..keys]),
                     index_attribute::options(
                         table

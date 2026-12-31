@@ -275,7 +275,7 @@ pub(super) fn create(
                     Type::Text
                 } else if let Some((_, sql)) = expressions.iter().find(|(key, _)| *key == position)
                 {
-                    index_predicate::key(sql, &target.columns)?.ty
+                    index_predicate::key(sql, &target.columns, Some(catalog.enum_types()))?.ty
                 } else {
                     target.columns[columns[position]].ty
                 };
@@ -301,6 +301,7 @@ pub(super) fn create(
                 target,
                 EvaluationContext {
                     routines: Some(&catalog.routines),
+                    enums: Some(catalog.enum_types()),
                     ..context.maintenance()
                 },
             )?;

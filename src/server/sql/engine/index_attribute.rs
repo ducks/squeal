@@ -83,7 +83,7 @@ fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<Vec<Column>
                         )
                         .ok()?
                     } else {
-                        index_predicate::key(sql, &t.columns).ok()?
+                        index_predicate::key(sql, &t.columns, Some(catalog.enum_types())).ok()?
                     };
                     let name = if let crate::sql::parser::ExprKind::Call(name, ..) = expr.kind {
                         name
@@ -189,7 +189,11 @@ pub(super) fn bootstrap(rel: u32, key: &[usize]) -> Value {
 }
 
 // Default operator classes from PostgreSQL 18.7 pg_opclass.
-pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
+pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]) -> Value {
+    let expression_columns = attrs
+        .contains(&0)
+        .then(|| index_columns(catalog, t, index))
+        .flatten();
     vector(attrs.iter().enumerate().map(|(k, n)| {
         if *n == 0
             && t.gist_indexes
@@ -204,6 +208,8 @@ pub(super) fn classes(t: &Table, index: &str, attrs: &[usize]) -> Value {
                 .any(|i| i.name == index && i.constant_at(k).is_some())
         {
             Type::Int4
+        } else if *n == 0 && t.ordered_indexes.iter().any(|i| i.name.as_ref() == index) {
+            expression_columns.as_ref()?.get(k)?.ty
         } else {
             t.columns.get(n.checked_sub(1)?)?.ty
         };

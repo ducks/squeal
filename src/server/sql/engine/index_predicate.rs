@@ -8,7 +8,7 @@ impl Predicate {
         let Some(sql) = sql else {
             return Ok(Self(None));
         };
-        let predicate = bind::boolean_expr(compile(sql, columns)?)?;
+        let predicate = bind::boolean_expr(compile(sql, columns, Default::default())?)?;
         Ok(Self(Some(predicate)))
     }
 
@@ -20,17 +20,28 @@ impl Predicate {
     }
 }
 
-fn compile(sql: &str, columns: &[Column]) -> Result<Bound> {
+fn compile(sql: &str, columns: &[Column], context: BindingContext) -> Result<Bound> {
     if sql.is_empty() || sql.len() > 8192 || sql.contains('\0') {
         return Err(limit("invalid or oversized index expression"));
     }
     let expr = parser::stored_expression(sql)?;
-    supported(&expr, columns, 0)?;
-    bind::bind(&expr, columns)
+    supported(&expr, columns, 0, context)?;
+    bind::bind_with_context(&expr, columns, context)
 }
 
-pub(super) fn key(sql: &str, columns: &[Column]) -> Result<Bound> {
-    let bound = compile(sql, columns)?;
+pub(super) fn key(
+    sql: &str,
+    columns: &[Column],
+    enums: Option<&crate::sql::enums::Registry>,
+) -> Result<Bound> {
+    let bound = compile(
+        sql,
+        columns,
+        BindingContext {
+            enums,
+            ..Default::default()
+        },
+    )?;
     if !matches!(
         bound.ty,
         Type::Bool | Type::Text | Type::Int2 | Type::Int4 | Type::Int8
@@ -40,13 +51,23 @@ pub(super) fn key(sql: &str, columns: &[Column]) -> Result<Bound> {
     Ok(bound)
 }
 
-fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
+fn supported(expr: &Expr, columns: &[Column], depth: usize, context: BindingContext) -> Result<()> {
     if depth > 64 {
         return Err(limit("index predicate depth limit exceeded"));
     }
-    let child = |e: &Expr| supported(e, columns, depth + 1);
+    let child = |e: &Expr| supported(e, columns, depth + 1, context);
     match &expr.kind {
         ExprKind::Literal(..) => Ok(()),
+        ExprKind::Field(inner, _)
+            if matches!(inner.kind, ExprKind::Column(..))
+                && matches!(bind::bind(inner, columns)?.ty, Type::Composite(_))
+                && matches!(
+                    bind::bind_with_context(expr, columns, context)?.ty,
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool
+                ) =>
+        {
+            Ok(())
+        }
         ExprKind::Column(..)
             if matches!(
                 bind::bind(expr, columns)?.ty,
@@ -96,9 +117,9 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
             ))
         }
         ExprKind::Binary(op, left, right)
-            if op == "+"
+            if matches!(op.as_str(), "+" | "%")
                 && matches!(
-                    bind::bind(expr, columns)?.ty,
+                    bind::bind_with_context(expr, columns, context)?.ty,
                     Type::Int2 | Type::Int4 | Type::Int8
                 ) =>
         {
