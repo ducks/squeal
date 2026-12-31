@@ -1558,7 +1558,12 @@ fn bind_scalar(
                             .is_none_or(|q| c.qualifier.as_ref() == Some(q))
                 })
                 .collect();
-            if matches.len() > 1 {
+            let local = context
+                .local_variables
+                .iter()
+                .enumerate()
+                .find(|(_, column)| qualifier.is_none() && column.name == *name);
+            if matches.len() > 1 || !matches.is_empty() && local.is_some() {
                 return Err(SqlError::new(
                     "42702",
                     format!("column reference \"{name}\" is ambiguous"),
@@ -1566,6 +1571,13 @@ fn bind_scalar(
                 .at(expr.position));
             }
             let Some((index, column)) = matches.first() else {
+                if let Some((slot, column)) = local {
+                    return Ok(Bound {
+                        kind: Kind::Parameter(slot),
+                        ty: column.ty,
+                        label: name.clone(),
+                    });
+                }
                 // An unqualified name resolves to a column before a range variable.
                 if qualifier.is_none() {
                     let fields: Vec<_> = columns

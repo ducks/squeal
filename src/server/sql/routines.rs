@@ -563,11 +563,7 @@ impl Signature {
         self.args.iter().map(|(_, ty)| *ty).collect()
     }
 
-    fn shape(
-        &self,
-        body: &str,
-        enums: Option<&super::enums::Registry>,
-    ) -> Result<(Vec<Column>, parser::function::ScalarBody)> {
+    fn input_columns(&self) -> Result<Vec<Column>> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
@@ -596,6 +592,17 @@ impl Signature {
                 ty: *ty,
             });
         }
+        Ok(columns)
+    }
+
+    fn shape(
+        &self,
+        body: &str,
+        enums: Option<&super::enums::Registry>,
+    ) -> Result<(Vec<Column>, parser::function::ScalarBody)> {
+        let unsupported =
+            || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
+        let columns = self.input_columns()?;
         if self.plpgsql {
             return Ok((
                 columns,
@@ -669,11 +676,25 @@ impl Signature {
     ) -> Result<ScalarProgram> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
-        if self.result == Type::Void && self.plpgsql {
-            let block = parser::scalar_block::compile(body, self, registry, enums)?;
-            if block.is_some() || parser::function::empty_block(body)? {
+        if self.plpgsql && self.outputs.is_empty() && !self.setof {
+            if let Some((block, value)) =
+                parser::scalar_block::compile(body, self, registry, enums)?
+            {
+                if self.result != Type::Void {
+                    self.input_columns()?;
+                }
                 return Ok(ScalarProgram {
-                    block,
+                    block: Some(block),
+                    value,
+                    execute_into: false,
+                    notice: None,
+                });
+            }
+        }
+        if self.result == Type::Void && self.plpgsql {
+            if parser::function::empty_block(body)? {
+                return Ok(ScalarProgram {
+                    block: None,
                     execute_into: false,
                     notice: None,
                     value: Bound {
@@ -1078,7 +1099,8 @@ impl Call {
             ..context
         };
         if let Some(block) = &program.block {
-            block.execute(values, context)?;
+            let slots = block.execute(values, context)?;
+            return bind::evaluate(&program.value, &slots, values, context);
         }
         // Named parameters and $n reference the same once-evaluated argument list.
         if let Some((template, arg)) = &program.notice {
