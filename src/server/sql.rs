@@ -5,6 +5,8 @@ pub(crate) mod array;
 mod array_cast;
 mod array_constructor;
 mod array_position;
+#[allow(dead_code)]
+mod attribute_args;
 mod base;
 mod binary_string;
 mod bind;
