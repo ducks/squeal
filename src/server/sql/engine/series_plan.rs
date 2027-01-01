@@ -127,11 +127,12 @@ impl<'a> Plan<'a> {
                 .iter()
                 .any(|(key, _)| matches!(key, Key::Output(j) if *j == i))
         });
-        let hash = query.distinct && (!covered || scans.len() > 1);
-        if hash && !hashagg {
+        let unordered = query.distinct && (!covered || scans.len() > 1);
+        let hash = unordered && hashagg;
+        if unordered && !hash && (scans.len() != 1 || !query.order.is_empty()) {
             return None;
         }
-        if hash
+        if unordered
             && (query.projections.len() > 16
                 || query
                     .projections
@@ -232,7 +233,16 @@ pub(super) fn explain(query: &PreparedSelect<'_>, hashagg: bool) -> Result<Outpu
         node(&mut lines, depth, "Unique");
         depth += 1;
     }
-    if !query.order.is_empty() {
+    if query.distinct && !plan.hash && query.order.is_empty() {
+        let keys = query
+            .projections
+            .iter()
+            .map(|expr| explain::sort_key(expr, query))
+            .collect::<Result<Vec<_>>>()?;
+        node(&mut lines, depth, "Sort");
+        detail(&mut lines, depth, "Sort Key", &keys.join(", "));
+        depth += 1;
+    } else if !query.order.is_empty() {
         explain::sort(&mut lines, depth, query)?;
         depth += 1;
     }

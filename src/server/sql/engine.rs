@@ -5169,7 +5169,7 @@ impl PreparedSelect<'_> {
         }
         if let Some(plan) = &unique {
             plan.finish(&mut results);
-        } else if *distinct && physical.is_none() {
+        } else if *distinct && (physical.is_none() || (groups.is_none() && order.is_empty())) {
             // All values in a column have one bound type. NULLs compare equal here,
             // unlike SQL predicate equality. Sort in place to avoid a second row set.
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
@@ -5193,7 +5193,7 @@ impl PreparedSelect<'_> {
             };
             super::order::sort(&mut results, order, projections, compare);
         }
-        if *distinct && physical.is_some() && groups.is_none() {
+        if *distinct && physical.is_some() && groups.is_none() && !order.is_empty() {
             // The plan requires the sort keys to cover all distinct columns.
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
