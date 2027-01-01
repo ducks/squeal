@@ -4,7 +4,7 @@ how = "Persist column policy, enforce the aligned row size, cap the free-space t
 backup = "Reject unsupported storage types and unmodelled forks explicitly."
 [context]
 id = "649-plain-heap"
-status = "in_progress"
+status = "complete"
 branch = "feat/plain-heap-649"
 depends_on = ["648-insert-subquery"]
 spec = ".arf/SPEC.md"
