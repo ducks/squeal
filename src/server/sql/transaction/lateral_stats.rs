@@ -120,10 +120,11 @@ impl Session {
                     &mut notices,
                     context,
                 );
-                self.notices.extend(notices.into_iter().filter_map(|mut n| {
-                    n.warning = true;
-                    self.settings.warning(n)
-                }));
+                self.notices.extend(
+                    notices
+                        .into_iter()
+                        .filter_map(|n| self.settings.stats_diagnostic(n)),
+                );
                 success
             })();
             match result {

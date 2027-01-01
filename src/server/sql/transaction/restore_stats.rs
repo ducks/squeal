@@ -127,11 +127,11 @@ impl Session {
                 let mut diagnostics = Vec::new();
                 let updated =
                     catalog.update_attribute_stats(oid, args, clear, &mut diagnostics, context);
-                self.notices
-                    .extend(diagnostics.into_iter().filter_map(|mut warning| {
-                        warning.warning = true;
-                        self.settings.warning(warning)
-                    }));
+                self.notices.extend(
+                    diagnostics
+                        .into_iter()
+                        .filter_map(|n| self.settings.stats_diagnostic(n)),
+                );
                 updated?
             }
         };

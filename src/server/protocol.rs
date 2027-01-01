@@ -302,6 +302,7 @@ async fn send_notices(stream: &mut TcpStream, notices: Vec<sql::Notice>, name: &
         position,
         detail,
         hint,
+        context,
         ..
     } in notices
     {
@@ -318,6 +319,9 @@ async fn send_notices(stream: &mut TcpStream, notices: Vec<sql::Notice>, name: &
         }
         if let Some(hint) = hint {
             fields.push_str(&format!("H{hint}\0"));
+        }
+        if let Some(context) = context {
+            fields.push_str(&format!("W{context}\0"));
         }
         if let Some(pos) = position {
             fields.push_str(&format!("P{pos}\0"));

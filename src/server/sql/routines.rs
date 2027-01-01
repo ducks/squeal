@@ -505,7 +505,6 @@ fn supported(ty: Type) -> bool {
             | Type::Int8
             | Type::Text
             | Type::Bytea
-            | Type::Uuid
             | Type::Regclass
             | Type::Record
             | Type::Enum(_)
