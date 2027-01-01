@@ -13,6 +13,12 @@ pub(super) fn execute(
             continue;
         }
         catalog.require_no_view_dependents(&name.name)?;
+        if catalog.is_foreign_table(&name.name) {
+            return Err(
+                SqlError::new("42809", format!("\"{}\" is not a table", name.name))
+                    .hint("Use DROP FOREIGN TABLE to remove a foreign table."),
+            );
+        }
         if catalog.views.contains_key(&name.name) {
             return Err(
                 SqlError::new("42809", format!("\"{}\" is not a table", name.name))

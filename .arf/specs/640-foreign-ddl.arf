@@ -1,0 +1,15 @@
+what = "Persist local foreign wrapper, server and table definitions without a remote handler."
+why = "COPY must check the target relation kind before starting a transfer."
+how = "Stage metadata changes in the catalog and resolve declared tables separately from local heaps."
+backup = "Reject remote handlers, external options and data access."
+[context]
+id = "640-foreign-ddl"
+status = "complete"
+branch = "feat/foreign-ddl-640"
+depends_on = ["634-copy-roundtrip"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql","src/backend/commands/foreigncmds.c"]
+acceptance = ["Match creation, duplicate detection, rollback and recovery for foreign objects."]
+validation = ["cargo build --bin squeal","python3 tests/foreign_ddl.py","make lint"]
+evidence = ["docs/FOREIGN-DDL.md"]

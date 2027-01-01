@@ -2,7 +2,18 @@ use super::*;
 use crate::sql::operator::{Action, Command, Options};
 
 #[derive(Clone, Debug)]
+pub enum Foreign {
+    Wrapper(String),
+    Server(String, String),
+    Table(RelationName, Vec<(String, Type)>, String),
+    DropWrapper(String),
+    DropServer(String),
+    DropTable(RelationName),
+}
+
+#[derive(Clone, Debug)]
 pub enum Administration {
+    Foreign(Box<Foreign>),
     DefaultInsert(String, bool),
     Grant(Box<crate::sql::operator::Grant>),
     Schema(Box<SchemaCommand>),
@@ -54,6 +65,65 @@ impl Administration {
 }
 
 impl Parser<'_> {
+    pub(super) fn foreign_command(&mut self, create: bool) -> Result<Statement> {
+        let cmd = if self.eat("server") {
+            let name = self.identifier()?;
+            if create {
+                self.expect("foreign")?;
+                self.expect("data")?;
+                self.expect("wrapper")?;
+                Foreign::Server(name, self.identifier()?)
+            } else {
+                Foreign::DropServer(name)
+            }
+        } else {
+            self.expect("foreign")?;
+            if self.eat("data") {
+                self.expect("wrapper")?;
+                if create {
+                    Foreign::Wrapper(self.identifier()?)
+                } else {
+                    Foreign::DropWrapper(self.identifier()?)
+                }
+            } else {
+                self.expect("table")?;
+                let name = self.relation_name()?;
+                if create {
+                    self.expect("(")?;
+                    let mut cols = Vec::new();
+                    loop {
+                        let col = self.identifier()?;
+                        let ty = self.datatype()?;
+                        if !matches!(
+                            ty,
+                            Type::Int2
+                                | Type::Int4
+                                | Type::Int8
+                                | Type::Bool
+                                | Type::Text
+                                | Type::Uuid
+                                | Type::Date
+                        ) {
+                            return Err(SqlError::new("0A000", "unsupported foreign column type"));
+                        }
+                        cols.push((col, ty));
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                    self.expect("server")?;
+                    Foreign::Table(name, cols, self.identifier()?)
+                } else {
+                    Foreign::DropTable(name)
+                }
+            }
+        };
+        if !create {
+            self.eat("restrict");
+        }
+        Ok(Administration::Foreign(Box::new(cmd)).statement())
+    }
     pub(super) fn operator_name(&mut self) -> Result<String> {
         let mut name = String::new();
         let mut next = None;

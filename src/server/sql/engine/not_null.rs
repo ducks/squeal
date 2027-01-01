@@ -185,6 +185,7 @@ impl Catalog {
             .values()
             .map(Table::metadata_bytes)
             .sum::<usize>()
+            + self.foreign.bytes()
             + self.enum_types().bytes() * 2
             + self.namespaces.bytes() * 2
             + self.spaces.bytes()
