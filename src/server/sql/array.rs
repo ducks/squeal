@@ -730,6 +730,7 @@ pub fn input(
                             element,
                             Element::Domain(
                                 super::domains::Domain::UserUuid(_)
+                                    | super::domains::Domain::UserInt4(_)
                                     | super::domains::Domain::UserComposite(..)
                             )
                         ) =>

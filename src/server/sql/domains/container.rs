@@ -101,7 +101,7 @@ impl ContainerCheck {
                 };
                 *ty
             }
-            (Type::Array(crate::sql::array::Element::Int4), None) => base,
+            (Type::Int4 | Type::Array(crate::sql::array::Element::Int4), None) => base,
             _ => return false,
         };
         if self.index.is_some() {

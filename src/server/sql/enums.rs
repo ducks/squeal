@@ -41,6 +41,8 @@ pub struct Definition {
     pub varchar_domain: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scalar_domain: Option<Type>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub domain_not_null: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range_check: Option<super::domains::RangeCheck>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -565,7 +567,8 @@ impl Registry {
                     definition.name.clone(),
                 ))
                 || matches!(definition.range, Some(super::ranges::Definition::Int4Domain(base))
-                    if self.domain(base) != Some(super::domains::Domain::UserInt4(base)))
+                    if self.domain(base) != Some(super::domains::Domain::UserInt4(base))
+                    || self.definitions.get(&base).is_some_and(|d|d.domain_not_null || !d.container_checks.is_empty()))
                 || (definition.range.is_some() && !definition.labels.is_empty())
                 || definition
                     .enum_domain
@@ -580,6 +583,7 @@ impl Registry {
                                 .definition(*base)
                                 .is_some_and(|d| allowed.iter().all(|id| d.label_oids.contains(id)))
                     })
+                || (definition.domain_not_null && definition.scalar_domain != Some(Type::Int4))
                 || definition.container_checks.len() > 32
                 || definition.container_checks.iter().any(|c| {
                     !self
@@ -899,6 +903,7 @@ impl Registry {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                domain_not_null: false,
                 container_checks: vec![],
                 uuid_check: None,
                 int_array_domain: false,
@@ -1215,6 +1220,7 @@ mod tests {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                domain_not_null: false,
                 container_checks: vec![],
                 uuid_check: None,
                 int_array_domain: false,
@@ -1245,6 +1251,7 @@ mod tests {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                domain_not_null: false,
                 container_checks: vec![],
                 uuid_check: None,
                 int_array_domain: false,

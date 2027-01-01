@@ -192,6 +192,7 @@ impl Catalog {
         d.enum_domain = domain;
         d.text_domain = base == Type::Text;
         d.range_check = checks.range;
+        d.domain_not_null = checks.not_null;
         d.container_checks = checks.container;
         d.uuid_check = uuid_check;
         d.scalar_domain = matches!(
