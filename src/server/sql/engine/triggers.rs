@@ -169,6 +169,7 @@ pub(super) fn create(
             function: oid,
         },
     );
+    candidate.column_catalogs = Default::default();
     candidate.validate()?;
     *catalog = candidate;
     Ok(())
@@ -198,6 +199,7 @@ pub(super) fn drop_trigger(
             )
         })?;
     table.triggers.remove(pos);
+    catalog.column_catalogs = Default::default();
     Ok(())
 }
 
@@ -420,6 +422,54 @@ pub(super) fn after_statement(
         })?;
     }
     Ok(())
+}
+
+pub(super) fn catalog(catalog: &Catalog) -> Result<Table> {
+    use crate::sql::discovery::Kind::Int2Vector;
+    use Type::{Name, Oid};
+    use Value::{Integer as I, Text as S};
+    let mut rows = vec![];
+    let mut bytes = 0;
+    for (name, table) in &catalog.tables {
+        for trigger in &table.triggers {
+            let attrs = table
+                .columns
+                .iter()
+                .position(|col| col.name == trigger.update_column)
+                .map_or_else(String::new, |i| (i + 1).to_string());
+            let oid = 16384 + rows.len() as i64;
+            column_catalogs::append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    I(oid),
+                    I(catalog.relation_oids[name].into()),
+                    I(0),
+                    S(trigger.name.clone()),
+                    I(trigger.function.into()),
+                    I(0),
+                    I(0),
+                    I(0),
+                    Value::Scalar(Int2Vector, attrs),
+                ],
+            )?;
+        }
+    }
+    Ok(column_catalogs::relation(
+        "pg_trigger",
+        &[
+            ("oid", Oid),
+            ("tgrelid", Oid),
+            ("tgparentid", Oid),
+            ("tgname", Name),
+            ("tgfoid", Oid),
+            ("tgconstrrelid", Oid),
+            ("tgconstrindid", Oid),
+            ("tgconstraint", Oid),
+            ("tgattr", Type::Scalar(Int2Vector)),
+        ],
+        rows,
+    ))
 }
 
 #[cfg(test)]

@@ -80,6 +80,7 @@ impl Catalog {
         self.sequence_values.insert(id, definition.initial_state());
         self.sequence_ids.insert(name.clone(), id);
         self.sequences.insert(name, definition);
+        self.column_catalogs = Default::default();
         Ok(())
     }
 
@@ -138,6 +139,7 @@ impl Catalog {
     }
 
     pub(super) fn remove_sequence(&mut self, name: &str) -> bool {
+        self.column_catalogs = Default::default();
         if self.sequences.remove(name).is_none() {
             return false;
         }

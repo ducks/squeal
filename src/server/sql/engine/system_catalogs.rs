@@ -216,6 +216,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Integer(estimates.visible.into()),
             Value::Integer(estimates.frozen.into()),
             Value::Bool(!catalog.unpopulated.contains(&oid)),
+            Value::Integer(0), // no transient rewrite heap
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -329,9 +330,17 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relallvisible", Type::Int4),
                 ("relallfrozen", Type::Int4),
                 ("relispopulated", Type::Bool),
+                ("relrewrite", Type::Oid),
             ],
         ),
         rows: builtins
+            .chain(
+                crate::sql::regclass::bootstrap::TOAST
+                    .iter()
+                    .map(|&(parent, id)| {
+                        row(&format!("pg_toast_{parent}"), id, 99, b't', None, None)
+                    }),
+            )
             .chain(indexes)
             .chain(public)
             .chain(
@@ -1203,6 +1212,8 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
                 ("extname", Type::Name),
                 ("extnamespace", Type::Oid),
                 ("extversion", Type::Text),
+                ("extowner", Type::Oid),
+                ("extconfig", Type::Array(crate::sql::array::Element::Oid)),
             ],
         ),
         rows: registry
@@ -1248,6 +1259,10 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
                     Value::Text("0.8.7".into()),
                 ]
             }))
+            .map(|mut row| {
+                row.extend([Value::Integer(10), Value::Null]);
+                row
+            })
             .collect::<Vec<_>>()
             .into(),
     }
@@ -1364,8 +1379,8 @@ mod tests {
     #[test]
     fn type_rows_have_distinct_executable_or_metadata_only_identities() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 203);
-        assert_eq!(type_metadata::supplemental().len(), 60);
+        assert_eq!(types.rows.len(), 205);
+        assert_eq!(type_metadata::supplemental().len(), 62);
         let mut all = std::collections::BTreeSet::new();
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
@@ -1477,7 +1492,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            156
+            157
         );
         assert_eq!(
             types

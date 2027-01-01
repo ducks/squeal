@@ -41,6 +41,7 @@ impl Namespaces {
         match name {
             "public" => Some(2200),
             "pg_catalog" => Some(11),
+            "pg_toast" => Some(99),
             "information_schema" => Some(self.entries.get(name).copied().unwrap_or(12423)),
             name => self.entries.get(name).copied(),
         }
@@ -89,6 +90,7 @@ impl Namespaces {
     pub(super) fn table(&self) -> Table {
         let mut rows = vec![
             vec![Value::Integer(11), Value::Text("pg_catalog".into())],
+            vec![Value::Integer(99), Value::Text("pg_toast".into())],
             vec![Value::Integer(2200), Value::Text("public".into())],
         ];
         // Keep the identity of a namespace created before domains were available.

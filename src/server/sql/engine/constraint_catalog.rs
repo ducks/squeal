@@ -202,6 +202,33 @@ fn action(action: &DeleteAction) -> (u8, &'static str) {
     }
 }
 
+fn operator(op: &str, left: Type, right: Type) -> Result<Value> {
+    let oid = |ty: Type| match ty {
+        Type::Varchar(_) => 25,
+        Type::Enum(_) => 3500,
+        Type::Int4Range | Type::Range(_) => 3831,
+        _ => ty.oid() as u32,
+    };
+    operator_data::OPERATORS
+        .iter()
+        .find_map(|o| {
+            (o.1 == op && o.4[0] == oid(left) && o.4[1] == oid(right))
+                .then_some(Value::Integer(o.0.into()))
+        })
+        .ok_or_else(|| SqlError::new("0A000", "constraint operator is unavailable"))
+}
+
+fn op_array(values: Vec<Value>) -> Value {
+    Value::Array(Box::new(Array {
+        element: Element::Oid,
+        dimensions: vec![Dimension {
+            lower: 1,
+            length: values.len(),
+        }],
+        values,
+    }))
+}
+
 pub(super) fn table(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
@@ -234,6 +261,10 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 B(false),
                 keys(&cols),
                 Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Null,
             ],
         )?;
     }
@@ -257,6 +288,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
             let mut inherited = 0;
             let mut parent = 0;
             let mut target = Value::Null;
+            let mut ops = [Value::Null, Value::Null, Value::Null, Value::Null];
             let mut delete = b' ';
             let (code, key) = match kind {
                 Constraint::Required(i) => {
@@ -278,6 +310,17 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 }
                 Constraint::Unique(idx, k) => {
                     index = catalog.relation_oids[label];
+                    if k == table_key::Kind::Exclusion {
+                        ops[3] = op_array(
+                            idx.columns
+                                .iter()
+                                .map(|&col| {
+                                    let ty = t.columns[col].ty;
+                                    operator("=", ty, ty)
+                                })
+                                .collect::<Result<_>>()?,
+                        );
+                    }
                     (
                         if k == table_key::Kind::Exclusion {
                             b'x'
@@ -288,6 +331,16 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     )
                 }
                 Constraint::Exclusion(idx) => {
+                    let ty = t.columns[idx.column].ty;
+                    ops[3] = if let Some(j) = idx.overlap {
+                        let overlap = t.columns[j].ty;
+                        op_array(vec![
+                            operator("=", ty, ty)?,
+                            operator("&&", overlap, overlap)?,
+                        ])
+                    } else {
+                        op_array(vec![operator("&&", ty, ty)?])
+                    };
                     index = catalog.relation_oids[label];
                     (
                         b'x',
@@ -304,6 +357,21 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     (b'p', keys(&pk.columns))
                 }
                 Constraint::Foreign(fk) => {
+                    let child = t.columns[fk.column].ty;
+                    let parent_table = catalog
+                        .tables
+                        .iter()
+                        .find(|(n, _)| catalog.relation_oids.get(*n) == Some(&fk.parent))
+                        .ok_or_else(|| limit("invalid foreign key parent"))?
+                        .1;
+                    let referenced = parent_table.columns[fk.parent_column].ty;
+                    for (slot, (a, b)) in ops.iter_mut().zip([
+                        (referenced, child),
+                        (referenced, referenced),
+                        (child, child),
+                    ]) {
+                        *slot = op_array(vec![operator("=", a, b)?]);
+                    }
                     parent = fk.parent;
                     index = fk.key;
                     target = keys(&[fk.parent_column]);
@@ -312,6 +380,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 }
             };
             let foreign = parent != 0;
+            let [pf, pp, ff, excl] = ops;
             use Value::{Bool as B, Byte as C, Integer as I};
             column_catalogs::append(
                 &mut rows,
@@ -339,6 +408,10 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     B(false),
                     key,
                     target,
+                    pf,
+                    pp,
+                    ff,
+                    excl,
                 ],
             )?;
         }
@@ -369,6 +442,10 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
             ("conperiod", Bool),
             ("conkey", Array(Element::Int2)),
             ("confkey", Array(Element::Int2)),
+            ("conpfeqop", Array(Element::Oid)),
+            ("conppeqop", Array(Element::Oid)),
+            ("conffeqop", Array(Element::Oid)),
+            ("conexclop", Array(Element::Oid)),
         ],
         rows,
     ))

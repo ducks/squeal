@@ -611,7 +611,9 @@ impl Catalog {
             ("prorows", Type::Float4),
             ("prosupport", Type::Regproc),
             ("tableoid", Type::Oid),
+            ("protrftypes", Type::Array(crate::sql::array::Element::Oid)),
         ];
+        let mut observed = BTreeSet::new();
         let mut table = Table {
             tablespace: None,
             heap: None,
@@ -702,7 +704,12 @@ impl Catalog {
                 .chain(crate::sql::conversion_catalog::procedures())
                 .map(|mut row| {
                     procedure_fields::extend(self, &mut row);
+                    let Value::Integer(id) = row[0] else {
+                        unreachable!()
+                    };
+                    observed.insert(id);
                     row.push(Value::Integer(1255));
+                    row.push(Value::Null);
                     row
                 })
                 .collect::<Vec<_>>()
@@ -715,6 +722,21 @@ impl Catalog {
             not_null_names: Some(Default::default()),
             defaults: Default::default(),
         };
+        // Keep executable and extension definitions authoritative. Fill the
+        // remaining references with the linked bootstrap signatures.
+        table.rows.extend(
+            catalog_links::bootstrap("pg_proc")
+                .rows
+                .iter()
+                .filter(|r| matches!(r[0],Value::Integer(id) if !observed.contains(&id)))
+                .map(|r| {
+                    let mut row = r.clone();
+                    row.push(Value::Integer(1255));
+                    row.push(Value::Null); // no transform types on bootstrap support procedures
+                    row
+                })
+                .collect(),
+        );
         // Build the leading name key with each generated pg_proc snapshot.
         // The argument and namespace suffixes are not used for ordering.
         let key = ordered_index::Build {
