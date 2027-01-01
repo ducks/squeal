@@ -488,6 +488,13 @@ impl From<&str> for InsertColumn {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum StorageStrategy {
+    Plain,
+    External,
+    Extended,
+}
+
 #[derive(Clone, Debug)]
 pub enum Statement {
     Prepared(Box<SqlPrepared>),
@@ -579,7 +586,7 @@ pub enum Statement {
     DropConstraint(RelationName, String),
     CatalogOptions(Box<(Expr, Expr)>),
     DatabaseAcl(Box<(Expr, Expr)>),
-    ColumnStorage(RelationName, String, bool),
+    ColumnStorage(RelationName, String, StorageStrategy),
     StorageOptions(RelationName, Vec<(String, String)>, bool),
     ChangeColumn(RelationName, String, Option<(Type, Option<Box<Expr>>)>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
@@ -6074,12 +6081,13 @@ impl Parser<'_> {
                 self.expect("drop")?;
             }
             if set && self.eat("storage") {
-                let external = match self.identifier()?.as_str() {
-                    "external" => true,
-                    "default" | "extended" => false,
+                let strategy = match self.identifier()?.as_str() {
+                    "external" => StorageStrategy::External,
+                    "plain" => StorageStrategy::Plain,
+                    "default" | "extended" => StorageStrategy::Extended,
                     _ => return Err(self.fail("unsupported storage strategy")),
                 };
-                return Ok(Statement::ColumnStorage(name, column, external));
+                return Ok(Statement::ColumnStorage(name, column, strategy));
             }
             if self.eat("not") {
                 self.expect("null")?;
@@ -7920,7 +7928,13 @@ impl Parser<'_> {
             let name = self.relation_name()?;
             let alias = self.eat("as").then(|| self.identifier()).transpose()?;
             let target = name.name.clone();
-            let columns = if self.eat("(") {
+            let select_source = |parser: &Self| {
+                parser.is("(")
+                    && matches!(
+                parser.tokens.get(parser.cursor+1).map(|t| &t.kind),
+                Some(TokenKind::Word(word)) if word == "select")
+            };
+            let columns = if !select_source(self) && self.eat("(") {
                 let mut cols = Vec::new();
                 loop {
                     let name = self.identifier()?;
@@ -7952,8 +7966,17 @@ impl Parser<'_> {
                     Vec::new(),
                 ));
             }
-            if self.eat("select") {
-                let select = self.select()?;
+            let wrapped = select_source(self);
+            if wrapped || self.eat("select") {
+                let select = if wrapped {
+                    self.expect("(")?;
+                    self.expect("select")?;
+                    let query = self.nested_select()?;
+                    self.expect(")")?;
+                    query
+                } else {
+                    self.select()?
+                };
                 let conflict = self.conflict(alias.as_deref())?;
                 if !select.sources.is_empty()
                     || select.filter.is_some()

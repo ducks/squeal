@@ -4,6 +4,10 @@ use crate::sql::parser::ExprKind;
 pub(super) type Tid = (u32, u16);
 const PAGE: usize = 8192;
 const HEADER: usize = 24;
+const ITEM: usize = 4;
+const MAX_TUPLE: usize = PAGE - 32; // aligned page header and one line pointer
+const MAX_ITEMS: usize = (PAGE - HEADER) / (24 + ITEM);
+const NEARLY_EMPTY: usize = MAX_TUPLE - (MAX_ITEMS / 8) * ITEM;
 
 // A dense insert-only relation has deterministic locations. Keep a sparse
 // directory from the first DELETE or UPDATE to preserve holes across recovery.
@@ -19,6 +23,39 @@ pub(super) struct Layout {
     overflow: usize,
     used: usize,
     pub(super) links: Vec<(Tid, Tid)>,
+}
+
+// Dense heaps only need the tail to advance allocation accounting after
+// an append. No per-row location directory is retained for size queries.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Tail {
+    tid: Tid,
+    used: usize,
+}
+
+impl Tail {
+    pub(super) fn extend(self, table: &Table, start: usize) -> Self {
+        let mut layout = Layout {
+            tail: self.tid,
+            used: self.used,
+            ..Layout::default()
+        };
+        for row in &table.rows[start..] {
+            layout.allocate(&table.columns, row, table.options.as_deref());
+        }
+        Self {
+            tid: layout.tail,
+            used: layout.used,
+        }
+    }
+
+    pub(super) fn allocated(self) -> usize {
+        if self.tid.1 == 0 {
+            0
+        } else {
+            (self.tid.0 as usize + 1) * PAGE
+        }
+    }
 }
 
 fn align(n: usize, bytes: usize) -> usize {
@@ -63,10 +100,13 @@ fn width(
                     _ => v.bytes().saturating_sub(24),
                 };
                 let external = storage.is_some_and(|opts| opts.external.contains(&i));
+                let plain = storage.is_some_and(|opts| opts.plain.contains(&i));
                 if external && len > 18 {
                     candidates.push((len, i));
                 }
-                n = if len <= 126 {
+                n = if plain {
+                    align(n, 4) + 4 + len
+                } else if len <= 126 {
                     n + 1 + len
                 } else if !external && len > 2000 {
                     n + 18
@@ -89,7 +129,7 @@ fn width(
             n -= len + if len <= 126 { 1 } else { 4 } - 18;
         }
     }
-    (align(n, 8) + 4).min(PAGE - HEADER)
+    align(n, 8)
 }
 
 impl Layout {
@@ -113,11 +153,11 @@ impl Layout {
     }
 
     pub(super) fn allocated(&self) -> usize {
-        if self.tail.1 == 0 {
-            0
-        } else {
-            (self.tail.0 as usize + 1) * PAGE
+        Tail {
+            tid: self.tail,
+            used: self.used,
         }
+        .allocated()
     }
 
     pub(super) fn inherit_tail(&mut self, src: &Self) {
@@ -159,13 +199,16 @@ impl Layout {
         row: &[Value],
         storage: Option<&reloptions::Storage>,
     ) -> Tid {
-        let size = width(columns, row, storage, self);
+        let tuple = width(columns, row, storage, self).min(MAX_TUPLE);
         let reserve = storage.map_or(0, |o| PAGE * (100 - o.fillfactor()) / 100);
-        if self.used != 0 && self.used + size + reserve > PAGE - HEADER {
+        // A large tuple can use a nearly empty page even when the requested
+        // fillfactor would leave too little room for the tuple itself.
+        let target = (tuple + reserve).min(NEARLY_EMPTY).max(tuple);
+        if self.used != 0 && self.used + ITEM + target > PAGE - HEADER {
             self.tail = (self.tail.0 + 1, 0);
             self.used = 0;
         }
-        self.used += size;
+        self.used += ITEM + tuple;
         self.tail.1 += 1;
         self.tail
     }
@@ -205,15 +248,36 @@ impl Layout {
     }
 }
 impl Table {
+    pub(super) fn check_plain_width(&self, row: &[Value]) -> Result<()> {
+        if self.options.as_ref().is_some_and(|o| !o.plain.is_empty()) {
+            let size = width(
+                &self.columns,
+                row,
+                self.options.as_deref(),
+                &mut Layout::default(),
+            );
+            if size > MAX_TUPLE {
+                return Err(limit(&format!(
+                    "row is too big: size {size}, maximum size {MAX_TUPLE}"
+                )));
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn plain(&self, slot: usize) -> bool {
+        self.options
+            .as_ref()
+            .is_some_and(|o| o.plain.contains(&slot))
+    }
     pub(super) fn external(&self, slot: usize) -> bool {
         self.options
             .as_ref()
             .is_some_and(|o| o.external.contains(&slot))
     }
-    pub(super) fn has_external(&self) -> bool {
+    pub(super) fn tracks_storage(&self) -> bool {
         self.options
             .as_ref()
-            .is_some_and(|o| !o.external.is_empty())
+            .is_some_and(|o| !o.external.is_empty() || !o.plain.is_empty())
     }
 
     pub(super) fn layout(&self) -> std::borrow::Cow<'_, Layout> {

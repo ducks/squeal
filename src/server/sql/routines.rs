@@ -516,10 +516,9 @@ pub(super) fn scalar(expr: &Bound) -> bool {
         && match &expr.kind {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
             Kind::Row(args) if matches!(expr.ty, Type::Composite(_)) => args.iter().all(scalar),
-            Kind::Txid(_, args) => args.iter().all(scalar),
+            Kind::Size(_, args) | Kind::Txid(_, args) => args.iter().all(scalar),
             Kind::Field(a, _)
             | Kind::Cast(a, _)
-            | Kind::Size(_, a)
             | Kind::Justify(_, a)
             | Kind::IsFinite(a)
             | Kind::Floor(a)

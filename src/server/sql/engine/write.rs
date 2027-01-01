@@ -1380,6 +1380,7 @@ impl PreparedInsert {
                         .affected
                         .insert(table(catalog, &self.target)?.rows.len());
                 }
+                table(catalog, &self.target)?.check_plain_width(&row)?;
                 staged.push(row);
             }
             foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
@@ -1483,7 +1484,7 @@ impl PreparedInsert {
                 idx.check_append(&candidate, table.rows.len(), exclusion_context)?;
             }
         }
-        let new_layout = (table.heap.is_none() && table.has_external() && !staged.is_empty())
+        let new_layout = (table.heap.is_none() && table.tracks_storage() && !staged.is_empty())
             .then(|| Box::new(table.layout().into_owned()));
         if table.heap.is_some() || new_layout.is_some() {
             available = available

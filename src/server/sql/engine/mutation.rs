@@ -547,6 +547,7 @@ impl Mutation {
                     for index in target.gist_indexes.iter().filter(|i| i.exclusion) {
                         index.check_update(target, position, &new, context)?;
                     }
+                    target.check_plain_width(&new)?;
                     replacement = Some(new);
                 }
             }

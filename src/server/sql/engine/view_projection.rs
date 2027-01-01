@@ -700,7 +700,6 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Md5(e)
         | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
-        | Kind::Size(_, e)
         | Kind::Lag(e)
         | Kind::Justify(_, e)
         | Kind::IsFinite(e)
@@ -723,7 +722,8 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
             referenced_columns(a, used);
             referenced_columns(b, used);
         }
-        Kind::Txid(_, args)
+        Kind::Size(_, args)
+        | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
@@ -862,7 +862,6 @@ fn rewrite(
         | Kind::Md5(e)
         | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
-        | Kind::Size(_, e)
         | Kind::Lag(e)
         | Kind::Justify(_, e)
         | Kind::IsFinite(e)
@@ -885,7 +884,8 @@ fn rewrite(
             child(a)?;
             child(b)?;
         }
-        Kind::Txid(_, args)
+        Kind::Size(_, args)
+        | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)

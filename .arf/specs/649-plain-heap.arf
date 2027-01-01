@@ -1,0 +1,15 @@
+what = "Store PLAIN text and bytea inline and account for large tuples on heaps with reserved free space."
+why = "The upstream insert script inserts parenthesized SELECT rows into a low-fillfactor heap and inspects the main fork."
+how = "Persist column policy, enforce the aligned row size, cap the free-space target and expose the modelled allocation."
+backup = "Reject unsupported storage types and unmodelled forks explicitly."
+[context]
+id = "649-plain-heap"
+status = "in_progress"
+branch = "feat/plain-heap-649"
+depends_on = ["648-insert-subquery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/access/heap/hio.c","src/include/access/htup_details.h"]
+acceptance = ["Compare page allocation, tuple IDs, oversized writes, storage metadata and restart with PostgreSQL.","Rerun unchanged upstream insert and measure the remaining differences."]
+validation = ["cargo build --bin squeal","python3 tests/plain_heap.py","python3 tests/heap_options.py","python3 tests/external_storage.py","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["docs/PLAIN-HEAP.md"]

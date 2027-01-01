@@ -16,6 +16,8 @@ struct Data {
     values: Vec<Vec<Value>>,
     frozen: bool,
     bytes: usize,
+    heap_tail: OnceLock<super::heap::Tail>,
+    heap_prefix: Option<(usize, super::heap::Tail)>,
     encoded_bytes: OnceLock<usize>,
     encoded_prefix: Option<(usize, usize)>,
     validated: OnceLock<RowSchema>,
@@ -61,6 +63,16 @@ impl Rows {
 
     pub(super) fn bytes(&self) -> usize {
         self.0.bytes
+    }
+
+    pub(super) fn dense_allocation(&self, table: &super::Table) -> usize {
+        self.0
+            .heap_tail
+            .get_or_init(|| {
+                let (start, tail) = self.0.heap_prefix.unwrap_or_default();
+                tail.extend(table, start)
+            })
+            .allocated()
     }
 
     pub(super) fn validation_matches(
@@ -244,6 +256,9 @@ impl Rows {
         // Append is the only mutation, so an already measured prefix remains
         // byte-for-byte identical. If no new measurement exists, keep the older
         // prefix until encoded_len measures all rows appended since it.
+        if let Some(tail) = data.heap_tail.take() {
+            data.heap_prefix = Some((data.values.len(), tail));
+        }
         if let Some(bytes) = data.encoded_bytes.take() {
             data.encoded_prefix = Some((data.values.len(), bytes));
         }
@@ -292,6 +307,8 @@ impl From<Vec<Vec<Value>>> for Rows {
             values,
             frozen: false,
             bytes,
+            heap_tail: OnceLock::new(),
+            heap_prefix: None,
             encoded_bytes: OnceLock::new(),
             encoded_prefix: None,
             validated: OnceLock::new(),

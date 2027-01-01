@@ -67,7 +67,7 @@ impl Table {
             + self.heap.as_deref().map_or(0, heap::Layout::bytes)
             + self.options.as_ref().map_or(0, |opts| {
                 std::mem::size_of::<reloptions::Storage>()
-                    + opts.external.len() * size_of::<usize>()
+                    + (opts.external.len() + opts.plain.len()) * size_of::<usize>()
                     + opts
                         .main
                         .iter()
