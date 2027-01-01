@@ -38,7 +38,7 @@ impl Session {
             return Err(Self::unsynchronized_query());
         }
         self.notices.clear();
-        let export = match parsed {
+        let mut export = match parsed {
             Ok(export) => export,
             Err(error) => {
                 let registry = self.enum_registry().await?;
@@ -57,22 +57,23 @@ impl Session {
         .ok_or_else(|| SqlError::new("0A000", "unsupported COPY output encoding"))?;
         // Keep one transaction and its catalog lock through the last frame.
         self.start_extended_command().await?;
-        if let Some(table) = &export.table {
-            if !self.is_temporary(table)
-                && self
-                    .evaluation_context()
-                    .search_path
-                    .public_visible(table.schema.as_deref())
-                && self
-                    .prepare_extended(|catalog| Ok(catalog.has_view(&table.name)))
-                    .await?
-            {
-                return Err(SqlError::new(
-                    "42809",
-                    format!("cannot copy from view \"{}\"", table.name),
-                )
-                .hint("Try the COPY (SELECT ...) TO variant."));
-            }
+        if let Some(table) = export.table.as_ref().filter(|t| !self.is_temporary(t)) {
+            let path = self.settings.search_path().to_owned();
+            let search_path = self.evaluation_context().search_path;
+            self.prepare_extended(|catalog| {
+                catalog.scope_statement(&mut export.statement, &path)?;
+                let Statement::Select(query) = &export.statement else {
+                    unreachable!()
+                };
+                let [parser::Source::Only(resolved, _)] = query.sources.as_slice() else {
+                    return Err(SqlError::new("0A000", "unsupported COPY source"));
+                };
+                if search_path.public_visible(resolved.schema.as_deref()) {
+                    catalog.check_copy_source(&resolved.name, &table.name)?;
+                }
+                Ok(())
+            })
+            .await?;
         }
         let mut failure = None;
         let constant = match &export.statement {

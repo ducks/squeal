@@ -423,8 +423,8 @@ pub enum CursorCommand {
 
 #[derive(Clone, Debug)]
 pub enum Materialize {
-    Create(Box<Select>),
-    Refresh(bool),
+    Create(Box<Select>, bool),
+    Refresh { concurrent: bool, data: bool },
     Drop,
 }
 #[derive(Clone, Debug)]
@@ -5127,6 +5127,15 @@ impl Parser<'_> {
         ))
     }
 
+    fn with_data(&mut self) -> Result<bool> {
+        if !self.eat("with") {
+            return Ok(true);
+        }
+        let data = !self.eat("no");
+        self.expect("data")?;
+        Ok(data)
+    }
+
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("prepare") {
             let name = self.identifier()?;
@@ -6140,7 +6149,7 @@ impl Parser<'_> {
             if self.is("create") {
                 match self.statement()? {
                     Statement::CreateAs(_, _, q, ..)
-                    | Statement::Materialized(_, Materialize::Create(q)) => {
+                    | Statement::Materialized(_, Materialize::Create(q, _)) => {
                         return Ok(Statement::Explain(*q, false));
                     }
                     Statement::Prepared(cmd) => {
@@ -6834,7 +6843,7 @@ impl Parser<'_> {
                 self.expect("select")?;
                 return Ok(Statement::Materialized(
                     name,
-                    Materialize::Create(Box::new(self.select()?)),
+                    Materialize::Create(Box::new(self.select()?), self.with_data()?),
                 ));
             }
             let temp_view = (self.is("temp") || self.is("temporary"))
@@ -7183,13 +7192,7 @@ impl Parser<'_> {
                 if wrapped {
                     self.expect(")")?;
                 }
-                let with_data = if self.eat("with") {
-                    let data = !self.eat("no");
-                    self.expect("data")?;
-                    data
-                } else {
-                    true
-                };
+                let with_data = self.with_data()?;
                 if unlogged {
                     return Err(SqlError::new("0A000", "unlogged CTAS is unsupported"));
                 }
@@ -7870,7 +7873,10 @@ impl Parser<'_> {
             let concurrent = self.eat("concurrently");
             return Ok(Statement::Materialized(
                 self.relation_name()?,
-                Materialize::Refresh(concurrent),
+                Materialize::Refresh {
+                    concurrent,
+                    data: self.with_data()?,
+                },
             ));
         }
         if self.eat("drop") {

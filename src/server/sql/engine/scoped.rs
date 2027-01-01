@@ -333,8 +333,8 @@ impl Scope<'_> {
                 self.select(q)?;
             }
             Statement::Materialized(n, cmd) => {
-                self.relation(n, matches!(cmd, Materialize::Create(_)))?;
-                if let Materialize::Create(q) = cmd {
+                self.relation(n, matches!(cmd, Materialize::Create(..)))?;
+                if let Materialize::Create(q, _) = cmd {
                     self.select(q)?;
                 }
             }
