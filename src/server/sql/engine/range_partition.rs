@@ -351,10 +351,23 @@ impl Catalog {
             ));
         }
         if self.tuple_range(parent) {
-            return Err(SqlError::new(
-                "42P16",
-                "FROM must specify exactly one value per partitioning column",
-            ));
+            use crate::sql::parser::{RangeDatum as Datum, TupleBound};
+            return self.add_tuple_child(
+                name,
+                parents,
+                TupleBound {
+                    lower: vec![if lower == i64::MIN {
+                        Datum::Min
+                    } else {
+                        Datum::Integer(lower)
+                    }],
+                    upper: vec![if upper == i64::MAX {
+                        Datum::Max
+                    } else {
+                        Datum::Integer(upper)
+                    }],
+                },
+            );
         }
         let key = self.check_range(name, parent, lower, upper)?;
         if let Some(default) = self.default_child(parent) {

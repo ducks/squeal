@@ -61,7 +61,7 @@ impl Catalog {
     }
 }
 
-fn integer(n: i64, ty: Type) -> String {
+pub(super) fn integer(n: i64, ty: Type) -> String {
     match ty {
         Type::Int4 if n >= 0 => n.to_string(),
         Type::Int2 => format!("'{n}'::smallint"),

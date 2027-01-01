@@ -8076,13 +8076,11 @@ impl Parser<'_> {
                 }
                 self.expect(")")?;
                 if !options.range_offsets.is_empty()
-                    && (options.range_keys.len() < 2
-                        || options.primary.is_some()
-                        || !options.keys.is_empty())
+                    && (options.primary.is_some() || !options.keys.is_empty())
                 {
                     return Err(SqlError::new(
                         "0A000",
-                        "range expressions require a multi-column key without unique constraints",
+                        "unique constraints on range expressions are unsupported",
                     ));
                 }
                 if temporary
