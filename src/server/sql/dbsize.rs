@@ -8,7 +8,7 @@ const UNITS: [&str; 6] = ["bytes", "kB", "MB", "GB", "TB", "PB"];
 pub(super) fn bind(
     function: Function,
     name: &str,
-    inputs: Vec<Bound>,
+    mut inputs: Vec<Bound>,
     position: usize,
     context: BindingContext,
 ) -> Result<Bound> {
@@ -21,6 +21,24 @@ pub(super) fn bind(
         SqlError::new("42883", format!("function {name}({types}) does not exist"))
             .hint("No function matches the given name and argument types. You might need to add explicit type casts.")
             .at(position)
+    };
+    let fork = if function == Function::RelationSize && inputs.len() == 2 {
+        if !matches!(
+            inputs[0].ty.domain_base().string_cast_type(),
+            Type::Oid | Type::Regclass | Type::Unknown
+        ) || !matches!(
+            inputs[1].ty.domain_base().string_cast_type(),
+            Type::Text | Type::Unknown | Type::Name
+        ) {
+            return Err(invalid(&inputs));
+        }
+        Some(coerce_with_context(
+            inputs.pop().unwrap(),
+            Type::Text,
+            context,
+        )?)
+    } else {
+        None
     };
     let [input] = inputs
         .try_into()
@@ -43,8 +61,10 @@ pub(super) fn bind(
         ) => (coerce_with_context(input, Type::Text, context)?, Type::Int8),
         _ => return Err(invalid(&[input])),
     };
+    let mut args = vec![input];
+    args.extend(fork);
     Ok(Bound {
-        kind: Kind::Size(function, Box::new(input)),
+        kind: Kind::Size(function, args),
         ty,
         label: name.into(),
     })
@@ -53,10 +73,28 @@ pub(super) fn bind(
 pub(super) fn evaluate(
     function: Function,
     value: Value,
+    fork: Option<Value>,
     context: EvaluationContext,
 ) -> Result<Value> {
+    if value == Value::Null || fork == Some(Value::Null) {
+        return Ok(Value::Null);
+    }
+    if let Some(Value::Text(name)) = fork {
+        match name.as_str() {
+            "main" => (),
+            "fsm" | "vm" | "init" => {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only the main relation fork is supported",
+                ));
+            }
+            _ => {
+                return Err(SqlError::new("22023", "invalid fork name")
+                    .hint("Valid fork names are \"main\", \"fsm\", \"vm\", and \"init\"."));
+            }
+        }
+    }
     match (function, value) {
-        (_, Value::Null) => Ok(Value::Null),
         (Function::RelationSize, Value::Relation(oid)) => {
             let relations = context.relations.ok_or_else(|| {
                 SqlError::new("0A000", "relation sizes require a catalog snapshot")

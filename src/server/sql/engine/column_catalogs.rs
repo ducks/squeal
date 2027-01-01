@@ -662,7 +662,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(false),
                     Value::Integer(system_catalogs::collation(ty).into()),
                     catalog.namespaces.acls.column(oid, number),
-                    Value::Byte(if kind == Some(b't') {
+                    Value::Byte(if kind == Some(b't') || table.is_some_and(|t| t.plain(i)) {
                         b'p'
                     } else if table.is_some_and(|t| t.external(i)) {
                         b'e'

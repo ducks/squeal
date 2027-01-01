@@ -161,8 +161,9 @@ pub(super) fn execute(
     }
     if let Some(opts) = &mut t.options {
         opts.external.retain(|&slot| slot != i);
+        opts.plain.retain(|&slot| slot != i);
         if target.is_none() {
-            for slot in &mut opts.external {
+            for slot in opts.external.iter_mut().chain(&mut opts.plain) {
                 if *slot > i {
                     *slot -= 1;
                 }

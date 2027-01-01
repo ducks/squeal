@@ -17,7 +17,7 @@ INDEX_CLEANUP ON is supported. Other explicit cleanup modes are unsupported.
 
 ## Sizes
 
-pg_relation_size for a native table reports its row payload charge. For an
+pg_relation_size for a native table reports [modeled heap allocation](PLAIN-HEAP.md). For an
 ordinary B-tree it reports allocated index bytes including row positions,
 key directories and metadata. This differs from PostgreSQL heap and index
 file sizes. The size threshold is configured in 8 KiB blocks or explicit

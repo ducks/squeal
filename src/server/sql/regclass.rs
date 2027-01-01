@@ -582,13 +582,16 @@ fn resolve_expr_collect(
                     | "pg_relation_is_publishable"
                     | "pg_partition_root"
                     | "pg_get_partkeydef"
-            ) && args.len() == 1 =>
+            ) && args.len() == 1
+                || name == "pg_relation_size" && args.len() == 2 =>
         {
             let arg = &mut args[0];
             if matches!(arg.kind, ExprKind::Literal(Value::Text(_), Type::Unknown)) {
                 arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
             }
-            resolve_expr_collect(arg, relations, targets, path)?;
+            for arg in args {
+                resolve_expr_collect(arg, relations, targets, path)?;
+            }
         }
         ExprKind::Call(name, args)
             if super::xml_mapping::resolve(name) == Some(super::xml_mapping::Operation::Table)

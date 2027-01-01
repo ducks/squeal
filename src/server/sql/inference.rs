@@ -320,7 +320,6 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Md5(e)
         | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
-        | Kind::Size(_, e)
         | Kind::Lag(e)
         | Kind::Justify(_, e)
         | Kind::IsFinite(e)
@@ -343,7 +342,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(a)?;
             finish(b)?;
         }
-        Kind::Txid(_, args)
+        Kind::Size(_, args)
+        | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)

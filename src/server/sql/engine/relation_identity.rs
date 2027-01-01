@@ -94,15 +94,14 @@ impl Catalog {
         let mut sizes = BTreeMap::new();
         for (name, table) in &self.tables {
             if let Some(&oid) = self.relation_oids.get(name) {
-                let size = if self.temporary.is_some() {
-                    table.layout().allocated()
-                } else {
-                    table.rows.bytes()
-                };
+                let size = table.heap.as_ref().map_or_else(
+                    || table.rows.dense_allocation(table),
+                    |heap| heap.allocated(),
+                );
                 sizes.insert(oid, size);
             }
             if let Some(oid) = table.options.as_ref().and_then(|o| o.toast_oid) {
-                let size = if table.has_external() || table.heap.is_some() {
+                let size = if table.tracks_storage() || table.heap.is_some() {
                     table.layout().overflow_bytes()
                 } else {
                     0

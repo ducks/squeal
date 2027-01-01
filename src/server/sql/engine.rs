@@ -1024,17 +1024,24 @@ impl Catalog {
                 return Err(limit("invalid stored table shape"));
             }
             if let Some(opts) = &table.options {
-                if !opts.external.is_empty()
+                if (!opts.external.is_empty() || !opts.plain.is_empty())
                     && (opts.toast_oid.is_none()
-                        || opts.external.len() > table.columns.len()
-                        || opts.external.iter().any(|&i| {
+                        || opts.external.len() + opts.plain.len() > table.columns.len()
+                        || opts
+                            .external
+                            .iter()
+                            .chain(&opts.plain)
+                            .collect::<BTreeSet<_>>()
+                            .len()
+                            != opts.external.len() + opts.plain.len()
+                        || opts.external.iter().chain(&opts.plain).any(|&i| {
                             !matches!(
                                 table.columns.get(i).map(|c| c.ty),
                                 Some(Type::Text | Type::Bytea)
                             )
                         }))
                 {
-                    return Err(limit("invalid external column storage"));
+                    return Err(limit("invalid column storage strategy"));
                 }
             }
             if let Some(heap) = &table.heap {
@@ -2014,7 +2021,8 @@ pub(super) fn execute_from(
         }
         Statement::DatabaseAcl(exprs) => databases::replace_acl(catalog, *exprs, context),
         Statement::CatalogOptions(exprs) => reloptions::replace(catalog, *exprs, context),
-        Statement::ColumnStorage(name, column, external) => {
+        Statement::ColumnStorage(name, column, strategy) => {
+            use super::parser::StorageStrategy;
             require_writable_with_path(&name, context.search_path, "table")?;
             let table = table_with_path(catalog, &name, context.search_path)?;
             let key = &name.name;
@@ -2055,8 +2063,11 @@ pub(super) fn execute_from(
                 .as_mut()
                 .ok_or_else(|| limit("missing overflow relation"))?;
             opts.external.retain(|&i| i != slot);
-            if external {
-                opts.external.push(slot);
+            opts.plain.retain(|&i| i != slot);
+            match strategy {
+                StorageStrategy::External => opts.external.push(slot),
+                StorageStrategy::Plain => opts.plain.push(slot),
+                StorageStrategy::Extended => (),
             }
             staged.validate()?;
             *catalog = staged;

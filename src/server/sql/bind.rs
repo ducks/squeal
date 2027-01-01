@@ -40,7 +40,7 @@ pub enum Kind {
     IsFinite(Box<Bound>),
     Justify(super::clock_types::Justify, Box<Bound>),
     Abs(Box<Bound>),
-    Size(super::functions::Function, Box<Bound>),
+    Size(super::functions::Function, Vec<Bound>),
     UnaryPlus(Box<Bound>),
     UnaryMinus(Box<Bound>),
     IntegerNot(Box<Bound>),
@@ -221,7 +221,6 @@ pub(super) fn validate_enum_references(
         | Kind::Md5(e)
         | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
-        | Kind::Size(_, e)
         | Kind::Lag(e)
         | Kind::Justify(_, e)
         | Kind::IsFinite(e)
@@ -244,7 +243,8 @@ pub(super) fn validate_enum_references(
             child(a)?;
             child(b)?;
         }
-        Kind::Txid(_, args)
+        Kind::Size(_, args)
+        | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
@@ -367,7 +367,6 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Md5(e)
         | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
-        | Kind::Size(_, e)
         | Kind::Lag(e)
         | Kind::Justify(_, e)
         | Kind::IsFinite(e)
@@ -387,7 +386,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TextLeft(a, b)
         | Kind::TimestampAge(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
-        Kind::Txid(_, args)
+        Kind::Size(_, args)
+        | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
@@ -4360,9 +4360,12 @@ fn evaluate_scalar(
             *explicit,
             context,
         )?,
-        Kind::Size(function, inner) => super::dbsize::evaluate(
+        Kind::Size(function, args) => super::dbsize::evaluate(
             *function,
-            evaluate(inner, row, parameters, context)?,
+            evaluate(&args[0], row, parameters, context)?,
+            args.get(1)
+                .map(|fork| evaluate(fork, row, parameters, context))
+                .transpose()?,
             context,
         )?,
         Kind::Justify(op, inner) => op.apply(evaluate(inner, row, parameters, context)?)?,

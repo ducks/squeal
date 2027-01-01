@@ -6,6 +6,8 @@ pub(super) struct Storage {
     pub(super) toast: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) external: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) plain: Vec<usize>,
     pub(super) toast_oid: Option<u32>,
 }
 
