@@ -1839,7 +1839,10 @@ fn bind_scalar(
                         .ty(),
                 };
                 let index = child(b)?;
-                if !matches!(index.ty, Type::Int2 | Type::Int4 | Type::Unknown) {
+                if !matches!(
+                    index.ty,
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown
+                ) {
                     return Err(
                         SqlError::new("42804", "array subscript must have type integer")
                             .at(b.position),

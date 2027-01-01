@@ -80,6 +80,7 @@ test-brin:
 	python3 tests/brin_maintenance.py
 	python3 tests/fillfactor_updates.py
 	python3 tests/brin_heap_plans.py
+	python3 tests/unnest_ordinality.py
 	python3 tests/brin_filters.py
 	python3 tests/brin_inputs.py
 	python3 tests/check_names.py

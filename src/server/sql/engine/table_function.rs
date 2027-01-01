@@ -81,6 +81,19 @@ pub(super) fn plan<'a>(
                 .collect::<Result<_>>()?;
             (vec![column(&alias, output)], args)
         }
+        (TableFunction::UnnestOrdinality, [expr]) => {
+            let arg = bind::bind_with_context(expr, preceding, context)?;
+            if !matches!(arg.ty, Type::Array(_)) {
+                return Err(SqlError::new("0A000", "WITH ORDINALITY requires an array"));
+            }
+            (
+                vec![
+                    column(&alias, element(arg.ty)?),
+                    column("ordinality", Type::Int8),
+                ],
+                vec![arg],
+            )
+        }
         (TableFunction::Unnest, [expr]) => {
             let arg = bind::bind_with_context(expr, preceding, context)?;
             if arg.ty == Type::TsVector {
@@ -106,7 +119,7 @@ pub(super) fn plan<'a>(
                 bind_text_argument(datatype, preceding, context)?,
             ],
         ),
-        (TableFunction::Unnest, [_, _, ..]) => {
+        (TableFunction::Unnest | TableFunction::UnnestOrdinality, [_, _, ..]) => {
             return Err(SqlError::new(
                 "0A000",
                 "multiple arrays in unnest are unsupported",
@@ -178,6 +191,7 @@ pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Resu
 
 fn expand_arrays(
     args: &[Bound],
+    ordinality: bool,
     input: &[Value],
     parameters: &[Value],
     context: EvaluationContext,
@@ -218,8 +232,13 @@ fn expand_arrays(
             return Err(limit("unnest row limit exceeded"));
         }
         while rows.len() < values.len() {
-            bytes = write::budget(bytes, args.len() * std::mem::size_of::<Value>())?;
-            rows.push(vec![Value::Null; args.len()]);
+            let width = args.len() + usize::from(ordinality);
+            bytes = write::budget(bytes, width * std::mem::size_of::<Value>())?;
+            let mut row = vec![Value::Null; width];
+            if ordinality {
+                row[args.len()] = Value::Integer(rows.len() as i64 + 1);
+            }
+            rows.push(row);
         }
         for (row, value) in rows.iter_mut().zip(values) {
             bytes = write::budget(bytes, value.bytes().saturating_sub(Value::Null.bytes()))?;
@@ -332,7 +351,10 @@ impl Plan {
             let rows = crate::sql::text_search_fields::search::rows(&self.function, &values)?;
             return Ok(rows.into_iter().map(|value| vec![value]).collect());
         }
-        if matches!(self.function, TableFunction::Unnest) {
+        if matches!(
+            self.function,
+            TableFunction::Unnest | TableFunction::UnnestOrdinality
+        ) {
             if let Some(filter) = &self.input_filter {
                 if bind::evaluate(filter, input, parameters, context)? != Value::Bool(true) {
                     return Ok(Vec::new());
@@ -345,7 +367,13 @@ impl Plan {
                     _ => Err(SqlError::new("XX000", "invalid tsvector unnest input")),
                 };
             }
-            return expand_arrays(args, input, parameters, context);
+            return expand_arrays(
+                args,
+                matches!(self.function, TableFunction::UnnestOrdinality),
+                input,
+                parameters,
+                context,
+            );
         }
 
         let failure = match (

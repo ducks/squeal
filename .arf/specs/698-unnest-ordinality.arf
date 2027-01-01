@@ -1,0 +1,15 @@
+what = "Expose WITH ORDINALITY on array unnest and bind bigint subscripts."
+why = "The upstream BRIN loops read each operator alongside the corresponding value and expected count."
+how = "Number the expanded rows of each lateral array from one and coerce big integer indexes with overflow checks."
+backup = "Reject unsupported set functions and multi-array input."
+[context]
+id = "698-unnest-ordinality"
+status = "complete"
+branch = "feat/unnest-ordinality-698"
+depends_on = ["684-brin-heap-plans"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeFunctionscan.c","src/backend/utils/adt/arraysubs.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare ordinal columns, aliases, lateral arrays and bigint indexes with PostgreSQL.","Test nulls, empty arrays and restart."]
+validation = ["python3 tests/unnest_ordinality.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/UNNEST-ORDINALITY.md"]
