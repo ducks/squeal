@@ -42,6 +42,15 @@ def statements():
 def observe(port):
     records = []
     with closing(NamedClient(port)) as client:
+        # Decimal literals use the PostgreSQL numeric range, including the
+        # former Squeal cutoff. Check the decoded result without logging it.
+        for width in (4097, 131072, 131073):
+            literal = '9' * width
+            events = query(client, 'SELECT ' + literal)
+            if width <= 131072:
+                assert error_code(events) is None and rows(events) == [[literal]], width
+            else:
+                assert error_code(events) == '22003', (width, error_code(events))
         for sql in statements():
             events = query(client, sql)
             errors = [tuple(e['fields'].get(k) for k in 'CMDH') for e in events if e['tag'] == 'E']
@@ -62,8 +71,6 @@ def main():
         db = Server(base / 'native', base)
         try:
             actual = observe(db.port)
-            with closing(NamedClient(db.port)) as client:
-                assert error_code(query(client, 'SELECT ' + '9' * 4097)) == '54000'
         finally:
             db.kill()
         differences = [(a, b) for a, b in zip(expected, actual, strict=True) if a != b]
