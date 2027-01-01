@@ -3139,8 +3139,8 @@ fn bind_join_columns<'a>(
     let full_using = on.is_none() && matches!(join_type, super::parser::JoinType::Full);
     if full_using {
         // Keep synthetic system columns out of the visible USING/NATURAL key sets.
-        inheritance::full_join_input(&mut left, catalog)?;
-        inheritance::full_join_input(&mut right, catalog)?;
+        inheritance::with_tableoid(&mut left, catalog)?;
+        inheritance::with_tableoid(&mut right, catalog)?;
     }
     if left.columns.len() + right.columns.len() > MAX_SOURCE_COLUMNS {
         return Err(limit("join column limit exceeded"));
@@ -3880,7 +3880,12 @@ fn prepare_select_arm<'a>(
     let mut plans = Vec::new();
     let mut visible = Vec::new();
     let mut count = tid_plan::lateral(&mut select, catalog, binding.search_path)?;
-    let need_tid = count.is_some() || select.sources.len() == 1 && heap::needed(&mut select)?;
+    let need_tid = count.is_some()
+        || select.sources.len() == 1 && heap::needed(&mut select, &["ctid", "cmin"])?;
+    let need_tableoid = matches!(
+        select.sources.as_slice(),
+        [Source::Table(..) | Source::Only(..)]
+    ) && heap::needed(&mut select, &["tableoid"])?;
     let mut system = BTreeSet::new();
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = match source {
@@ -3945,6 +3950,16 @@ fn prepare_select_arm<'a>(
                     system.insert(base + table.columns.len());
                 }
             }
+        }
+        if need_tableoid
+            && (matches!(&plan.kind, SourceKind::Inherited(_))
+                || matches!(&plan.kind, SourceKind::Table(_, key) if catalog.tables.contains_key(key)))
+            && !plan.columns.iter().any(|c| c.name == "tableoid")
+        {
+            let slot = plan.columns.len();
+            inheritance::with_tableoid(&mut plan, catalog)?;
+            system.insert(slot);
+            indices.push(slot);
         }
         if need_tid {
             if let SourceKind::Table(table, name) = &plan.kind {

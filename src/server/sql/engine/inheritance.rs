@@ -249,7 +249,7 @@ pub(super) fn source<'a>(
 
 // Upgrade a physical input to carry the OID of each row's actual relation.
 // A derived input exposes only its selected columns.
-pub(super) fn full_join_input(plan: &mut SourcePlan<'_>, catalog: &Catalog) -> Result<()> {
+pub(super) fn with_tableoid(plan: &mut SourcePlan<'_>, catalog: &Catalog) -> Result<()> {
     if let SourceKind::Table(table, name) = &plan.kind {
         if !catalog.tables.contains_key(name) {
             return Err(SqlError::new(
