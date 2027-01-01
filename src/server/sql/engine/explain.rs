@@ -368,6 +368,14 @@ pub(super) fn typed_expression(
         Kind::Literal(Value::Text(s)) if matches!(expr.ty, Type::Text | Type::Name) => {
             format!("'{}'::{}", s.replace('\'', "''"), expr.ty.name())
         }
+        Kind::Literal(value) if *value != Value::Null => {
+            let literal = value.wire_with_context(context).ok_or_else(unsupported)?;
+            format!(
+                "'{}'::{}",
+                literal.replace('\'', "''"),
+                expr.ty.display_name()
+            )
+        }
         Kind::Similar(args) if expr.ty == Type::Bool => {
             let [input, pattern, escape] = args.as_slice() else {
                 return Err(unsupported());

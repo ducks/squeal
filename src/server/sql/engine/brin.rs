@@ -1,6 +1,8 @@
 use super::*;
 mod bloom;
+mod heap_aggregate;
 use crate::sql::parser::BrinClass;
+pub(super) use heap_aggregate::HeapAggregate;
 
 // Legacy timestamp indexes group by row number. Keep their serialized layout.
 const ROWS_PER_RANGE: usize = 128;

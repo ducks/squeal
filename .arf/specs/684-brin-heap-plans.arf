@@ -1,0 +1,15 @@
+what = "Use BRIN page selection for filtered aggregates over heap tuple locations."
+why = "The BRIN suites inspect plans and compare aggregate results across forced sequential and bitmap scans."
+how = "Share aggregate heap planning between EXPLAIN and execution, recheck every candidate and estimate costs from physical pages and candidate counts."
+backup = "Keep unsupported EXPLAIN shapes explicit and use sequential scans when no compatible index can be selected."
+[context]
+id = "684-brin-heap-plans"
+status = "complete"
+branch = "feat/brin-heap-plans-684"
+depends_on = ["675-fillfactor-updates"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/costsize.c","src/backend/commands/explain.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare aggregate scans and cost-free plan text against PostgreSQL.","Exercise cost estimates, null probes and recovery."]
+validation = ["python3 tests/brin_heap_plans.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-HEAP-PLANS.md"]
