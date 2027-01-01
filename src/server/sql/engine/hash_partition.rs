@@ -10,6 +10,8 @@ pub(super) struct Partitions {
     pub(super) defaults: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) lists: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) divisors: BTreeMap<String, i32>,
     pub(super) roots: BTreeMap<String, Vec<Key>>,
     pub(super) children: BTreeMap<String, (String, i64, i64)>,
 }
@@ -18,6 +20,7 @@ impl Partitions {
     pub(super) fn empty(&self) -> bool {
         self.indexes.is_empty()
             && self.lists.is_empty()
+            && self.divisors.is_empty()
             && self.defaults.is_empty()
             && self.roots.is_empty()
             && self.children.is_empty()
@@ -116,6 +119,11 @@ impl Catalog {
             if !matches!(self.partitions.children.get(n), Some((p,0,0)) if !self.partitions.roots.contains_key(p))
             {
                 return Err(limit("invalid default partition"));
+            }
+        }
+        for (n, d) in &self.partitions.divisors {
+            if *d <= 0 || !self.partitions.lists.contains(n) {
+                return Err(limit("invalid partition divisor"));
             }
         }
         for n in &self.partitions.lists {

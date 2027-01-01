@@ -2076,6 +2076,7 @@ pub(super) fn execute_from(
             let mut explain_data = None;
             let mut hash_ops = Vec::new();
             let mut list_key = false;
+            let mut list_divisor = None;
             let mut list_bound = false;
             let mut default_bound = false;
             let mut range_bound = None;
@@ -2097,6 +2098,7 @@ pub(super) fn execute_from(
                         hash_ops = options.hash_ops;
                         range_bound = options.range_bound;
                         list_key = options.list_key;
+                        list_divisor = options.list_divisor;
                         list_bound = options.list_bound;
                         default_bound = options.default_bound;
                         hash_bound = options.hash_bound;
@@ -2506,6 +2508,9 @@ pub(super) fn execute_from(
                             "0A000",
                             "list partitions require one smallint or integer key",
                         ));
+                    }
+                    if let Some(n) = list_divisor {
+                        catalog.partitions.divisors.insert(name.clone(), n);
                     }
                     catalog.partitions.lists.insert(name.clone());
                 }

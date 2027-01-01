@@ -171,6 +171,11 @@ impl Catalog {
                         .map(|key| crate::sql::regclass::quote(key))
                         .collect::<Vec<_>>()
                         .join(", ");
+                    let keys = self
+                        .partitions
+                        .divisors
+                        .get(name)
+                        .map_or_else(|| keys.clone(), |d| format!("(({keys} % {d}))"));
                     Some((*self.relation_oids.get(name)?, format!("{method} ({keys})")))
                 })
                 .collect(),
