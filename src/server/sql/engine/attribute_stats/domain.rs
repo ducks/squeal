@@ -80,7 +80,7 @@ pub(super) fn check(
                 .map_err(|e| block.with_context(e))?;
             notices.extend(emitted.into_iter().map(|n| block.with_context(n)));
             if !block.result {
-                return Err(crate::sql::domains::uuid_violation(definition));
+                return Err(crate::sql::domains::registered_violation(definition));
             }
             if !staged
                 .tables

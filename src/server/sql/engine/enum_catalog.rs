@@ -127,8 +127,7 @@ impl Catalog {
         name: RelationName,
         path: crate::sql::SearchPath,
         labels: Vec<String>,
-        range_check: Option<crate::sql::domains::RangeCheck>,
-        uuid_check: Option<RelationName>,
+        checks: crate::sql::domains::Checks,
     ) -> Result<()> {
         let schema = name.schema.as_deref().filter(|s| *s != "public");
         if matches!(
@@ -170,7 +169,7 @@ impl Catalog {
                 format!(r#"type "{}" already exists"#, name.name),
             ));
         }
-        let uuid_check = if let Some(function) = uuid_check {
+        let uuid_check = if let Some(function) = checks.function {
             let schema = self.function_schema(&function, path)?;
             let oid = self
                 .routines
@@ -192,11 +191,13 @@ impl Catalog {
         d.assign_ids(oid)?;
         d.enum_domain = domain;
         d.text_domain = base == Type::Text;
-        d.range_check = range_check;
+        d.range_check = checks.range;
+        d.container_checks = checks.container;
         d.uuid_check = uuid_check;
         d.scalar_domain = matches!(
             base,
-            Type::Bool
+            Type::Composite(_)
+                | Type::Bool
                 | Type::Date
                 | Type::Int4
                 | Type::Int4Range

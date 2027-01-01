@@ -1191,13 +1191,21 @@ impl Catalog {
                     if let Type::Domain(d) = column.ty {
                         d.check_registered(value, Some(self.enum_types()))?;
                     }
+                    if matches!(column.ty, Type::Array(_)) {
+                        super::domains::check_container(column.ty, value, self.enum_types())?;
+                    }
                     let valid =
-                        match (value, column.ty) {
+                        match (value, column.ty.domain_base()) {
                             (
                                 Value::Array(array),
-                                Type::Array(element @ super::array::Element::Composite(id, _)),
+                                Type::Array(
+                                    element @ (super::array::Element::Composite(id, _)
+                                    | super::array::Element::Domain(
+                                        super::domains::Domain::UserComposite(_, id),
+                                    )),
+                                ),
                             ) => {
-                                self.enum_types().array_element(id) == Some(element)
+                                self.enum_types().valid_domain(column.ty)
                                     && super::array::valid(array, element)
                                     && self.enum_types().base.composites.get(&id).is_some_and(
                                         |desc| {

@@ -1102,6 +1102,9 @@ pub fn cast_context(
         };
     }
     let source = source.domain_base();
+    if source == target && matches!(target, Type::Composite(_)) {
+        return Ok(value);
+    }
     if let Type::Domain(domain) = target {
         let value = cast_context(value, source, domain.base(), explicit, context)?;
         domain.check(&value)?;

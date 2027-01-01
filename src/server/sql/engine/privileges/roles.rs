@@ -711,8 +711,8 @@ impl Catalog {
                 candidate.change_owner(&name.name, &owner, "table", actor)?;
                 "ALTER TABLE"
             }
-            CreateDomain(name, base, labels, range_check, uuid_check) => {
-                candidate.create_domain(base, name, path, labels, range_check, uuid_check)?;
+            CreateDomain(name, base, labels, checks) => {
+                candidate.create_domain(base, name, path, labels, checks)?;
                 "CREATE DOMAIN"
             }
             DropDomain(name, cascade) => {

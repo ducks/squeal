@@ -1245,6 +1245,7 @@ impl Parser<'_> {
             | Type::Enum(_)
             | Type::Domain(
                 super::domains::Domain::UserEnum(..)
+                | super::domains::Domain::UserComposite(..)
                 | super::domains::Domain::UserVarchar(_)
                 | super::domains::Domain::UserText(_)
                 | super::domains::Domain::UserInt4(_)
@@ -6529,9 +6530,18 @@ impl Parser<'_> {
                 self.eat("as");
                 let base = self.datatype()?;
                 let mut labels = Vec::new();
-                let mut range_check = None;
-                let mut uuid_check = None;
-                if matches!(base, Type::Int4Range | Type::Int4MultiRange) {
+                let mut checks = super::domains::Checks::default();
+                if matches!(
+                    base,
+                    Type::Composite(_) | Type::Array(super::array::Element::Int4)
+                ) {
+                    if self.eat("check") {
+                        self.expect("(")?;
+                        let predicate = self.expr(0)?;
+                        self.expect(")")?;
+                        checks.container_expr(&predicate, base, self.enums)?;
+                    }
+                } else if matches!(base, Type::Int4Range | Type::Int4MultiRange) {
                     if self.eat("check") {
                         use super::domains::{Comparison, RangeCheck};
                         self.expect("(")?;
@@ -6561,7 +6571,7 @@ impl Parser<'_> {
                         let limit = i32::try_from(self.sequence_integer()?)
                             .map_err(|_| SqlError::new("22003", "integer out of range"))?;
                         self.expect(")")?;
-                        range_check = Some(RangeCheck {
+                        checks.range = Some(RangeCheck {
                             upper,
                             operator,
                             limit,
@@ -6570,7 +6580,7 @@ impl Parser<'_> {
                 } else if base == Type::Uuid {
                     if self.eat("check") {
                         self.expect("(")?;
-                        uuid_check = Some(self.relation_name()?);
+                        checks.function = Some(self.relation_name()?);
                         self.expect("(")?;
                         self.expect("value")?;
                         self.expect(")")?;
@@ -6598,18 +6608,10 @@ impl Parser<'_> {
                         | Type::Varchar(None)
                         | Type::Text
                         | Type::TsVector
-                        | Type::Array(super::array::Element::Int4)
                 ) {
                     return Err(SqlError::new("0A000", "unsupported domain base type"));
                 }
-                return Ok(Administration::CreateDomain(
-                    name,
-                    base,
-                    labels,
-                    range_check,
-                    uuid_check,
-                )
-                .statement());
+                return Ok(Administration::CreateDomain(name, base, labels, checks).statement());
             }
             if self.eat("operator") {
                 return if !self.is("class") {
@@ -8019,6 +8021,9 @@ impl Parser<'_> {
                     || select.limit.is_some()
                     || select.offset.is_some()
                     || !select.memberships.is_empty()
+                    // A row from SELECT arrives as a record. Only VALUES can
+                    // coerce its anonymous fields directly to the target.
+                    || select.items.iter().any(|item|matches!(item, Item::Expr(Expr{kind:ExprKind::Row(_),..},_)))
                     || select.distinct
                 {
                     if !queries.is_empty() {

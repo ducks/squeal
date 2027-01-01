@@ -24,6 +24,7 @@ pub(super) fn bind_path(
     let position = column.position.unwrap_or(1);
     let mut target_name = column.name.as_str();
     for part in &mut column.path {
+        ty = ty.domain_base();
         match part {
             InsertStep::Field(name) => {
                 let Type::Composite(id) = ty else {
@@ -154,13 +155,14 @@ pub(super) fn assign(
             a.values.resize(length, Value::Null);
             a.values.rotate_right(shift);
             a.dimensions = vec![Dimension { length, lower }];
-            assign(
-                &mut a.values[(index - lower) as usize],
-                rest,
-                value,
-                parameters,
-                context,
-            )?;
+            let item = &mut a.values[(index - lower) as usize];
+            assign(item, rest, value, parameters, context)?;
+            // Every array element replacement coerces its own domain, even
+            // when another assignment will touch the same subscript later.
+            if let Element::Domain(domain) = element {
+                domain.check(item)?;
+                domain.check_registered(item, context.enums)?;
+            }
             if !array::valid(a, *element) {
                 return Err(limit("invalid or oversized array assignment"));
             }

@@ -529,6 +529,24 @@ fn prepare_bound(
             .collect::<Result<Vec<_>>>()?;
         for ((bound, index), expr) in expressions.into_iter().zip(&indexes).zip(&input) {
             let target = assignments[row.len()].ty;
+            if bound.ty == Type::Record
+                && !matches!(bound.kind, Kind::Row(_))
+                && matches!(target.domain_base(), Type::Composite(_))
+            {
+                let name = match target {
+                    Type::Domain(d) => catalog
+                        .enum_types()
+                        .definitions
+                        .get(&(d.oid() as u32))
+                        .map(|def| crate::sql::regclass::quote(&def.name)),
+                    _ => None,
+                }
+                .unwrap_or_else(|| crate::sql::base::name(target, catalog.enum_types()));
+                return Err(
+                    SqlError::new("42846", format!("cannot cast type record to {name}"))
+                        .at(expr.position),
+                );
+            }
             let mut column = table.columns[*index].clone();
             column.ty = target;
             validate_assignment(&bound, &column, expr.position)?;
@@ -685,6 +703,7 @@ pub(in crate::sql) fn validate_assignment(
     let target = column.ty.domain_base();
     if bound.ty.domain_base() != target
         && bound.ty != Type::Unknown
+        && !matches!((&bound.kind, target), (Kind::Row(_), Type::Composite(_)))
         && !matches!(
             target,
             Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Name
@@ -1356,6 +1375,11 @@ impl PreparedInsert {
                         path::assign(target, &assignment.path, value, values, context)?;
                         bytes = catalog_budget(bytes - old, target.bytes())?;
                     }
+                }
+                // A domain may require several fields at once. Validate after
+                // all paths have been applied, before triggers or constraints.
+                for ((_, ty), value) in self.schema.iter().zip(&row) {
+                    crate::sql::domains::check_container(*ty, value, catalog.enum_types())?;
                 }
                 if let Some(copy) = &mut self.copy_from {
                     if let Some(filter) = &copy.filter {
