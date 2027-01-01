@@ -14,6 +14,13 @@ struct CopyPlan {
     progress: CopyProgress,
 }
 
+#[derive(Default)]
+struct InsertState {
+    progress: Option<(CopyProgress, usize)>,
+    // Plain inserts append and conflict updates retain their original slot.
+    affected: BTreeSet<usize>,
+}
+
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
     conflict: Option<Box<Conflict>>,
@@ -195,12 +202,6 @@ pub(in super::super) fn prepare_insert_select(
     plan.visit_rows(&[], context.with_relations(&plan.relations), &mut |row| {
         if inputs.len() == MAX_ROWS {
             return Err(limit("INSERT source row limit exceeded"));
-        }
-        if !inputs.is_empty() && conflict.is_some() {
-            return Err(SqlError::new(
-                "0A000",
-                "ON CONFLICT requires at most one source row",
-            ));
         }
         let mut input = Vec::with_capacity(row.len());
         for (field, value) in plan.projections.iter().enumerate().zip(row) {
@@ -948,8 +949,29 @@ impl PreparedInsert {
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
         effects::preflight(&self.rows, values, context)?;
+        if self.conflict.is_some() && self.rows.len() > 1 {
+            if !target.triggers.is_empty() || catalog.partitioned(&self.target.name) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "multi-row ON CONFLICT requires an ordinary table without triggers",
+                ));
+            }
+            // Each input can require rebuilding the target indexes.
+            if self.rows.len() > 256
+                || self.rows.len().saturating_mul(target.rows.len()) > MAX_TABLE_ROWS
+            {
+                return Err(limit("ON CONFLICT batch work limit exceeded"));
+            }
+            return self.execute_conflict_batch(catalog, values, context, allocate);
+        }
         if !triggers::has_statement(target) {
-            return self.execute_validated(catalog, values, context, allocate, &mut None);
+            return self.execute_validated(
+                catalog,
+                values,
+                context,
+                allocate,
+                &mut InsertState::default(),
+            );
         }
         if self.conflict.is_some() || context.role_oid.is_some_and(|role| role != 10) {
             return Err(SqlError::new(
@@ -960,10 +982,10 @@ impl PreparedInsert {
         let name = self.target.name.clone();
         // The statement and any work observed by its triggers publish together.
         let mut candidate = catalog.clone();
-        let mut progress = None;
+        let mut state = InsertState::default();
         let output =
-            self.execute_validated(&mut candidate, values, context, allocate, &mut progress)?;
-        triggers::after_statement(&candidate, &name, progress, context)?;
+            self.execute_validated(&mut candidate, values, context, allocate, &mut state)?;
+        triggers::after_statement(&candidate, &name, state.progress, context)?;
         *catalog = candidate;
         Ok(output)
     }
@@ -1006,13 +1028,46 @@ impl PreparedInsert {
         Ok(())
     }
 
+    fn execute_conflict_batch(
+        mut self,
+        catalog: &mut Catalog,
+        values: &[Value],
+        context: EvaluationContext,
+        allocate: &mut effects::Allocator<'_>,
+    ) -> Result<Output> {
+        // Reuse single-row constraint checks against the effects of earlier
+        // inputs. Publish only if all rows and RETURNING projections succeed.
+        let mut candidate = catalog.clone();
+        let mut state = InsertState::default();
+        let mut output = Output::command("");
+        output.columns = self.describe();
+        output.relations = catalog.relation_names();
+        let mut retained = 0;
+        for row in std::mem::take(&mut self.rows) {
+            context.check_timeout()?;
+            let mut plan = self.clone();
+            plan.rows.push(row);
+            let result =
+                plan.execute_validated(&mut candidate, values, context, allocate, &mut state)?;
+            for returned in result.rows {
+                for value in &returned {
+                    retained = budget(retained, value.bytes() + std::mem::size_of::<Value>())?;
+                }
+                output.rows.push(returned);
+            }
+        }
+        output.tag = format!("INSERT 0 {}", state.affected.len());
+        *catalog = candidate;
+        Ok(output)
+    }
+
     fn execute_validated(
         mut self,
         catalog: &mut Catalog,
         values: &[Value],
         context: EvaluationContext,
         allocate: &mut effects::Allocator<'_>,
-        progress: &mut Option<(CopyProgress, usize)>,
+        state: &mut InsertState,
     ) -> Result<Output> {
         let relations = catalog.relation_names();
         let exclusion_context = context;
@@ -1064,8 +1119,8 @@ impl PreparedInsert {
                 "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
             ));
         }
-        let conflict_update = match self.conflict.as_deref() {
-            Some(Conflict::Update(names, assignments, filter)) => {
+        let arbiter = match self.conflict.as_deref() {
+            Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
                 let mut key = Vec::new();
                 for name in names {
                     let i = target
@@ -1098,6 +1153,12 @@ impl PreparedInsert {
                         "there is no unique or exclusion constraint matching the ON CONFLICT specification",
                     ));
                 }
+                Some((key, nulls_equal))
+            }
+            _ => None,
+        };
+        let conflict_update = match self.conflict.as_deref() {
+            Some(Conflict::Update(_, assignments, filter)) => {
                 let returning = self
                     .returning
                     .iter()
@@ -1123,7 +1184,7 @@ impl PreparedInsert {
                 );
                 super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
                 let update = Mutation::prepare_conflict(stmt, catalog, context.into())?;
-                Some((key, nulls_equal, update))
+                Some(update)
             }
             _ => None,
         };
@@ -1182,15 +1243,27 @@ impl PreparedInsert {
                     }
                 }
                 checks::enforce(&self.check_plan, &row, &self.target.name)?;
-                if let Some((key, nulls_equal, update)) = &conflict_update {
+                if let Some((key, nulls_equal)) = &arbiter {
                     let target = table(catalog, &self.target)?;
                     if let Some(i) = target.rows.iter().position(|old| {
                         key.iter()
                             .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
                     }) {
-                        return update
-                            .execute_matching(catalog, values, context, Some((i, row)))
-                            .map(Some);
+                        let Some(update) = &conflict_update else {
+                            bytes = before_row;
+                            continue;
+                        };
+                        if state.affected.contains(&i) {
+                            return Err(SqlError::new("21000",
+                                "ON CONFLICT DO UPDATE command cannot affect row a second time")
+                                .hint("Ensure that no rows proposed for insertion within the same command have duplicate constrained values."));
+                        }
+                        let (output, changed) =
+                            update.execute_matching(catalog, values, context, Some((i, row)))?;
+                        if changed != 0 {
+                            state.affected.insert(i);
+                        }
+                        return Ok(Some(output));
                     }
                 }
                 if let Err(error) = keys.insert(&row) {
@@ -1208,6 +1281,11 @@ impl PreparedInsert {
                     if let Some(tx) = context.txid {
                         tx.returning_row();
                     }
+                }
+                if self.conflict.is_some() {
+                    state
+                        .affected
+                        .insert(table(catalog, &self.target)?.rows.len());
                 }
                 staged.push(row);
             }
@@ -1273,7 +1351,7 @@ impl PreparedInsert {
         } else {
             staged.len()
         };
-        *progress = self
+        state.progress = self
             .copy_from
             .as_ref()
             .map(|copy| (copy.progress.clone(), count));
