@@ -110,6 +110,7 @@ pub enum TableFunction {
     CatalogForeignKeys,
     Routine(String),
     Unnest,
+    UnnestOrdinality,
     RegexpMatches,
     RegexpSplitToTable,
     InputErrorInfo,
@@ -3764,8 +3765,12 @@ impl Parser<'_> {
                     }
                     other => TableFunction::single_column(other),
                 };
-                if let Some(function) = function {
+                if let Some(mut function) = function {
                     let args = self.arguments()?;
+                    if matches!(function, TableFunction::Unnest) && self.eat("with") {
+                        self.expect("ordinality")?;
+                        function = TableFunction::UnnestOrdinality;
+                    }
                     let alias = self.optional_relation_alias()?;
                     let labels = self.column_aliases(alias.is_some())?;
                     return Ok(Source::TableFunction(
