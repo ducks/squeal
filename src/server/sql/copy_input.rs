@@ -1,4 +1,7 @@
-use super::{SqlError, engine};
+use super::{
+    SqlError, engine,
+    parser::{CopyHeader, CsvOptions},
+};
 
 pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROWS: usize = 10000;
@@ -7,7 +10,8 @@ type Rows = Vec<Vec<Option<String>>>;
 pub struct CopyInput {
     pub(super) plan: engine::PreparedInsert,
     pub path: Option<String>,
-    csv: bool,
+    csv: Option<CsvOptions>,
+    header: CopyHeader,
     encoding: String,
     data: Vec<u8>,
 }
@@ -18,11 +22,14 @@ impl CopyInput {
         path: Option<String>,
         csv: bool,
         encoding: String,
+        header: CopyHeader,
+        dialect: CsvOptions,
     ) -> Self {
         Self {
             plan,
             path,
-            csv,
+            csv: csv.then_some(dialect),
+            header,
             encoding,
             data: Vec::new(),
         }
@@ -46,43 +53,136 @@ impl CopyInput {
             error.context = Some(format!("COPY {}, line {line}", self.plan.copy_target()).into());
             error
         })?;
-        let rows = if self.csv {
-            decode_csv(&text, self.width())?
+        let mut body = text.as_str();
+        let mut newline = None;
+        if self.header != CopyHeader::None {
+            let (len, end, count) = record(body.as_bytes(), self.csv);
+            let raw = &body[..len];
+            if self.csv.is_none() && self.header == CopyHeader::Skip && raw == r"\." && end > len {
+                return Ok((self.plan, Vec::new()));
+            }
+            if self.header == CopyHeader::Match {
+                check_header(raw, count, self.csv, &self.plan).map_err(|mut e| {
+                    let mut n = raw.len().min(100);
+                    while !raw.is_char_boundary(n) {
+                        n -= 1;
+                    }
+                    let ellipsis = if n < raw.len() { "..." } else { "" };
+                    e.context = Some(
+                        format!(
+                            "COPY {}, line 1: \"{}{ellipsis}\"",
+                            self.plan.copy_target(),
+                            &raw[..n]
+                        )
+                        .into(),
+                    );
+                    e
+                })?;
+            }
+            newline = body.as_bytes().get(len).map(|&b| (b, end - len == 2));
+            body = &body[end..];
+        }
+        let rows = if let Some(options) = self.csv {
+            decode_csv(body, self.width(), options, newline)?
         } else {
-            decode(text.as_bytes(), self.width())?
+            decode_text(
+                body.as_bytes(),
+                self.width(),
+                newline,
+                Some(self.plan.copy_target()),
+            )?
         };
         Ok((self.plan, rows))
     }
 }
 
-// Conversion normally runs once for all frames. On failure, locate the
-// offending logical record. All supported encodings preserve ASCII delimiters.
-fn failed_record(data: &[u8], encoding: &str, csv: bool) -> usize {
-    let mut start = 0;
-    let mut line = 1;
+// Scan one logical record. Count fields here so even an oversized header
+// can report its actual width without allocating one String per delimiter.
+fn record(data: &[u8], csv: Option<CsvOptions>) -> (usize, usize, usize) {
     let mut quoted = false;
+    let mut count = 1;
     let mut i = 0;
     while i < data.len() {
         let byte = data[i];
-        i += 1;
-        match byte {
-            b'"' if csv => quoted = !quoted,
-            b'\\' if !csv => i += 1,
-            b'\r' | b'\n' if !quoted => {
-                if byte == b'\r' && data.get(i) == Some(&b'\n') {
-                    i += 1;
-                }
-                let record = &data[start..i];
-                if (!record.is_ascii() || record.contains(&0))
-                    && super::encoding::convert(record, encoding).is_err()
-                {
-                    break;
-                }
-                start = i;
-                line += 1;
+        if let Some(o) = csv {
+            if quoted
+                && byte == o.escape
+                && data
+                    .get(i + 1)
+                    .is_some_and(|&b| b == o.quote || b == o.escape)
+            {
+                i += 2;
+                continue;
             }
-            _ => {}
+            if byte == o.quote {
+                quoted = !quoted;
+            } else if !quoted && byte == b',' {
+                count += 1;
+            }
+        } else if byte == b'\\' {
+            i += 2;
+            continue;
+        } else if byte == b'\t' {
+            count += 1;
         }
+        if !quoted && matches!(byte, b'\r' | b'\n') {
+            let crlf = byte == b'\r' && data.get(i + 1) == Some(&b'\n');
+            return (i, i + 1 + usize::from(crlf), count);
+        }
+        i += 1;
+    }
+    (data.len(), data.len(), count)
+}
+
+fn check_header(
+    raw: &str,
+    count: usize,
+    csv: Option<CsvOptions>,
+    plan: &engine::PreparedInsert,
+) -> Result<(), SqlError> {
+    let width = plan.copy_width();
+    if count != width {
+        return Err(bad(&format!(
+            "wrong number of fields in header line: got {count}, expected {width}"
+        )));
+    }
+    // Normalize the terminator to also decode a last empty field at EOF.
+    let line = format!("{raw}\n");
+    let header = if let Some(options) = csv {
+        decode_csv(&line, width, options, None)?
+    } else {
+        decode_text(line.as_bytes(), width, None, None)?
+    };
+    let fields = header.first().ok_or_else(|| bad("missing COPY header"))?;
+    for (i, (name, expected)) in fields.iter().zip(plan.copy_columns()).enumerate() {
+        if name.as_deref() != Some(expected) {
+            let got = match name {
+                Some(s) => format!("\"{s}\""),
+                None => format!(
+                    "null value (\"{}\")",
+                    if csv.is_some() { "" } else { r"\N" }
+                ),
+            };
+            return Err(bad(&format!(
+                "column name mismatch in header line field {}: got {got}, expected \"{expected}\"",
+                i + 1
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn failed_record(mut data: &[u8], encoding: &str, csv: Option<CsvOptions>) -> usize {
+    let mut line = 1;
+    while !data.is_empty() {
+        let (_, end, _) = record(data, csv);
+        let (row, rest) = data.split_at(end);
+        if (!row.is_ascii() || row.contains(&0)) && super::encoding::convert(row, encoding).is_err()
+        {
+            break;
+        }
+        data = rest;
+        line += 1;
     }
     line
 }
@@ -153,20 +253,43 @@ fn field(raw: &[u8]) -> Result<Option<String>, SqlError> {
         .map_err(|_| SqlError::new("22021", "COPY field is not valid UTF8"))
 }
 
-fn decode(data: &[u8], width: usize) -> Result<Vec<Vec<Option<String>>>, SqlError> {
+#[cfg(test)]
+fn decode(data: &[u8], width: usize) -> Result<Rows, SqlError> {
+    decode_text(data, width, None, None)
+}
+
+fn decode_text(
+    data: &[u8],
+    width: usize,
+    header: Option<(u8, bool)>,
+    target: Option<&str>,
+) -> Result<Rows, SqlError> {
     // Input encoding is validated before escape decoding, as in PostgreSQL.
     std::str::from_utf8(data)
         .map_err(|_| SqlError::new("22021", "COPY input is not valid UTF8"))?;
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let (mut start, mut line_start, mut i) = (0, 0, 0);
-    let mut newline = None;
+    let mut newline = header.map(|(b, crlf)| {
+        if b == b'\n' {
+            1
+        } else if crlf {
+            2
+        } else {
+            3
+        }
+    });
     while i < data.len() {
         match data[i] {
             b'\\' => {
                 if data.get(i + 1) == Some(&b'.') {
                     if i != line_start || !matches!(data.get(i + 2), Some(b'\n' | b'\r')) {
-                        return Err(bad("end-of-copy marker is not alone on its line"));
+                        let mut error = bad("end-of-copy marker is not alone on its line");
+                        if let Some(name) = target {
+                            let line = rows.len() + 1 + usize::from(header.is_some());
+                            error.context = Some(format!("COPY {name}, line {line}").into());
+                        }
+                        return Err(error);
                     }
                     let ending = if data.get(i + 2) == Some(&b'\n') {
                         1
@@ -220,10 +343,17 @@ fn decode(data: &[u8], width: usize) -> Result<Vec<Vec<Option<String>>>, SqlErro
     Ok(rows)
 }
 
-fn decode_csv(text: &str, width: usize) -> Result<Rows, SqlError> {
+fn decode_csv(
+    text: &str,
+    width: usize,
+    options: CsvOptions,
+    newline: Option<(u8, bool)>,
+) -> Result<Rows, SqlError> {
+    let quote = char::from(options.quote);
+    let escape = char::from(options.escape);
     let mut rows = Vec::new();
     let mut chars = text.chars().peekable();
-    let mut ending = None;
+    let mut ending = newline.map(|(b, crlf)| (char::from(b), crlf));
     while chars.peek().is_some() {
         let mut row = Vec::new();
         loop {
@@ -235,11 +365,14 @@ fn decode_csv(text: &str, width: usize) -> Result<Rows, SqlError> {
             let mut in_quotes = false;
             let delimiter = loop {
                 match chars.next() {
-                    Some('"') if in_quotes && chars.peek() == Some(&'"') => {
-                        chars.next();
-                        value.push('"');
+                    Some(ch)
+                        if in_quotes
+                            && ch == escape
+                            && chars.peek().is_some_and(|&c| c == escape || c == quote) =>
+                    {
+                        value.push(chars.next().unwrap());
                     }
-                    Some('"') => {
+                    Some(ch) if ch == quote => {
                         quoted = true;
                         in_quotes = !in_quotes;
                     }
@@ -287,6 +420,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn csv_custom_quote_and_escape_respect_embedded_newlines() {
+        let opts = CsvOptions {
+            quote: b'\'',
+            escape: b'\\',
+        };
+        let input = "'un\\'ix\nx','a\\\\b'\n";
+        assert_eq!(
+            record(input.as_bytes(), Some(opts)),
+            (input.len() - 1, input.len(), 2)
+        );
+        assert_eq!(
+            decode_csv(input, 2, opts, None).unwrap(),
+            vec![vec![Some("un'ix\nx".into()), Some("a\\b".into())]]
+        );
+    }
+
+    #[test]
     fn row_and_field_boundaries_are_explicit() {
         assert_eq!(
             decode(b"\\N\t\\\\N\n", 2).unwrap(),
@@ -312,7 +462,14 @@ mod tests {
         super::super::run("CREATE TABLE copy_bounds (value text)", &mut catalog).unwrap();
         let name = super::super::relation::RelationName::new(None, "copy_bounds".into());
         let plan = engine::prepare_insert(name, None, vec![], &catalog, &[]).unwrap();
-        let mut input = CopyInput::new(plan, None, false, "UTF8".into());
+        let mut input = CopyInput::new(
+            plan,
+            None,
+            false,
+            "UTF8".into(),
+            CopyHeader::None,
+            CsvOptions::default(),
+        );
         input.push(&vec![b'a'; MAX_BYTES]).unwrap();
         assert_eq!(input.push(b"x").unwrap_err().code, "54000");
         assert_eq!(input.data.len(), MAX_BYTES);

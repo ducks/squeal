@@ -1,0 +1,15 @@
+what = "Support COPY FROM HEADER and HEADER MATCH in text and CSV imports."
+why = "PostgreSQL rejects malformed headers before inserting rows and matches the requested column order."
+how = "Parse the header mode and compare the first logical record with the prepared insert columns."
+backup = "Reject invalid option combinations and retain existing COPY input limits."
+[context]
+id = "631-copy-match"
+status = "complete"
+branch = "feat/copy-match-631"
+depends_on = ["630-reentrant-stats"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql","src/backend/commands/copyfromparse.c"]
+acceptance = ["Match text and CSV header diagnostics and inserted rows against PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/copy_match.py","make lint"]
+evidence = ["docs/COPY-MATCH.md"]
