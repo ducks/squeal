@@ -1,0 +1,15 @@
+what = "Remove dependent trailing columns on empty plain heaps during DROP DOMAIN CASCADE."
+why = "A type dependency can remove the attribute being processed during statistics import."
+how = "Resolve the stored domain identity, check dependencies, truncate the affected suffix and invalidate relation descriptors in the staged catalog."
+backup = "Reject nonempty heaps, nontrailing columns and unsupported dependencies atomically."
+[context]
+id = "629-domain-column-cascade"
+status = "complete"
+branch = "feat/domain-column-cascade-629"
+depends_on = ["625-column-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/catalog/dependency.c"]
+acceptance = ["Check notices, rollback, persistent removal and restart against the pinned cluster."]
+validation = ["cargo build --bin squeal","python3 tests/domain_column_cascade.py","make lint"]
+evidence = ["docs/DOMAIN-COLUMN-CASCADE.md"]
