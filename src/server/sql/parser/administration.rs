@@ -28,6 +28,7 @@ pub enum CatalogObject {
 
 #[derive(Clone, Debug)]
 pub enum Administration {
+    CopyConfig(RelationName, RelationName),
     DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),
     DefaultInsert(String, bool),

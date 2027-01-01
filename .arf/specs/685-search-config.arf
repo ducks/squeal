@@ -1,0 +1,15 @@
+what = "Copy simple and English text search configurations with their token mappings."
+why = "CREATE TEXT SEARCH CONFIGURATION needs real catalog and expression behavior."
+how = "Persist named copies in public and resolve them when evaluating vector and query functions."
+backup = "Reject unsupported parsers, mappings and schemas explicitly."
+[context]
+id = "685-search-config"
+status = "complete"
+branch = "feat/search-config-685"
+depends_on = ["681-search-drops"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/commands/tsearchcmds.c"]
+acceptance = ["Compare mappings, vector and query results, rollback and restart with PostgreSQL."]
+validation = ["python3 tests/search_config.py","make lint"]
+evidence = ["docs/SEARCH-CONFIG.md"]

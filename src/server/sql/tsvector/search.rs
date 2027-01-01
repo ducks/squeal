@@ -67,7 +67,18 @@ pub(in crate::sql) fn bind(
     })
 }
 
-pub(in crate::sql) fn evaluate(function: Function, left: Value, right: Value) -> Result<Value> {
+pub(in crate::sql) fn evaluate(
+    context: crate::sql::EvaluationContext,
+    function: Function,
+    left: Value,
+    right: Value,
+) -> Result<Value> {
+    let left = match (left, context.resolver) {
+        (Value::Text(config), Some(resolver)) => {
+            Value::Text(resolver.configuration(config, context.search_path))
+        }
+        (v, _) => v,
+    };
     match (function, left, right) {
         (_, Value::Null, _) | (_, _, Value::Null) => Ok(Value::Null),
         (Function::ToTsQuery, Value::Text(config), Value::Text(text)) => {

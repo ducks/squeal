@@ -38,6 +38,7 @@ mod predicate;
 pub(super) mod replica;
 mod sample;
 mod sample_group;
+mod search_config;
 mod series;
 mod series_plan;
 mod server_views;
@@ -181,6 +182,8 @@ pub struct Catalog {
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
+    #[serde(skip_serializing_if = "search_config::Registry::empty")]
+    search: search_config::Registry,
     #[serde(skip_serializing_if = "hash_partition::Partitions::empty")]
     partitions: Box<hash_partition::Partitions>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -253,6 +256,7 @@ impl Default for Catalog {
             partitions: Default::default(),
             range_keys: BTreeMap::new(),
             hash_classes: Vec::new(),
+            search: Default::default(),
             materializations: BTreeMap::new(),
             unpopulated: BTreeSet::new(),
             relation_estimates: Default::default(),
@@ -306,6 +310,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             range_keys: BTreeMap<String, Vec<String>>,
             #[serde(default)]
             hash_classes: Vec<hash_class::Definition>,
+            #[serde(default)]
+            search: search_config::Registry,
             #[serde(default)]
             materializations: BTreeMap<String, String>,
             #[serde(default)]
@@ -374,6 +380,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             partitions: stored.partitions,
             range_keys: stored.range_keys,
             hash_classes: stored.hash_classes,
+            search: stored.search,
             materializations: stored.materializations,
             unpopulated: stored.unpopulated,
             relation_estimates: stored.relation_estimates,
@@ -943,6 +950,7 @@ impl Catalog {
         self.validate_routines()?;
         self.validate_events()?;
         self.validate_hash_classes()?;
+        self.search.validate()?;
         self.validate_comments()?;
         inheritance::validate(self)?;
         self.validate_views()?;
