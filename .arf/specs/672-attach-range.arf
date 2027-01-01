@@ -1,0 +1,15 @@
+what = "Attach existing tables and partitioned branches to RANGE parents with reordered columns."
+why = "PostgreSQL insert.sql attaches an expression-keyed branch to a tuple-range root and routes by column identity."
+how = "Record physical slot mappings per edge, resolve each ancestor key against the leaf and validate existing descendants atomically."
+backup = "Reject incompatible schemas, unsupported indexes, foreign keys and dependency cycles explicitly."
+[context]
+id = "672-attach-range"
+status = "complete"
+branch = "feat/attach-range-672"
+depends_on = ["671-scalar-range-expression"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/commands/tablecmds.c","src/backend/executor/execPartition.c"]
+acceptance = ["Compare attached ranges, existing rows, direct writes, ancestor bounds, rollback and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/attach_range.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/ATTACH-RANGE.md"]

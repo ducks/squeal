@@ -4,10 +4,15 @@ use super::*;
 // every root-to-leaf path, including paths restored from disk.
 const MAX_LEVELS: usize = 8;
 
-struct ScalarBound<'a> {
+enum PartitionKey {
+    Scalar(usize),
+    Tuple(tuple_range::TupleKey),
+}
+
+struct PathBound<'a> {
     child: &'a str,
     parent: &'a str,
-    slot: usize,
+    key: PartitionKey,
     lower: i64,
     upper: i64,
 }
@@ -44,8 +49,8 @@ impl Catalog {
         context: EvaluationContext,
     ) -> Result<()> {
         let (parent, ..) = &self.partitions.children[name];
-        if !self.tuple_range(parent) && !self.partitions.roots.contains_key(parent) {
-            self.scalar_path(name)?;
+        if !self.partitions.roots.contains_key(parent) {
+            self.partition_path(name)?;
         }
         let table = &self.tables[parent];
         let Some(pk) = &table.primary_key else {
@@ -172,12 +177,11 @@ impl Catalog {
         let mut seen = BTreeSet::new();
         let bounds: Vec<_> = values.iter().filter(|v| seen.insert(*v)).cloned().collect();
         self.check_text_bounds(name, parent, &bounds)?;
-        let key = self.range_key(parent)?;
+        self.range_key(parent)?;
         if let Some(default) = self.default_child(parent) {
-            if self
-                .partition_rows(default)
-                .any(|r| bounds.contains(&self.text_value(parent, &r[key])))
-            {
+            if self.default_matches(parent, default, |value| {
+                bounds.contains(&self.text_value(parent, value))
+            })? {
                 return Err(SqlError::new(
                     "23514",
                     format!(
@@ -193,7 +197,36 @@ impl Catalog {
         Ok(())
     }
 
-    fn scalar_path<'a>(&'a self, name: &'a str) -> Result<Vec<ScalarBound<'a>>> {
+    fn scalar_slot(&self, parent: &str, table: &Table) -> Result<usize> {
+        let key = &self
+            .tables
+            .get(parent)
+            .ok_or_else(|| limit("missing range parent"))?
+            .columns[self.range_key(parent)?];
+        table
+            .columns
+            .iter()
+            .position(|c| c.name == key.name && c.ty == key.ty)
+            .ok_or_else(|| limit("missing inherited partition key"))
+    }
+
+    fn default_matches(
+        &self,
+        parent: &str,
+        default: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Result<bool> {
+        for name in std::iter::once(default).chain(self.descendants(default)) {
+            let table = &self.tables[name];
+            let slot = self.scalar_slot(parent, table)?;
+            if table.rows.iter().any(|r| matches(&r[slot])) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn partition_path<'a>(&'a self, name: &'a str) -> Result<Vec<PathBound<'a>>> {
         let table = self
             .tables
             .get(name)
@@ -204,16 +237,17 @@ impl Catalog {
             if path.len() + usize::from(self.partitioned(name)) >= MAX_LEVELS {
                 return Err(limit("partition nesting limit exceeded"));
             }
-            // Only standalone leaves may be attached with reordered columns.
-            // All ancestors share their immediate parent's ordinal layout.
-            let key = self.range_key(parent)?;
-            path.push(ScalarBound {
+            // Each ancestor may use a different column order. Bind its key
+            // directly against the physical layout of the checked row.
+            let key = if self.tuple_range(parent) {
+                PartitionKey::Tuple(self.tuple_key_for(parent, name)?)
+            } else {
+                PartitionKey::Scalar(self.scalar_slot(parent, table)?)
+            };
+            path.push(PathBound {
                 child,
                 parent,
-                slot: table
-                    .inherited_slots
-                    .get(key)
-                    .map_or(key, |&n| usize::from(n)),
+                key,
                 lower: *lower,
                 upper: *upper,
             });
@@ -222,25 +256,37 @@ impl Catalog {
         Ok(path)
     }
 
-    fn matches_path(&self, path: &[ScalarBound<'_>], row: &[Value]) -> bool {
-        path.iter().all(|bound| {
-            let Some(value) = row.get(bound.slot) else {
-                return false;
-            };
+    fn matches_path(&self, path: &[PathBound<'_>], row: &[Value]) -> Result<bool> {
+        for bound in path.iter().rev() {
             let parent = bound.parent;
-            if self.partitions.text_keys.contains_key(parent) {
-                return self
-                    .text_child(parent, value)
-                    .is_some_and(|n| n == bound.child);
+            let valid = match &bound.key {
+                PartitionKey::Tuple(key) => self
+                    .tuple_child(parent, &key.evaluate(row)?)
+                    .is_some_and(|n| n == bound.child),
+                PartitionKey::Scalar(slot) => {
+                    let value = row
+                        .get(*slot)
+                        .ok_or_else(|| limit("invalid partition row"))?;
+                    if self.partitions.text_keys.contains_key(parent) {
+                        self.text_child(parent, value)
+                            .is_some_and(|n| n == bound.child)
+                    } else {
+                        let key = self.partition_value(parent, Some(value));
+                        if self.partitions.defaults.contains(bound.child) {
+                            !self.partitions.children.values().any(|(p, lo, hi)| {
+                                p == parent && key.is_some_and(|n| (*lo..*hi).contains(&n))
+                            })
+                        } else {
+                            key.is_some_and(|n| (bound.lower..bound.upper).contains(&n))
+                        }
+                    }
+                }
+            };
+            if !valid {
+                return Ok(false);
             }
-            let key = self.partition_value(parent, Some(value));
-            if self.partitions.defaults.contains(bound.child) {
-                return !self.partitions.children.values().any(|(p, lo, hi)| {
-                    p == parent && key.is_some_and(|n| (*lo..*hi).contains(&n))
-                });
-            }
-            key.is_some_and(|n| (bound.lower..bound.upper).contains(&n))
-        })
+        }
+        Ok(true)
     }
 
     pub(super) fn check_partition_leaf(&self, name: &str, row: &[Value]) -> Result<()> {
@@ -249,12 +295,8 @@ impl Catalog {
         };
         let valid = if let Some(hash) = self.hash_router(parent)? {
             hash.child(row)?.is_some_and(|n| n == name)
-        } else if self.tuple_range(parent) {
-            let key = self.tuple_key(parent)?;
-            self.tuple_child(parent, &key.evaluate(row)?)
-                .is_some_and(|n| n == name)
         } else {
-            self.matches_path(&self.scalar_path(name)?, row)
+            self.matches_path(&self.partition_path(name)?, row)?
         };
         if !valid {
             return Err(SqlError::new(
@@ -369,20 +411,12 @@ impl Catalog {
                 },
             );
         }
-        let key = self.check_range(name, parent, lower, upper)?;
+        self.check_range(name, parent, lower, upper)?;
         if let Some(default) = self.default_child(parent) {
-            let overlaps = |name: &str| {
-                let table = &self.tables[name];
-                let slot = table
-                    .inherited_slots
-                    .get(key)
-                    .map_or(key, |&i| usize::from(i));
-                table.rows.iter().any(|r| {
-                    self.partition_value(parent, r.get(slot))
-                        .is_some_and(|n| (lower..upper).contains(&n))
-                })
-            };
-            if overlaps(default) || self.descendants(default).into_iter().any(overlaps) {
+            if self.default_matches(parent, default, |value| {
+                self.partition_value(parent, Some(value))
+                    .is_some_and(|n| (lower..upper).contains(&n))
+            })? {
                 return Err(SqlError::new(
                     "23514",
                     format!(
@@ -404,9 +438,8 @@ impl Catalog {
         upper: i64,
     ) -> Result<()> {
         if self.tuple_range(parent) {
-            return self.validate_tuple_child(name, parent);
-        }
-        if self.partitions.defaults.contains(name) {
+            self.validate_tuple_child(name, parent)?;
+        } else if self.partitions.defaults.contains(name) {
             if self.default_child(parent).is_none_or(|d| d != name) {
                 return Err(limit("invalid default partition"));
             }
@@ -415,14 +448,14 @@ impl Catalog {
         } else {
             self.check_range(name, parent, lower, upper)?;
         }
-        let path = self.scalar_path(name)?;
+        let path = self.partition_path(name)?;
         let t = self
             .tables
             .get(name)
             .ok_or_else(|| limit("missing range partition"))?;
         let root_table = &self.tables[parent];
         let physical = |i: usize| t.inherited_slots.get(i).map_or(i, |&n| usize::from(n));
-        if self.partitioned(name) && (!t.inherited_slots.is_empty() || !t.rows.is_empty()) {
+        if self.partitioned(name) && !t.rows.is_empty() {
             return Err(limit("invalid intermediate partition"));
         }
         if !t.inherited_slots.is_empty() {
@@ -448,14 +481,19 @@ impl Catalog {
                     .get(physical(i))
                     .is_none_or(|leaf| leaf.name != c.name || leaf.ty != c.ty)
             })
-            || t.rows.iter().any(|row| !self.matches_path(&path, row))
         {
             return Err(limit("invalid range partition"));
+        }
+        for row in t.rows.iter() {
+            if !self.matches_path(&path, row)? {
+                return Err(limit("invalid range partition"));
+            }
         }
         Ok(())
     }
     pub(super) fn route_rows(
         &mut self,
+        target: &str,
         parent: &str,
         rows: Vec<Vec<Value>>,
         context: EvaluationContext,
@@ -535,12 +573,33 @@ impl Catalog {
                     continue;
                 }
             }
+            if !self.partitioned(name) {
+                if let Some(&i) = leaf.not_null.iter().find(|&&i| row[i] == Value::Null) {
+                    // The diagnostic names the leaf but prints the target layout.
+                    let displayed = self.tables[target]
+                        .columns
+                        .iter()
+                        .map(|col| {
+                            let j = leaf
+                                .columns
+                                .iter()
+                                .position(|c| c.name == col.name)
+                                .ok_or_else(|| limit("missing inherited partition column"))?;
+                            Ok(row[j].clone())
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    return Err(SqlError::new("23502", format!(
+                        r#"null value in column "{}" of relation "{name}" violates not-null constraint"#,
+                        leaf.columns[i].name
+                    )).detail(checks::failing_row(&displayed)));
+                }
+            }
             batches.entry(name).or_default().push(row);
         }
         let mut candidate = self.clone();
         for (name, rows) in batches {
             if candidate.partitioned(name) {
-                inserted += candidate.route_rows(name, rows, context, returning)?;
+                inserted += candidate.route_rows(target, name, rows, context, returning)?;
                 continue;
             }
             let table = candidate
@@ -575,37 +634,46 @@ impl Catalog {
 }
 
 impl Catalog {
-    pub(super) fn attach_list(
+    pub(super) fn attach_partition(
         &mut self,
         parent: RelationName,
         child: RelationName,
-        value: i64,
+        bound: crate::sql::parser::PartitionBound,
         context: EvaluationContext,
     ) -> Result<Output> {
+        use crate::sql::parser::PartitionBound;
         require_writable_with_path(&parent, context.search_path, "table")?;
         require_writable_with_path(&child, context.search_path, "table")?;
         let root = table_with_path(self, &parent, context.search_path)?;
         let leaf = table_with_path(self, &child, context.search_path)?;
+        for name in [&parent.name, &child.name] {
+            self.require_ordinary(name)?;
+            if !self.tables.contains_key(name) {
+                return Err(SqlError::new(
+                    "42809",
+                    "ATTACH PARTITION requires ordinary tables",
+                ));
+            }
+            if let Some(actor) = context.role_oid {
+                self.check_relation_owner(actor, name, "table")?;
+            }
+        }
         if child.name == parent.name
-            || self
-                .partitions
-                .children
-                .get(&parent.name)
-                .is_some_and(|(p, ..)| self.partitions.text_keys.contains_key(p))
-            || self.partitioned(&child.name)
             || !leaf.parents.is_empty()
-            || self.has_children(&child.name)
+            || self.has_children(&child.name) && !self.partitioned(&child.name)
+            || self.partitions.roots.contains_key(&child.name)
             || root.index_names().next().is_some()
             || !root.checks.is_empty()
+            || self.relation_oids[&child.name] <= self.relation_oids[&parent.name]
         {
             return Err(SqlError::new(
                 "0A000",
-                "expected a compatible standalone leaf and an unindexed parent",
+                "expected a newer standalone table or partition tree and an unindexed parent",
             ));
         }
-        let upper = value
-            .checked_add(1)
-            .ok_or_else(|| SqlError::new("22003", "list bound exceeds supported range"))?;
+        if leaf.columns.len() != root.columns.len() {
+            return Err(SqlError::new("42804", "incompatible partition columns"));
+        }
         let mut staged = self.clone();
         let mut slots = Vec::with_capacity(root.columns.len());
         for (i, col) in root.columns.iter().enumerate() {
@@ -627,10 +695,31 @@ impl Catalog {
         }
         let parents = vec![parent.name];
         staged.tables.get_mut(&child.name).unwrap().parents = parents.clone();
-        staged.add_range_child(&child.name, &parents, (value, upper), true)?;
-        staged
-            .validate_range_child(&child.name, &parents[0], value, upper)
-            .map_err(|_| SqlError::new("23514", "partition constraint is violated by some row"))?;
+        match bound {
+            PartitionBound::Number(bounds, list) => {
+                staged.add_range_child(&child.name, &parents, bounds, list)?
+            }
+            PartitionBound::Text(values) => {
+                staged.add_text_child(&child.name, &parents, &values)?
+            }
+            PartitionBound::Tuple(bounds) => {
+                staged.add_tuple_child(&child.name, &parents, bounds)?
+            }
+        }
+        for name in std::iter::once(child.name.as_str()).chain(staged.descendants(&child.name)) {
+            let path = staged.partition_path(name)?;
+            for row in staged.tables[name].rows.iter() {
+                if !staged.matches_path(&path, row)? {
+                    return Err(SqlError::new(
+                        "23514",
+                        format!(
+                            r#"partition constraint of relation "{name}" is violated by some row"#
+                        ),
+                    ));
+                }
+            }
+        }
+        staged.class_catalog.take();
         staged.column_catalogs = Default::default();
         staged.validate()?;
         *self = staged;

@@ -1899,8 +1899,8 @@ pub(super) fn execute_from(
             "25P01",
             "LOCK TABLE can only be used in transaction blocks",
         )),
-        Statement::AttachList(parent, child, value) => {
-            catalog.attach_list(parent, child, value, context)
+        Statement::AttachPartition(parent, child, value) => {
+            catalog.attach_partition(parent, child, value, context)
         }
         Statement::AttachIndex(parent, child) => catalog.attach_index(parent, child, context),
         Statement::IndexStatistics(name, pos, target) => {
@@ -2606,14 +2606,6 @@ pub(super) fn execute_from(
                 catalog.range_keys.insert(name.clone(), range_keys);
             }
             if default_bound {
-                if catalog.partitioned(&name)
-                    && parents.first().is_some_and(|p| catalog.tuple_range(p))
-                {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "nested multi-column ranges are unsupported",
-                    ));
-                }
                 catalog.add_default_child(&name, &parents)?;
             }
             if let Some(bound) = &text_bound {

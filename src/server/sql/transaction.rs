@@ -2091,7 +2091,7 @@ impl Session {
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
-                | Statement::AttachList(..)
+                | Statement::AttachPartition(..)
                 | Statement::AttachIndex(..)
                 | Statement::IndexStatistics(..)
                 | Statement::HashMaintenance(..)
