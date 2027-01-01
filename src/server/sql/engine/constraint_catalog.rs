@@ -148,7 +148,7 @@ impl Catalog {
     }
 }
 
-fn keys(columns: &[usize]) -> Value {
+fn keys(table: Option<&Table>, columns: &[usize]) -> Value {
     if columns.is_empty() {
         return Value::Null;
     }
@@ -160,7 +160,7 @@ fn keys(columns: &[usize]) -> Value {
         }],
         values: columns
             .iter()
-            .map(|&i| Value::Integer((i + 1) as i64))
+            .map(|&i| Value::Integer((table.map_or(i, |t| t.physical_slot(i)) + 1) as i64))
             .collect(),
     }))
 }
@@ -232,7 +232,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 I(0),
                 B(true),
                 B(false),
-                keys(&cols),
+                keys(None, &cols),
                 Value::Null,
             ],
         )?;
@@ -242,6 +242,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
             return Err(limit("missing constraint relation identity"));
         };
         for (label, kind) in t.constraints() {
+            let local_keys = |cols: &[usize]| keys(Some(t), cols);
             let &Identity {
                 oid,
                 local,
@@ -269,12 +270,12 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                             inherited += 1;
                         }
                     }
-                    (b'n', keys(&[i]))
+                    (b'n', local_keys(&[i]))
                 }
                 Constraint::Check(sql) => {
                     let mut columns = Vec::new();
                     check_columns(&stored_expression(sql)?, t, &mut columns)?;
-                    (b'c', keys(&columns))
+                    (b'c', local_keys(&columns))
                 }
                 Constraint::Unique(idx, k) => {
                     index = catalog.relation_oids[label];
@@ -284,7 +285,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                         } else {
                             b'u'
                         },
-                        keys(&idx.columns),
+                        local_keys(&idx.columns),
                     )
                 }
                 Constraint::Exclusion(idx) => {
@@ -292,23 +293,29 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     (
                         b'x',
                         if let Some(j) = idx.overlap {
-                            keys(&[idx.column, j])
+                            local_keys(&[idx.column, j])
                         } else {
-                            keys(&[idx.column])
+                            local_keys(&[idx.column])
                         },
                     )
                 }
                 Constraint::Primary(pk) => {
                     index = catalog.relation_oids[label];
                     deferred = pk.deferred;
-                    (b'p', keys(&pk.columns))
+                    (b'p', local_keys(&pk.columns))
                 }
                 Constraint::Foreign(fk) => {
                     parent = fk.parent;
                     index = fk.key;
-                    target = keys(&[fk.parent_column]);
+                    let parent_table = catalog
+                        .relation_oids
+                        .iter()
+                        .find(|(_, id)| **id == parent)
+                        .and_then(|(name, _)| catalog.tables.get(name))
+                        .ok_or_else(|| limit("missing referenced table"))?;
+                    target = keys(Some(parent_table), &[fk.parent_column]);
                     delete = action(&fk.on_delete).0;
-                    (b'f', keys(&[fk.column]))
+                    (b'f', local_keys(&[fk.column]))
                 }
             };
             let foreign = parent != 0;

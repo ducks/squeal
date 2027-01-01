@@ -213,7 +213,7 @@ pub(super) fn view(
                             let order = entry.map_or([0; 5], |s| s.order);
                             let row = slots::row(
                                 db.relation_oids[key],
-                                i,
+                                if heap { t.physical_slot(i) } else { i },
                                 inherited,
                                 c.ty,
                                 order,
@@ -258,7 +258,7 @@ pub(super) fn view(
     columns.extend(FIELDS);
     Ok(column_catalogs::relation("pg_stats", &columns, rows))
 }
-fn column(columns: &[Column], args: &Stats, clear: bool) -> Result<usize> {
+fn column(table: Option<&Table>, columns: &[Column], args: &Stats, clear: bool) -> Result<usize> {
     let rel = &args.name;
     let action = if clear { "clear" } else { "modify" };
     let system = ["ctid", "xmin", "cmin", "xmax", "cmax", "tableoid"];
@@ -285,7 +285,14 @@ fn column(columns: &[Column], args: &Stats, clear: bool) -> Result<usize> {
             )
         }),
         (_, Some(n @ -6..=-1)) => Err(unavailable(system[(-n - 1) as usize])),
-        (_, Some(n)) if n > 0 && n as usize <= columns.len() => Ok(n as usize - 1),
+        (_, Some(n)) if n > 0 => (0..columns.len())
+            .find(|&i| table.map_or(i, |t| t.physical_slot(i)) + 1 == n as usize)
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42703",
+                    format!("column {n} of relation \"{rel}\" does not exist"),
+                )
+            }),
         (_, Some(n)) => Err(SqlError::new(
             "42703",
             format!("column {n} of relation \"{rel}\" does not exist"),
@@ -333,7 +340,7 @@ impl Catalog {
                     .ok_or_else(|| limit("missing index columns"))?,
             )
         };
-        let i = column(&cols, &args, clear)?;
+        let i = column(self.tables.get(key), &cols, &args, clear)?;
         let t = &self.tables[&owner];
         if let Some(pos) = index {
             if t.ordered_indexes[pos].attributes(t.columns.len()).1.get(i) != Some(&0) {

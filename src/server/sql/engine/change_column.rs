@@ -1,5 +1,53 @@
 use super::*;
 
+/// Rows use compact slots. PostgreSQL catalog numbers keep holes even when a
+/// column of the same name is added again. Keep the old storage layout
+/// independently of the type, which may itself be dropped later.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Dropped {
+    pub slot: usize,
+    pub len: i64,
+    pub byval: bool,
+    pub align: u8,
+    pub storage: u8,
+    pub collation: u32,
+}
+
+impl Table {
+    pub(super) fn attribute_count(&self) -> usize {
+        self.columns.len() + self.dropped_slots.len()
+    }
+    pub(super) fn physical_slot(&self, mut i: usize) -> usize {
+        for d in &self.dropped_slots {
+            if d.slot > i {
+                break;
+            }
+            i += 1;
+        }
+        i
+    }
+    pub(super) fn validate_dropped(&self) -> Result<()> {
+        let size = self.attribute_count();
+        if size > 1600
+            || self
+                .dropped_slots
+                .windows(2)
+                .any(|w| w[0].slot >= w[1].slot)
+            || self.dropped_slots.iter().any(|d| {
+                d.slot >= size
+                    || !matches!(d.align, b'c' | b'd' | b'i' | b's')
+                    || !matches!(d.storage, b'p' | b'e' | b'm' | b'x')
+                    || !matches!(d.len, -2 | -1 | 1..=32767)
+                    || (d.byval && !matches!(d.len, 1 | 2 | 4 | 8))
+            })
+        {
+            return Err(limit("invalid dropped attribute layout"));
+        }
+        Ok(())
+    }
+}
+
 // Only ordinary heaps with no dependent expressions may be physically
 // rewritten. Attribute offsets in every surviving index descriptor move with
 // the compacted row.
@@ -31,11 +79,15 @@ pub(super) fn execute(
             .iter()
             .filter(|i| i.constraint.is_some())
             .count()
-            + if target.is_some() {
-                table.not_null.len()
-            } else {
-                0
-            }
+            + table.not_null.len()
+        || (target.is_none()
+            && !matches!(
+                catalog
+                    .namespaces
+                    .acls
+                    .column(oid, (table.physical_slot(i) + 1) as i16),
+                Value::Null
+            ))
         || table
             .unique_indexes
             .iter()
@@ -146,6 +198,17 @@ pub(super) fn execute(
                     *slot -= 1;
                 }
             }
+        }
+        let dropped = column_catalogs::dropped(catalog, table, i)?;
+        let pos = t.dropped_slots.partition_point(|d| d.slot < dropped.slot);
+        t.dropped_slots.insert(pos, dropped);
+        let shift = |slot: usize| (slot != i).then(|| slot - usize::from(slot > i));
+        t.not_null = t.not_null.iter().copied().filter_map(shift).collect();
+        if let Some(names) = &mut t.not_null_names {
+            *names = std::mem::take(names)
+                .into_iter()
+                .filter_map(|(slot, n)| shift(slot).map(|j| (j, n)))
+                .collect();
         }
         t.columns.remove(i);
         t.rows = t

@@ -316,10 +316,13 @@ impl Catalog {
                         candidate.change_owner(&n.name, &owner, "view", actor)?;
                         "ALTER VIEW"
                     }
-                    Command::AddColumn(n, col, ty, only) => {
+                    Command::AddColumn(n, col, ty, only, required) => {
                         candidate.require_public_alter_target(&n, context, "table")?;
                         candidate.check_range_usage(ty, actor)?;
                         candidate.add_column(&n.name, &col, ty, only, actor, notices)?;
+                        if required {
+                            alter_not_null::execute(&mut candidate, n, col, true, only, path)?;
+                        }
                         "ALTER TABLE"
                     }
                     Command::RenameTable(name, new) => {
