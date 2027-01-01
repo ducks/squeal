@@ -60,6 +60,36 @@ impl Parser<'_> {
                             "0A000",
                             "unsupported cross-table rule action",
                         ));
+                    } else if insert
+                        && event == Event::Insert
+                        && instead
+                        && condition.is_none()
+                        && !list
+                        && self.eat("values")
+                    {
+                        self.expect("(")?;
+                        let mut expressions = Vec::new();
+                        loop {
+                            let start = self
+                                .tokens
+                                .get(self.cursor)
+                                .ok_or_else(|| self.syntax())?
+                                .position
+                                - 1;
+                            self.expr(0)?;
+                            let end = self
+                                .tokens
+                                .get(self.cursor)
+                                .ok_or_else(|| self.syntax())?
+                                .position
+                                - 1;
+                            expressions.push(self.source[start..end].iter().collect());
+                            if !self.eat(",") {
+                                break;
+                            }
+                        }
+                        self.expect(")")?;
+                        actions.push(Action::SelfInsert(expressions));
                     } else if insert {
                         self.expect("default")?;
                         self.expect("values")?;

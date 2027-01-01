@@ -14,6 +14,7 @@ pub enum Event {
 pub enum Action {
     DeleteAll,
     InsertDefault,
+    SelfInsert(Vec<String>),
     Insert(Box<InsertAction>),
     Notify(String),
 }
@@ -56,6 +57,9 @@ impl Rule {
                     std::mem::size_of::<Action>()
                         + match a {
                             Action::Notify(name) => name.len(),
+                            Action::SelfInsert(values) => {
+                                values.iter().map(|s| size_of::<String>() + s.len()).sum()
+                            }
                             Action::Insert(action) => {
                                 std::mem::size_of::<InsertAction>() + action.bytes()
                             }
@@ -100,6 +104,49 @@ impl Rule {
     }
 }
 
+fn simple_new_value(expr: &Expr) -> bool {
+    use crate::sql::parser::ExprKind;
+    match &expr.kind {
+        ExprKind::Column(Some(q), _) => q == "new",
+        ExprKind::Literal(Value::Integer(_) | Value::Null | Value::Text(_), _) => true,
+        ExprKind::Cast(inner, Type::Text | Type::Int4, ..) => simple_new_value(inner),
+        ExprKind::Binary(op, l, r) if matches!(op.as_str(), "||" | "+" | "-") => {
+            simple_new_value(l) && simple_new_value(r)
+        }
+        _ => false,
+    }
+}
+
+fn validate_recursive(rule: &Rule, table: &Table, values: &[String]) -> Result<()> {
+    if !rule.instead
+        || rule.condition.is_some()
+        || rule.event != Event::Insert
+        || rule.actions.len() != 1
+        || values.is_empty()
+        || values.len() != table.columns.len()
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "unsupported recursive INSERT rule shape",
+        ));
+    }
+    let mut columns = table.columns.clone();
+    for c in &mut columns {
+        c.qualifier = Some("new".into());
+    }
+    for (value, column) in values.iter().zip(&columns) {
+        let expr = crate::sql::parser::stored_expression(value)?;
+        if !simple_new_value(&expr) {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported recursive INSERT expression",
+            ));
+        }
+        bind::coerce(bind::bind(&expr, &columns)?, column.ty)?;
+    }
+    Ok(())
+}
+
 pub(super) fn validate(catalog: &Catalog, name: &str, table: &Table) -> Result<()> {
     if table.rules.len() > 6 {
         return Err(limit("too many write rules"));
@@ -117,6 +164,11 @@ pub(super) fn validate(catalog: &Catalog, name: &str, table: &Table) -> Result<(
                 .any(|a| matches!(a,Action::Notify(name) if name.is_empty() || name.contains('\0')))
         {
             return Err(limit("invalid write rule"));
+        }
+        for action in &rule.actions {
+            if let Action::SelfInsert(values) = action {
+                validate_recursive(rule, table, values)?;
+            }
         }
         if rule.actions.iter().any(|a| matches!(a, Action::Insert(_))) {
             if rule.event != Event::Insert || rule.instead || rule.condition.is_some() {
@@ -233,6 +285,12 @@ pub(super) fn suppress(table: &Table, name: &str, event: Event, returning: bool)
     let Some(rule) = table.rules.iter().find(|r| r.event == event) else {
         return Ok(false);
     };
+    if let [Action::SelfInsert(_)] = rule.actions.as_slice() {
+        return Err(SqlError::new(
+            "42P17",
+            format!(r#"infinite recursion detected in rules for relation "{name}""#),
+        ));
+    }
     if rule.insert().is_some() {
         return Ok(false);
     }

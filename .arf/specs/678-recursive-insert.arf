@@ -1,0 +1,15 @@
+what = "Validate same-table INSERT rule expressions and detect recursive rewrite."
+why = "drop_if_exists defines a self-referencing INSERT rule before dropping it."
+how = "Persist scalar VALUES expressions, type check against NEW and report an infinite rewrite before inserting rows."
+backup = "Reject complex rules and unsupported expression types explicitly."
+[context]
+id = "678-recursive-insert"
+status = "complete"
+branch = "feat/recursive-insert-678"
+depends_on = ["652-insert-rules"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/rewrite/rewriteHandler.c"]
+acceptance = ["Compare recursion errors and rollback with PostgreSQL before and after restart."]
+validation = ["python3 tests/recursive_insert.py","make lint"]
+evidence = ["docs/RECURSIVE-INSERT.md"]
