@@ -755,6 +755,19 @@ impl Catalog {
                 candidate.create_domain(base, name, path, labels, checks)?;
                 "CREATE DOMAIN"
             }
+            CreateDictionary(name, options) => {
+                candidate.search.dictionaries.create(name, options, path)?;
+                "CREATE TEXT SEARCH DICTIONARY"
+            }
+            DropCatalog(
+                crate::sql::parser::administration::CatalogObject::Search {
+                    relation: "pg_ts_dict",
+                    tag,
+                    ..
+                },
+                ref name,
+                _,
+            ) if candidate.search.dictionaries.drop_dictionary(name, path) => tag,
             CopyConfig(name, source) => {
                 candidate.search.create(name, source, path)?;
                 "CREATE TEXT SEARCH CONFIGURATION"
