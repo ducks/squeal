@@ -1487,12 +1487,14 @@ impl Session {
         &mut self,
         sql: &str,
     ) -> Result<Option<super::copy_input::CopyInput>, SqlError> {
-        let Ok(Statement::CopyFrom(mut name, columns, path, csv, encoding)) = parser::parse_mode(
-            sql,
-            None,
-            self.evaluation_context().search_path,
-            self.legacy_strings(),
-        ) else {
+        let Ok(Statement::CopyFrom(mut name, columns, path, csv, encoding, header, dialect)) =
+            parser::parse_mode(
+                sql,
+                None,
+                self.evaluation_context().search_path,
+                self.legacy_strings(),
+            )
+        else {
             return Ok(None);
         };
         if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
@@ -1539,7 +1541,8 @@ impl Session {
         } else {
             self.prepare_extended(prepare).await?
         };
-        let mut input = super::copy_input::CopyInput::new(plan, path, csv, encoding);
+        let mut input =
+            super::copy_input::CopyInput::new(plan, path, csv, encoding, header, dialect);
         input.temporary = temporary;
         Ok(Some(input))
     }
