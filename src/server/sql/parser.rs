@@ -373,8 +373,25 @@ pub struct GistExclusion {
     pub include: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub enum RangeDatum {
+    Min,
+    Integer(i64),
+    Text(String),
+    Max,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TupleBound {
+    pub lower: Vec<RangeDatum>,
+    pub upper: Vec<RangeDatum>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub tuple_bound: Option<TupleBound>,
+    pub range_offsets: std::collections::BTreeMap<usize, i32>,
     pub keys: Vec<TableKey>,
     pub exclusions: Vec<GistExclusion>,
     pub hash_ops: Vec<Option<String>>,
@@ -7884,6 +7901,16 @@ impl Parser<'_> {
                         }
                         options.list_divisor = Some(divisor as i32);
                         self.expect(")")?;
+                    } else if !hash && !options.list_key && self.eat("(") {
+                        let key = self.identifier()?;
+                        self.expect("+")?;
+                        let offset = i32::try_from(self.sequence_integer()?)
+                            .map_err(|_| SqlError::new("22003", "integer out of range"))?;
+                        self.expect(")")?;
+                        options
+                            .range_offsets
+                            .insert(options.range_keys.len(), offset);
+                        options.range_keys.push(key);
                     } else {
                         options.range_keys.push(self.identifier()?);
                     }
@@ -7899,6 +7926,16 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(")")?;
+                if !options.range_offsets.is_empty()
+                    && (options.range_keys.len() < 2
+                        || options.primary.is_some()
+                        || !options.keys.is_empty())
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "range expressions require a multi-column key without unique constraints",
+                    ));
+                }
                 if temporary
                     || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
                     || !options.parents.is_empty()
@@ -8470,25 +8507,64 @@ impl Parser<'_> {
             }
         } else {
             self.expect("from")?;
-            self.expect("(")?;
-            let start = if self.eat("minvalue") {
-                i64::MIN
-            } else {
-                self.sequence_integer()?
-            };
-            self.expect(")")?;
+            let lower = self.range_endpoint()?;
             self.expect("to")?;
-            self.expect("(")?;
-            let end = if self.eat("maxvalue") {
-                i64::MAX
+            let upper = self.range_endpoint()?;
+            if lower.len() == 1 && upper.len() == 1 {
+                let start = match lower[0] {
+                    RangeDatum::Min => i64::MIN,
+                    RangeDatum::Integer(v) => v,
+                    _ => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported single range lower bound",
+                        ));
+                    }
+                };
+                let end = match upper[0] {
+                    RangeDatum::Max => i64::MAX,
+                    RangeDatum::Integer(v) => v,
+                    _ => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported single range upper bound",
+                        ));
+                    }
+                };
+                options.range_bound = Some((start, end));
             } else {
-                self.sequence_integer()?
-            };
-            self.expect(")")?;
-            options.range_bound = Some((start, end));
+                options.tuple_bound = Some(TupleBound { lower, upper });
+            }
         }
         self.partition_tail(&mut options)?;
         Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
+    }
+    fn range_endpoint(&mut self) -> Result<Vec<RangeDatum>> {
+        self.expect("(")?;
+        let mut values = Vec::new();
+        loop {
+            if values.len() >= 32 {
+                return Err(SqlError::new("54000", "too many range values"));
+            }
+            values.push(if self.eat("minvalue") {
+                RangeDatum::Min
+            } else if self.eat("maxvalue") {
+                RangeDatum::Max
+            } else if matches!(
+                self.tokens.get(self.cursor).map(|t| &t.kind),
+                Some(TokenKind::String(_))
+            ) {
+                RangeDatum::Text(self.string_literal()?)
+            } else if self.eat("null") {
+                return Err(SqlError::new("42P17", "cannot specify NULL in range bound"));
+            } else {
+                RangeDatum::Integer(self.sequence_integer()?)
+            });
+            if self.eat(")") {
+                return Ok(values);
+            }
+            self.expect(",")?;
+        }
     }
     fn partition_tail(&mut self, options: &mut CreateOptions) -> Result<()> {
         if !options.list_bound && self.eat("partition") {

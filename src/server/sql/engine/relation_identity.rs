@@ -173,21 +173,7 @@ impl Catalog {
                     } else {
                         "RANGE"
                     };
-                    let keys = keys
-                        .iter()
-                        .map(|key| crate::sql::regclass::quote(key))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let keys = self
-                        .partitions
-                        .divisors
-                        .get(name)
-                        .map_or_else(|| keys.clone(), |d| format!("(({keys} % {d}))"));
-                    let keys = if self.partitions.text_keys.get(name) == Some(&true) {
-                        format!("lower({keys})")
-                    } else {
-                        keys
-                    };
+                    let keys = self.partition_key_sql(name, keys, true);
                     Some((*self.relation_oids.get(name)?, format!("{method} ({keys})")))
                 })
                 .collect(),

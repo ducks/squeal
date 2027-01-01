@@ -215,6 +215,45 @@ pub(super) struct Part<'a> {
     pub(super) indexes: Vec<usize>,
 }
 
+// Partition scans visit each branch in bound order. Keep ordinary
+// inheritance traversal and catalog operations in relation order.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum ScanBound<'a> {
+    Tuple(&'a [crate::sql::parser::RangeDatum]),
+    Text(&'a str),
+    Number(i64),
+    Null,
+    Default,
+}
+
+impl Catalog {
+    fn scan_path<'a>(&'a self, mut child: &'a str, root: &str) -> Vec<ScanBound<'a>> {
+        let mut path = Vec::new();
+        while child != root && path.len() < self.partitions.children.len() {
+            let Some((parent, lower, _)) = self.partitions.children.get(child) else {
+                break;
+            };
+            let bound = if self.partitions.defaults.contains(child) {
+                ScanBound::Default
+            } else if let Some(tuple) = self.partitions.tuple_bounds.get(child) {
+                ScanBound::Tuple(&tuple.lower)
+            } else if let Some(bounds) = self.partitions.text_bounds.get(child) {
+                bounds
+                    .iter()
+                    .flatten()
+                    .next()
+                    .map_or(ScanBound::Null, |s| ScanBound::Text(s))
+            } else {
+                ScanBound::Number(*lower)
+            };
+            path.push(bound);
+            child = parent;
+        }
+        path.reverse();
+        path
+    }
+}
+
 pub(super) fn source<'a>(
     catalog: &'a Catalog,
     name: &str,
@@ -224,7 +263,11 @@ pub(super) fn source<'a>(
     let children = if only {
         Vec::new()
     } else {
-        catalog.descendants(name)
+        let mut children = catalog.descendants(name);
+        if catalog.tuple_range(name) || catalog.partitions.text_keys.contains_key(name) {
+            children.sort_by_cached_key(|child| catalog.scan_path(child, name));
+        }
+        children
     };
     let generation = generated::Plan::compile(&root.columns, &root.defaults)?;
     if children.is_empty() && !generation.has_virtual() {

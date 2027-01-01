@@ -5,6 +5,10 @@ type Key = (Type, Option<u32>);
 #[serde(deny_unknown_fields)]
 pub(super) struct Partitions {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) range_offsets: BTreeMap<String, BTreeMap<usize, i32>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) tuple_bounds: BTreeMap<String, crate::sql::parser::TupleBound>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) indexes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) defaults: BTreeSet<String>,
@@ -24,6 +28,8 @@ pub(super) struct Partitions {
 impl Partitions {
     pub(super) fn empty(&self) -> bool {
         self.indexes.is_empty()
+            && self.range_offsets.is_empty()
+            && self.tuple_bounds.is_empty()
             && self.lists.is_empty()
             && self.divisors.is_empty()
             && self.text_keys.is_empty()
@@ -122,6 +128,7 @@ impl Catalog {
         Ok(())
     }
     pub(super) fn validate_hash_partitions(&self) -> Result<()> {
+        self.validate_tuple_metadata()?;
         for n in &self.partitions.defaults {
             if !matches!(self.partitions.children.get(n), Some((p,0,0)) if !self.partitions.roots.contains_key(p))
             {

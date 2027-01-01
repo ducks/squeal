@@ -184,6 +184,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                         format!("FOR VALUES WITH (modulus {lo}, remainder {hi})")
                     } else if catalog.partitions.defaults.contains(name) {
                         "DEFAULT".into()
+                    } else if let Some(bound) = catalog.partitions.tuple_bounds.get(name) {
+                        bound.definition()
                     } else if let Some(bounds) = catalog.partitions.text_bounds.get(name) {
                         let values = bounds
                             .iter()

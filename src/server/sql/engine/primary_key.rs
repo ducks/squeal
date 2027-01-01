@@ -150,6 +150,12 @@ pub(super) fn add(
     context: EvaluationContext,
 ) -> Result<Output> {
     require_writable_with_path(&name, context.search_path, "table")?;
+    if catalog.partitions.range_offsets.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "0A000",
+            "primary keys on partition expressions are unsupported",
+        ));
+    }
     if let Some(keys) = catalog.range_keys.get(&name.name) {
         if keys.iter().any(|key| !columns.contains(key)) {
             return Err(SqlError::new(

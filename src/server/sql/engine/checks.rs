@@ -199,8 +199,11 @@ pub(super) fn add(
 }
 
 pub(super) fn failing_row(row: &[Value]) -> String {
-    let values = row
-        .iter()
+    format!("Failing row contains ({}).", row_values(row))
+}
+
+pub(super) fn row_values(row: &[Value]) -> String {
+    row.iter()
         .map(|v| {
             let mut text = v
                 .wire_with_context(EvaluationContext::default())
@@ -216,8 +219,7 @@ pub(super) fn failing_row(row: &[Value]) -> String {
             text
         })
         .collect::<Vec<_>>()
-        .join(", ");
-    format!("Failing row contains ({values}).")
+        .join(", ")
 }
 
 pub(super) fn enforce(checks: &[(String, Bound)], row: &[Value], table: &str) -> Result<()> {
