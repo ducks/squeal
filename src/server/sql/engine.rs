@@ -1690,7 +1690,7 @@ pub(super) fn execute_from(
             "no schema has been selected to create in",
         ));
     }
-    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddCheck(name,..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name) && !(catalog.partitioned(&name.name) && matches!(&statement,Statement::AddPrimaryKey(_,_,_,true))))
+    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddCheck(name,..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name) && !(catalog.partitioned(&name.name) && matches!(&statement,Statement::AddPrimaryKey(_,_,_,true) | Statement::AddCheck(..) | Statement::DropConstraint(..))))
     {
         return Err(SqlError::new(
             "0A000",
@@ -2047,7 +2047,20 @@ pub(super) fn execute_from(
             change_column::execute(catalog, name, column, ty, context.search_path)
         }
         Statement::DropConstraint(name, constraint) => {
-            primary_key::drop(catalog, name, constraint, context)
+            if catalog
+                .tables
+                .get(&name.name)
+                .is_some_and(|t| t.checks.contains_key(&constraint))
+            {
+                checks::drop_check(catalog, name, constraint, context.search_path)
+            } else if catalog.has_children(&name.name) {
+                Err(SqlError::new(
+                    "0A000",
+                    "altering inherited constraints and defaults is not supported",
+                ))
+            } else {
+                primary_key::drop(catalog, name, constraint, context)
+            }
         }
         Statement::AddCheck(name, constraint, sql) => {
             checks::add(catalog, name, constraint, sql, context.search_path)

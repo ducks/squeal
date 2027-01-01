@@ -114,6 +114,14 @@ pub(super) fn columns(
 pub(super) fn validate(catalog: &Catalog) -> Result<()> {
     let invalid = || limit("invalid stored inheritance metadata");
     for (name, child) in &catalog.tables {
+        if child.checks.iter().any(|(label, sql)| {
+            child.constraint_oids.get(label).is_some_and(|id| !id.local)
+                && !child.parents.iter().any(|parent| {
+                    catalog.tables.get(parent).and_then(|t| t.checks.get(label)) == Some(sql)
+                })
+        }) {
+            return Err(invalid());
+        }
         if child.parents.is_empty() {
             if !child.inherited_slots.is_empty() || !child.declared_local.is_empty() {
                 return Err(invalid());
@@ -148,7 +156,14 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
                     .defaults
                     .values()
                     .all(defaults::StoredDefault::plain_random)
-                || !table.checks.is_empty()
+                || table.checks.iter().any(|(label, sql)| {
+                    !catalog.partitioned(parent)
+                        || child.checks.get(label) != Some(sql)
+                        || child
+                            .constraint_oids
+                            .get(label)
+                            .is_none_or(|id| id.local || id.no_inherit)
+                })
             {
                 return Err(invalid());
             }
