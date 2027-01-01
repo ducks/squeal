@@ -228,7 +228,33 @@ impl Parser<'_> {
             let mut functions = Vec::new();
             loop {
                 let name = self.relation_name()?;
-                let types = if self.is("(") {
+                let mut include_outputs = kind != RoutineKind::Function;
+                let types = if include_outputs && self.eat("(") {
+                    let mut types = Vec::new();
+                    let mut count = 0;
+                    if !self.eat(")") {
+                        loop {
+                            if count == crate::sql::routines::MAX_ARGS {
+                                return Err(SqlError::new("54000", "too many routine arguments"));
+                            }
+                            count += 1;
+                            let out = self.eat("out");
+                            if out || self.eat("in") || self.eat("inout") {
+                                include_outputs = false;
+                            }
+                            let ty = self.datatype()?;
+                            if !out {
+                                types.push(ty);
+                            }
+                            if self.eat(")") {
+                                break;
+                            }
+                            self.expect(",")?;
+                        }
+                    }
+                    include_outputs &= !types.is_empty();
+                    Some(types)
+                } else if self.is("(") {
                     Some(
                         self.function_arguments()?
                             .into_iter()
@@ -243,7 +269,11 @@ impl Parser<'_> {
                         crate::sql::base::Ddl::DropFunction(name, types),
                     )));
                 }
-                functions.push((name, types));
+                functions.push(RoutineTarget {
+                    name,
+                    inputs: types,
+                    include_outputs,
+                });
                 if !self.eat(",") {
                     break;
                 }
@@ -370,9 +400,11 @@ pub(in crate::sql) fn missing_signature(stmt: &Statement) -> Option<String> {
         Statement::Administration(Administration::Comparison(name, _), _) => {
             return Some(format!("operator {name}"));
         }
-        Statement::DropRoutine(kind, v) => {
-            (kind.name(), &v[0].0, v[0].1.as_deref().unwrap_or_default())
-        }
+        Statement::DropRoutine(kind, v) => (
+            kind.name(),
+            &v[0].name,
+            v[0].inputs.as_deref().unwrap_or_default(),
+        ),
         Statement::AggregateDdl(d) => {
             let aggregate::Ddl::Drop(name, args) = d.as_ref() else {
                 return None;

@@ -1783,8 +1783,14 @@ pub(super) fn execute_from(
         }
         Statement::DropRoutine(kind, functions) => {
             let mut staged = catalog.clone();
-            for (name, types) in functions {
-                staged.drop_routine(name, types.as_deref(), context.search_path, kind)?;
+            for target in functions {
+                staged.drop_routine_signature(
+                    target.name,
+                    target.inputs.as_deref(),
+                    context.search_path,
+                    kind,
+                    target.include_outputs,
+                )?;
             }
             *catalog = staged;
             Ok(Output::command(kind.drop_tag()))

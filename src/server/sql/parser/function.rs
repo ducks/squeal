@@ -99,7 +99,7 @@ impl Parser<'_> {
         let mut variadic = false;
         let args = self.parse_arguments(Some(&mut outputs), &mut variadic)?;
         let explicit = self.eat("returns");
-        if procedure && (explicit || !outputs.is_empty() || variadic) {
+        if procedure && (explicit || variadic) {
             return Err(SqlError::new("0A000", "unsupported procedure signature"));
         }
         if !procedure && outputs.is_empty() && !explicit {
@@ -138,7 +138,11 @@ impl Parser<'_> {
         let setof = table || explicit && self.eat("setof");
         let event = !table && explicit && self.eat("event_trigger");
         let result = if procedure {
-            Some(Type::Void)
+            Some(if outputs.is_empty() {
+                Type::Void
+            } else {
+                Type::Record
+            })
         } else if !explicit || table {
             derived
         } else if self.eat("record") {
@@ -150,7 +154,7 @@ impl Parser<'_> {
         } else {
             Some(self.datatype()?)
         };
-        if derived.is_some() && derived != result {
+        if !procedure && derived.is_some() && derived != result {
             return Err(SqlError::new(
                 "42P13",
                 "function result type must match OUT parameters",

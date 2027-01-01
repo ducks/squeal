@@ -550,6 +550,13 @@ pub enum StorageStrategy {
     Extended,
 }
 
+#[derive(Clone, Debug)]
+pub struct RoutineTarget {
+    pub name: RelationName,
+    pub inputs: Option<Vec<Type>>,
+    pub include_outputs: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoutineKind {
     Function,
@@ -611,7 +618,7 @@ pub enum Statement {
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
     Call(RelationName, Vec<Expr>),
-    DropRoutine(RoutineKind, Vec<(RelationName, Option<Vec<Type>>)>),
+    DropRoutine(RoutineKind, Vec<RoutineTarget>),
     CreateView(RelationName, Select, Vec<String>, bool, bool),
     DropView(RelationName, bool),
     Materialized(RelationName, Materialize),

@@ -16,9 +16,35 @@ pub(super) fn execute(
     let mut remaining = plpgsql::MAX_STATEMENTS;
     let mut bytes = 16 * 1024 * 1024usize;
     let mut staged = catalog.clone();
+    let mut output = Output::command("CALL");
     while let Some(command) = pending.pop() {
         let Statement::Call(name, args) = command else {
-            execute_with_notices(command, &mut staged, context, notices)?;
+            if output.is_query && pending.is_empty() {
+                let Statement::Select(query) = command else {
+                    return Err(SqlError::new("42P13", "expected final result query"));
+                };
+                let binding = EvaluationContext {
+                    enums: Some(staged.enum_types()),
+                    routines: Some(&staged.routines),
+                    ..context
+                };
+                let row = query
+                    .items
+                    .iter()
+                    .zip(&output.columns)
+                    .map(|(item, column)| {
+                        let Item::Expr(expr, _) = item else {
+                            unreachable!()
+                        };
+                        let value = bind::bind_with_context(expr, &[], binding.into())?;
+                        let result = bind::coerce_with_context(value, column.ty, binding.into())?;
+                        bind::evaluate(&result, &[], &[], binding)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                output.rows.push(row);
+            } else {
+                execute_with_notices(command, &mut staged, context, notices)?;
+            }
             continue;
         };
         let schema = staged.function_schema(&name, context.search_path)?;
@@ -59,13 +85,23 @@ pub(super) fn execute(
                 );
             }
         }
-        let (oid, args) = routines::bind_procedure(
+        let (oid, args, columns) = routines::bind_procedure(
             &name.to_string(),
             staged.routines.named(&schema, &name.name),
             inputs,
             binding.into(),
         )
         .map_err(|e| e.at(position))?;
+        if !columns.is_empty() {
+            if remaining != plpgsql::MAX_STATEMENTS {
+                return Err(SqlError::new(
+                    "0A000",
+                    "calling procedures with output arguments is not supported in SQL functions",
+                ));
+            }
+            output.is_query = true;
+            output.columns = columns;
+        }
         let def = &staged.routines.definitions[&oid];
         let sig = def.sql.as_ref().expect("bound procedure");
         if !sig.plpgsql && (context.role_oid.is_some_and(|id| id != 10) || context.restricted) {
@@ -134,7 +170,7 @@ pub(super) fn execute(
         pending.extend(body.into_iter().rev());
     }
     *catalog = staged;
-    Ok(Output::command("CALL"))
+    Ok(output)
 }
 
 #[cfg(test)]

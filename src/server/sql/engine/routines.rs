@@ -502,6 +502,16 @@ impl Catalog {
         path: super::super::SearchPath,
         target: RoutineKind,
     ) -> Result<()> {
+        self.drop_routine_signature(name, types, path, target, false)
+    }
+    pub(super) fn drop_routine_signature(
+        &mut self,
+        name: RelationName,
+        types: Option<&[Type]>,
+        path: super::super::SearchPath,
+        target: RoutineKind,
+        include_outputs: bool,
+    ) -> Result<()> {
         let kind = target.name();
         if name.schema.is_none() && path == super::super::SearchPath::Empty {
             return Err(SqlError::new(
@@ -522,7 +532,20 @@ impl Catalog {
                 .filter_map(|(id, d)| {
                     let procedure = d.sql.as_ref().is_some_and(|s| s.procedure);
                     types
-                        .map_or_else(|| acceptable(procedure), |t| t == d.types())
+                        .map_or_else(
+                            || acceptable(procedure),
+                            |t| {
+                                t == d.types()
+                                    || include_outputs
+                                        && d.sql.as_ref().is_some_and(|s| {
+                                            s.procedure
+                                                && s.declared_args()
+                                                    .into_iter()
+                                                    .map(|(_, ty, _)| ty)
+                                                    .eq(t.iter().copied())
+                                        })
+                            },
+                        )
                         .then_some(id)
                 });
             let aggregates = self.routines.aggregates.iter().filter_map(|(&id, agg)| {
@@ -551,11 +574,14 @@ impl Catalog {
             }
         })?;
         if ambiguous {
-            return Err(
-                SqlError::new("42725", format!("{kind} name \"{name}\" is not unique")).hint(
-                    format!("Specify the argument list to select the {kind} unambiguously."),
-                ),
-            );
+            let err = SqlError::new("42725", format!("{kind} name \"{name}\" is not unique"));
+            return Err(if types.is_none() {
+                err.hint(format!(
+                    "Specify the argument list to select the {kind} unambiguously."
+                ))
+            } else {
+                err
+            });
         }
         let procedure = self
             .routines
