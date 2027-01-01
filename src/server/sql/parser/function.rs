@@ -622,3 +622,106 @@ pub(in crate::sql) fn insert_block(
     }
     Ok(Some(commands))
 }
+
+pub(in crate::sql) enum DdlAction {
+    AlterColumnType,
+    DropDomain { cascade: bool },
+}
+
+pub(in crate::sql) struct DdlBlock {
+    pub target: RelationName,
+    pub action: DdlAction,
+    pub result: bool,
+    statement: String,
+    context: String,
+}
+
+impl DdlBlock {
+    pub(in crate::sql) fn statement(&self) -> Result<Statement> {
+        match self.action {
+            DdlAction::DropDomain { cascade } => {
+                Ok(Administration::DropDomain(self.target.clone(), cascade).statement())
+            }
+            DdlAction::AlterColumnType => parse(&self.statement),
+        }
+    }
+
+    pub(in crate::sql) fn with_context(&self, mut error: SqlError) -> SqlError {
+        error.position = None;
+        error.context = Some(match error.context {
+            Some(inner) => format!("{inner}\n{}", self.context).into(),
+            None => self.context.clone().into(),
+        });
+        error
+    }
+}
+
+// Retain the statement exactly as written for PL/pgSQL error context. DDL
+// resolves the relation at execution time, as it can be created later.
+pub(in crate::sql) fn ddl_block(
+    definition: &crate::sql::routines::Definition,
+) -> Result<Option<DdlBlock>> {
+    let mut p = statement_parser(&definition.body, None, crate::sql::SearchPath::Public)?;
+    if !p.eat("begin") || !(p.is("alter") || p.is("drop")) {
+        return Ok(None);
+    }
+    let start = p.tokens[p.cursor].position - 1;
+    let line = 1 + p.source[..start].iter().filter(|&&c| c == '\n').count();
+    let (target, action) = if p.eat("drop") {
+        p.expect("domain")?;
+        let name = p.relation_name()?;
+        let cascade = p.eat("cascade");
+        if !cascade {
+            p.eat("restrict");
+        }
+        (name, DdlAction::DropDomain { cascade })
+    } else {
+        p.expect("alter")?;
+        p.expect("table")?;
+        let name = p.relation_name()?;
+        p.expect("alter")?;
+        p.eat("column");
+        p.identifier()?;
+        p.expect("type")?;
+        p.datatype()?;
+        if p.eat("using") {
+            p.expr(0)?;
+        }
+        (name, DdlAction::AlterColumnType)
+    };
+    let statement: String = p.source[start..p.tokens[p.cursor - 1].end].iter().collect();
+    p.expect(";")?;
+    p.expect("return")?;
+    let result = p.eat("true");
+    if !result {
+        p.expect("false")?;
+    }
+    p.expect(";")?;
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.syntax());
+    }
+    let name = crate::sql::regclass::quote(&definition.name);
+    let qualified = if definition.schema == "public" {
+        name
+    } else {
+        format!("{}.{name}", crate::sql::regclass::quote(&definition.schema))
+    };
+    let types = definition
+        .types()
+        .iter()
+        .map(|ty| ty.display_name())
+        .collect::<Vec<_>>()
+        .join(",");
+    let context = format!(
+        "SQL statement \"{statement}\"\nPL/pgSQL function {qualified}({types}) line {line} at SQL statement"
+    );
+    Ok(Some(DdlBlock {
+        target,
+        action,
+        result,
+        statement,
+        context,
+    }))
+}

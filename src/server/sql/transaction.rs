@@ -1175,16 +1175,14 @@ impl Session {
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         for command in call.commands {
             if let Err(error) = Box::pin(self.execute_statement(command)).await {
-                *failure = Some(error);
-                return Ok((void_result(call.label, None), None));
+                *failure = Some(match &call.ddl {
+                    Some(block) => block.with_context(error),
+                    None => error,
+                });
+                return Ok((command_result(call.label, call.ty, None), None));
             }
         }
-        let value = if call.plpgsql {
-            super::Value::Text(String::new())
-        } else {
-            super::Value::Null
-        };
-        let output = void_result(call.label, Some(value));
+        let output = command_result(call.label, call.ty, Some(call.value));
         if idle {
             super::encoding::check_output(&output, self.client_encoding(), self.command_context())?;
             self.sync().await?;
@@ -2304,7 +2302,9 @@ impl Session {
 struct TableCall {
     commands: Vec<Statement>,
     label: String,
-    plpgsql: bool,
+    ty: super::Type,
+    value: super::Value,
+    ddl: Option<super::routines::DdlBlock>,
 }
 
 fn table_call(
@@ -2318,11 +2318,14 @@ fn table_call(
     let [parser::Item::Expr(expr, alias)] = query.items.as_slice() else {
         return Ok(None);
     };
-    let parser::ExprKind::Call(name, args) = &expr.kind else {
-        return Ok(None);
+    let (schema, name, args) = match &expr.kind {
+        parser::ExprKind::Call(name, args) => ("public", name, args),
+        parser::ExprKind::RoutineCall(name, args) => {
+            (name.schema.as_deref().unwrap_or("public"), &name.name, args)
+        }
+        _ => return Ok(None),
     };
-    if !args.is_empty()
-        || !query.sources.is_empty()
+    if !query.sources.is_empty()
         || !query.memberships.is_empty()
         || !query.unions.is_empty()
         || query.distinct
@@ -2338,6 +2341,61 @@ fn table_call(
         return Ok(None);
     }
     let registry = catalog.routine_registry();
+    // Resolve overloads through the normal binder. Only intercept calls
+    // that may need mutable access to the catalog.
+    let mut has_ddl = false;
+    for (_, routine) in registry.named(schema, name) {
+        if routine
+            .sql
+            .as_ref()
+            .is_some_and(|sig| sig.args.len() == args.len())
+            && routine.ddl_block()?.is_some()
+        {
+            has_ddl = true;
+            break;
+        }
+    }
+    if has_ddl {
+        use super::bind;
+        let context = super::EvaluationContext {
+            enums: Some(catalog.enum_types()),
+            routines: Some(registry),
+            ..context
+        };
+        let bound = bind::bind_with_context(expr, &[], context.into())?;
+        let bind::Kind::SqlCall(call, values) = bound.kind else {
+            return Ok(None);
+        };
+        let definition = &registry.definitions[&call.oid];
+        let Some(block) = definition.ddl_block()? else {
+            return Ok(None);
+        };
+        let mut null = false;
+        for value in values {
+            if !super::routines::scalar(&value) {
+                return Err(SqlError::new("0A000", "unsupported DDL function argument"));
+            }
+            null |= bind::evaluate(&value, &[], &[], context)? == super::Value::Null;
+        }
+        let (commands, value) = if null && definition.sql.as_ref().is_some_and(|s| s.strict) {
+            (Vec::new(), super::Value::Null)
+        } else {
+            (
+                vec![block.statement().map_err(|e| block.with_context(e))?],
+                super::Value::Bool(block.result),
+            )
+        };
+        return Ok(Some(TableCall {
+            commands,
+            label: alias.clone().unwrap_or(bound.label),
+            ty: super::Type::Bool,
+            value,
+            ddl: Some(block),
+        }));
+    }
+    if !args.is_empty() || !matches!(expr.kind, parser::ExprKind::Call(..)) {
+        return Ok(None);
+    }
     let Some(oid) = registry.resolve_signature("public", name, &[]) else {
         return Ok(None);
     };
@@ -2346,17 +2404,23 @@ fn table_call(
     Ok(commands.map(|commands| TableCall {
         commands,
         label: alias.clone().unwrap_or_else(|| name.clone()),
-        plpgsql: routine.sql.as_ref().is_some_and(|sql| sql.plpgsql),
+        ty: super::Type::Void,
+        value: if routine.sql.as_ref().is_some_and(|sql| sql.plpgsql) {
+            super::Value::Text(String::new())
+        } else {
+            super::Value::Null
+        },
+        ddl: None,
     }))
 }
 
-fn void_result(name: String, value: Option<super::Value>) -> Output {
+fn command_result(name: String, ty: super::Type, value: Option<super::Value>) -> Output {
     let mut result = Output::command("SELECT 1");
     result.is_query = true;
     result.columns.push(super::bind::Column {
         qualifier: None,
         name,
-        ty: super::Type::Void,
+        ty,
     });
     if let Some(value) = value {
         result.rows.push(vec![value]);

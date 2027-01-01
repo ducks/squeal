@@ -1,0 +1,15 @@
+what = "Compile a PL/pgSQL function containing one domain or column DDL command and a boolean return."
+why = "A domain constraint can call a routine during statistics import."
+how = "Parse names and statement boundaries, retain source context and expose the operation to a mutable caller."
+backup = "Reject unsupported commands and scalar evaluation without a mutable catalog."
+[context]
+id = "627-routine-ddl"
+status = "complete"
+branch = "feat/routine-ddl-627"
+depends_on = ["625-column-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql"]
+acceptance = ["Validate DDL function registration, stored source, context and restart."]
+validation = ["cargo build --bin squeal","python3 tests/routine_ddl.py","make lint"]
+evidence = ["docs/ROUTINE-DDL.md"]
