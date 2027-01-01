@@ -438,6 +438,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/current_tid.py
 	python3 tests/full_join_conditions.py
 	python3 tests/hash_partitions.py
+	python3 tests/hash_routing.py
 	python3 tests/materialized_views.py
 	python3 tests/mixed_joins.py
 	python3 tests/partition_keys.py

@@ -230,10 +230,12 @@ impl Catalog {
     fn scan_path<'a>(&'a self, mut child: &'a str, root: &str) -> Vec<ScanBound<'a>> {
         let mut path = Vec::new();
         while child != root && path.len() < self.partitions.children.len() {
-            let Some((parent, lower, _)) = self.partitions.children.get(child) else {
+            let Some((parent, lower, upper)) = self.partitions.children.get(child) else {
                 break;
             };
-            let bound = if self.partitions.defaults.contains(child) {
+            let bound = if self.partitions.roots.contains_key(parent) {
+                ScanBound::Number(*upper) // hash remainder
+            } else if self.partitions.defaults.contains(child) {
                 ScanBound::Default
             } else if let Some(tuple) = self.partitions.tuple_bounds.get(child) {
                 ScanBound::Tuple(&tuple.lower)
@@ -264,7 +266,7 @@ pub(super) fn source<'a>(
         Vec::new()
     } else {
         let mut children = catalog.descendants(name);
-        if catalog.partitioned(name) && !catalog.partitions.roots.contains_key(name) {
+        if catalog.partitioned(name) {
             children.sort_by_cached_key(|child| catalog.scan_path(child, name));
         }
         children

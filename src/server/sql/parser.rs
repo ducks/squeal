@@ -7964,8 +7964,7 @@ impl Parser<'_> {
                     || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
                     || !options.parents.is_empty()
                     || !options.like.is_empty()
-                    || options.primary.is_some()
-                        && (!options.hash_ops.is_empty() || options.deferred_primary)
+                    || options.primary.is_some() && options.deferred_primary
                 {
                     return Err(SqlError::new(
                         "0A000",
