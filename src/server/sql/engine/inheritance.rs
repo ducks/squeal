@@ -422,7 +422,13 @@ fn recovery_rejects_invalid_parentage() {
 // Administration stages the entire hierarchy in one catalog snapshot. Validate
 // ownership and dependencies for each affected relation before publishing it.
 impl Catalog {
-    fn column_target(&self, name: &str, actor: u32, typed_error: &str) -> Result<&Table> {
+    fn column_target(
+        &self,
+        name: &str,
+        actor: u32,
+        adding: bool,
+        typed_error: &str,
+    ) -> Result<&Table> {
         self.check_relation_owner(actor, name, "table")?;
         let table = self
             .tables
@@ -432,8 +438,8 @@ impl Catalog {
             return Err(SqlError::new("42809", typed_error));
         }
         if self.materialized(name)
-            || self.partitioned(name)
-            || table.parents.iter().any(|p| self.partitioned(p))
+            || (!adding
+                && (self.partitioned(name) || table.parents.iter().any(|p| self.partitioned(p))))
             || !table.triggers.is_empty()
             || !table.rules.is_empty()
         {
@@ -453,7 +459,7 @@ impl Catalog {
         only: bool,
         actor: u32,
     ) -> Result<()> {
-        self.column_target(root, actor, "cannot rename column of typed table")?;
+        self.column_target(root, actor, false, "cannot rename column of typed table")?;
         if system_column(old) {
             return Err(SqlError::new(
                 "0A000",
@@ -477,7 +483,8 @@ impl Catalog {
         targets.push(root.to_owned());
         let affected: BTreeSet<_> = targets.iter().collect();
         for name in &targets {
-            let table = self.column_target(name, actor, "cannot rename column of typed table")?;
+            let table =
+                self.column_target(name, actor, false, "cannot rename column of typed table")?;
             if !table.columns.iter().any(|c| c.name == old) {
                 return Err(SqlError::new(
                     "42703",
@@ -541,8 +548,12 @@ impl Catalog {
             if name != root {
                 children.insert(name.clone());
             }
-            let table = self.column_target(&name, actor, "cannot add column to typed table")?;
+            let table =
+                self.column_target(&name, actor, true, "cannot add column to typed table")?;
             self.require_no_view_dependents(&name)?;
+            if name == root && table.parents.iter().any(|p| self.partitioned(p)) {
+                return Err(SqlError::new("42809", "cannot add column to a partition"));
+            }
             if let Some(existing) = table.columns.iter().find(|c| c.name == column) {
                 if name == root {
                     return Err(duplicate(root, column));
@@ -563,7 +574,7 @@ impl Catalog {
                 // diamond only the first incoming edge needs to recurse.
                 continue;
             }
-            if table.columns.len() >= MAX_COLUMNS {
+            if table.columns.len() >= MAX_COLUMNS || table.attribute_count() >= 1600 {
                 return Err(limit("catalog capacity exceeded"));
             }
             let start = pending.len();

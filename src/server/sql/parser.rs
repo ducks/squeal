@@ -6146,7 +6146,7 @@ impl Parser<'_> {
                 return Ok(Administration::Owner(name, self.identifier()?).statement());
             }
             if self.eat("drop") {
-                if self.eat("column") {
+                if self.eat("column") || !self.is("constraint") {
                     let column = self.identifier()?;
                     self.eat("restrict");
                     return Ok(Statement::ChangeColumn(name, column, None));
@@ -6157,11 +6157,26 @@ impl Parser<'_> {
                 return Ok(Statement::DropConstraint(name, constraint));
             }
             if self.eat("add") {
-                if self.eat("column") {
+                if self.eat("column")
+                    || ![
+                        "constraint",
+                        "not",
+                        "check",
+                        "foreign",
+                        "unique",
+                        "primary",
+                        "exclude",
+                    ]
+                    .iter()
+                    .any(|word| self.is(word))
+                {
                     let column = self.identifier()?;
-                    return Ok(
-                        RoleCommand::AddColumn(name, column, self.datatype()?, only).statement()
-                    );
+                    let ty = self.datatype()?;
+                    let required = self.eat("not");
+                    if required {
+                        self.expect("null")?;
+                    }
+                    return Ok(RoleCommand::AddColumn(name, column, ty, only, required).statement());
                 }
                 let constraint = if self.eat("constraint") {
                     Some(self.identifier()?)

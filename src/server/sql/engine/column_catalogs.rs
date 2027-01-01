@@ -337,6 +337,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         primary_key: None,
         parents: Vec::new(),
         inherited_slots: Vec::new(),
+        dropped_slots: Vec::new(),
         declared_local: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
@@ -449,7 +450,7 @@ pub(super) fn attribute_count(catalog: &Catalog, name: &str, oid: u32, kind: u8)
             .find(|e| e.oid == oid)
             .map(|e| &e.table)
             .or_else(|| catalog.tables.get(name))
-            .map_or(0, |t| t.columns.len() as i64),
+            .map_or(0, |t| t.attribute_count() as i64),
     }
 }
 
@@ -509,6 +510,61 @@ fn auxiliary_columns(catalog: &Catalog) -> BTreeMap<u32, (u8, Vec<Column>)> {
     extra
 }
 
+type Layout = (i64, bool, u8, u8);
+fn layouts(catalog: &Catalog) -> Result<BTreeMap<i64, Layout>> {
+    use Value::{Bool as B, Byte as C, Integer as I};
+    let types = super::table(catalog, &RelationName::new(None, "pg_type".into()))?;
+    Ok(types
+        .rows
+        .iter()
+        .filter_map(|r| match (&r[0], &r[12], &r[15], &r[16], &r[17]) {
+            (I(oid), I(len), B(byval), C(align), C(storage)) => {
+                Some((*oid, (*len, *byval, *align, *storage)))
+            }
+            _ => None,
+        })
+        .collect())
+}
+fn layout(layouts: &BTreeMap<i64, Layout>, ty: Type) -> Result<Layout> {
+    layouts
+        .get(&i64::from(ty.oid()))
+        .copied()
+        .or_else(|| {
+            // Array wrappers can lack their own registered pg_type entry.
+            // Their alignment follows the element's double-word requirement.
+            let Type::Array(element) = ty else {
+                return None;
+            };
+            let (_, _, align, _) = layouts.get(&i64::from(element.ty().oid()))?;
+            Some((-1, false, if *align == b'd' { b'd' } else { b'i' }, b'x'))
+        })
+        .ok_or_else(|| {
+            SqlError::new(
+                "0A000",
+                format!("unsupported attribute layout for {}", ty.name()),
+            )
+        })
+}
+pub(super) fn dropped(catalog: &Catalog, t: &Table, i: usize) -> Result<change_column::Dropped> {
+    let ty = t.columns[i].ty;
+    let (len, byval, align, storage) = layout(&layouts(catalog)?, ty)?;
+    let storage = if t.plain(i) {
+        b'p'
+    } else if t.external(i) {
+        b'e'
+    } else {
+        storage
+    };
+    Ok(change_column::Dropped {
+        slot: t.physical_slot(i),
+        len,
+        byval,
+        align,
+        storage,
+        collation: system_catalogs::collation(ty),
+    })
+}
+
 fn attributes(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
@@ -557,17 +613,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ],
         )?;
     }
-    let types = super::table(catalog, &RelationName::new(None, "pg_type".into()))?;
-    let layouts: BTreeMap<_, _> = types
-        .rows
-        .iter()
-        .filter_map(|r| match (&r[0], &r[12], &r[15], &r[16], &r[17]) {
-            (I(oid), I(len), B(byval), C(align), C(storage)) => {
-                Some((*oid, (*len, *byval, *align, *storage)))
-            }
-            _ => None,
-        })
-        .collect();
+    let layouts = layouts(catalog)?;
     let extras = auxiliary_columns(catalog);
     for (name, oid) in catalog
         .relation_oids
@@ -625,26 +671,45 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
         } else {
             None
         };
-        for (i, column) in columns.iter().enumerate() {
+        let dropped = table.map_or(&[][..], |t| t.dropped_slots.as_slice());
+        let mut removed = 0;
+        for slot in 0..columns.len() + dropped.len() {
+            if let Some(d) = dropped.get(removed).filter(|d| d.slot == slot) {
+                let num = (slot + 1) as i64;
+                append(
+                    &mut rows,
+                    &mut bytes,
+                    vec![
+                        I(oid.into()),
+                        Value::Text(format!("........pg.dropped.{num}........")),
+                        I(0),
+                        I(d.len),
+                        I(num),
+                        I(0),
+                        I(-1),
+                        B(false),
+                        B(false),
+                        C(0),
+                        C(0),
+                        B(true),
+                        I(d.collation.into()),
+                        Value::Null,
+                        C(d.storage),
+                        Value::Null,
+                        C(0),
+                        I(0),
+                        B(true),
+                        C(d.align),
+                        B(d.byval),
+                    ],
+                )?;
+                removed += 1;
+                continue;
+            }
+            let i = slot - removed;
+            let column = &columns[i];
             let ty = column.ty;
-            let (len, byval, align, storage) = layouts
-                .get(&i64::from(ty.oid()))
-                .copied()
-                .or_else(|| {
-                    // Array wrappers can lack their own registered pg_type entry.
-                    // Their alignment follows the element's double-word requirement.
-                    let Type::Array(element) = ty else {
-                        return None;
-                    };
-                    let (_, _, align, _) = layouts.get(&i64::from(element.ty().oid()))?;
-                    Some((-1, false, if *align == b'd' { b'd' } else { b'i' }, b'x'))
-                })
-                .ok_or_else(|| {
-                    SqlError::new(
-                        "0A000",
-                        format!("unsupported attribute layout for {}", ty.name()),
-                    )
-                })?;
+            let (len, byval, align, storage) = layout(&layouts, ty)?;
             let inherited = table.map_or(0, |t| {
                 t.parents
                     .iter()
@@ -657,7 +722,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             });
             let local =
                 inherited == 0 || table.is_some_and(|t| t.declared_local.contains(&(i as u8)));
-            let number = privileges::attribute_number(name, &column.name, i)?;
+            let number = privileges::attribute_number(name, &column.name, slot)?;
             let required = matches!(kind, Some(b't' | b'S'))
                 || (i == 0 && super::super::regclass::oid_index(name).is_some())
                 || table.is_some_and(|t| t.not_null.contains(&i));
@@ -764,7 +829,7 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
                             .into(),
                     ),
                     Value::Integer((*oid).into()),
-                    Value::Integer((i + 1) as i64),
+                    Value::Integer((table.physical_slot(i) + 1) as i64),
                     expression,
                 ],
             )?;
@@ -884,7 +949,11 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             let index_oid = identity(index)?;
             let vector = attributes
                 .iter()
-                .map(usize::to_string)
+                .map(|&a| {
+                    a.checked_sub(1)
+                        .map_or(0, |i| table.physical_slot(i) + 1)
+                        .to_string()
+                })
                 .collect::<Vec<_>>()
                 .join(" ");
             append(

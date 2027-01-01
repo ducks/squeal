@@ -82,6 +82,7 @@ impl Table {
                 .map(attribute_stats::Entry::bytes)
                 .sum::<usize>()
             + self.inherited_slots.len()
+            + self.dropped_slots.len() * 128
             + self.declared_local.len()
             + self
                 .null_counts

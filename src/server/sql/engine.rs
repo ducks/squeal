@@ -436,6 +436,8 @@ struct Table {
     // Physical slots in merged parent order, omitted for a prefix layout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inherited_slots: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dropped_slots: Vec<change_column::Dropped>,
     // Explicitly declared physical slots on an INHERITS child. A local
     // column can also be inherited from one or more immediate parents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1056,6 +1058,7 @@ impl Catalog {
                 return Err(limit("stored catalog exceeds memory budget"));
             }
             table.validate_not_null_names()?;
+            table.validate_dropped()?;
 
             triggers::validate(self, table)?;
             rules::validate(self, name, table)?;
@@ -2647,6 +2650,7 @@ pub(super) fn execute_from(
                     primary_key: None,
                     parents,
                     inherited_slots: Vec::new(),
+                    dropped_slots: Vec::new(),
                     declared_local: columns
                         .iter()
                         .enumerate()

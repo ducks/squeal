@@ -1,0 +1,15 @@
+what = "Preserve physical attribute numbers after DROP and ADD COLUMN."
+why = "PostgreSQL insert.sql attaches leaves with previously dropped partition key columns."
+how = "Persist sorted dropped attribute layouts, project logical slots to attnums, stage ADD with NOT NULL and retain dense rows."
+backup = "Reject unsupported dependencies and invalid persisted layouts explicitly."
+[context]
+id = "679-dropped-columns"
+status = "complete"
+branch = "feat/dropped-columns-679"
+depends_on = ["672-attach-range"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/commands/tablecmds.c","src/backend/catalog/heap.c"]
+acceptance = ["Compare changed schemas, attachment, catalog rows, rollback and restart against PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/dropped_columns.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/DROPPED-COLUMNS.md"]

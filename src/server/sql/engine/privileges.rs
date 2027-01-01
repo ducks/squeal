@@ -411,7 +411,12 @@ fn column_numbers(catalog: &Catalog, name: &str) -> Result<BTreeMap<String, i16>
         .iter()
         .enumerate()
         .filter(|(_, c)| name != "pg_proc" || c.name != "tableoid")
-        .map(|(i, c)| Ok((c.name.clone(), attribute_number(name, &c.name, i)?)))
+        .map(|(i, c)| {
+            Ok((
+                c.name.clone(),
+                attribute_number(name, &c.name, table.physical_slot(i))?,
+            ))
+        })
         .collect()
 }
 
