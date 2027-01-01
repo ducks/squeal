@@ -200,11 +200,14 @@ impl Privileges {
                 self.role_change(r, opts, false)
             }
             RenameRole(name, _) => self.require_admin(r, name, "rename"),
-            DropRole(name, _) => {
-                if self.roles.get(name).is_some_and(|t| t.oid == actor) {
-                    return Err(SqlError::new("55006", "current user cannot be dropped"));
+            DropRole(names, _) => {
+                for name in names {
+                    if self.roles.get(name).is_some_and(|t| t.oid == actor) {
+                        return Err(SqlError::new("55006", "current user cannot be dropped"));
+                    }
+                    self.require_admin(r, name, "drop")?;
                 }
-                self.require_admin(r, name, "drop")
+                Ok(())
             }
             Owner(..) | RangeOwner(..) | RangeUsage(..) => Ok(()),
             RoleCommand(command) => match command.as_ref() {

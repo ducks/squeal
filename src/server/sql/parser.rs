@@ -1,8 +1,10 @@
 pub(in crate::sql) mod aggregate;
+mod drop_statement;
 mod support_function;
 mod write_rule;
 use super::relation::RelationName;
 use super::types::*;
+pub(super) use drop_statement::{missing_signature, missing_target};
 pub(super) mod administration;
 mod anonymous;
 mod casts;
@@ -640,6 +642,7 @@ pub enum Statement {
         Option<Box<Conflict>>,
         Vec<Select>,
     ),
+    ConditionalDrop(Box<Statement>, &'static str),
     Drop(Vec<RelationName>, bool),
     DropSequence(RelationName),
     CopyFrom(
@@ -6515,7 +6518,7 @@ impl Parser<'_> {
         }
         if self.eat("create") {
             if self.is("server") || self.is("foreign") {
-                return self.foreign_command(true);
+                return self.foreign_command(true, &mut None);
             }
             if self.eat("collation") {
                 let name = self.identifier()?;
@@ -8162,179 +8165,7 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
-            if self.is("server") || self.is("foreign") {
-                return self.foreign_command(false);
-            }
-            if self.eat("database") {
-                return Ok(RoleCommand::DropDatabase(self.identifier()?).statement());
-            }
-            if self.eat("owned") {
-                self.expect("by")?;
-                let mut roles = vec![self.identifier()?];
-                while self.eat(",") {
-                    roles.push(self.identifier()?);
-                }
-                self.eat("restrict");
-                return Ok(RoleCommand::DropOwned(roles).statement());
-            }
-            if self.eat("materialized") {
-                self.expect("view")?;
-                return Ok(Statement::Materialized(
-                    self.relation_name()?,
-                    Materialize::Drop,
-                ));
-            }
-            if self.eat("schema") {
-                let name = self.identifier()?;
-                let cascade = self.eat("cascade");
-                if !cascade {
-                    self.eat("restrict");
-                }
-                return Ok(
-                    Administration::Schema(Box::new(SchemaCommand::Drop(name, cascade)))
-                        .statement(),
-                );
-            }
-            if self.eat("event") {
-                return self.login_trigger("drop");
-            }
-            if self.eat("role") || self.eat("user") || self.eat("group") {
-                let missing_ok = self.eat("if");
-                if missing_ok {
-                    self.expect("exists")?;
-                }
-                let name = self.identifier()?;
-                while self.eat(",") {
-                    if self.identifier()? != name {
-                        return Err(self.fail("multiple distinct role drops are unsupported"));
-                    }
-                }
-                return Ok(Administration::DropRole(name, missing_ok).statement());
-            }
-            if self.eat("domain") {
-                let name = self.relation_name()?;
-                let cascade = self.eat("cascade");
-                if !cascade {
-                    self.eat("restrict");
-                }
-                return Ok(Administration::DropDomain(name, cascade).statement());
-            }
-            if self.eat("operator") {
-                return self.domain_equality(false);
-            }
-            if self.eat("tablespace") {
-                return Ok(Statement::DropTablespace(self.identifier()?));
-            }
-            if self.eat("collation") {
-                return Ok(Statement::Collation(self.identifier()?, None));
-            }
-            if self.eat("rule") {
-                let name = self.identifier()?;
-                self.expect("on")?;
-                return Ok(Statement::WriteRule(name, self.relation_name()?, None));
-            }
-            if self.eat("trigger") {
-                let name = self.identifier()?;
-                self.expect("on")?;
-                let table = self.relation_name()?;
-                self.eat("restrict");
-                return Ok(Statement::DropTrigger(name, table));
-            }
-            if self.eat("index") {
-                let name = self.relation_name()?;
-                self.eat("restrict");
-                return Ok(Statement::DropIndex(name));
-            }
-            if self.eat("view") {
-                let name = self.relation_name()?;
-                let cascade = self.eat("cascade");
-                if !cascade {
-                    self.eat("restrict");
-                }
-                return Ok(Statement::DropView(name, cascade));
-            }
-            if self.eat("aggregate") {
-                return self.drop_aggregate();
-            }
-            if self.eat("function") {
-                let mut functions = Vec::new();
-                loop {
-                    let name = self.relation_name()?;
-                    let types = if self.is("(") {
-                        Some(
-                            self.function_arguments()?
-                                .into_iter()
-                                .map(|(_, ty)| ty)
-                                .collect(),
-                        )
-                    } else {
-                        None
-                    };
-                    if functions.is_empty() && self.eat("cascade") {
-                        return Ok(Statement::CastDdl(Box::new(
-                            super::base::Ddl::DropFunction(name, types),
-                        )));
-                    }
-                    functions.push((name, types));
-                    if !self.eat(",") {
-                        break;
-                    }
-                }
-                self.eat("restrict");
-                return Ok(Statement::DropFunction(functions));
-            }
-            if self.eat("cast") {
-                return self.cast_ddl(true);
-            }
-            if self.eat("type") {
-                if self.is("if") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "DROP TYPE IF EXISTS is not supported",
-                    ));
-                }
-                let name = self.relation_name()?;
-                if !self.enums.is_some_and(|types| {
-                    types
-                        .resolve(name.schema.as_deref(), &name.name)
-                        .is_some_and(|id| {
-                            types.base.types.contains_key(&id)
-                                || types.base.composites.contains_key(&id)
-                        })
-                }) {
-                    self.eat("restrict");
-                    return Ok(Statement::ChangeEnum(name, EnumChange::Drop));
-                }
-                let cascade = self.eat("cascade");
-                if !cascade {
-                    self.eat("restrict");
-                }
-                return Ok(Statement::CastDdl(Box::new(super::base::Ddl::DropType(
-                    name, cascade,
-                ))));
-            }
-            if self.eat("sequence") {
-                if self.is("if") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "DROP SEQUENCE IF EXISTS is not supported",
-                    ));
-                }
-                return Ok(Statement::DropSequence(self.relation_name()?));
-            }
-            self.expect("table")?;
-            let mut names = vec![self.relation_name()?];
-            while self.eat(",") {
-                if names.len() >= 1024 {
-                    return Err(SqlError::new("54000", "too many DROP TABLE targets"));
-                }
-                names.push(self.relation_name()?);
-            }
-            let cascade = self.eat("cascade");
-            if !cascade {
-                self.eat("restrict");
-            }
-            return Ok(Statement::Drop(names, cascade));
+            return self.drop_statement();
         }
         // Some valid SQL commands have no statement parser yet. Keep those
         // distinct from spellings that cannot begin an SQL statement.
@@ -9533,6 +9364,7 @@ pub(super) fn validate_enum_references(
     enums: &super::enums::Registry,
 ) -> Result<()> {
     match statement {
+        Statement::ConditionalDrop(inner, _) => validate_enum_references(inner, enums),
         Statement::LockRows(select)
         | Statement::CreateAs(_, _, select, ..)
         | Statement::InsertSelect(_, _, select, _, _) => {

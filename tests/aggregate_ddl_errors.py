@@ -57,10 +57,12 @@ def observe(port, native=False):
             for sql in ["CREATE AGGREGATE test " + declaration, "DROP AGGREGATE test" + signature]:
                 events = query(client, sql)
                 assert error_code(events) is None, (sql, events)
+        events = query(client, "DROP AGGREGATE IF EXISTS test(int)")
+        assert error_code(events) is None, events
+        assert any(e["tag"] == "N" for e in events), events
         if native:
             for sql in [
                 'DROP AGGREGATE sum(int)',
-                'DROP AGGREGATE IF EXISTS test(int)',
             ]:
                 events = query(client, sql)
                 assert error_code(events) == '0A000', (sql, events)

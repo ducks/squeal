@@ -508,11 +508,20 @@ impl Catalog {
                 return Err(SqlError::new(
                     "42725",
                     format!("function name \"{name}\" is not unique"),
-                ));
+                )
+                .hint("Specify the argument list to select the function unambiguously."));
             }
             first.map(|(oid, _)| oid)
         }
-        .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
+        .ok_or_else(|| {
+            let args = types
+                .unwrap_or_default()
+                .iter()
+                .map(|t| t.display_name())
+                .collect::<Vec<_>>()
+                .join(", ");
+            SqlError::new("42883", format!("function {name}({args}) does not exist"))
+        })?;
         if self
             .routines
             .aggregates

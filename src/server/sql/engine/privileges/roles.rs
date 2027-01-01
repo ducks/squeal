@@ -520,180 +520,184 @@ impl Catalog {
 
                 "CREATE ROLE"
             }
-            DropRole(name, missing_ok) => {
-                if name == user {
-                    return Err(SqlError::new("55006", "current user cannot be dropped"));
-                }
-                let acl = &mut candidate.namespaces.acls;
-                let Some(role) = acl.roles.remove(&name) else {
-                    let message = format!("role \"{name}\" does not exist");
-                    if missing_ok {
-                        notices.push(crate::sql::SqlError::new(
-                            "00000",
-                            format!("{message}, skipping"),
-                        ));
-                        return Ok(Output::command("DROP ROLE"));
+            DropRole(names, missing_ok) => {
+                for name in names {
+                    if name == user {
+                        return Err(SqlError::new("55006", "current user cannot be dropped"));
                     }
-                    return Err(SqlError::new("42704", message));
-                };
-                for r in acl.roles.values_mut() {
-                    r.memberships.remove(&role.oid);
-                }
-                let acl = &candidate.namespaces.acls;
-                let mut dependency = Vec::new();
-                if role.database.is_some() {
-                    dependency.push(format!(
-                        "privileges for database {}",
-                        candidate.database_name
-                    ));
-                }
-                for (name, oid) in &candidate.relation_oids {
-                    if acl.table_rights.get(oid).is_some_and(|list| {
-                        list.iter()
-                            .any(|g| g.grantor == role.oid || g.grantee == role.oid)
-                    }) {
-                        dependency.push(format!("privileges for table {}", regclass::quote(name)));
+                    let acl = &mut candidate.namespaces.acls;
+                    let Some(role) = acl.roles.remove(&name) else {
+                        let message = format!("role \"{name}\" does not exist");
+                        if missing_ok {
+                            notices.push(crate::sql::SqlError::new(
+                                "00000",
+                                format!("{message}, skipping"),
+                            ));
+                            continue;
+                        }
+                        return Err(SqlError::new("42704", message));
+                    };
+                    for r in acl.roles.values_mut() {
+                        r.memberships.remove(&role.oid);
                     }
-                }
-                for &(creator, schema, recipient) in &acl.defaults {
-                    if creator == role.oid || recipient == role.oid {
-                        let creator_name = if creator == role.oid {
-                            &name
-                        } else {
-                            acl.roles
-                                .iter()
-                                .find(|(_, r)| r.oid == creator)
-                                .map_or(&name, |(n, _)| n)
-                        };
-                        let kind = if creator == role.oid {
-                            "owner of"
-                        } else {
-                            "privileges for"
-                        };
-                        let schema_name = candidate
-                            .namespaces
-                            .grants()
-                            .into_keys()
-                            .find(|n| candidate.namespaces.oid(n) == Some(schema))
-                            .ok_or_else(|| limit("invalid default grant schema"))?;
-                        dependency.push(format!("{kind} default privileges on new relations belonging to role {creator_name} in schema {schema_name}"));
-                    }
-                }
-                for schema in candidate.namespaces.grants().into_keys() {
-                    if candidate
-                        .namespaces
-                        .oid(&schema)
-                        .is_some_and(|oid| acl.schema_owner(oid) == role.oid)
-                    {
-                        dependency.push(format!("owner of schema {}", regclass::quote(&schema)));
-                    }
-                }
-                for (&oid, &owner) in &acl.owners {
-                    if owner != role.oid {
-                        continue;
-                    }
-                    if let Some(f) = candidate.routines.definitions.get(&oid) {
-                        let args = f
-                            .types()
-                            .iter()
-                            .map(|t| t.name())
-                            .collect::<Vec<_>>()
-                            .join(", ");
+                    let acl = &candidate.namespaces.acls;
+                    let mut dependency = Vec::new();
+                    if role.database.is_some() {
                         dependency.push(format!(
-                            "owner of function {}({args})",
-                            regclass::quote(&f.name)
+                            "privileges for database {}",
+                            candidate.database_name
                         ));
-                    } else if let Some(t) = candidate.enum_types().definitions.get(&oid) {
-                        dependency.push(format!("owner of type {}", regclass::quote(&t.name)));
-                    } else if let Some((name, _)) =
-                        candidate.relation_oids.iter().find(|(_, id)| **id == oid)
-                    {
-                        let kind = if candidate.views.contains_key(name) {
-                            "view"
-                        } else if candidate.sequences.contains_key(name) {
-                            "sequence"
-                        } else {
-                            "table"
-                        };
-                        dependency.push(format!("owner of {kind} {}", regclass::quote(name)));
                     }
-                }
-                if !dependency.is_empty() {
-                    return Err(SqlError::new(
+                    for (name, oid) in &candidate.relation_oids {
+                        if acl.table_rights.get(oid).is_some_and(|list| {
+                            list.iter()
+                                .any(|g| g.grantor == role.oid || g.grantee == role.oid)
+                        }) {
+                            dependency
+                                .push(format!("privileges for table {}", regclass::quote(name)));
+                        }
+                    }
+                    for &(creator, schema, recipient) in &acl.defaults {
+                        if creator == role.oid || recipient == role.oid {
+                            let creator_name = if creator == role.oid {
+                                &name
+                            } else {
+                                acl.roles
+                                    .iter()
+                                    .find(|(_, r)| r.oid == creator)
+                                    .map_or(&name, |(n, _)| n)
+                            };
+                            let kind = if creator == role.oid {
+                                "owner of"
+                            } else {
+                                "privileges for"
+                            };
+                            let schema_name = candidate
+                                .namespaces
+                                .grants()
+                                .into_keys()
+                                .find(|n| candidate.namespaces.oid(n) == Some(schema))
+                                .ok_or_else(|| limit("invalid default grant schema"))?;
+                            dependency.push(format!("{kind} default privileges on new relations belonging to role {creator_name} in schema {schema_name}"));
+                        }
+                    }
+                    for schema in candidate.namespaces.grants().into_keys() {
+                        if candidate
+                            .namespaces
+                            .oid(&schema)
+                            .is_some_and(|oid| acl.schema_owner(oid) == role.oid)
+                        {
+                            dependency
+                                .push(format!("owner of schema {}", regclass::quote(&schema)));
+                        }
+                    }
+                    for (&oid, &owner) in &acl.owners {
+                        if owner != role.oid {
+                            continue;
+                        }
+                        if let Some(f) = candidate.routines.definitions.get(&oid) {
+                            let args = f
+                                .types()
+                                .iter()
+                                .map(|t| t.name())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            dependency.push(format!(
+                                "owner of function {}({args})",
+                                regclass::quote(&f.name)
+                            ));
+                        } else if let Some(t) = candidate.enum_types().definitions.get(&oid) {
+                            dependency.push(format!("owner of type {}", regclass::quote(&t.name)));
+                        } else if let Some((name, _)) =
+                            candidate.relation_oids.iter().find(|(_, id)| **id == oid)
+                        {
+                            let kind = if candidate.views.contains_key(name) {
+                                "view"
+                            } else if candidate.sequences.contains_key(name) {
+                                "sequence"
+                            } else {
+                                "table"
+                            };
+                            dependency.push(format!("owner of {kind} {}", regclass::quote(name)));
+                        }
+                    }
+                    if !dependency.is_empty() {
+                        return Err(SqlError::new(
                         "2BP01",
                         format!(
                             "role \"{name}\" cannot be dropped because some objects depend on it"
                         ),
                     )
                     .detail(dependency.join("\n")));
-                }
-                if acl.schema_owners.values().any(|o| *o == role.oid)
-                    || candidate.databases.values().any(|db| db.owner == role.oid)
-                    || role.database.is_some()
-                    || acl.role_rights(role.oid)
-                    || candidate
-                        .routines
-                        .operators
-                        .values()
-                        .any(|o| o.owner == role.oid)
-                {
-                    return Err(SqlError::new(
-                        "2BP01",
-                        format!(
-                            "role \"{name}\" cannot be dropped because some objects depend on it"
-                        ),
-                    ));
-                }
-                for (n, _) in candidate
-                    .sequences
-                    .iter()
-                    .filter(|(n, _)| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
-                {
-                    dependency.push(format!("owner of sequence {}", regclass::quote(n)));
-                }
-                let dependent = dependency
-                    .into_iter()
-                    .chain(
-                        candidate
-                            .tables
-                            .keys()
-                            .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
-                            .map(|n| format!("owner of table {}", regclass::quote(n))),
-                    )
-                    .chain(
-                        candidate
-                            .views
-                            .keys()
-                            .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
-                            .map(|n| format!("owner of view {}", regclass::quote(n))),
-                    )
-                    .chain(
-                        candidate
-                            .namespaces
-                            .scoped
-                            .iter()
-                            .filter(|(_, t)| t.owner == role.oid)
-                            .map(|(n, t)| {
-                                if let Some((schema, _)) = n.split_once('\0') {
-                                    format!(
-                                        "owner of table {}.{}",
-                                        regclass::quote(schema),
-                                        regclass::quote(&t.name)
-                                    )
-                                } else {
-                                    format!("owner of schema {}", regclass::quote(n))
-                                }
-                            }),
-                    )
-                    .collect::<Vec<_>>();
-                if !dependent.is_empty() {
-                    return Err(SqlError::new(
+                    }
+                    if acl.schema_owners.values().any(|o| *o == role.oid)
+                        || candidate.databases.values().any(|db| db.owner == role.oid)
+                        || role.database.is_some()
+                        || acl.role_rights(role.oid)
+                        || candidate
+                            .routines
+                            .operators
+                            .values()
+                            .any(|o| o.owner == role.oid)
+                    {
+                        return Err(SqlError::new(
+                            "2BP01",
+                            format!(
+                                "role \"{name}\" cannot be dropped because some objects depend on it"
+                            ),
+                        ));
+                    }
+                    for (n, _) in candidate
+                        .sequences
+                        .iter()
+                        .filter(|(n, _)| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                    {
+                        dependency.push(format!("owner of sequence {}", regclass::quote(n)));
+                    }
+                    let dependent = dependency
+                        .into_iter()
+                        .chain(
+                            candidate
+                                .tables
+                                .keys()
+                                .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                                .map(|n| format!("owner of table {}", regclass::quote(n))),
+                        )
+                        .chain(
+                            candidate
+                                .views
+                                .keys()
+                                .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                                .map(|n| format!("owner of view {}", regclass::quote(n))),
+                        )
+                        .chain(
+                            candidate
+                                .namespaces
+                                .scoped
+                                .iter()
+                                .filter(|(_, t)| t.owner == role.oid)
+                                .map(|(n, t)| {
+                                    if let Some((schema, _)) = n.split_once('\0') {
+                                        format!(
+                                            "owner of table {}.{}",
+                                            regclass::quote(schema),
+                                            regclass::quote(&t.name)
+                                        )
+                                    } else {
+                                        format!("owner of schema {}", regclass::quote(n))
+                                    }
+                                }),
+                        )
+                        .collect::<Vec<_>>();
+                    if !dependent.is_empty() {
+                        return Err(SqlError::new(
                         "2BP01",
                         format!(
                             "role \"{name}\" cannot be dropped because some objects depend on it"
                         ),
                     )
                     .detail(dependent.join("\n")));
+                    }
                 }
                 "DROP ROLE"
             }

@@ -261,6 +261,7 @@ impl Scope<'_> {
     }
     fn statement(&self, s: &mut Statement) -> Result<()> {
         match s {
+            Statement::ConditionalDrop(inner, _) => self.statement(inner)?,
             Statement::Select(q) | Statement::Explain(q, _) => self.select(q)?,
             Statement::LockRows(q) => self.select(q)?,
             Statement::Cursor(c) => {

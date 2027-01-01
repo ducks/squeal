@@ -1717,7 +1717,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
             Vec::new()
         };
     match statement {
-        Statement::Create(..)
+        Statement::ConditionalDrop(..)
+        | Statement::Create(..)
         | Statement::CreateAs(..)
         | Statement::CreateView(..)
         | Statement::Materialized(..)

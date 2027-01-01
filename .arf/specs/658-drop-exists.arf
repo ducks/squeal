@@ -1,0 +1,15 @@
+what = "Implement conditional drops through ordinary object deletion."
+why = "The unchanged drop_if_exists file fails across relation, role and type namespaces."
+how = "Parse optional existence tests, keep normal privilege and dependency checks, and emit missing object notices."
+backup = "Reject unsupported object kinds and multi-target statements explicitly."
+[context]
+id = "658-drop-exists"
+status = "complete"
+branch = "feat/drop-exists-658"
+depends_on = ["654-tuple-range"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/commands/dropcmds.c"]
+acceptance = ["Compare existing and missing targets and rollback with PostgreSQL.","Run unchanged drop_if_exists."]
+validation = ["python3 tests/conditional_drop.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/CONDITIONAL-DROP.md"]
