@@ -106,7 +106,7 @@ def check_protocol(reference_port,squeal_port):
         query('CREATE TABLE rolled_check (n int, CONSTRAINT x CHECK (n<0))')
         query('INSERT INTO rolled_check VALUES (-1)');query('DROP TABLE rolled_check')
         for sql in [
-            'CREATE TABLE unsupported_check (n int, CHECK(n>0))',
+            'CREATE TABLE unsupported_check (n int, CHECK(now() IS NOT NULL))',
             'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(now() IS NOT NULL))',
             'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(n>0) NO INHERIT)',
             'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(n>0) NOT VALID)',

@@ -20,6 +20,7 @@ pub enum Function {
     RoutineArguments = 2162,
     Publishable = 6121,
     ArrayDims = 747,
+    Cardinality = 3179,
     ArrayLower = 2091,
     ArrayUpper = 2092,
     CurrentSchemas = 1403,
@@ -273,6 +274,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_get_function_arguments", Function::RoutineArguments),
     ("pg_relation_is_publishable", Function::Publishable),
     ("array_dims", Function::ArrayDims),
+    ("cardinality", Function::Cardinality),
     ("array_lower", Function::ArrayLower),
     ("array_upper", Function::ArrayUpper),
     ("current_schemas", Function::CurrentSchemas),
@@ -891,7 +893,9 @@ mod tests {
                 | Function::DatabaseEncoding => {
                     format!("SELECT {name}()")
                 }
-                Function::ArrayDims => format!("SELECT {name}(NULL::int[])"),
+                Function::ArrayDims | Function::Cardinality => {
+                    format!("SELECT {name}(NULL::int[])")
+                }
                 Function::ArrayLower | Function::ArrayUpper => {
                     format!("SELECT {name}(NULL::int[],1)")
                 }

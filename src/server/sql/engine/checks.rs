@@ -44,6 +44,22 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
     };
     match &expr.kind {
         ExprKind::Literal(_, ty) if scalar(*ty) => Ok(()),
+        ExprKind::Call(name, args)
+            if name == "cardinality"
+                && matches!(
+                    args.as_slice(),
+                    [Expr {
+                        kind: ExprKind::Column(..),
+                        ..
+                    }]
+                ) =>
+        {
+            if matches!(bind::bind(&args[0], columns)?.ty, Type::Array(_)) {
+                Ok(())
+            } else {
+                Err(unsupported())
+            }
+        }
         ExprKind::Column(_, _) => {
             let bound = bind::bind(expr, columns)?;
             if scalar(bound.ty) {
@@ -92,6 +108,7 @@ fn bound_bytes(bound: &Bound) -> usize {
         | Kind::Not(inner)
         | Kind::Is(inner, ..) => bound_bytes(inner),
         Kind::Binary(_, left, right) => bound_bytes(left) + bound_bytes(right),
+        Kind::Identifier(_, args, _) => args.iter().map(bound_bytes).sum(),
         _ => 0,
     }
 }
@@ -144,16 +161,52 @@ pub(super) fn compile(
         .collect()
 }
 
+pub(super) fn choose(
+    table: &str,
+    explicit: Option<String>,
+    sql: &str,
+    used: &BTreeSet<String>,
+) -> Result<String> {
+    if let Some(name) = explicit {
+        return Ok(name);
+    }
+    let mut columns = BTreeSet::new();
+    let mut expr = parser::stored_expression(sql)?;
+    view_query::expressions(&mut expr, &mut |node| {
+        if let ExprKind::Column(_, name) = &node.kind {
+            columns.insert(name.clone());
+        }
+        Ok(())
+    })?;
+    for n in 0..=used.len() {
+        let label = if n == 0 {
+            "check".to_owned()
+        } else {
+            format!("check{n}")
+        };
+        let name = if columns.len() == 1 {
+            generated_object_name(table, columns.first().unwrap(), &label)
+        } else {
+            format!("{}_{label}", clip_identifier(table, 62 - label.len()))
+        };
+        if !used.contains(&name) {
+            return Ok(name);
+        }
+    }
+    Err(limit("CHECK constraint name capacity exceeded"))
+}
+
 pub(super) fn add(
     catalog: &mut Catalog,
     name: RelationName,
-    constraint: String,
+    constraint: Option<String>,
     sql: String,
     path: crate::sql::SearchPath,
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
     let table = table_with_path(catalog, &name, path)?;
     table.reject_virtual()?;
+    let constraint = choose(&name.name, constraint, &sql, &catalog.constraint_names())?;
     if table.checks.contains_key(&constraint)
         || table
             .not_null_names
@@ -346,7 +399,7 @@ mod tests {
         for sql in [
             "CREATE TABLE c (n int, CONSTRAINT x CHECK (now() IS NOT NULL))",
             "CREATE TABLE c (n int, CONSTRAINT x CHECK ($1>0))",
-            "CREATE TABLE c (n int, CHECK (n>0))",
+            "CREATE TABLE c (n int, CHECK (now() IS NOT NULL))",
             "CREATE TABLE c (n int, CONSTRAINT x CHECK (n>0) NOT VALID)",
         ] {
             assert_eq!(

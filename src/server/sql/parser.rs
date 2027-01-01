@@ -611,7 +611,7 @@ pub enum Statement {
     Create(
         RelationName,
         Vec<ColumnDefinition>,
-        Vec<(String, String)>,
+        Vec<(Option<String>, String)>,
         Box<CreateOptions>,
     ),
     CreateAs(
@@ -625,7 +625,7 @@ pub enum Statement {
     ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
-    AddCheck(RelationName, String, String),
+    AddCheck(RelationName, Option<String>, String),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>, bool),
     AddKey(RelationName, Box<TableKey>),
     AddForeignKey(
@@ -6175,9 +6175,6 @@ impl Parser<'_> {
                     ));
                 }
                 if self.eat("check") {
-                    let constraint = constraint.ok_or_else(|| {
-                        SqlError::new("0A000", "unnamed CHECK constraints are not supported")
-                    })?;
                     return Ok(Statement::AddCheck(
                         name,
                         constraint,
@@ -7698,8 +7695,12 @@ impl Parser<'_> {
                     self.expect(",")?;
                     continue;
                 }
-                if self.eat("constraint") {
-                    let check_name = self.identifier()?;
+                if self.is("constraint") || self.is("check") {
+                    let check_name = if self.eat("constraint") {
+                        Some(self.identifier()?)
+                    } else {
+                        None
+                    };
                     if !self.eat("check") {
                         return Err(SqlError::new(
                             "0A000",
@@ -7723,12 +7724,6 @@ impl Parser<'_> {
                         ));
                     }
                     continue;
-                }
-                if self.is("check") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "unnamed CHECK constraints are not supported",
-                    ));
                 }
                 let column = self.identifier()?;
                 let serial = if self.eat("serial") || self.eat("serial4") {
@@ -7975,8 +7970,7 @@ impl Parser<'_> {
                     }
                 }
                 if self.eat("check") {
-                    let constraint = format!("{}_{}_check", name.name, column);
-                    checks.push((constraint, self.check_definition()?));
+                    checks.push((None, self.check_definition()?));
                 }
                 columns.push((
                     column,

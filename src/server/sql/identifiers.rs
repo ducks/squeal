@@ -101,6 +101,7 @@ pub(super) fn bind(
     let result = match (function, args.len()) {
         (Function::ArrayLength | Function::ArrayLower | Function::ArrayUpper, 2) => Type::Int4,
         (Function::ArrayDims, 1) => Type::Text,
+        (Function::Cardinality, 1) => Type::Int4,
         (Function::AmValidate, 1) => Type::Bool,
         (Function::UserById, 1) => Type::Name,
         (Function::ArrayToString, 2 | 3) => Type::Text,
@@ -173,6 +174,7 @@ pub(super) fn bind(
                 | Function::ArrayLower
                 | Function::ArrayUpper
                 | Function::ArrayDims
+                | Function::Cardinality
                 | Function::ArrayToString,
                 0,
             ) if matches!(arg.ty, Type::Array(_) | Type::AclArray) => {
@@ -182,7 +184,8 @@ pub(super) fn bind(
                 Function::ArrayLength
                 | Function::ArrayLower
                 | Function::ArrayUpper
-                | Function::ArrayDims,
+                | Function::ArrayDims
+                | Function::Cardinality,
                 0,
             ) if super::discovery::vector_element(arg.ty).is_some() => {
                 continue;
@@ -191,7 +194,8 @@ pub(super) fn bind(
                 Function::ArrayLength
                 | Function::ArrayLower
                 | Function::ArrayUpper
-                | Function::ArrayDims,
+                | Function::ArrayDims
+                | Function::Cardinality,
                 0,
             ) => return Err(invalid()),
             (Function::ArrayLength | Function::ArrayLower | Function::ArrayUpper, 1) => Type::Int4,
@@ -228,6 +232,13 @@ pub(super) fn bind(
 
 fn dimensions(function: Function, dims: &[Dimension], rest: &[Value]) -> Result<Value> {
     let upper = |d: &Dimension| i64::from(d.lower) + d.length as i64 - 1;
+    if function == Function::Cardinality {
+        return Ok(Value::Integer(if dims.is_empty() {
+            0
+        } else {
+            dims.iter().map(|d| d.length as i64).product()
+        }));
+    }
     if function == Function::ArrayDims {
         if dims.is_empty() {
             return Ok(Value::Null);
@@ -269,6 +280,7 @@ pub(super) fn evaluate(
             | Function::ArrayLower
             | Function::ArrayUpper
             | Function::ArrayDims
+            | Function::Cardinality
             | Function::ArrayToString
     ) && input_type == Some(Type::AclArray)
     {
@@ -324,7 +336,8 @@ pub(super) fn evaluate(
             Function::ArrayLength
             | Function::ArrayLower
             | Function::ArrayUpper
-            | Function::ArrayDims,
+            | Function::ArrayDims
+            | Function::Cardinality,
             [Value::Scalar(kind, text), rest @ ..],
         ) if super::discovery::vector_element(Type::Scalar(*kind)).is_some() => dimensions(
             function,
@@ -338,7 +351,8 @@ pub(super) fn evaluate(
             Function::ArrayLength
             | Function::ArrayLower
             | Function::ArrayUpper
-            | Function::ArrayDims,
+            | Function::ArrayDims
+            | Function::Cardinality,
             [Value::Array(array), rest @ ..],
         ) => dimensions(function, &array.dimensions, rest),
         (Function::ArrayToString, [Value::Array(array), Value::Text(delimiter), rest @ ..]) => {

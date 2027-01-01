@@ -2347,7 +2347,11 @@ pub(super) fn execute_from(
             let mut not_null_names = BTreeMap::new();
             let mut given_names = BTreeSet::new();
             let mut used_names = catalog.constraint_names();
-            used_names.extend(check_definitions.iter().map(|(name, _)| name.clone()));
+            used_names.extend(
+                check_definitions
+                    .iter()
+                    .filter_map(|(name, _)| name.clone()),
+            );
             let mut defaults = BTreeMap::new();
             let mut bytes = catalog.bounded_metadata_bytes()?
                 + catalog.ownership_bytes()
@@ -2460,6 +2464,7 @@ pub(super) fn execute_from(
             }
             let mut checks = BTreeMap::new();
             for (constraint, sql) in check_definitions {
+                let constraint = checks::choose(&name, constraint, &sql, &used_names)?;
                 if not_null_names.values().any(|name| name == &constraint) {
                     return Err(SqlError::new(
                         "23505",
