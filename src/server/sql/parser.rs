@@ -467,7 +467,13 @@ pub struct TruncateOptions {
     pub cascade: bool,
 }
 #[derive(Clone, Debug)]
+pub enum InsertStep {
+    Field(String),
+    Index(Box<Expr>),
+}
+#[derive(Clone, Debug)]
 pub struct InsertColumn {
+    pub path: Vec<InsertStep>,
     pub name: String,
     pub position: Option<usize>,
 }
@@ -476,6 +482,7 @@ impl From<String> for InsertColumn {
     fn from(name: String) -> Self {
         Self {
             name,
+            path: Vec::new(),
             position: None,
         }
     }
@@ -7934,13 +7941,32 @@ impl Parser<'_> {
                 parser.tokens.get(parser.cursor+1).map(|t| &t.kind),
                 Some(TokenKind::Word(word)) if word == "select")
             };
+            let outer = self.memberships.replace(Vec::new());
             let columns = if !select_source(self) && self.eat("(") {
                 let mut cols = Vec::new();
                 loop {
                     let name = self.identifier()?;
+                    let position = Some(self.tokens[self.cursor - 1].position);
+                    let mut path = Vec::new();
+                    while self.is(".") || self.is("[") {
+                        if path.len() >= 12 {
+                            return Err(SqlError::new(
+                                "54000",
+                                "INSERT target nesting limit exceeded",
+                            ));
+                        }
+                        if self.eat(".") {
+                            path.push(InsertStep::Field(self.identifier()?));
+                        } else {
+                            self.expect("[")?;
+                            path.push(InsertStep::Index(Box::new(self.expr(0)?)));
+                            self.expect("]")?;
+                        }
+                    }
                     cols.push(InsertColumn {
                         name,
-                        position: Some(self.tokens[self.cursor - 1].position),
+                        position,
+                        path,
                     });
                     if self.eat(")") {
                         break;
@@ -7956,6 +7982,7 @@ impl Parser<'_> {
                     return Err(self.fail("syntax error at or near \"DEFAULT\""));
                 }
                 self.cursor += 1;
+                self.memberships = outer;
                 self.expect("values")?;
                 return Ok(Statement::Insert(
                     name,
@@ -7977,6 +8004,7 @@ impl Parser<'_> {
                 } else {
                     self.select()?
                 };
+                let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
                 let conflict = self.conflict(alias.as_deref())?;
                 if !select.sources.is_empty()
                     || select.filter.is_some()
@@ -7989,6 +8017,12 @@ impl Parser<'_> {
                     || !select.memberships.is_empty()
                     || select.distinct
                 {
+                    if !queries.is_empty() {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "subqueries in INSERT SELECT targets are not supported",
+                        ));
+                    }
                     return Ok(Statement::InsertSelect(
                         name,
                         columns,
@@ -8010,11 +8044,10 @@ impl Parser<'_> {
                     vec![row],
                     self.returning(&target, alias.as_deref())?,
                     conflict,
-                    Vec::new(),
+                    queries,
                 ));
             }
             self.expect("values")?;
-            let outer = self.memberships.replace(Vec::new());
             let mut rows = Vec::new();
             loop {
                 self.expect("(")?;

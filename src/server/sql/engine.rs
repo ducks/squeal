@@ -1191,18 +1191,37 @@ impl Catalog {
                     if let Type::Domain(d) = column.ty {
                         d.check_registered(value, Some(self.enum_types()))?;
                     }
-                    let valid = match (value, column.ty) {
-                        (Value::Record(record), Type::Composite(id)) => self
-                            .enum_types()
-                            .base
-                            .composites
-                            .get(&id)
-                            .is_some_and(|desc| record.matches_descriptor(desc)),
-                        _ => {
-                            stored_value_valid(value, column.ty)
-                                && super::enums::valid_members(value, self.enum_types())
-                        }
-                    };
+                    let valid =
+                        match (value, column.ty) {
+                            (
+                                Value::Array(array),
+                                Type::Array(element @ super::array::Element::Composite(id, _)),
+                            ) => {
+                                self.enum_types().array_element(id) == Some(element)
+                                    && super::array::valid(array, element)
+                                    && self.enum_types().base.composites.get(&id).is_some_and(
+                                        |desc| {
+                                            array.values.iter().all(|value| match value {
+                                                Value::Null => true,
+                                                Value::Record(record) => {
+                                                    record.matches_descriptor(desc)
+                                                }
+                                                _ => false,
+                                            })
+                                        },
+                                    )
+                            }
+                            (Value::Record(record), Type::Composite(id)) => self
+                                .enum_types()
+                                .base
+                                .composites
+                                .get(&id)
+                                .is_some_and(|desc| record.matches_descriptor(desc)),
+                            _ => {
+                                stored_value_valid(value, column.ty)
+                                    && super::enums::valid_members(value, self.enum_types())
+                            }
+                        };
                     if !valid {
                         return Err(limit("stored value does not match column type"));
                     }

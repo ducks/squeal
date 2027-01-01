@@ -3,6 +3,14 @@ use super::super::parser::{Conflict, ExprKind, InsertColumn, MutationScope};
 use super::super::{inference, parameters};
 use super::*;
 mod effects;
+mod path;
+
+#[derive(Clone)]
+struct Assignment {
+    index: usize,
+    ty: Type,
+    path: Vec<path::Step>,
+}
 use crate::sql::{copy_input::CopyProgress, parser::CopyOptions};
 
 #[derive(Clone, Default)]
@@ -36,6 +44,7 @@ pub(crate) struct PreparedInsert {
     check_plan: Vec<(String, Bound)>,
     defaults: BTreeMap<usize, defaults::StoredDefault>,
     indexes: Vec<usize>,
+    assignments: Vec<Assignment>,
     evaluation_order: Vec<usize>,
     rows: Vec<Vec<Bound>>,
     projected: Vec<Vec<Value>>,
@@ -246,7 +255,7 @@ pub(in super::super) fn prepare_insert_with_context(
         binding,
     )
     .map(|mut plan| {
-        plan.regclass_targets = targets;
+        plan.regclass_targets.extend(targets);
         plan
     })
 }
@@ -313,7 +322,7 @@ pub(in super::super) fn prepare_insert_values(
             ..binding
         },
     )?;
-    plan.regclass_targets = targets;
+    plan.regclass_targets.extend(targets);
     if !nested.types.is_empty() {
         plan.queries = Some(Box::new(nested));
     }
@@ -341,7 +350,7 @@ fn expression_start(mut expr: &Expr) -> usize {
 
 fn prepare_bound(
     mut name: RelationName,
-    columns: Option<Vec<InsertColumn>>,
+    mut columns: Option<Vec<InsertColumn>>,
     inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
     initial_types: &[Type],
@@ -400,7 +409,9 @@ fn prepare_bound(
         return Err(limit("table row limit exceeded"));
     }
     let mut indexes = Vec::new();
-    if let Some(targets) = &columns {
+    let mut regclass_targets = Vec::new();
+    let mut assignments: Vec<Assignment> = Vec::new();
+    if let Some(targets) = &mut columns {
         for target in targets {
             let column = &target.name;
             let index = table
@@ -410,12 +421,27 @@ fn prepare_bound(
                 .ok_or_else(|| {
                     SqlError::new("42703", format!("column \"{column}\" does not exist"))
                 })?;
-            if indexes.contains(&index) {
-                return Err(SqlError::new(
+            if assignments
+                .iter()
+                .any(|a| a.index == index && (a.path.is_empty() || target.path.is_empty()))
+            {
+                let mut error = SqlError::new(
                     "42701",
                     format!("column \"{column}\" specified more than once"),
-                ));
+                );
+                error.position = target.position;
+                return Err(error);
             }
+            let (ty, path) = path::bind_path(
+                target,
+                table.columns[index].ty,
+                catalog,
+                binding,
+                initial_types,
+                inference.as_ref(),
+                &mut regclass_targets,
+            )?;
+            assignments.push(Assignment { index, ty, path });
             indexes.push(index);
         }
     } else {
@@ -434,15 +460,20 @@ fn prepare_bound(
     // A multirow VALUES RTE evaluates its supplied expressions before the
     // INSERT projection fills omitted columns. Single-row VALUES is projected
     // directly in attribute order (PostgreSQL analyze.c:transformInsertStmt).
-    let mut evaluation_order: Vec<usize> = if inputs.len() > 1 {
-        indexes.iter().take(width).copied().collect()
-    } else {
-        Vec::new()
-    };
-    for index in 0..table.columns.len() {
-        if !evaluation_order.contains(&index) {
-            evaluation_order.push(index);
+    // Keep a slot per supplied expression, even for repeated partial
+    // assignments to a single destination. Append omitted defaults last.
+    for (index, column) in table.columns.iter().enumerate() {
+        if !assignments.iter().any(|a| a.index == index) {
+            assignments.push(Assignment {
+                index,
+                ty: column.ty,
+                path: Vec::new(),
+            });
         }
+    }
+    let mut evaluation_order: Vec<_> = (0..assignments.len()).collect();
+    if inputs.len() <= 1 {
+        evaluation_order.sort_by_key(|slot| assignments[*slot].index);
     }
     for input in inputs {
         if input.len() != width {
@@ -477,8 +508,18 @@ fn prepare_bound(
         let expressions = input
             .iter()
             .zip(&indexes)
-            .map(|(expr, index)| {
+            .enumerate()
+            .map(|(slot, (expr, index))| {
                 if matches!(expr.kind, super::super::parser::ExprKind::Default) {
+                    if let Some(step) = assignments[slot].path.first() {
+                        let message = match step {
+                            path::Step::Index(..) => "cannot set an array element to DEFAULT",
+                            path::Step::Field(..) => "cannot set a subfield to DEFAULT",
+                        };
+                        let mut error = SqlError::new("0A000", message);
+                        error.position = columns.as_ref().and_then(|c| c[slot].position);
+                        return Err(error);
+                    }
                     default_bound(table, *index, &mut default_bytes)
                 } else {
                     table.check_assignment(*index, false)?;
@@ -487,10 +528,12 @@ fn prepare_bound(
             })
             .collect::<Result<Vec<_>>>()?;
         for ((bound, index), expr) in expressions.into_iter().zip(&indexes).zip(&input) {
-            let target = table.columns[*index].ty;
-            validate_assignment(&bound, &table.columns[*index], expr.position)?;
+            let target = assignments[row.len()].ty;
+            let mut column = table.columns[*index].clone();
+            column.ty = target;
+            validate_assignment(&bound, &column, expr.position)?;
             let unknown = bound.ty == Type::Unknown;
-            row.push(Some(
+            row.push(
                 bind::coerce_with_context(bound, target, binding).map_err(|error| {
                     // Input syntax errors point at the literal. Overflow from
                     // applying a numeric typmod occurs after input conversion.
@@ -549,29 +592,19 @@ fn prepare_bound(
                         error
                     }
                 })?,
-            ));
+            );
         }
-        // Materialize all omitted columns as expressions, preserving deferred
-        // errors and session-dependent formatting until execution.
-        let mut complete = Vec::with_capacity(table.columns.len());
-        for index in 0..table.columns.len() {
-            if let Some(position) = indexes
-                .iter()
-                .position(|i| *i == index)
-                .filter(|p| *p < row.len())
-            {
-                complete.push(
-                    row[position].take().ok_or_else(|| {
-                        SqlError::new("XX000", "duplicate prepared INSERT column")
-                    })?,
-                );
-            } else {
-                complete.push(default_bound(table, index, &mut default_bytes)?);
-            }
+        for assignment in &assignments[row.len()..] {
+            row.push(default_bound(table, assignment.index, &mut default_bytes)?);
         }
-        rows.push(complete);
+        rows.push(row);
     }
     let parameter_types = if let Some(context) = inference {
+        for step in assignments.iter_mut().flat_map(|a| &mut a.path) {
+            if let path::Step::Index(_, expr) = step {
+                inference::finish(expr)?;
+            }
+        }
         for expr in rows.iter_mut().flatten() {
             inference::finish(expr)?;
         }
@@ -587,7 +620,7 @@ fn prepare_bound(
         target_oid: catalog.relation_oids.get(&name.name).copied(),
         not_null: table.not_null.clone(),
         not_null_names: table.not_null_names.clone(),
-        regclass_targets: Vec::new(),
+        regclass_targets,
         target: name,
         checks: table.checks.clone(),
         check_plan,
@@ -598,6 +631,7 @@ fn prepare_bound(
             .map(|c| (c.name.clone(), c.ty))
             .collect(),
         indexes,
+        assignments,
         evaluation_order,
         projected: Vec::new(),
         rows,
@@ -1082,6 +1116,11 @@ impl PreparedInsert {
     }
 
     pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
+        for step in self.assignments.iter().flat_map(|a| &a.path) {
+            if let path::Step::Index(_, expr) = step {
+                bind::validate_enum_references(expr, catalog.enum_types())?;
+            }
+        }
         for expr in self.rows.iter().flatten() {
             bind::validate_enum_references(expr, catalog.enum_types())?;
         }
@@ -1299,8 +1338,11 @@ impl PreparedInsert {
                     for index in &self.evaluation_order {
                         let expr = &input[*index];
                         let value = effects::evaluate(expr, catalog, values, context, allocate)?;
-                        bytes = catalog_budget(bytes - Value::Null.bytes(), value.bytes())?;
-                        row[*index] = value;
+                        let assignment = &self.assignments[*index];
+                        let target = &mut row[assignment.index];
+                        let old = target.bytes();
+                        path::assign(target, &assignment.path, value, values, context)?;
+                        bytes = catalog_budget(bytes - old, target.bytes())?;
                     }
                 }
                 if let Some(copy) = &mut self.copy_from {

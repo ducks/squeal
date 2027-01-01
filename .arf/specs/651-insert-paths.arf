@@ -1,0 +1,15 @@
+what = "Assign array elements and composite fields in INSERT."
+why = "Upstream insert composes nested targets across multiple rows."
+how = "Bind leaf types and assemble typed values before row validation."
+backup = "Reject unsupported paths explicitly."
+[context]
+id = "651-insert-paths"
+status = "complete"
+branch = "feat/insert-paths-651"
+depends_on = ["649-plain-heap"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql"]
+acceptance = ["Compare nested assignments and errors with PostgreSQL and rerun unchanged insert."]
+validation = ["python3 tests/insert_paths.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/INSERT-PATHS.md"]
