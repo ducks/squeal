@@ -1,0 +1,15 @@
+what = "Add, enforce and remove named CHECK constraints across existing partitions."
+why = "PostgreSQL insert.sql validates routed rows with inherited CHECK expressions."
+how = "Stage each constraint definition in its local column layout and defer routed checks until the target leaf is known."
+backup = "Reject conflicting constraints, direct inherited drops and incompatible inheritance graphs."
+[context]
+id = "691-partition-checks"
+status = "complete"
+branch = "feat/partition-checks-691"
+depends_on = ["679-dropped-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/commands/tablecmds.c","src/backend/executor/execMain.c"]
+acceptance = ["Compare existing row validation, constraint identities, routed errors and restart against PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/partition_checks.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/PARTITION-CHECKS.md"]

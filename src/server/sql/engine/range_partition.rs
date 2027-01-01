@@ -519,6 +519,7 @@ impl Catalog {
                     .then_some((*start, (*end, name)))
             })
             .collect::<BTreeMap<_, _>>();
+        let mut plans = BTreeMap::new();
         let mut batches = BTreeMap::<&String, Vec<Vec<Value>>>::new();
         for row in rows {
             let name = if let Some(hash) = &hash {
@@ -574,7 +575,31 @@ impl Catalog {
                 }
             }
             if !self.partitioned(name) {
-                if let Some(&i) = leaf.not_null.iter().find(|&&i| row[i] == Value::Null) {
+                let violation = if let Some(&i) =
+                    leaf.not_null.iter().find(|&&i| row[i] == Value::Null)
+                {
+                    Some(SqlError::new(
+                        "23502",
+                        format!(
+                            r#"null value in column "{}" of relation "{name}" violates not-null constraint"#,
+                            leaf.columns[i].name
+                        ),
+                    ))
+                } else if !leaf.checks.is_empty() {
+                    let plan = match plans.entry(name) {
+                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(e) => {
+                            e.insert(checks::compile(&leaf.checks, &leaf.columns)?)
+                        }
+                    };
+                    checks::enforce(plan, &row, name).err()
+                } else {
+                    None
+                };
+                if let Some(error) = violation {
+                    if !matches!(error.code, "23514" | "23502") {
+                        return Err(error);
+                    }
                     // The diagnostic names the leaf but prints the target layout.
                     let displayed = self.tables[target]
                         .columns
@@ -588,10 +613,7 @@ impl Catalog {
                             Ok(row[j].clone())
                         })
                         .collect::<Result<Vec<_>>>()?;
-                    return Err(SqlError::new("23502", format!(
-                        r#"null value in column "{}" of relation "{name}" violates not-null constraint"#,
-                        leaf.columns[i].name
-                    )).detail(checks::failing_row(&displayed)));
+                    return Err(error.detail(checks::failing_row(&displayed)));
                 }
             }
             batches.entry(name).or_default().push(row);
@@ -606,11 +628,10 @@ impl Catalog {
                 .tables
                 .get_mut(name)
                 .ok_or_else(|| limit("missing range partition"))?;
-            if !table.checks.is_empty()
-                || !table
-                    .defaults
-                    .values()
-                    .all(defaults::StoredDefault::plain_random)
+            if !table
+                .defaults
+                .values()
+                .all(defaults::StoredDefault::plain_random)
             {
                 return Err(SqlError::new(
                     "0A000",

@@ -305,6 +305,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     (b'n', local_keys(&[i]))
                 }
                 Constraint::Check(sql) => {
+                    inherited = i64::from(!local);
                     let mut columns = Vec::new();
                     check_columns(&stored_expression(sql)?, t, &mut columns)?;
                     (b'c', local_keys(&columns))

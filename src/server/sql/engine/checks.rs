@@ -204,48 +204,80 @@ pub(super) fn add(
     path: crate::sql::SearchPath,
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
-    let table = table_with_path(catalog, &name, path)?;
-    table.reject_virtual()?;
+    table_with_path(catalog, &name, path)?;
     let constraint = choose(&name.name, constraint, &sql, &catalog.constraint_names())?;
-    if table.checks.contains_key(&constraint)
-        || table
-            .not_null_names
-            .as_ref()
-            .is_some_and(|names| names.values().any(|n| n == &constraint))
-        || table
-            .primary_key
-            .as_ref()
-            .is_some_and(|pk| pk.name == constraint)
-        || table.foreign_keys.iter().any(|fk| fk.name == constraint)
+    let mut staged = catalog.clone();
+    for key in std::iter::once(name.name.as_str()).chain(catalog.descendants(&name.name)) {
+        let table = &catalog.tables[key];
+        table.reject_virtual()?;
+        if table.constraint_oids.contains_key(&constraint) {
+            return Err(SqlError::new(
+                "42710",
+                format!(r#"constraint "{constraint}" for relation "{key}" already exists"#),
+            ));
+        }
+        let child = staged.tables.get_mut(key).unwrap();
+        child.checks.insert(constraint.clone(), sql.clone());
+        let plan = compile(&child.checks, &child.columns)?;
+        for row in &child.rows {
+            if let Err(error) = enforce(&plan, row, key) {
+                if error.code == "23514" {
+                    return Err(SqlError::new(
+                        "23514",
+                        format!(
+                            r#"check constraint "{constraint}" of relation "{key}" is violated by some row"#
+                        ),
+                    ));
+                }
+                return Err(error);
+            }
+        }
+        staged.refresh_constraints(key)?;
+        if key != name.name {
+            staged
+                .tables
+                .get_mut(key)
+                .unwrap()
+                .constraint_oids
+                .get_mut(&constraint)
+                .unwrap()
+                .local = false;
+        }
+    }
+    staged.validate()?;
+    *catalog = staged;
+    Ok(Output::command("ALTER TABLE"))
+}
+
+pub(super) fn drop_check(
+    catalog: &mut Catalog,
+    name: RelationName,
+    constraint: String,
+    path: crate::sql::SearchPath,
+) -> Result<Output> {
+    require_writable_with_path(&name, path, "relation")?;
+    let table = table_with_path(catalog, &name, path)?;
+    if !table
+        .constraint_oids
+        .get(&constraint)
+        .is_some_and(|id| id.local)
     {
         return Err(SqlError::new(
-            "42710",
+            "42P16",
             format!(
-                "constraint \"{constraint}\" for relation \"{}\" already exists",
+                r#"cannot drop inherited constraint "{constraint}" of relation "{}""#,
                 name.name
             ),
         ));
     }
-    let mut checks = table.checks.clone();
-    checks.insert(constraint.clone(), sql);
-    let plan = compile(&checks, &table.columns)?;
-    for row in &table.rows {
-        if let Err(error) = enforce(&plan, row, &name.name) {
-            if error.code == "23514" {
-                return Err(SqlError::new(
-                    "23514",
-                    format!(
-                        "check constraint \"{constraint}\" of relation \"{}\" is violated by some row",
-                        name.name
-                    ),
-                ));
-            }
-            return Err(error);
-        }
-    }
     let mut staged = catalog.clone();
-    staged.tables.get_mut(&name.name).unwrap().checks = checks;
-    staged.refresh_constraints(&name.name)?;
+    for key in std::iter::once(name.name.as_str()).chain(catalog.descendants(&name.name)) {
+        let child = staged.tables.get_mut(key).unwrap();
+        if child.checks.remove(&constraint).is_none() {
+            return Err(limit("missing inherited check constraint"));
+        }
+        staged.refresh_constraints(key)?;
+    }
     staged.validate()?;
     *catalog = staged;
     Ok(Output::command("ALTER TABLE"))

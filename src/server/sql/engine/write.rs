@@ -1413,7 +1413,9 @@ impl PreparedInsert {
                     ).detail(checks::failing_row(&row)));
                     }
                 }
-                checks::enforce(&self.check_plan, &row, &self.target.name)?;
+                if !catalog.partitioned(&self.target.name) {
+                    checks::enforce(&self.check_plan, &row, &self.target.name)?;
+                }
                 catalog.check_partition_leaf(&self.target.name, &row)?;
                 if let Some((key, nulls_equal)) = &arbiter {
                     let target = table(catalog, &self.target)?;
