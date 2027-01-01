@@ -19,6 +19,8 @@ def observe(port, restart):
                       for f in e['columns']]
             result.append((sql, fields, rows(events)))
         if not restart:
+            check("CREATE TYPE pending_type")
+            check("CREATE OPERATOR @! (RIGHTARG=int8, FUNCTION=factorial)")
             check("CREATE SEQUENCE ticket AS int START 42 INCREMENT 5")
             check("CREATE TABLE supplier (id int PRIMARY KEY)")
             check("CREATE TABLE shipment (supplier_id bigint REFERENCES supplier)")
@@ -35,6 +37,10 @@ def observe(port, restart):
             check("CREATE FOREIGN TABLE inventory (id int, note text) SERVER external_source")
             check("CREATE FUNCTION inspect() RETURNS trigger AS $$BEGIN RETURN NEW; END$$ LANGUAGE plpgsql")
             check("CREATE TRIGGER observe BEFORE INSERT ON supplier FOR EACH ROW EXECUTE FUNCTION inspect()")
+        check("SELECT typname,typinput::oid,typoutput::oid,typisdefined FROM pg_type "
+              "WHERE typname='pending_type'")
+        check("SELECT oprname,proname,prosrc,prorettype,proargtypes FROM pg_operator "
+              "JOIN pg_proc ON oprcode=pg_proc.oid WHERE oprname='@!'")
         check("SELECT oid,lanname,lanowner,lanplcallfoid,laninline,lanvalidator FROM pg_language ORDER BY oid")
         check("SELECT oid,proname,prolang FROM pg_proc WHERE oid IN (383,945,2247,12774) ORDER BY oid")
         check("SELECT cfgname,cfgnamespace,cfgowner,cfgparser FROM pg_ts_config ORDER BY cfgname")

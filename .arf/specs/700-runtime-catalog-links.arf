@@ -1,0 +1,15 @@
+what = "Resolve shell type and prefix operator catalog links."
+why = "The complete schedule retains shell types and operators when oidjoins runs."
+how = "Use shell_in for shell type input and expose factorial metadata with the supported operator functions."
+backup = "Preserve the audit and report any unresolved links."
+[context]
+id = "700-runtime-catalog-links"
+status = "complete"
+branch = "feat/catalog-foreign-keys-700"
+depends_on = ["661-catalog-links","665-drop-signatures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/include/catalog/pg_proc.dat"]
+acceptance = ["Compare shell types and user operator links before and after restart.","Run unchanged oidjoins with preceding DDL."]
+validation = ["python3 tests/catalog_links.py","make lint"]
+evidence = ["docs/RUNTIME-CATALOG-LINKS.md"]
