@@ -664,6 +664,7 @@ pub enum Statement {
         Option<Box<Conflict>>,
         Vec<Select>,
     ),
+    UnresolvedDrop(Box<SqlError>),
     ConditionalDrop(Box<Statement>, &'static str),
     Drop(Vec<RelationName>, bool),
     DropSequence(RelationName),
@@ -9483,6 +9484,7 @@ pub(super) fn validate_enum_references(
     enums: &super::enums::Registry,
 ) -> Result<()> {
     match statement {
+        Statement::UnresolvedDrop(_) => Ok(()),
         Statement::ConditionalDrop(inner, _) => validate_enum_references(inner, enums),
         Statement::LockRows(select)
         | Statement::CreateAs(_, _, select, ..)

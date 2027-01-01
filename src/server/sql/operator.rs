@@ -212,6 +212,7 @@ const FUNCTIONS: &[(u32, &str, [Type; 2], Type)] = &[
     (65, "int4eq", [Type::Int4; 2], Type::Bool),
     (144, "int4ne", [Type::Int4; 2], Type::Bool),
     (177, "int4pl", [Type::Int4; 2], Type::Int4),
+    (1906, "int8xor", [Type::Int8; 2], Type::Int8),
     (973, "path_inter", [PATH; 2], Type::Bool),
     (
         1376,
@@ -326,6 +327,7 @@ pub fn bind(
             65 => "=",
             144 => "<>",
             177 => "+",
+            1906 => "#",
             973 => "path_inter",
             _ => return Err(missing()),
         };

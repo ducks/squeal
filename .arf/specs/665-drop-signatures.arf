@@ -1,0 +1,15 @@
+what = "Resolve conditional DROP signatures and bigint XOR operators."
+why = "Missing argument types in DROP IF EXISTS should produce notices after syntax checking."
+how = "Check the complete signature, resolve type errors with the live registry, and bind int8xor through integer execution."
+backup = "Reject unsupported signatures explicitly."
+[context]
+id = "665-drop-signatures"
+status = "complete"
+branch = "feat/drop-signatures-665"
+depends_on = ["658-drop-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/include/catalog/pg_proc.dat"]
+acceptance = ["Compare absent signatures and operator creation, evaluation and deletion with PostgreSQL.","Rerun unchanged drop_if_exists."]
+validation = ["python3 tests/drop_signatures.py","make lint"]
+evidence = ["docs/DROP-SIGNATURES.md"]

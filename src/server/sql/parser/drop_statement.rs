@@ -3,7 +3,23 @@ use super::*;
 impl Parser<'_> {
     pub(super) fn drop_statement(&mut self) -> Result<Statement> {
         let mut conditional = None;
-        let target = self.drop_target(&mut conditional)?;
+        let target = match self.drop_target(&mut conditional) {
+            Err(error)
+                if self.enums.is_some()
+                    && matches!(error.code, "42704" | "3F000")
+                    && matches!(
+                        conditional,
+                        Some("DROP FUNCTION" | "DROP AGGREGATE" | "DROP OPERATOR")
+                    ) =>
+            {
+                // Type lookup consumed the name. Validate the rest of the
+                // signature before deciding that the target cannot exist.
+                self.expect(")")?;
+                self.eat("restrict");
+                Statement::UnresolvedDrop(Box::new(error))
+            }
+            result => result?,
+        };
         let Some(tag) = conditional else {
             return Ok(target);
         };
@@ -101,6 +117,7 @@ impl Parser<'_> {
             return Ok(Administration::DropDomain(name, cascade).statement());
         }
         if self.eat("operator") {
+            self.drop_condition(conditional, "DROP OPERATOR")?;
             return self.domain_equality(false);
         }
         if self.eat("tablespace") {
@@ -173,6 +190,25 @@ impl Parser<'_> {
         }
         if self.eat("cast") {
             self.drop_condition(conditional, "DROP CAST")?;
+            if conditional.is_some() && self.enums.is_some() {
+                self.expect("(")?;
+                let from = self.datatype();
+                self.expect("as")?;
+                let to = self.datatype();
+                self.expect(")")?;
+                self.eat("restrict");
+                for operand in [&from, &to] {
+                    if let Err(e) = operand {
+                        if matches!(e.code, "42704" | "3F000") {
+                            return Ok(Statement::UnresolvedDrop(Box::new(e.clone())));
+                        }
+                        return Err(e.clone());
+                    }
+                }
+                return Ok(Statement::CastDdl(Box::new(crate::sql::base::Ddl::Drop(
+                    from?, to?,
+                ))));
+            }
             return self.cast_ddl(true);
         }
         if self.eat("type") {
@@ -237,7 +273,10 @@ pub(in crate::sql) fn missing_target(tag: &str, code: &str) -> bool {
         ),
         "42704" => matches!(
             tag,
-            "DROP TYPE"
+            "DROP OPERATOR"
+                | "DROP FUNCTION"
+                | "DROP AGGREGATE"
+                | "DROP TYPE"
                 | "DROP FOREIGN DATA WRAPPER"
                 | "DROP SERVER"
                 | "DROP CAST"
@@ -247,12 +286,18 @@ pub(in crate::sql) fn missing_target(tag: &str, code: &str) -> bool {
                 | "DROP TRIGGER"
                 | "DROP COLLATION"
         ),
-        "42883" => matches!(tag, "DROP FUNCTION" | "DROP AGGREGATE"),
+        "42883" => matches!(tag, "DROP FUNCTION" | "DROP AGGREGATE" | "DROP OPERATOR"),
         _ => false,
     }
 }
 pub(in crate::sql) fn missing_signature(stmt: &Statement) -> Option<String> {
     let (kind, name, types) = match stmt {
+        Statement::Administration(Administration::Operator(op), _) => {
+            return Some(format!("operator {}", op.name));
+        }
+        Statement::Administration(Administration::Comparison(name, _), _) => {
+            return Some(format!("operator {name}"));
+        }
         Statement::DropFunction(v) => ("function", &v[0].0, v[0].1.as_ref()?),
         Statement::AggregateDdl(d) => {
             let aggregate::Ddl::Drop(name, args) = d.as_ref() else {

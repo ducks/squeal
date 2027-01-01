@@ -1688,6 +1688,12 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
             Vec::new()
         };
     match statement {
+        Statement::ConditionalDrop(inner, _) if matches!(*inner, Statement::UnresolvedDrop(_)) => {
+            Err(SqlError::new(
+                "0A000",
+                "cannot prepare a drop with unresolved argument types",
+            ))
+        }
         Statement::ConditionalDrop(..)
         | Statement::Create(..)
         | Statement::CreateAs(..)

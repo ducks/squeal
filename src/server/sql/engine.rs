@@ -2842,6 +2842,7 @@ pub(super) fn execute_from(
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
                 .execute_with_context(&[], context)
         }
+        Statement::UnresolvedDrop(error) => Err(*error),
         Statement::ConditionalDrop(..) => Err(SqlError::new(
             "0A000",
             "conditional drops require a session",
