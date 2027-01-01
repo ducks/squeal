@@ -1,0 +1,15 @@
+what = "Describe user procedures and function results for psql discovery."
+why = "Routine inspection needs the result type, argument modes and a reconstructible SQL definition."
+how = "Use catalog identities and the stored signature, language and source to render supported declarations."
+backup = "Fail on declarations whose clauses cannot be represented."
+[context]
+id = "688-routine-discovery"
+status = "complete"
+branch = "feat/routine-discovery-688"
+depends_on = ["687-sql-procedures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/bin/psql/describe.c"]
+acceptance = ["Compare pg_get_functiondef and pg_get_function_result with PostgreSQL.","Rerun unchanged create_procedure."]
+validation = ["python3 tests/routine_discovery.py","make lint"]
+evidence = ["docs/ROUTINE-DISCOVERY.md"]

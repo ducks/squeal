@@ -50,33 +50,7 @@ fn builtin_args(oid: u32) -> (&'static [i64], &'static [u8], &'static [&'static 
 }
 
 fn user_args(sig: &Signature) -> [Value; 3] {
-    let mut args: Vec<_> = sig
-        .args
-        .iter()
-        .map(|(name, ty)| (name.as_deref().unwrap_or_default(), *ty, b'i'))
-        .collect();
-    if sig.variadic {
-        if let Some(last) = args.last_mut() {
-            last.2 = b'v';
-        }
-    }
-    for output in &sig.outputs {
-        if let Some(i) = output.input {
-            args[i].2 = b'b';
-        }
-    }
-
-    for (added, output) in sig.outputs.iter().filter(|o| o.input.is_none()).enumerate() {
-        let i = output.before_input.unwrap_or(sig.args.len()) + added;
-        args.insert(
-            i,
-            (
-                output.name.as_str(),
-                output.ty,
-                if sig.setof { b't' } else { b'o' },
-            ),
-        );
-    }
+    let args = sig.declared_args();
     let names = if args.iter().any(|a| !a.0.is_empty()) {
         array(
             Element::Text,
