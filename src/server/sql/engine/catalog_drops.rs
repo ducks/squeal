@@ -19,6 +19,7 @@ impl Catalog {
     ) -> Result<Output> {
         use CatalogObject::*;
         let (label, tag) = match &kind {
+            Search { label, tag, .. } => (*label, *tag),
             AccessMethod => ("access method", "DROP ACCESS METHOD"),
             Extension => ("extension", "DROP EXTENSION"),
             Language => ("language", "DROP LANGUAGE"),
@@ -40,7 +41,7 @@ impl Catalog {
                 self.enum_types().extension_installed(&name.name) || name.name == "plpgsql"
             }
             Language => matches!(name.name.as_str(), "sql" | "plpgsql" | "internal" | "c"),
-            Collation | OpClass(_) | OpFamily(_) => {
+            Search { .. } | Collation | OpClass(_) | OpFamily(_) => {
                 let mut namespaces = vec![11i64];
                 if let Some(schema) = &name.schema {
                     let Some(id) = self.namespaces.oid(schema) else {
@@ -59,7 +60,9 @@ impl Catalog {
                         }
                     }
                 }
-                if let OpClass(method) | OpFamily(method) = &kind {
+                if let Search { relation, .. } = &kind {
+                    catalog_links::bootstrap(relation).rows.iter().any(|row|matches!(&row[..], [_,Value::Text(n),Value::Integer(ns),..] if n==&name.name&&namespaces.contains(ns)))
+                } else if let OpClass(method) | OpFamily(method) = &kind {
                     // USING names a required object even under IF EXISTS.
                     let id = method_id(method).ok_or_else(|| {
                         SqlError::new(

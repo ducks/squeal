@@ -13,6 +13,11 @@ pub enum Foreign {
 
 #[derive(Clone, Debug)]
 pub enum CatalogObject {
+    Search {
+        relation: &'static str,
+        label: &'static str,
+        tag: &'static str,
+    },
     AccessMethod,
     Extension,
     Language,
