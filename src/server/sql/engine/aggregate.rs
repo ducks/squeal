@@ -349,7 +349,9 @@ pub(super) fn bind_aggregate(
             [arg, _],
         ) => {
             let value = bind_arg(arg)?;
-            ordered_scalar(value.ty)?;
+            if value.ty != crate::sql::tid::TYPE {
+                ordered_scalar(value.ty)?;
+            }
             let elem = Element::from_type(value.ty)
                 .ok_or_else(|| SqlError::new("0A000", "unsupported array aggregate input"))?;
             let key = args.get(1).map(bind_arg).transpose()?;

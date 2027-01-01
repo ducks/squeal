@@ -2095,6 +2095,19 @@ fn bind_scalar(
                 if op == "||" && (a.ty.is_bits() || b.ty.is_bits()) {
                     return super::bits::bind(op, vec![a, b], expr.position, context);
                 }
+                if matches!(op.as_str(), "@>" | "<@")
+                    && matches!(
+                        a.ty,
+                        Type::Array(super::array::Element::Scalar(super::discovery::Kind::Tid))
+                    )
+                    && a.ty == b.ty
+                {
+                    return Ok(Bound {
+                        ty: Type::Bool,
+                        kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                        label: "?column?".into(),
+                    });
+                }
                 if op == "||" && matches!(a.ty, Type::Array(_)) && a.ty == b.ty {
                     return Ok(Bound {
                         ty: a.ty,
@@ -4518,6 +4531,31 @@ fn evaluate_scalar(
                         unreachable!("bound array_append")
                     };
                     super::array::append(a, evaluate(b, row, parameters, context)?, element)?
+                }
+                "@>" | "<@" if matches!(types.0, Type::Array(_)) => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Array(left), Value::Array(right)) => {
+                            let (all, subset) = if op == "@>" {
+                                (left, right)
+                            } else {
+                                (right, left)
+                            };
+                            let keys = all.values.iter().collect::<std::collections::BTreeSet<_>>();
+                            Value::Bool(
+                                subset
+                                    .values
+                                    .iter()
+                                    .all(|v| *v != Value::Null && keys.contains(v)),
+                            )
+                        }
+                        _ => {
+                            return Err(SqlError::new(
+                                "XX000",
+                                "invalid array containment operands",
+                            ));
+                        }
+                    }
                 }
                 "unnest_prefix" => super::array::prefix(a, evaluate(b, row, parameters, context)?)?,
                 "path_inter" => {
