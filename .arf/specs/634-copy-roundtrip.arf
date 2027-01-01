@@ -4,7 +4,7 @@ how = "Use one parser configuration for input and output. Compare bytes, row res
 backup = "Keep file access bounded and reject invalid options before opening the destination."
 [context]
 id = "634-copy-roundtrip"
-status = "in_progress"
+status = "complete"
 branch = "feat/copy-roundtrip-634"
 depends_on = ["631-copy-match","632-copy-temp","633-copy-export"]
 spec = ".arf/SPEC.md"
