@@ -1,0 +1,15 @@
+what = "Expand a top-level generate_series call in a single INSERT VALUES row."
+why = "PostgreSQL insert.sql and tsrf.sql route rows produced by set-returning INSERT targets."
+how = "Use the existing typed series source and INSERT SELECT executor to validate and stage the generated batch."
+backup = "Reject unsupported multiple generators and multi-row VALUES containing a set-returning function."
+[context]
+id = "664-insert-series"
+status = "complete"
+branch = "feat/insert-series-664"
+depends_on = ["659-hash-routing"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/test/regress/sql/tsrf.sql","src/backend/parser/analyze.c"]
+acceptance = ["Compare generated inputs, errors, atomicity and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/insert_series.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/INSERT-SERIES.md"]
