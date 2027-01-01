@@ -11,6 +11,7 @@ pub(in crate::sql) struct Program {
 
 enum Action {
     Assign(String, Box<Expr>),
+    Into(String, Box<Expr>),
     If(Box<Expr>, Vec<Action>, Vec<Action>),
     Raise(bool, String, Vec<Expr>),
     For(String, Source, Vec<Action>),
@@ -85,6 +86,10 @@ fn actions(p: &mut Parser<'_>, depth: usize, budget: &mut usize) -> Result<Vec<A
             p.expect("end")?;
             p.expect("if")?;
             Action::If(Box::new(test), yes, no)
+        } else if p.eat("execute") {
+            let command = Box::new(p.expr(0)?);
+            p.expect("into")?;
+            Action::Into(p.identifier()?, command)
         } else if p.eat("raise") {
             let warning = p.eat("warning");
             if !warning {
@@ -193,21 +198,59 @@ impl Runtime<'_> {
         };
         i32::try_from(value).map_err(|_| SqlError::new("22003", "integer out of range"))
     }
-    fn records(&mut self, name: &str, mut stmt: Statement, body: &[Action]) -> Result<()> {
-        if !matches!(stmt, Statement::Select(_)) {
-            return Err(SqlError::new("0A000", "record loop requires a SELECT"));
+    fn dynamic(&mut self, expr: &Expr) -> Result<Statement> {
+        let Value::Text(sql) = self.eval(expr, Some(Type::Text))? else {
+            return Err(SqlError::new(
+                "22004",
+                "query string argument of EXECUTE is null",
+            ));
+        };
+        self.charge(sql.len())?;
+        parse_mode(&sql, self.context.enums, self.context.search_path, false)
+    }
+
+    fn query(&mut self, mut stmt: Statement) -> Result<crate::sql::Output> {
+        if !matches!(stmt, Statement::Select(_) | Statement::Explain(..)) {
+            return Err(SqlError::new(
+                "0A000",
+                "loop query requires SELECT or EXPLAIN SELECT",
+            ));
         }
+        (self.check)(&mut stmt)?;
+        engine::execute_with_context(stmt, self.catalog, self.context)
+    }
+
+    fn scalar(&self, slot: usize, columns: &[Column]) -> Result<()> {
+        if !matches!(columns, [column] if column.ty == self.columns[slot].ty) {
+            return Err(SqlError::new(
+                "0A000",
+                "expected one matching scalar result column",
+            ));
+        }
+        Ok(())
+    }
+
+    fn records(&mut self, name: &str, stmt: Statement, body: &[Action]) -> Result<()> {
         let slot = self.slot(name)?;
-        if self.columns[slot].ty != Type::Record
-            || self
-                .columns
-                .iter()
-                .any(|c| c.qualifier.as_deref() == Some(name))
+        let output = self.query(stmt)?;
+        if self.columns[slot].ty != Type::Record {
+            self.scalar(slot, &output.columns)?;
+            self.values[slot] = Value::Null;
+            for mut row in output.rows {
+                let value = row.pop().expect("one scalar column");
+                self.charge(value.bytes())?;
+                self.values[slot] = value;
+                self.execute(body)?;
+            }
+            return Ok(());
+        }
+        if self
+            .columns
+            .iter()
+            .any(|c| c.qualifier.as_deref() == Some(name))
         {
             return Err(SqlError::new("0A000", "expected an unused record variable"));
         }
-        (self.check)(&mut stmt)?;
-        let output = engine::execute_with_context(stmt, self.catalog, self.context)?;
         let start = self.columns.len();
         self.columns.extend(output.columns.into_iter().map(|mut c| {
             c.qualifier = Some(name.into());
@@ -234,6 +277,20 @@ impl Runtime<'_> {
         for action in body {
             self.charge(0)?;
             match action {
+                Action::Into(name, expr) => {
+                    let slot = self.slot(name)?;
+                    let stmt = self.dynamic(expr)?;
+                    let output = self.query(stmt)?;
+                    self.scalar(slot, &output.columns)?;
+                    let value = output
+                        .rows
+                        .into_iter()
+                        .next()
+                        .and_then(|mut row| row.pop())
+                        .unwrap_or(Value::Null);
+                    self.charge(value.bytes())?;
+                    self.values[slot] = value;
+                }
                 Action::Assign(name, expr) => {
                     let slot = self.slot(name)?;
                     let value = self.eval(expr, Some(self.columns[slot].ty))?;
@@ -270,15 +327,7 @@ impl Runtime<'_> {
                     self.records(name, Statement::Select((**query).clone()), body)?
                 }
                 Action::For(name, Source::Dynamic(expr), body) => {
-                    let Value::Text(sql) = self.eval(expr, Some(Type::Text))? else {
-                        return Err(SqlError::new(
-                            "22004",
-                            "query string argument of EXECUTE is null",
-                        ));
-                    };
-                    self.charge(sql.len())?;
-                    let stmt =
-                        parse_mode(&sql, self.context.enums, self.context.search_path, false)?;
+                    let stmt = self.dynamic(expr)?;
                     self.records(name, stmt, body)?;
                 }
                 Action::Raise(warning, format, args) => {

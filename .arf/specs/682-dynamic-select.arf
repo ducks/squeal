@@ -1,0 +1,15 @@
+what = "Read dynamic scalar SELECT and EXPLAIN results in anonymous record loops."
+why = "The upstream BRIN regressions compare TID arrays from dynamically planned SELECT queries."
+how = "Bind EXECUTE INTO and scalar FOR targets against query descriptors, and aggregate heap tuple identifiers."
+backup = "Keep writes, mismatched scalar targets and arbitrary utilities unsupported."
+[context]
+id = "682-dynamic-select"
+status = "complete"
+branch = "feat/dynamic-select-682"
+depends_on = ["669-returning-loop"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_exec.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare scalar loops, EXECUTE INTO, TID arrays and notices with PostgreSQL.","Check execution guards."]
+validation = ["python3 tests/dynamic_select.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DYNAMIC-SELECT.md"]

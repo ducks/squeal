@@ -89,6 +89,9 @@ pub(in crate::sql) fn execute(
                 ty,
                 Type::Bool
                     | crate::sql::tid::TYPE
+                    | Type::Array(crate::sql::array::Element::Scalar(
+                        crate::sql::discovery::Kind::Tid
+                    ))
                     | Type::Record
                     | Type::Int4
                     | Type::Text
@@ -107,7 +110,11 @@ pub(in crate::sql) fn execute(
             });
         }
     }
-    if locals.iter().any(|c| c.ty == Type::Record) {
+    if locals.iter().any(|c| c.ty == Type::Record)
+        || parser.tokens[parser.cursor..]
+            .iter()
+            .any(|token| matches!(&token.kind,TokenKind::Word(word) if word=="execute"))
+    {
         return records::compile(&mut parser, locals)
             .map(Program::Records)
             .map(Some);
