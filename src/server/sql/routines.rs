@@ -1,3 +1,4 @@
+pub(super) use super::parser::function::{DdlAction, DdlBlock};
 mod outputs;
 mod polymorphic;
 mod subscript_fold;
@@ -314,6 +315,9 @@ impl Registry {
                     {
                         continue;
                     }
+                    if definition.ddl_block()?.is_some() {
+                        continue;
+                    }
                     if let Some(program) = parser::portal::compile(&definition.body, sql)? {
                         portals.insert(*oid, program);
                     } else {
@@ -462,7 +466,8 @@ impl Definition {
 fn supported(ty: Type) -> bool {
     matches!(
         ty.domain_base(),
-        Type::Base(_)
+        Type::Uuid
+            | Type::Base(_)
             | Type::Composite(_)
             | super::txid::XID
             | super::txid::XID8
@@ -1182,12 +1187,19 @@ impl Call {
                 context.enums,
             )?;
             &specialized
+        } else if let Some(program) = registry
+            .programs
+            .get()
+            .and_then(|programs| programs.get(&self.oid))
+        {
+            program
+        } else if definition.ddl_block()?.is_some() {
+            return Err(SqlError::new(
+                "0A000",
+                "DDL function requires a standalone SELECT or a writable domain check",
+            ));
         } else {
-            registry
-                .programs
-                .get()
-                .and_then(|programs| programs.get(&self.oid))
-                .ok_or_else(missing)?
+            return Err(missing());
         };
         // Bound total work as well as nesting for functions with many recursive branches.
         let calls = AtomicUsize::new(0);
@@ -1296,6 +1308,38 @@ pub(super) struct Comparison {
 }
 
 impl Definition {
+    pub(super) fn ddl_block(&self) -> Result<Option<DdlBlock>> {
+        let Some(sig) = &self.sql else {
+            return Ok(None);
+        };
+        if !sig.plpgsql
+            || sig.result != Type::Bool
+            || sig.setof
+            || !sig.outputs.is_empty()
+            || sig.volatility != b'v'
+            || sig.internal
+            || sig.variadic
+            || sig.return_body
+            || sig.module.is_some()
+            || sig.polymorphic()
+        {
+            return Ok(None);
+        }
+        let block = parser::function::ddl_block(self)?;
+        if let Some(ddl) = &block {
+            sig.input_columns()?;
+            if matches!(ddl.action, DdlAction::AlterColumnType)
+                && sig.args.iter().any(|arg| arg.0.is_some())
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "named arguments in ALTER TABLE routines are unsupported",
+                ));
+            }
+        }
+        Ok(block)
+    }
+
     pub(super) fn table_commands(
         &self,
         enums: Option<&super::enums::Registry>,
