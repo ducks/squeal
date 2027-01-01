@@ -563,6 +563,15 @@ impl Catalog {
                 staged.drop_sequence(&name)?;
             }
         }
+        // The local domain constraints go away with their types. Release
+        // these edges before removing routines from the staged catalog.
+        if let Some(registry) = &mut staged.enums {
+            for (id, _) in &types {
+                if let Some(d) = registry.definitions.get_mut(id) {
+                    d.uuid_check = None;
+                }
+            }
+        }
         for (_, function) in functions.into_iter().rev() {
             staged.drop_function(
                 RelationName::new(Some(schema.into()), function.name.clone()),
