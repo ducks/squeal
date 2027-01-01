@@ -59,6 +59,20 @@ pub(super) fn plan<'a>(
     };
     let mut setof = false;
     let (mut columns, args) = match (&function, args.as_slice()) {
+        (TableFunction::CatalogForeignKeys, []) => {
+            let names = Type::Array(crate::sql::array::Element::Text);
+            (
+                vec![
+                    column("fktable", Type::Regclass),
+                    column("fkcols", names),
+                    column("pktable", Type::Regclass),
+                    column("pkcols", names),
+                    column("is_array", Type::Bool),
+                    column("is_opt", Type::Bool),
+                ],
+                vec![],
+            )
+        }
         (TableFunction::Routine(name), exprs) => {
             let args = exprs
                 .iter()
@@ -303,6 +317,24 @@ impl Plan {
         context: EvaluationContext,
     ) -> Result<Vec<Vec<Value>>> {
         let args = &self.args;
+        if matches!(self.function, TableFunction::CatalogForeignKeys) {
+            let columns = |names: &str| {
+                super::reloptions::array(&names.split(", ").map(str::to_owned).collect::<Vec<_>>())
+            };
+            return Ok(crate::sql::catalog_fk_data::KEYS
+                .iter()
+                .map(|&(fk, cols, pk, refs, array, opt)| {
+                    vec![
+                        Value::Relation(fk),
+                        columns(cols),
+                        Value::Relation(pk),
+                        columns(refs),
+                        Value::Bool(array),
+                        Value::Bool(opt),
+                    ]
+                })
+                .collect());
+        }
         if matches!(self.function, TableFunction::Routine(_)) {
             let value = bind::evaluate(&args[0], input, parameters, context)?;
             let row = match value {

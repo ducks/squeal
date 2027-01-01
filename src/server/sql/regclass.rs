@@ -141,6 +141,7 @@ pub(super) fn oid_index(name: &str) -> Option<(&'static str, u32)> {
 pub(super) fn catalog_oid(name: &str) -> Option<u32> {
     CATALOGS
         .iter()
+        .chain(super::catalog_fk_data::TABLES)
         .find_map(|&(n, oid)| (name == n).then_some(oid))
         .or_else(|| {
             bootstrap::PRIMARY
@@ -152,6 +153,7 @@ pub(super) fn catalog_oid(name: &str) -> Option<u32> {
 pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
     CATALOGS
         .iter()
+        .chain(super::catalog_fk_data::TABLES)
         .find_map(|&(name, id)| (oid == id).then_some(name))
         .or_else(|| {
             bootstrap::PRIMARY

@@ -3484,6 +3484,7 @@ fn bind_scalar(
                 | Function::LeftTrim
                 | Function::RightTrim
                 | Function::Reverse
+                | Function::QuoteIdent
                 | Function::QuoteLiteral
                 | Function::TextRight
                 | Function::ToDate

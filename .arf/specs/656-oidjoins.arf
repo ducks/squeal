@@ -1,0 +1,15 @@
+what = "Enumerate system foreign keys and execute read-only record loops."
+why = "The pinned oidjoins test walks catalog relationships with dynamic SELECT statements."
+how = "Generate pinned descriptors, expose them as a set-returning function, and execute bounded anonymous record and integer loops."
+backup = "Fail explicitly on unavailable catalog fields or unsupported dynamic commands."
+[context]
+id = "656-oidjoins"
+status = "complete"
+branch = "feat/oidjoins-656"
+depends_on = ["609-upstream-operator-sanity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/backend/catalog/genbki.pl"]
+acceptance = ["Compare foreign key metadata and record loop evaluation with PostgreSQL.", "Rerun the unchanged oidjoins script and document outstanding catalog gaps."]
+validation = ["make lint","python3 tests/catalog_foreign_keys.py"]
+evidence = ["docs/CATALOG-FOREIGN-KEYS.md"]

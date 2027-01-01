@@ -1467,9 +1467,13 @@ impl Session {
             }
             Ok(())
         });
-        if self.settings.allows_notice() {
-            self.notices.extend(notices);
-        }
+        self.notices.extend(notices.into_iter().filter_map(|n| {
+            if n.warning {
+                self.settings.warning(n)
+            } else {
+                self.settings.allows_notice().then_some(n)
+            }
+        }));
         let dirty = result?;
         let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
             unreachable!()

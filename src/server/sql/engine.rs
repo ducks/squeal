@@ -3243,7 +3243,11 @@ fn bind_join_columns<'a>(
     {
         for (plan, slots) in [(&mut left, &mut visible), (&mut right, &mut right_visible)] {
             if let SourceKind::Table(table, name) = &plan.kind {
-                if catalog.tables.contains_key(name)
+                if (catalog.tables.contains_key(name)
+                    || (catalog.temporary.is_none()
+                        && super::catalog_fk_data::TABLES
+                            .iter()
+                            .any(|(relation, _)| name == relation)))
                     && !table.columns.iter().any(|c| c.name == "ctid")
                 {
                     slots.push(plan.columns.len());
@@ -4082,7 +4086,11 @@ fn prepare_select_arm<'a>(
         }
         if need_tid {
             if let SourceKind::Table(table, name) = &plan.kind {
-                if catalog.tables.contains_key(name)
+                if (catalog.tables.contains_key(name)
+                    || (catalog.temporary.is_none()
+                        && super::catalog_fk_data::TABLES
+                            .iter()
+                            .any(|(relation, _)| name == relation)))
                     && !table.columns.iter().any(|c| c.name == "ctid")
                 {
                     let slot = plan.columns.len();
