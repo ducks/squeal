@@ -82,6 +82,8 @@ test-unique-indexes:
 	cargo build --bin squeal
 	python3 tests/unique_indexes.py
 	python3 tests/conflict_batch.py
+	python3 tests/conflict_alias.py
+	python3 tests/insert_arity.py
 	python3 tests/lower_unique.py
 	python3 tests/lower_ordinary.py
 	python3 tests/md5_unique.py

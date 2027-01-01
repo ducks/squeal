@@ -34,6 +34,13 @@ def observe(port):
         run('INSERT INTO stock AS "Current" SELECT 2, 10 RETURNING "Current".qty')
         run('INSERT INTO stock VALUES(3,3) RETURNING stock.*')
         run('INSERT INTO stock AS s VALUES(3,5) ON CONFLICT DO NOTHING RETURNING s.*')
+        batch = 'INSERT INTO stock AS s(qty,id) VALUES '
+        action = ' ON CONFLICT(id) DO UPDATE SET qty=s.qty+excluded.qty RETURNING s.*'
+        run(batch + '(4,1),(9,4)' + action)
+        run(batch + '(2,1),(3,1)' + action, '21000')
+        run(batch + '(7,5),(8)' + action, '42601')
+        run(batch + '(7,5),(8,1) ON CONFLICT(id) DO NOTHING RETURNING s.id')
+        run('SELECT * FROM stock ORDER BY id')
         run('BEGIN')
         run(prefix + 's.qty + 1 RETURNING s.qty')
         run('ROLLBACK')

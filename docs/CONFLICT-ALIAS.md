@@ -42,3 +42,10 @@ All 23 observations matched PostgreSQL, including command tags, rows,
 error codes, cursor positions, hints and rollback. The existing UPDATE
 and DELETE restart checks passed under append and preallocated WAL at
 checkpoint intervals 1 and 1000. Lint passed.
+
+## Batch integration
+
+Slice 647 extended the same command to 28 matching observations. It adds
+aliased multi-row updates with reordered columns, repeated update errors,
+unequal VALUES widths and targeted DO NOTHING with qualified RETURNING.
+See [the integrated schedule](COMPATIBILITY-REPORTING.md).

@@ -1,0 +1,15 @@
+what = "Exercise the combined INSERT and ON CONFLICT paths and remeasure the upstream schedule."
+why = "Target positions, aliases and batch updates share parser and executor code."
+how = "Compare multi-row alias writes and diagnostics with PostgreSQL and run the unchanged pinned release schedule."
+backup = "Keep failing INSERT files visible and report diagnostic line differences separately."
+[context]
+id = "647-insert-integration"
+status = "complete"
+branch = "feat/insert-integration-647"
+depends_on = ["643-insert-arity","644-conflict-alias","645-partition-expression","646-conflict-batch"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/test/regress/sql/insert_conflict.sql"]
+acceptance = ["Verify aliased batch updates and malformed inputs after integration.","Compare every previously qualified file and measure remaining INSERT gaps."]
+validation = ["cargo build --bin squeal","python3 tests/conflict_batch.py","make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/647-insert-integration.json"]
