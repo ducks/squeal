@@ -4,6 +4,8 @@ use crate::sql::SearchPath;
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Registry {
+    #[serde(default)]
+    pub(super) dictionaries: super::dictionaries::Registry,
     copies: BTreeMap<String, (u32, String)>,
     next: u32,
 }
@@ -20,12 +22,13 @@ fn installed(name: &str) -> Option<i64> {
 }
 impl Registry {
     pub(super) fn empty(&self) -> bool {
-        self.next == 0 && self.copies.is_empty()
+        self.next == 0 && self.copies.is_empty() && self.dictionaries.empty()
     }
     pub(super) fn size(&self) -> usize {
-        self.copies.len() * 256
+        self.copies.len() * 256 + self.dictionaries.size()
     }
     pub(super) fn validate(&self) -> Result<()> {
+        self.dictionaries.validate()?;
         let mut ids = BTreeSet::new();
         if self.next > u32::MAX - BASE
             || self.copies.len() > 256

@@ -41,6 +41,7 @@ pub enum Conversion {
 #[derive(Clone, Debug)]
 pub enum Administration {
     Conversion(Box<Conversion>),
+    CreateDictionary(RelationName, Vec<(String, String)>),
     CopyConfig(RelationName, RelationName),
     DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),

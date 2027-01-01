@@ -21,6 +21,7 @@ pub(super) mod currtid;
 mod databases;
 mod defaults;
 mod delete;
+mod dictionaries;
 mod distinct_on;
 mod drop_tables;
 mod explain;

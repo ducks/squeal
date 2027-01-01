@@ -1,0 +1,190 @@
+use super::*;
+use crate::sql::SearchPath;
+
+const BASE: u32 = 120_000_000;
+const DICTS: &[(&str, &str)] = &[(
+    "ispell_sample",
+    include_str!("../tsvector/ispell_sample.dict"),
+)];
+const AFFIXES: &[(&str, &str)] = &[(
+    "ispell_sample",
+    include_str!("../tsvector/ispell_sample.affix"),
+)];
+const STOP_WORDS: &[(&str, &str)] = &[("english", include_str!("../tsvector/english.stop"))];
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Registry {
+    entries: BTreeMap<String, Entry>,
+    next: u32,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    oid: u32,
+    template: i64,
+    options: Vec<(String, String)>,
+}
+
+fn installed(name: &str) -> bool {
+    catalog_links::bootstrap("pg_ts_dict")
+        .rows
+        .iter()
+        .any(|r| matches!(&r[1], Value::Text(n) if n==name))
+}
+
+fn check(template: i64, options: &[(String, String)]) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for (key, value) in options {
+        let resources = match (template, key.as_str()) {
+            (3733, "dictfile") => DICTS,
+            (3733, "afffile") => AFFIXES,
+            (3727 | 3733, "stopwords") => STOP_WORDS,
+            _ => {
+                return Err(SqlError::new(
+                    "22023",
+                    format!("unrecognized dictionary parameter: \"{key}\""),
+                ));
+            }
+        };
+        if !seen.insert(key.as_str()) {
+            return Err(SqlError::new("22023", "duplicate dictionary parameter"));
+        }
+        if !resources
+            .iter()
+            .any(|(n, data)| *n == value && !data.is_empty())
+        {
+            return Err(SqlError::new(
+                "F0000",
+                format!("text search resource \"{value}\" is not installed"),
+            ));
+        }
+    }
+    if template == 3733 && !(seen.contains("dictfile") && seen.contains("afffile")) {
+        return Err(SqlError::new(
+            "22023",
+            "Ispell dictionary requires DictFile and AffFile",
+        ));
+    }
+    Ok(())
+}
+
+impl Registry {
+    pub(super) fn empty(&self) -> bool {
+        self.next == 0 && self.entries.is_empty()
+    }
+    pub(super) fn size(&self) -> usize {
+        self.entries.len() * 512
+    }
+    pub(super) fn validate(&self) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        if self.next > u32::MAX - BASE
+            || self.entries.len() > 256
+            || self.entries.iter().any(|(n, d)| {
+                n.is_empty()
+                    || n.len() > 63
+                    || n.contains('\0')
+                    || installed(n)
+                    || d.oid < BASE
+                    || d.oid - BASE >= self.next
+                    || !ids.insert(d.oid)
+                    || !matches!(d.template, 3727 | 3733)
+                    || check(d.template, &d.options).is_err()
+            })
+        {
+            return Err(SqlError::new(
+                "XX001",
+                "invalid text search dictionary registry",
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn create(
+        &mut self,
+        name: RelationName,
+        mut options: Vec<(String, String)>,
+        path: SearchPath,
+    ) -> Result<()> {
+        name.require_public_write()?;
+        if !path.public_visible(name.schema.as_deref()) || installed(&name.name) {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported text search dictionary namespace or shadowing",
+            ));
+        }
+        let i = options
+            .iter()
+            .position(|(k, _)| k == "template")
+            .ok_or_else(|| SqlError::new("42P17", "text search template is required"))?;
+        let template = options.remove(i).1;
+        let template = catalog_links::bootstrap("pg_ts_template")
+            .rows
+            .iter()
+            .find_map(|r| match &r[..] {
+                [Value::Integer(id), Value::Text(n), ..] if n == &template => Some(*id),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42704",
+                    format!("text search template \"{template}\" does not exist"),
+                )
+            })?;
+        if !matches!(template, 3727 | 3733) {
+            return Err(SqlError::new("0A000", "unsupported dictionary template"));
+        }
+        check(template, &options)?;
+        if self.entries.contains_key(&name.name) {
+            return Err(SqlError::new(
+                "23505",
+                "duplicate key value violates unique constraint \"pg_ts_dict_dictname_index\"",
+            ));
+        }
+        if self.next >= u32::MAX - BASE || self.entries.len() >= 256 {
+            return Err(limit("too many dictionaries"));
+        }
+        self.entries.insert(
+            name.name,
+            Entry {
+                oid: BASE + self.next,
+                template,
+                options,
+            },
+        );
+        self.next += 1;
+        Ok(())
+    }
+    pub(super) fn drop_dictionary(&mut self, name: &RelationName, path: SearchPath) -> bool {
+        path.public_visible(name.schema.as_deref()) && self.entries.remove(&name.name).is_some()
+    }
+    pub(super) fn table(&self) -> Table {
+        let mut t = catalog_links::bootstrap("pg_ts_dict").clone();
+        if self.entries.is_empty() {
+            return t;
+        }
+        let mut rows = t.rows.to_vec();
+        for (name, d) in &self.entries {
+            let options = if d.options.is_empty() {
+                Value::Null
+            } else {
+                Value::Text(
+                    d.options
+                        .iter()
+                        .map(|(k, v)| format!("{k} = '{v}'"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            };
+            rows.push(vec![
+                Value::Integer(d.oid.into()),
+                Value::Text(name.clone()),
+                Value::Integer(2200),
+                Value::Integer(10),
+                Value::Integer(d.template),
+                options,
+            ])
+        }
+        t.rows = rows.into();
+        t
+    }
+}

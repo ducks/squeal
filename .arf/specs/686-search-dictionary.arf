@@ -1,0 +1,15 @@
+what = "Register and remove simple and Ispell text search dictionaries."
+why = "Text search dictionary creation requires a validated template and real installed resources."
+how = "Validate dictionary and affix options, store their template identity and project pg_ts_dict."
+backup = "Reject unsupported templates, resources, option combinations and schemas."
+[context]
+id = "686-search-dictionary"
+status = "complete"
+branch = "feat/search-dictionary-686"
+depends_on = ["685-search-config"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/commands/tsearchcmds.c","src/backend/tsearch/dicts/ispell_sample.dict","src/backend/tsearch/dicts/ispell_sample.affix"]
+acceptance = ["Compare options, catalog identity, rollback, restart, and DROP behavior with PostgreSQL."]
+validation = ["python3 tests/search_dictionary.py","make lint"]
+evidence = ["docs/SEARCH-DICTIONARY.md"]

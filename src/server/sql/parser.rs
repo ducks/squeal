@@ -6676,6 +6676,26 @@ impl Parser<'_> {
             }
             if self.eat("text") {
                 self.expect("search")?;
+                if self.eat("dictionary") {
+                    let name = self.relation_name()?;
+                    self.expect("(")?;
+                    let mut options = Vec::new();
+                    loop {
+                        let key = self.identifier()?;
+                        self.expect("=")?;
+                        let value = if self.at_identifier() {
+                            self.identifier()?
+                        } else {
+                            self.string_literal()?
+                        };
+                        options.push((key, value));
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                    return Ok(Administration::CreateDictionary(name, options).statement());
+                }
                 self.expect("configuration")?;
                 let name = self.relation_name()?;
                 self.expect("(")?;
