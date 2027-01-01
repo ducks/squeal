@@ -1098,15 +1098,9 @@ impl PreparedInsert {
                 return Err(error);
             }
         }
-        let count = staged.len();
-        let mut output = Output::command(if self.copy_from {
-            format!("COPY {count}")
-        } else {
-            format!("INSERT 0 {count}")
-        });
+        let mut output = Output::command("");
         if !self.returning.is_empty() {
             output.columns = columns;
-            output.relations = relations;
             let mut retained = 0;
             for row in &mut staged {
                 generation.project(row, true)?;
@@ -1119,11 +1113,25 @@ impl PreparedInsert {
                 output.rows.push(projected);
             }
         }
-        if staged.is_empty() {
-            return Ok(output);
+        let count = if !staged.is_empty() && catalog.partitioned(&self.target.name) {
+            catalog.route_rows(
+                &self.target.name,
+                std::mem::take(&mut staged),
+                context,
+                !self.returning.is_empty(),
+            )?
+        } else {
+            staged.len()
+        };
+        output.tag = if self.copy_from {
+            format!("COPY {count}")
+        } else {
+            format!("INSERT 0 {count}")
+        };
+        if !self.returning.is_empty() {
+            output.relations = relations;
         }
-        if catalog.partitioned(&self.target.name) {
-            catalog.route_rows(&self.target.name, staged)?;
+        if staged.is_empty() {
             return Ok(output);
         }
         let table = catalog

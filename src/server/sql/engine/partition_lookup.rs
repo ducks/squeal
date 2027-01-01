@@ -238,7 +238,20 @@ impl Catalog {
                     "another index is already attached for partition",
                 ));
             }
-            if base != index {
+            let slots = &self.tables[owner].inherited_slots;
+            let matches = |a: &[usize], b: &[usize]| {
+                a.iter()
+                    .map(|&i| slots.get(i).map_or(i, |&n| usize::from(n)))
+                    .eq(b.iter().copied())
+            };
+            let compatible = match (base, index) {
+                (IndexKey::Primary(a, ai, ad), IndexKey::Primary(b, bi, bd)) => {
+                    ad == bd && matches(a, b) && matches(ai, bi)
+                }
+                (IndexKey::Ordinary(a, ao), IndexKey::Ordinary(b, bo)) => ao == bo && matches(a, b),
+                _ => false,
+            };
+            if !compatible {
                 return Err(SqlError::new(
                     "42P17",
                     format!("cannot attach index \"{child}\" as a partition of index \"{parent}\""),
