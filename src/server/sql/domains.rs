@@ -4,6 +4,7 @@ pub use container::ContainerCheck;
 
 #[derive(Clone, Debug, Default)]
 pub struct Checks {
+    pub not_null: bool,
     pub range: Option<RangeCheck>,
     pub function: Option<super::relation::RelationName>,
     pub container: Vec<ContainerCheck>,
@@ -99,14 +100,16 @@ impl Checks {
     }
 }
 
-pub(super) fn registered_violation(d: &super::enums::Definition) -> SqlError {
+fn registered_name(d: &super::enums::Definition) -> String {
     let name = super::regclass::quote(&d.name);
-    let display = if let Some(schema) = &d.composite_schema {
+    if let Some(schema) = &d.composite_schema {
         format!("{}.{name}", super::regclass::quote(schema))
     } else {
         name
-    };
-    named_violation(&display, &d.name)
+    }
+}
+pub(super) fn registered_violation(d: &super::enums::Definition) -> SqlError {
+    named_violation(&registered_name(d), &d.name)
 }
 
 pub(super) fn violation(name: &str) -> SqlError {
@@ -267,10 +270,19 @@ impl Domain {
         value: &Value,
         enums: Option<&super::enums::Registry>,
     ) -> Result<()> {
-        if let UserIntArray(id) | UserComposite(id, _) = self {
+        if let UserIntArray(id) | UserComposite(id, _) | UserInt4(id) = self {
             let definition = enums
                 .and_then(|r| r.definitions.get(&id))
-                .ok_or_else(|| SqlError::new("42704", "missing container domain"))?;
+                .ok_or_else(|| SqlError::new("42704", "missing domain definition"))?;
+            if definition.domain_not_null && matches!(value, Value::Null) {
+                return Err(SqlError::new(
+                    "23502",
+                    format!(
+                        "domain {} does not allow null values",
+                        registered_name(definition)
+                    ),
+                ));
+            }
             if !definition
                 .container_checks
                 .iter()
@@ -337,10 +349,13 @@ pub(super) fn check_container(
     registry: &super::enums::Registry,
 ) -> Result<()> {
     match (ty, value) {
-        (Type::Domain(d @ (UserComposite(..) | UserIntArray(_))), _) => {
+        (Type::Domain(d @ (UserComposite(..) | UserIntArray(_) | UserInt4(_))), _) => {
             d.check_registered(value, Some(registry))?
         }
-        (Type::Array(super::array::Element::Domain(d @ UserComposite(..))), Value::Array(a)) => {
+        (
+            Type::Array(super::array::Element::Domain(d @ (UserComposite(..) | UserInt4(_)))),
+            Value::Array(a),
+        ) => {
             for item in &a.values {
                 if !matches!(item, Value::Null) {
                     d.check_registered(item, Some(registry))?;

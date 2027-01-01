@@ -1,0 +1,15 @@
+what = "Check NOT NULL and integer inequalities on int4 domains."
+why = "drop_if_exists creates a constrained domain before testing removal."
+how = "Store validated domain predicates and check casts and writes including omitted values."
+backup = "Reject unsupported domain predicates."
+[context]
+id = "662-int-domain"
+status = "complete"
+branch = "feat/int-domain-662"
+depends_on = ["653-container-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/commands/typecmds.c"]
+acceptance = ["Check cast, insertion, update, rollback and restart with PostgreSQL."]
+validation = ["python3 tests/int_domain.py","make lint"]
+evidence = ["docs/INT-DOMAIN.md"]

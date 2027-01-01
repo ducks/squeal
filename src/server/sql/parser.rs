@@ -6553,9 +6553,13 @@ impl Parser<'_> {
                 let base = self.datatype()?;
                 let mut labels = Vec::new();
                 let mut checks = super::domains::Checks::default();
+                if base == Type::Int4 && self.eat("not") {
+                    self.expect("null")?;
+                    checks.not_null = true;
+                }
                 if matches!(
                     base,
-                    Type::Composite(_) | Type::Array(super::array::Element::Int4)
+                    Type::Int4 | Type::Composite(_) | Type::Array(super::array::Element::Int4)
                 ) {
                     if self.eat("check") {
                         self.expect("(")?;
@@ -8629,6 +8633,16 @@ impl Parser<'_> {
                 "type attribute \"subtype\" is required",
             )),
             Some(Type::Domain(super::domains::Domain::UserInt4(id))) if collation.is_none() => {
+                if self
+                    .enums
+                    .and_then(|r| r.definitions.get(&id))
+                    .is_some_and(|d| d.domain_not_null || !d.container_checks.is_empty())
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "constrained domain range subtypes are unsupported",
+                    ));
+                }
                 Ok(Definition::Int4Domain(id))
             }
             Some(Type::Int4) if collation.is_none() => Ok(Definition::Int4),

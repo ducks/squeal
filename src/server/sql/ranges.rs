@@ -194,7 +194,9 @@ impl Kind {
             cast_context(
                 Value::Text(s),
                 Type::Unknown,
-                self.subtype(),
+                // Recovery decodes ranges before the registry is available.
+                // The parser and registry only admit unconstrained int4 domains.
+                self.subtype().domain_base(),
                 false,
                 context,
             )
