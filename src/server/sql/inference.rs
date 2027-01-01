@@ -304,6 +304,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Cast(e, _)
         | Kind::PartitionRoot(e)
         | Kind::PartitionKeyDef(e)
+        | Kind::PartitionConstraintDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::TypeIsVisible(e)

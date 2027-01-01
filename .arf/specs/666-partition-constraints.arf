@@ -1,0 +1,15 @@
+what = "Expose pg_get_partition_constraintdef for supported partition layouts."
+why = "psql describes leaf tables using their partition constraint, including an empty default partition."
+how = "Deparse typed bound metadata, ancestor predicates and sibling complements by relation identity."
+backup = "Return NULL when no partition constraint exists and reject unsupported forms explicitly."
+[context]
+id = "666-partition-constraints"
+status = "complete"
+branch = "feat/partition-constraints-666"
+depends_on = ["664-insert-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/partitioning/partbounds.c","src/backend/utils/adt/ruleutils.c"]
+acceptance = ["Compare scalar, tuple, hash, default and nested definitions with PostgreSQL before and after restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/partition_constraints.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/PARTITION-CONSTRAINTS.md"]

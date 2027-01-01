@@ -62,6 +62,7 @@ pub enum Kind {
     TypeIsVisible(Box<Bound>),
     PartitionRoot(Box<Bound>),
     PartitionKeyDef(Box<Bound>),
+    PartitionConstraintDef(Box<Bound>),
     Publishable(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -205,6 +206,7 @@ pub(super) fn validate_enum_references(
         | Kind::Cast(e, _)
         | Kind::PartitionRoot(e)
         | Kind::PartitionKeyDef(e)
+        | Kind::PartitionConstraintDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::TypeIsVisible(e)
@@ -351,6 +353,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Cast(e, _)
         | Kind::PartitionRoot(e)
         | Kind::PartitionKeyDef(e)
+        | Kind::PartitionConstraintDef(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::TypeIsVisible(e)
@@ -3375,7 +3378,12 @@ fn bind_scalar(
             }
             if matches!(
                 named(name),
-                Some(Function::Publishable | Function::PartitionRoot | Function::PartitionKeyDef)
+                Some(
+                    Function::Publishable
+                        | Function::PartitionRoot
+                        | Function::PartitionKeyDef
+                        | Function::PartitionConstraintDef
+                )
             ) {
                 let [arg] = args.as_slice() else {
                     return Err(
@@ -3383,9 +3391,17 @@ fn bind_scalar(
                             .at(expr.position),
                     );
                 };
-                if named(name) == Some(Function::PartitionKeyDef) {
+                if matches!(
+                    named(name),
+                    Some(Function::PartitionKeyDef | Function::PartitionConstraintDef)
+                ) {
+                    let oid = Box::new(coerce(child(arg)?, Type::Oid)?);
                     return Ok(Bound {
-                        kind: Kind::PartitionKeyDef(Box::new(coerce(child(arg)?, Type::Oid)?)),
+                        kind: if named(name) == Some(Function::PartitionKeyDef) {
+                            Kind::PartitionKeyDef(oid)
+                        } else {
+                            Kind::PartitionConstraintDef(oid)
+                        },
                         ty: Type::Text,
                         label: name.clone(),
                     });
@@ -5296,6 +5312,19 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::PartitionConstraintDef(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(oid) => context
+                .relations
+                .and_then(|r| r.partition_constraints.get(oid as u32))
+                .map_or(Value::Null, Value::Text),
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "invalid partition constraint argument",
+                ));
+            }
+        },
         Kind::PartitionKeyDef(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Integer(oid) => context

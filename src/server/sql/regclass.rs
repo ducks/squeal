@@ -164,6 +164,8 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) partition_constraints:
+        std::sync::Arc<super::engine::partition_constraint::Definitions>,
     pub(crate) partition_keys: BTreeMap<u32, String>,
     pub(crate) partition_roots: BTreeMap<u32, u32>,
     pub(crate) hash_class_validity: BTreeMap<u32, bool>,
