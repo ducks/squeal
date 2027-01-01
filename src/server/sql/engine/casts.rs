@@ -267,7 +267,12 @@ impl Catalog {
                         }
                     });
                 }
-                staged.drop_function(name, args.as_deref(), context.search_path)?;
+                staged.drop_routine(
+                    name,
+                    args.as_deref(),
+                    context.search_path,
+                    crate::sql::parser::RoutineKind::Function,
+                )?;
                 "DROP FUNCTION"
             }
             Ddl::DropType(name, cascade) => {

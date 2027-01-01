@@ -92,14 +92,17 @@ impl Parser<'_> {
         Ok(args)
     }
 
-    pub(super) fn create_function(&mut self, replace: bool) -> Result<Statement> {
+    pub(super) fn create_function(&mut self, replace: bool, procedure: bool) -> Result<Statement> {
         let name = self.relation_name()?;
         let argpos = self.tokens.get(self.cursor + 1).map_or(1, |t| t.position);
         let mut outputs = Vec::new();
         let mut variadic = false;
         let args = self.parse_arguments(Some(&mut outputs), &mut variadic)?;
         let explicit = self.eat("returns");
-        if outputs.is_empty() && !explicit {
+        if procedure && (explicit || !outputs.is_empty() || variadic) {
+            return Err(SqlError::new("0A000", "unsupported procedure signature"));
+        }
+        if !procedure && outputs.is_empty() && !explicit {
             return Err(self.fail("expected RETURNS"));
         }
         let table = explicit && self.eat("table");
@@ -134,7 +137,9 @@ impl Parser<'_> {
         };
         let setof = table || explicit && self.eat("setof");
         let event = !table && explicit && self.eat("event_trigger");
-        let result = if !explicit || table {
+        let result = if procedure {
+            Some(Type::Void)
+        } else if !explicit || table {
             derived
         } else if self.eat("record") {
             Some(Type::Record)
@@ -217,6 +222,16 @@ impl Parser<'_> {
                 return Err(SqlError::new("0A000", "function option is not supported"));
             }
         }
+        if procedure
+            && (language.as_deref() != Some("plpgsql")
+                || return_body
+                || strict.is_some()
+                || leakproof.is_some()
+                || volatility.is_some()
+                || parallel.is_some())
+        {
+            return Err(SqlError::new("0A000", "unsupported procedure options"));
+        }
         if let Some(language) = language.as_deref() {
             if let Some(builtin) = body.as_ref().filter(|b| {
                 language == "internal"
@@ -262,6 +277,7 @@ impl Parser<'_> {
         }
         let sql = match (language.as_deref(), result) {
             (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
+                procedure,
                 variadic,
                 output_name: None,
                 outputs,
@@ -323,6 +339,22 @@ pub(in crate::sql) struct ScalarBody {
     pub execute_into: bool,
     pub value: Expr,
     pub notice: Option<(String, Expr)>,
+}
+
+pub(in crate::sql) fn empty_procedure(source: &str) -> Result<()> {
+    let mut parser = statement_parser(source, None, crate::sql::SearchPath::Public)?;
+    parser.expect("begin")?;
+    if !parser.eat("end") {
+        return Err(SqlError::new(
+            "0A000",
+            "only empty procedure blocks are supported",
+        ));
+    }
+    parser.eat(";");
+    if parser.cursor != parser.tokens.len() {
+        return Err(parser.fail("unexpected tokens after procedure block"));
+    }
+    Ok(())
 }
 
 pub(in crate::sql) fn scalar_body(

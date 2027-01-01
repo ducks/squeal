@@ -455,6 +455,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/dynamic_select.py
 	python3 tests/conditional_drop.py
 	python3 tests/drop_signatures.py
+	python3 tests/procedures.py
 	python3 tests/catalog_drops.py
 	python3 tests/scalar_range_expression.py
 	python3 tests/redundant_update.py

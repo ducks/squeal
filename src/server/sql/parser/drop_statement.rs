@@ -10,7 +10,13 @@ impl Parser<'_> {
                     && matches!(error.code, "42704" | "3F000")
                     && matches!(
                         conditional,
-                        Some("DROP FUNCTION" | "DROP AGGREGATE" | "DROP OPERATOR")
+                        Some(
+                            "DROP FUNCTION"
+                                | "DROP PROCEDURE"
+                                | "DROP ROUTINE"
+                                | "DROP AGGREGATE"
+                                | "DROP OPERATOR"
+                        )
                     ) =>
             {
                 // Type lookup consumed the name. Validate the rest of the
@@ -25,7 +31,7 @@ impl Parser<'_> {
             return Ok(target);
         };
         if matches!(&target, Statement::Drop(names,_) if names.len()!=1)
-            || matches!(&target,Statement::DropFunction(names) if names.len()!=1)
+            || matches!(&target,Statement::DropRoutine(_, names) if names.len()!=1)
         {
             return Err(SqlError::new(
                 "0A000",
@@ -209,8 +215,16 @@ impl Parser<'_> {
             self.drop_condition(conditional, "DROP AGGREGATE")?;
             return self.drop_aggregate();
         }
-        if self.eat("function") {
-            self.drop_condition(conditional, "DROP FUNCTION")?;
+        if self.is("function") || self.is("procedure") || self.is("routine") {
+            let kind = if self.eat("function") {
+                RoutineKind::Function
+            } else if self.eat("procedure") {
+                RoutineKind::Procedure
+            } else {
+                self.expect("routine")?;
+                RoutineKind::Routine
+            };
+            self.drop_condition(conditional, kind.drop_tag())?;
             let mut functions = Vec::new();
             loop {
                 let name = self.relation_name()?;
@@ -224,7 +238,7 @@ impl Parser<'_> {
                 } else {
                     None
                 };
-                if functions.is_empty() && self.eat("cascade") {
+                if kind == RoutineKind::Function && functions.is_empty() && self.eat("cascade") {
                     return Ok(Statement::CastDdl(Box::new(
                         crate::sql::base::Ddl::DropFunction(name, types),
                     )));
@@ -235,7 +249,7 @@ impl Parser<'_> {
                 }
             }
             self.eat("restrict");
-            return Ok(Statement::DropFunction(functions));
+            return Ok(Statement::DropRoutine(kind, functions));
         }
         if self.eat("cast") {
             self.drop_condition(conditional, "DROP CAST")?;
@@ -324,6 +338,8 @@ pub(in crate::sql) fn missing_target(tag: &str, code: &str) -> bool {
             tag,
             "DROP OPERATOR"
                 | "DROP FUNCTION"
+                | "DROP PROCEDURE"
+                | "DROP ROUTINE"
                 | "DROP AGGREGATE"
                 | "DROP TYPE"
                 | "DROP FOREIGN DATA WRAPPER"
@@ -335,7 +351,14 @@ pub(in crate::sql) fn missing_target(tag: &str, code: &str) -> bool {
                 | "DROP TRIGGER"
                 | "DROP COLLATION"
         ),
-        "42883" => matches!(tag, "DROP FUNCTION" | "DROP AGGREGATE" | "DROP OPERATOR"),
+        "42883" => matches!(
+            tag,
+            "DROP FUNCTION"
+                | "DROP PROCEDURE"
+                | "DROP ROUTINE"
+                | "DROP AGGREGATE"
+                | "DROP OPERATOR"
+        ),
         _ => false,
     }
 }
@@ -347,12 +370,14 @@ pub(in crate::sql) fn missing_signature(stmt: &Statement) -> Option<String> {
         Statement::Administration(Administration::Comparison(name, _), _) => {
             return Some(format!("operator {name}"));
         }
-        Statement::DropFunction(v) => ("function", &v[0].0, v[0].1.as_ref()?),
+        Statement::DropRoutine(kind, v) => {
+            (kind.name(), &v[0].0, v[0].1.as_deref().unwrap_or_default())
+        }
         Statement::AggregateDdl(d) => {
             let aggregate::Ddl::Drop(name, args) = d.as_ref() else {
                 return None;
             };
-            ("aggregate", name, args)
+            ("aggregate", name, args.as_slice())
         }
         _ => return None,
     };

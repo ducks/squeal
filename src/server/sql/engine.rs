@@ -1772,17 +1772,46 @@ pub(super) fn execute_from(
             Ok(Output::command("CREATE OPERATOR CLASS"))
         }
         Statement::CreateFunction(name, body, replace) => {
+            let procedure = body.sql.as_ref().is_some_and(|s| s.procedure);
             catalog.create_function(name, body, replace, context)?;
-            Ok(Output::command("CREATE FUNCTION"))
+            Ok(Output::command(if procedure {
+                "CREATE PROCEDURE"
+            } else {
+                "CREATE FUNCTION"
+            }))
         }
         Statement::AggregateDdl(ddl) => catalog.aggregate_ddl(*ddl, context.search_path),
-        Statement::DropFunction(functions) => {
+        Statement::Call(name, args) => {
+            let schema = catalog.function_schema(&name, context.search_path)?;
+            let context = EvaluationContext {
+                enums: Some(catalog.enum_types()),
+                routines: Some(&catalog.routines),
+                ..context
+            };
+            let args = args
+                .iter()
+                .map(|a| bind::bind_with_context(a, &[], context.into()))
+                .collect::<Result<Vec<_>>>()?;
+            let args = super::routines::bind_procedure(
+                &name.to_string(),
+                catalog.routines.named(&schema, &name.name),
+                args,
+                context.into(),
+            )?;
+            // The only validated procedure body is empty. CALL still evaluates
+            // every argument after overload selection and implicit coercion.
+            for arg in args {
+                bind::evaluate(&arg, &[], &[], context)?;
+            }
+            Ok(Output::command("CALL"))
+        }
+        Statement::DropRoutine(kind, functions) => {
             let mut staged = catalog.clone();
             for (name, types) in functions {
-                staged.drop_function(name, types.as_deref(), context.search_path)?;
+                staged.drop_routine(name, types.as_deref(), context.search_path, kind)?;
             }
             *catalog = staged;
-            Ok(Output::command("DROP FUNCTION"))
+            Ok(Output::command(kind.drop_tag()))
         }
         Statement::CommentExtension(name, comment) => {
             catalog.comment_extension(&name, comment)?;

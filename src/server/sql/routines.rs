@@ -340,6 +340,25 @@ impl Registry {
                 {
                     return Err(SqlError::new("0A000", "unsupported internal argument"));
                 }
+                if sql.procedure {
+                    if !sql.plpgsql
+                        || sql.result != Type::Void
+                        || sql.setof
+                        || sql.internal
+                        || sql.variadic
+                        || sql.strict
+                        || sql.leakproof
+                        || sql.volatility != b'v'
+                        || sql.parallel != b'u'
+                        || !sql.outputs.is_empty()
+                        || sql.polymorphic()
+                    {
+                        return Err(SqlError::new("0A000", "invalid procedure signature"));
+                    }
+                    sql.input_columns()?;
+                    parser::function::empty_procedure(&definition.body)?;
+                    continue;
+                }
                 if sql.plpgsql && sql.setof && !sql.outputs.is_empty() {
                     parser::function::return_query(&definition.body, enums)?;
                     continue;
@@ -481,6 +500,8 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub procedure: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub variadic: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -655,7 +676,7 @@ impl Signature {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
-            || (!supported(self.result) && !polymorphic(self.result))
+            || (!self.procedure && !supported(self.result) && !polymorphic(self.result))
             || !matches!(self.volatility, b'i' | b's' | b'v')
             || !matches!(self.parallel, b's' | b'r' | b'u')
         {
@@ -956,7 +977,7 @@ pub(super) fn bind_call<'a>(
     args: Vec<Bound>,
     context: BindingContext,
 ) -> Result<Bound> {
-    bind_resolved(name, candidates, args, context, false).map(|(call, _, _)| call)
+    bind_resolved(name, candidates, args, context, CallSite::Scalar).map(|(call, _, _)| call)
 }
 
 pub(super) fn bind_from(
@@ -969,7 +990,32 @@ pub(super) fn bind_from(
         .routines
         .filter(|_| context.search_path.public_visible(None))
         .ok_or_else(unsupported)?;
-    bind_resolved(name, registry.named("public", name), args, context, true)
+    bind_resolved(
+        name,
+        registry.named("public", name),
+        args,
+        context,
+        CallSite::From,
+    )
+}
+
+enum CallSite {
+    Scalar,
+    From,
+    Procedure,
+}
+
+pub(super) fn bind_procedure<'a>(
+    name: &str,
+    candidates: impl Iterator<Item = (u32, &'a Definition)>,
+    args: Vec<Bound>,
+    context: BindingContext,
+) -> Result<Vec<Bound>> {
+    let (call, _, _) = bind_resolved(name, candidates, args, context, CallSite::Procedure)?;
+    let Kind::SqlCall(_, args) = call.kind else {
+        unreachable!()
+    };
+    Ok(args)
 }
 
 fn bind_resolved<'a>(
@@ -977,8 +1023,11 @@ fn bind_resolved<'a>(
     candidates: impl Iterator<Item = (u32, &'a Definition)>,
     args: Vec<Bound>,
     context: BindingContext,
-    from: bool,
+    site: CallSite,
 ) -> Result<(Bound, Vec<Column>, bool)> {
+    let from = matches!(site, CallSite::From);
+    let procedure = matches!(site, CallSite::Procedure);
+    let kind = if procedure { "procedure" } else { "function" };
     let explicit = name.starts_with("\0variadic.");
     let name = name.strip_prefix("\0variadic.").unwrap_or(name);
     let missing = || {
@@ -992,8 +1041,8 @@ fn bind_resolved<'a>(
             })
             .collect::<Vec<_>>()
             .join(", ");
-        SqlError::new("42883",format!("function {name}({types}) does not exist"))
-            .hint("No function matches the given name and argument types. You might need to add explicit type casts.")
+        SqlError::new("42883",format!("{kind} {name}({types}) does not exist"))
+            .hint(format!("No {kind} matches the given name and argument types. You might need to add explicit type casts."))
     };
     let composite_arg = |arg: &Bound, target: Type| {
         let (Kind::Row(fields), Type::Composite(id)) = (&arg.kind, target) else {
@@ -1094,7 +1143,7 @@ fn bind_resolved<'a>(
     if matches.len() > 1 {
         return Err(SqlError::new(
             "42725",
-            format!("function {name} is not unique"),
+            format!("{kind} {name} is not unique"),
         ));
     }
     let (oid, definition, _) = matches.pop().ok_or_else(missing)?;
@@ -1104,6 +1153,21 @@ fn bind_resolved<'a>(
             "trigger functions can only be called as triggers",
         ));
     };
+    if sql.procedure != procedure {
+        let types = actual
+            .iter()
+            .map(|t| t.display_name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let signature = format!("{name}({types})");
+        return Err(if procedure {
+            SqlError::new("42809", format!("{signature} is not a procedure"))
+                .hint("To call a function, use SELECT.")
+        } else {
+            SqlError::new("42809", format!("{signature} is a procedure"))
+                .hint("To call a procedure, use CALL.")
+        });
+    }
     if sql.setof && !from {
         return Err(SqlError::new(
             "0A000",
@@ -1421,7 +1485,8 @@ impl Definition {
         let Some(sig) = &self.sql else {
             return Ok(None);
         };
-        if sig.internal
+        if sig.procedure
+            || sig.internal
             || sig.module.is_some()
             || sig.result != Type::Void
             || sig.setof
