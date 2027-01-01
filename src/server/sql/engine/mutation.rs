@@ -590,7 +590,12 @@ impl Mutation {
             }
             let append = self.from.is_some() && replacement.is_some();
             let tid = if let Some(new) = &replacement {
-                let tid = layout.allocate(&target.columns, new, target.options.as_deref());
+                let tid = layout.replacement(
+                    locations[position],
+                    &target.columns,
+                    new,
+                    target.options.as_deref(),
+                );
                 layout.links.push((locations[position], tid));
                 tid
             } else {

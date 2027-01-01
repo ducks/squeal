@@ -1,0 +1,15 @@
+what = "Allocate replacement tuples on the original page when fillfactor leaves room."
+why = "Updates on reserved heap pages should not create new unsummarized BRIN page ranges."
+how = "Retain page occupancy in sparse heap layouts and use physical page capacity for updates."
+backup = "Fall back to ordinary append when there is no reservation, occupancy record or free space."
+[context]
+id = "675-fillfactor-updates"
+status = "complete"
+branch = "feat/fillfactor-updates-675"
+depends_on = ["674-check-names"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/heap/heapam.c","src/backend/access/heap/hio.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare tuple locations after multiple updates on partially filled pages.","Test both WAL layouts and rerun upstream BRIN tests."]
+validation = ["python3 tests/fillfactor_updates.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/FILLFACTOR-UPDATES.md"]

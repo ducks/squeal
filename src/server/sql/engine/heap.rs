@@ -22,6 +22,10 @@ pub(super) struct Layout {
     #[serde(default, skip_serializing_if = "is_zero")]
     overflow: usize,
     used: usize,
+    // Closed pages with space intentionally left for replacements.
+    // Each entry stores the last occupied line pointer and consumed bytes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reserved: BTreeMap<u32, (u16, u16)>,
     pub(super) links: Vec<(Tid, Tid)>,
 }
 
@@ -162,6 +166,12 @@ impl Layout {
 
     pub(super) fn inherit_tail(&mut self, src: &Self) {
         self.overflow = self.overflow.max(src.overflow);
+        for (&block, &space) in &src.reserved {
+            if block < self.tail.0.max(src.tail.0) {
+                let entry = self.reserved.entry(block).or_default();
+                *entry = (*entry).max(space);
+            }
+        }
         if src.tail > self.tail {
             self.tail = src.tail;
             self.used = src.used;
@@ -192,6 +202,7 @@ impl Layout {
             + self.live.len() * 8
             + self.links.len() * 16
             + self.headers.len() * 64
+            + self.reserved.len() * 64
     }
     pub(super) fn allocate(
         &mut self,
@@ -200,11 +211,47 @@ impl Layout {
         storage: Option<&reloptions::Storage>,
     ) -> Tid {
         let tuple = width(columns, row, storage, self).min(MAX_TUPLE);
+        self.allocate_tuple(tuple, storage)
+    }
+
+    pub(super) fn replacement(
+        &mut self,
+        previous: Tid,
+        columns: &[Column],
+        row: &[Value],
+        storage: Option<&reloptions::Storage>,
+    ) -> Tid {
+        let tuple = width(columns, row, storage, self).min(MAX_TUPLE);
+        if storage.is_some_and(|s| s.fillfactor() < 100) {
+            let fits = |offset: u16, used: usize| {
+                usize::from(offset) < MAX_ITEMS && used + ITEM + tuple <= PAGE - HEADER
+            };
+            if previous.0 == self.tail.0 && fits(self.tail.1, self.used) {
+                self.tail.1 += 1;
+                self.used += ITEM + tuple;
+                return self.tail;
+            }
+            if let Some((offset, used)) = self.reserved.get_mut(&previous.0)
+                && fits(*offset, usize::from(*used))
+            {
+                *offset += 1;
+                *used += (ITEM + tuple) as u16;
+                return (previous.0, *offset);
+            }
+        }
+        self.allocate_tuple(tuple, storage)
+    }
+
+    fn allocate_tuple(&mut self, tuple: usize, storage: Option<&reloptions::Storage>) -> Tid {
         let reserve = storage.map_or(0, |o| PAGE * (100 - o.fillfactor()) / 100);
         // A large tuple can use a nearly empty page even when the requested
         // fillfactor would leave too little room for the tuple itself.
         let target = (tuple + reserve).min(NEARLY_EMPTY).max(tuple);
         if self.used != 0 && self.used + ITEM + target > PAGE - HEADER {
+            if reserve > 0 && self.reserved.len() < MAX_TABLE_ROWS {
+                self.reserved
+                    .insert(self.tail.0, (self.tail.1, self.used as u16));
+            }
             self.tail = (self.tail.0 + 1, 0);
             self.used = 0;
         }
@@ -224,7 +271,15 @@ impl Layout {
         }
     }
     pub(super) fn validate(&self, rows: usize) -> Result<()> {
-        let valid = |tid: Tid| tid.1 > 0 && tid.1 <= 291 && tid <= self.tail;
+        let valid = |tid: Tid| {
+            tid.1 > 0
+                && usize::from(tid.1) <= MAX_ITEMS
+                && tid <= self.tail
+                && self
+                    .reserved
+                    .get(&tid.0)
+                    .is_none_or(|&(offset, _)| tid.1 <= offset)
+        };
         let mut used = BTreeSet::new();
         if self.live.len() != rows
             || self.tail.0 >= u32::MAX - MAX_TABLE_ROWS as u32
@@ -232,6 +287,14 @@ impl Layout {
             || self.used > PAGE - HEADER
             || self.used < usize::from(self.tail.1) * 28
             || !valid(self.tail)
+            || self.reserved.len() > MAX_TABLE_ROWS
+            || self.reserved.iter().any(|(&block, &(offset, used))| {
+                block >= self.tail.0
+                    || offset == 0
+                    || usize::from(offset) > MAX_ITEMS
+                    || usize::from(used) > PAGE - HEADER
+                    || used < offset * 28
+            })
             || self.links.len() > MAX_TABLE_ROWS
             || self
                 .live
