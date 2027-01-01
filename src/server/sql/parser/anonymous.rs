@@ -1,10 +1,12 @@
 use super::*;
 mod loops;
 mod records;
+mod returning;
 
 pub(in crate::sql) enum Program {
     Integer(loops::Program),
     Records(records::Program),
+    Returning(Box<returning::Program>),
 }
 
 impl Program {
@@ -17,6 +19,7 @@ impl Program {
     ) -> Result<bool> {
         match self {
             Self::Integer(block) => block.run(catalog, context, notices, check),
+            Self::Returning(block) => block.run(catalog, context, check),
             Self::Records(block) => {
                 block.run(catalog, context, notices, check)?;
                 Ok(false)
@@ -85,6 +88,7 @@ pub(in crate::sql) fn execute(
             if !matches!(
                 ty,
                 Type::Bool
+                    | crate::sql::tid::TYPE
                     | Type::Record
                     | Type::Int4
                     | Type::Text
@@ -92,7 +96,7 @@ pub(in crate::sql) fn execute(
             ) {
                 return Err(SqlError::new(
                     "0A000",
-                    "expected int, text or text[] block variable",
+                    "unsupported anonymous block variable type",
                 ));
             }
             parser.expect(";")?;
@@ -106,6 +110,14 @@ pub(in crate::sql) fn execute(
     if locals.iter().any(|c| c.ty == Type::Record) {
         return records::compile(&mut parser, locals)
             .map(Program::Records)
+            .map(Some);
+    }
+    if parser.is("begin")
+        && matches!(parser.tokens.get(parser.cursor+1).map(|token|&token.kind),Some(TokenKind::Word(name)) if name=="loop")
+    {
+        return returning::compile(&mut parser, &locals, context)
+            .map(Box::new)
+            .map(Program::Returning)
             .map(Some);
     }
     if parser.is("begin")
