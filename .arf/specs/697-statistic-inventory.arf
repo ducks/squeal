@@ -1,0 +1,15 @@
+what = "Verify pg_statistic and its array in the local protocol inventory."
+why = "The local SQL suite lists every supported catalog type independently of upstream scoring."
+how = "Require both pinned type identities alongside the other catalog-only entries."
+backup = "Retain exact row comparisons and avoid counting inventory checks as regression passes."
+[context]
+id = "697-statistic-inventory"
+status = "complete"
+branch = "feat/statistic-inventory-697"
+depends_on = ["661-catalog-links"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/test/regress/parallel_schedule"]
+acceptance = ["Verify full local SQL differential suite."]
+validation = ["make test-sql","make lint"]
+evidence = ["docs/STATISTIC-INVENTORY.md"]

@@ -158,6 +158,7 @@ def check_protocol(reference_port, squeal_port):
             ['4600', 'pg_brin_bloom_summary'], ['4601', 'pg_brin_minmax_multi_summary'],
             ['5017', 'pg_mcv_list'], ['6152', '_tsmultirange'], ['6153', '_tstzmultirange'],
             ['6155', '_datemultirange'],
+            ['10028', '_pg_statistic'], ['10029', 'pg_statistic'],
         ]
         assert rows == sorted(executable + catalog_only, key=lambda pair: int(pair[0])), rows
         squeal.send('Q', b'SELECT rngtypid, rngsubtype FROM pg_range\0')
