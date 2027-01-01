@@ -5476,7 +5476,9 @@ impl Parser<'_> {
 
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("call") {
-            let name = self.relation_name()?;
+            let position = self.tokens.get(self.cursor).map(|t| t.position);
+            let mut name = self.relation_name()?;
+            name.position = position;
             self.expect("(")?;
             return Ok(Statement::Call(name, self.arguments()?));
         }

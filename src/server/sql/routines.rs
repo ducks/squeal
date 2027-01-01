@@ -341,7 +341,8 @@ impl Registry {
                     return Err(SqlError::new("0A000", "unsupported internal argument"));
                 }
                 if sql.procedure {
-                    if !sql.plpgsql
+                    if sql.module.is_some()
+                        || sql.return_body
                         || sql.result != Type::Void
                         || sql.setof
                         || sql.internal
@@ -351,12 +352,16 @@ impl Registry {
                         || sql.volatility != b'v'
                         || sql.parallel != b'u'
                         || !sql.outputs.is_empty()
-                        || sql.polymorphic()
+                        || sql.plpgsql && sql.polymorphic()
                     {
                         return Err(SqlError::new("0A000", "invalid procedure signature"));
                     }
                     sql.input_columns()?;
-                    parser::function::empty_procedure(&definition.body)?;
+                    if sql.plpgsql {
+                        parser::function::empty_procedure(&definition.body)?;
+                    } else {
+                        parser::function::sql_procedure(&definition.body, enums, sql.args.len())?;
+                    }
                     continue;
                 }
                 if sql.plpgsql && sql.setof && !sql.outputs.is_empty() {
@@ -1010,12 +1015,12 @@ pub(super) fn bind_procedure<'a>(
     candidates: impl Iterator<Item = (u32, &'a Definition)>,
     args: Vec<Bound>,
     context: BindingContext,
-) -> Result<Vec<Bound>> {
+) -> Result<(u32, Vec<Bound>)> {
     let (call, _, _) = bind_resolved(name, candidates, args, context, CallSite::Procedure)?;
-    let Kind::SqlCall(_, args) = call.kind else {
+    let Kind::SqlCall(call, args) = call.kind else {
         unreachable!()
     };
-    Ok(args)
+    Ok((call.oid, args))
 }
 
 fn bind_resolved<'a>(

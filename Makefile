@@ -458,6 +458,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/conditional_drop.py
 	python3 tests/drop_signatures.py
 	python3 tests/procedures.py
+	python3 tests/sql_procedures.py
 	python3 tests/catalog_drops.py
 	python3 tests/search_drops.py
 	python3 tests/search_config.py

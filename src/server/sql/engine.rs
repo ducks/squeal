@@ -110,6 +110,7 @@ mod join_tests;
 mod namespaces;
 mod not_null;
 mod privileges;
+mod procedures;
 #[cfg(test)]
 mod read_perf_tests;
 mod recursive;
@@ -1790,29 +1791,8 @@ pub(super) fn execute_from(
             }))
         }
         Statement::AggregateDdl(ddl) => catalog.aggregate_ddl(*ddl, context.search_path),
-        Statement::Call(name, args) => {
-            let schema = catalog.function_schema(&name, context.search_path)?;
-            let context = EvaluationContext {
-                enums: Some(catalog.enum_types()),
-                routines: Some(&catalog.routines),
-                ..context
-            };
-            let args = args
-                .iter()
-                .map(|a| bind::bind_with_context(a, &[], context.into()))
-                .collect::<Result<Vec<_>>>()?;
-            let args = super::routines::bind_procedure(
-                &name.to_string(),
-                catalog.routines.named(&schema, &name.name),
-                args,
-                context.into(),
-            )?;
-            // The only validated procedure body is empty. CALL still evaluates
-            // every argument after overload selection and implicit coercion.
-            for arg in args {
-                bind::evaluate(&arg, &[], &[], context)?;
-            }
-            Ok(Output::command("CALL"))
+        statement @ Statement::Call(..) => {
+            procedures::execute(statement, catalog, context, notices)
         }
         Statement::DropRoutine(kind, functions) => {
             let mut staged = catalog.clone();

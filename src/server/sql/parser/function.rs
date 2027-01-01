@@ -200,6 +200,19 @@ impl Parser<'_> {
                     language = Some("sql".to_string());
                 }
                 break;
+            } else if procedure
+                && (self.is("strict")
+                    || self.is("window")
+                    || self.is("volatile")
+                    || self.is("stable")
+                    || self.is("immutable")
+                    || self.is("parallel")
+                    || self.is("leakproof"))
+            {
+                return Err(
+                    SqlError::new("42P13", "invalid attribute in procedure definition")
+                        .at(self.tokens[self.cursor].position),
+                );
             } else if self.eat("strict") {
                 unique(&mut strict, true)?;
             } else if self.eat("immutable") {
@@ -223,7 +236,7 @@ impl Parser<'_> {
             }
         }
         if procedure
-            && (language.as_deref() != Some("plpgsql")
+            && (!matches!(language.as_deref(), Some("plpgsql" | "sql"))
                 || return_body
                 || strict.is_some()
                 || leakproof.is_some()
@@ -339,6 +352,68 @@ pub(in crate::sql) struct ScalarBody {
     pub execute_into: bool,
     pub value: Expr,
     pub notice: Option<(String, Expr)>,
+}
+
+pub(in crate::sql) fn sql_procedure(
+    source: &str,
+    enums: &crate::sql::enums::Registry,
+    arity: usize,
+) -> Result<Vec<Statement>> {
+    let mut parser = statement_parser(source, Some(enums), crate::sql::SearchPath::Public)?;
+    for token in &parser.tokens {
+        if let TokenKind::Parameter(index) = token.kind
+            && (index == 0 || index > arity)
+        {
+            return Err(SqlError::new(
+                "42P02",
+                format!("there is no parameter ${index}"),
+            ));
+        }
+    }
+    let mut commands = Vec::new();
+    while parser.cursor < parser.tokens.len() {
+        if parser.eat(";") {
+            continue;
+        }
+        if commands.len() >= crate::sql::plpgsql::MAX_STATEMENTS {
+            return Err(SqlError::new("54000", "too many procedure statements"));
+        }
+        if !parser.is("call") && !parser.is("select") && !parser.is("insert") {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported SQL procedure statement",
+            ));
+        }
+        let statement = parser.statement()?;
+        match &statement {
+            Statement::Insert(_, _, _, returning, None, queries)
+                if returning.is_empty() && queries.is_empty() => {}
+            Statement::Call(..) => {}
+            Statement::Select(q)
+                if q.sources.is_empty()
+                    && q.filter.is_none()
+                    && q.group_by.is_empty()
+                    && q.having.is_none()
+                    && q.order.is_empty()
+                    && q.unions.is_empty()
+                    && q.memberships.is_empty()
+                    && q.limit.is_none()
+                    && q.offset.is_none()
+                    && !q.distinct
+                    && q.items.iter().all(|i| matches!(i, Item::Expr(..))) => {}
+            _ => {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported SQL procedure statement",
+                ));
+            }
+        }
+        commands.push(statement);
+        if parser.cursor < parser.tokens.len() {
+            parser.expect(";")?;
+        }
+    }
+    Ok(commands)
 }
 
 pub(in crate::sql) fn empty_procedure(source: &str) -> Result<()> {
