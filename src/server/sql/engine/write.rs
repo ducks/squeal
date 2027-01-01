@@ -939,7 +939,7 @@ impl PreparedInsert {
         }
         if self.conflict.is_none()
             && target.triggers.is_empty()
-            && !self.copy_from.as_ref().is_some_and(|c| c.filter.is_some())
+            && self.copy_from.as_ref().is_none_or(|c| c.filter.is_none())
             && self.rows.len() + self.projected.len()
                 > MAX_TABLE_ROWS.saturating_sub(target.rows.len())
         {
