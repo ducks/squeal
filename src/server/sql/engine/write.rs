@@ -1,5 +1,5 @@
 use super::super::discovery::Kind as Scalar;
-use super::super::parser::{Conflict, ExprKind, MutationScope};
+use super::super::parser::{Conflict, ExprKind, InsertColumn, MutationScope};
 use super::super::{inference, parameters};
 use super::*;
 mod effects;
@@ -45,7 +45,7 @@ pub(crate) struct PreparedInsert {
 #[cfg(test)]
 pub(in super::super) fn prepare_insert(
     name: RelationName,
-    columns: Option<Vec<String>>,
+    columns: Option<Vec<InsertColumn>>,
     inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
     parameter_types: &[Type],
@@ -62,7 +62,7 @@ pub(in super::super) fn prepare_insert(
 
 pub(in super::super) fn prepare_insert_select(
     name: RelationName,
-    columns: Option<Vec<String>>,
+    columns: Option<Vec<InsertColumn>>,
     select: Select,
     catalog: &Catalog,
     context: EvaluationContext,
@@ -223,7 +223,7 @@ pub(in super::super) fn prepare_insert_select(
 
 pub(in super::super) fn prepare_insert_with_context(
     name: RelationName,
-    columns: Option<Vec<String>>,
+    columns: Option<Vec<InsertColumn>>,
     mut inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
     parameter_types: &[Type],
@@ -253,7 +253,7 @@ pub(in super::super) fn prepare_insert_with_context(
 #[cfg(test)]
 pub(in super::super) fn prepare_insert_with_inferred_parameters(
     name: RelationName,
-    columns: Option<Vec<String>>,
+    columns: Option<Vec<InsertColumn>>,
     inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
     initial_types: &[Type],
@@ -270,7 +270,7 @@ pub(in super::super) fn prepare_insert_with_inferred_parameters(
 
 pub(in super::super) fn prepare_insert_with_inferred_parameters_with_context(
     name: RelationName,
-    columns: Option<Vec<String>>,
+    columns: Option<Vec<InsertColumn>>,
     mut inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
     initial_types: &[Type],
@@ -297,9 +297,28 @@ pub(in super::super) fn prepare_insert_with_inferred_parameters_with_context(
     })
 }
 
+// Operator errors use the operator's location. A row-width error instead
+// points at the first token of the transformed source expression.
+fn expression_start(mut expr: &Expr) -> usize {
+    let mut start = usize::MAX;
+    while let ExprKind::Binary(_, left, _)
+    | ExprKind::Cast(left, ..)
+    | ExprKind::Field(left, _)
+    | ExprKind::Is(left, ..)
+    | ExprKind::In(left, ..)
+    | ExprKind::ScalarArray(_, left, ..) = &expr.kind
+    {
+        if let ExprKind::Cast(_, _, Some(position), _) = &expr.kind {
+            start = start.min(*position);
+        }
+        expr = left;
+    }
+    start.min(expr.position)
+}
+
 fn prepare_bound(
     mut name: RelationName,
-    columns: Option<Vec<String>>,
+    columns: Option<Vec<InsertColumn>>,
     inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
     initial_types: &[Type],
@@ -345,22 +364,27 @@ fn prepare_bound(
     if inputs.len() > MAX_ROWS {
         return Err(limit("table row limit exceeded"));
     }
-    let explicit_columns = columns.is_some();
-    let columns = columns.unwrap_or_else(|| table.columns.iter().map(|c| c.name.clone()).collect());
     let mut indexes = Vec::new();
-    for column in columns {
-        let index = table
-            .columns
-            .iter()
-            .position(|c| c.name == column)
-            .ok_or_else(|| SqlError::new("42703", format!("column \"{column}\" does not exist")))?;
-        if indexes.contains(&index) {
-            return Err(SqlError::new(
-                "42701",
-                format!("column \"{column}\" specified more than once"),
-            ));
+    if let Some(targets) = &columns {
+        for target in targets {
+            let column = &target.name;
+            let index = table
+                .columns
+                .iter()
+                .position(|c| c.name == *column)
+                .ok_or_else(|| {
+                    SqlError::new("42703", format!("column \"{column}\" does not exist"))
+                })?;
+            if indexes.contains(&index) {
+                return Err(SqlError::new(
+                    "42701",
+                    format!("column \"{column}\" specified more than once"),
+                ));
+            }
+            indexes.push(index);
         }
-        indexes.push(index);
+    } else {
+        indexes.extend(0..table.columns.len());
     }
     let mut rows = Vec::with_capacity(inputs.len());
     let check_plan = checks::compile(&table.checks, &table.columns)?;
@@ -387,16 +411,31 @@ fn prepare_bound(
     }
     for input in inputs {
         if input.len() != width {
-            return Err(SqlError::new(
-                "42601",
-                "VALUES lists must all be the same length",
-            ));
+            let mut error = SqlError::new("42601", "VALUES lists must all be the same length");
+            error.position = input.first().map(expression_start);
+            return Err(error);
         }
-        if input.len() > indexes.len() || (explicit_columns && input.len() < indexes.len()) {
-            return Err(SqlError::new(
-                "42601",
-                "INSERT has mismatched target columns and expressions",
-            ));
+        if let Some(extra) = input.get(indexes.len()) {
+            return Err(
+                SqlError::new("42601", "INSERT has more expressions than target columns")
+                    .at(expression_start(extra)),
+            );
+        }
+        if let Some(missing) = columns
+            .as_ref()
+            .and_then(|targets| targets.get(input.len()))
+        {
+            let mut error =
+                SqlError::new("42601", "INSERT has more target columns than expressions");
+            error.position = missing.position;
+            if matches!(input.as_slice(), [Expr { kind: ExprKind::Row(fields), .. }] if fields.len() == indexes.len())
+            {
+                error = error.hint(concat!(
+                    "The insertion source is a row expression containing the same number of columns ",
+                    "expected by the INSERT. Did you accidentally use extra parentheses?"
+                ));
+            }
+            return Err(error);
         }
         let mut row = Vec::with_capacity(input.len());
         // PostgreSQL transforms a whole VALUES row before assigning its target types.
@@ -779,7 +818,7 @@ impl PreparedInsert {
         let columns = self
             .indexes
             .iter()
-            .map(|index| self.schema[*index].0.clone())
+            .map(|index| self.schema[*index].0.clone().into())
             .collect();
         let mut copy = self.copy_from.unwrap_or_default();
         let mut markers = std::mem::take(&mut copy.marked).into_iter().peekable();

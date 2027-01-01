@@ -1529,7 +1529,7 @@ impl Session {
             }
             let mut plan = engine::prepare_insert_with_context(
                 name,
-                columns,
+                columns.map(|names| names.into_iter().map(Into::into).collect()),
                 vec![],
                 catalog,
                 &[],
