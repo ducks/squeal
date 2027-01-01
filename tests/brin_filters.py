@@ -49,6 +49,11 @@ def observe(port, restart=False):
         check("SELECT relnatts, reloptions FROM pg_class WHERE relname='notes_idx'")
         check("SELECT indkey, indclass, indnkeyatts FROM pg_index WHERE indexrelid='notes_idx'::regclass")
         check("SET enable_seqscan = off")
+        for predicate in ("c='a'::bpchar", "prefix='127.0.0.0/8'::inet", "prefix='127/8'::cidr",
+                          "prefix='127.0.0.4/8'::inet"):
+            statement = f"SELECT array_agg(ctid) FROM mixed WHERE {predicate}"
+            check("EXPLAIN (COSTS OFF) " + statement)
+            check(statement)
         check("EXPLAIN (COSTS OFF) SELECT * FROM notes WHERE i=42")
         check("EXPLAIN (COSTS OFF) SELECT * FROM notes WHERE label='test'")
         for predicate in ("i=111", "i=1", "label='test'", "label='missing'", "fee=4.5",

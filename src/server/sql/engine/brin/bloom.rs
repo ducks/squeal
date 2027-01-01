@@ -259,7 +259,26 @@ impl<'a> Probe<'a> {
     pub(super) fn bloom(table: &'a Table, predicate: &Bound, seqscan: bool) -> Option<Self> {
         let (column, value, negated) = match &predicate.kind {
             Kind::Binary(op, left, right) if op == "=" && left.ty.oid() == right.ty.oid() => {
-                let (Kind::Column(slot), Kind::Literal(value)) = (&left.kind, &right.kind) else {
+                // These implicit coercions preserve the Bloom hash, including
+                // the network mask length and bpchar's trailing-space rule.
+                let key = match &left.kind {
+                    Kind::Network(name, args)
+                        if name == "inet"
+                            && left.ty == Type::Inet
+                            && args.len() == 1
+                            && args[0].ty == Type::Scalar(K::Cidr) =>
+                    {
+                        &args[0]
+                    }
+                    Kind::Cast(inner, _)
+                        if left.ty == Type::Scalar(K::Bpchar)
+                            && matches!(inner.ty, Type::Character(_)) =>
+                    {
+                        inner
+                    }
+                    _ => left,
+                };
+                let (Kind::Column(slot), Kind::Literal(value)) = (&key.kind, &right.kind) else {
                     return None;
                 };
                 (*slot, Some(value), false)

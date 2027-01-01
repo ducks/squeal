@@ -1,0 +1,15 @@
+what = "Match Bloom keys under implicit network and fixed-character coercions."
+why = "Equality comparisons promote CIDR to inet and fixed-width character to bpchar before index matching."
+how = "Recognize equality-preserving coercions of indexed columns while retaining the original heap recheck."
+backup = "Keep non-preserving transforms on the sequential path."
+[context]
+id = "699-brin-coercions"
+status = "complete"
+branch = "feat/brin-coercions-699"
+depends_on = ["698-unnest-ordinality","683-record-planner-settings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/backend/utils/adt/network.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare plans and heap TID aggregation for CIDR, inet and character keys.","Exercise unchanged upstream BRIN Bloom with its index prerequisite."]
+validation = ["python3 tests/brin_filters.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-COERCIONS.md"]
