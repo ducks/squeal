@@ -320,6 +320,7 @@ impl TriggerWhen {
 #[derive(Clone, Debug)]
 pub enum Conflict {
     Nothing,
+    Ignore(Vec<String>),
     Update(Vec<String>, Vec<(String, Expr)>, Option<Expr>),
 }
 
@@ -4810,6 +4811,9 @@ impl Parser<'_> {
         }
         self.expect(")")?;
         self.expect("do")?;
+        if self.eat("nothing") {
+            return Ok(Some(Box::new(Conflict::Ignore(keys))));
+        }
         self.expect("update")?;
         self.expect("set")?;
         let assignments = self.assignments()?;
@@ -7951,12 +7955,6 @@ impl Parser<'_> {
                 return Err(self.syntax());
             }
             let conflict = self.conflict()?;
-            if conflict.is_some() && rows.len() != 1 {
-                return Err(SqlError::new(
-                    "0A000",
-                    "ON CONFLICT requires a single input row",
-                ));
-            }
             return Ok(Statement::Insert(
                 name,
                 columns,

@@ -361,6 +361,7 @@ impl Mutation {
         context: EvaluationContext,
     ) -> Result<Output> {
         self.execute_matching(catalog, values, context, None)
+            .map(|(output, _)| output)
     }
 
     pub(super) fn execute_matching(
@@ -369,7 +370,7 @@ impl Mutation {
         values: &[Value],
         context: EvaluationContext,
         conflict: Option<(usize, Vec<Value>)>,
-    ) -> Result<Output> {
+    ) -> Result<(Output, usize)> {
         self.validate_schema(catalog)?;
         let updating = self.assignments.is_some();
         if rules::suppress(
@@ -382,11 +383,10 @@ impl Mutation {
             },
             !self.returning.is_empty(),
         )? {
-            return Ok(Output::command(if updating {
-                "UPDATE 0"
-            } else {
-                "DELETE 0"
-            }));
+            return Ok((
+                Output::command(if updating { "UPDATE 0" } else { "DELETE 0" }),
+                0,
+            ));
         }
         if conflict.is_none() && catalog.has_children(&self.target.name) {
             return Err(SqlError::new(
@@ -622,9 +622,9 @@ impl Mutation {
                 "TID Cond",
                 &format!("CURRENT OF {}", regclass::quote(&c.cursor)),
             );
-            return Ok(explain::output(lines));
+            return Ok((explain::output(lines), count));
         }
-        Ok(output)
+        Ok((output, count))
     }
 }
 

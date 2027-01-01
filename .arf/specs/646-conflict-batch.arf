@@ -1,0 +1,15 @@
+what = "Apply multi-row INSERT ON CONFLICT and column-targeted DO NOTHING atomically."
+why = "The upstream insert_conflict file tests duplicate input and conflicts against existing rows."
+how = "Stage bounded batches on a private catalog, share column arbiter inference and track physical rows affected by a command."
+backup = "Reject unsupported partition and trigger contexts and overly large batches explicitly."
+[context]
+id = "646-conflict-batch"
+status = "complete"
+branch = "feat/conflict-batch-646"
+depends_on = ["642-copy-progress"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare command counts, returned tuples, cardinality errors, statement atomicity and persistence with PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/conflict_batch.py","python3 tests/login_queries.py","make lint"]
+evidence = ["docs/CONFLICT-BATCH.md"]
