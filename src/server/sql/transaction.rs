@@ -640,7 +640,9 @@ impl Session {
             // Resolve typed table dependencies before accepting type or column changes.
             if !matches!(
                 statement.0,
-                Statement::ChangeEnum(_, parser::EnumChange::Drop) | Statement::ChangeColumn(..)
+                Statement::ConditionalDrop(..)
+                    | Statement::ChangeEnum(_, parser::EnumChange::Drop)
+                    | Statement::ChangeColumn(..)
             ) {
                 return Ok(statement);
             }
@@ -1617,6 +1619,34 @@ impl Session {
 
     async fn execute_statement_partial(
         &mut self,
+        statement: Statement,
+        failure: &mut Option<SqlError>,
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
+        let Statement::ConditionalDrop(target, tag) = statement else {
+            return self.execute_command(statement, failure).await;
+        };
+        let signature = parser::missing_signature(&target);
+        match self.execute_command(*target, failure).await {
+            Err(e) if parser::missing_target(tag, e.code) => {
+                if self.settings.allows_notice() {
+                    let message = match (tag, e.code, signature) {
+                        ("DROP TRIGGER", "42704", _) => {
+                            e.message.replacen(" for table ", " for relation ", 1)
+                        }
+                        (_, "42883", Some(name)) => format!("{name} does not exist"),
+                        _ => e.message,
+                    };
+                    self.notices
+                        .push(SqlError::new("00000", format!("{message}, skipping")));
+                }
+                Ok((Output::command(tag), None))
+            }
+            result => result,
+        }
+    }
+
+    async fn execute_command(
+        &mut self,
         mut statement: Statement,
         failure: &mut Option<SqlError>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
@@ -2057,24 +2087,28 @@ impl Session {
             }
             return Ok(result);
         }
-        if let Statement::Administration(super::parser::Administration::DropRole(name, _), _) =
+        if let Statement::Administration(super::parser::Administration::DropRole(names, _), _) =
             &statement
         {
             if let Some(local) = self.local_catalog() {
-                let id = match &self.ownership {
-                    Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
-                        tx.working.resolve_role(&self.user, name)
+                for name in names {
+                    let id = match &self.ownership {
+                        Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                            tx.working.resolve_role(&self.user, name)
+                        }
+                        Ownership::Idle => {
+                            self.lock().await?.catalog.resolve_role(&self.user, name)
+                        }
+                        Ownership::FailedExplicit => return Err(Self::aborted()),
+                    };
+                    if id.is_ok_and(|id| local.temp_owned_by(id)) {
+                        return Err(SqlError::new(
+                            "2BP01",
+                            format!(
+                                "role \"{name}\" cannot be dropped because some objects depend on it"
+                            ),
+                        ));
                     }
-                    Ownership::Idle => self.lock().await?.catalog.resolve_role(&self.user, name),
-                    Ownership::FailedExplicit => return Err(Self::aborted()),
-                };
-                if id.is_ok_and(|id| local.temp_owned_by(id)) {
-                    return Err(SqlError::new(
-                        "2BP01",
-                        format!(
-                            "role \"{name}\" cannot be dropped because some objects depend on it"
-                        ),
-                    ));
                 }
             }
         }

@@ -27,7 +27,7 @@ pub enum Administration {
     },
     AlterRole(String, Box<RoleOptions>),
     RenameRole(String, String),
-    DropRole(String, bool),
+    DropRole(Vec<String>, bool),
     Owner(RelationName, String),
     RangeOwner(Type, String),
     RangeUsage(Type, String, bool),
@@ -59,8 +59,15 @@ impl Administration {
 }
 
 impl Parser<'_> {
-    pub(super) fn foreign_command(&mut self, create: bool) -> Result<Statement> {
+    pub(super) fn foreign_command(
+        &mut self,
+        create: bool,
+        conditional: &mut Option<&'static str>,
+    ) -> Result<Statement> {
         let cmd = if self.eat("server") {
+            if !create {
+                self.drop_condition(conditional, "DROP SERVER")?;
+            }
             let name = self.identifier()?;
             if create {
                 self.expect("foreign")?;
@@ -77,10 +84,14 @@ impl Parser<'_> {
                 if create {
                     Foreign::Wrapper(self.identifier()?)
                 } else {
+                    self.drop_condition(conditional, "DROP FOREIGN DATA WRAPPER")?;
                     Foreign::DropWrapper(self.identifier()?)
                 }
             } else {
                 self.expect("table")?;
+                if !create {
+                    self.drop_condition(conditional, "DROP FOREIGN TABLE")?;
+                }
                 let name = self.relation_name()?;
                 if create {
                     self.expect("(")?;

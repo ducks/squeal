@@ -229,11 +229,16 @@ impl Catalog {
                 "CREATE CAST"
             }
             Ddl::Drop(source, target) => {
-                let (id, _) = self
-                    .enum_types()
-                    .base
-                    .find(source, target)
-                    .ok_or_else(|| SqlError::new("42704", "cast does not exist"))?;
+                let (id, _) = self.enum_types().base.find(source, target).ok_or_else(|| {
+                    SqlError::new(
+                        "42704",
+                        format!(
+                            "cast from type {} to type {} does not exist",
+                            source.display_name(),
+                            target.display_name()
+                        ),
+                    )
+                })?;
                 staged
                     .enums
                     .as_mut()
