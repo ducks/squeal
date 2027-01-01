@@ -116,6 +116,10 @@ pub enum TableFunction {
 }
 
 impl TableFunction {
+    fn set_name(name: &str) -> bool {
+        name == "generate_series" || Self::single_column(name).is_some()
+    }
+
     fn single_column(name: &str) -> Option<Self> {
         match name {
             "unnest" => Some(Self::Unnest),
@@ -123,6 +127,23 @@ impl TableFunction {
             "regexp_split_to_table" => Some(Self::RegexpSplitToTable),
             _ => None,
         }
+    }
+}
+
+impl Expr {
+    fn returns_set(&self) -> bool {
+        matches!(&self.kind, ExprKind::Call(name, _) if TableFunction::set_name(name))
+    }
+
+    fn require_scalar(&self, clause: &str) -> Result<()> {
+        if self.returns_set() {
+            return Err(SqlError::new(
+                "0A000",
+                format!("set-returning functions are not allowed in {clause}"),
+            )
+            .at(self.position));
+        }
+        Ok(())
     }
 }
 
@@ -3429,6 +3450,7 @@ impl Parser<'_> {
             }
             let mut items = Vec::new();
             for (i, arg) in args.into_iter().enumerate() {
+                arg.require_scalar("VALUES")?;
                 let inferred;
                 let mut inner = &arg;
                 let mut cast = None;
@@ -4664,6 +4686,40 @@ impl Parser<'_> {
         )))
     }
 
+    // A single VALUES row in INSERT is a projection, including a top-level
+    // set-returning target. An internal alias cannot capture a user column.
+    fn insert_set_source(row: Vec<Expr>) -> Result<Select> {
+        const SLOT: &str = "\0";
+        let mut source = None;
+        let mut items = Vec::with_capacity(row.len());
+        for mut expr in row {
+            if expr.returns_set() {
+                if source.is_some() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "multiple set-returning VALUES targets are unsupported",
+                    )
+                    .at(expr.position));
+                }
+                let ExprKind::Call(name, args) = expr.kind else {
+                    unreachable!()
+                };
+                source = Some(
+                    if let Some(function) = TableFunction::single_column(&name) {
+                        Source::TableFunction(function, args, SLOT.into(), vec![SLOT.into()])
+                    } else {
+                        Source::Series(SLOT.into(), args)
+                    },
+                );
+                expr.kind = ExprKind::Column(None, SLOT.into());
+            }
+            items.push(Item::Expr(expr, None));
+        }
+        let mut select = Self::all_columns(source.expect("set-returning VALUES target"));
+        select.items = items;
+        Ok(select)
+    }
+
     fn all_columns(source: Source) -> Select {
         Select {
             distinct_on: Default::default(),
@@ -4849,7 +4905,9 @@ impl Parser<'_> {
             }
             let column = self.identifier()?;
             self.expect("=")?;
-            assignments.push((column, self.expr(0)?));
+            let value = self.expr(0)?;
+            value.require_scalar("UPDATE")?;
+            assignments.push((column, value));
             if !self.eat(",") {
                 break;
             }
@@ -4900,6 +4958,13 @@ impl Parser<'_> {
             }
             let column = parser.identifier()?;
             let position = parser.tokens[parser.cursor - 1].position;
+            if TableFunction::set_name(&column) && parser.is("(") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "set-returning functions are not allowed in RETURNING",
+                )
+                .at(position));
+            }
             if !parser.eat(".") {
                 return Ok(Some(column));
             }
@@ -4932,6 +4997,7 @@ impl Parser<'_> {
     fn mutation_returning(&mut self) -> Result<Vec<(Expr, Option<String>)>> {
         self.returning_columns(|parser| {
             let expr = parser.expr(0)?;
+            expr.require_scalar("RETURNING")?;
             Ok((expr, parser.optional_relation_alias()?))
         })
     }
@@ -8167,6 +8233,25 @@ impl Parser<'_> {
             }
             let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
             let conflict = self.conflict(alias.as_deref())?;
+            if let Some(func) = rows.iter().flatten().find(|expr| expr.returns_set()) {
+                if rows.len() != 1 {
+                    func.require_scalar("VALUES")?;
+                }
+                if !queries.is_empty() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "subqueries with set-returning VALUES are unsupported",
+                    ));
+                }
+                let select = Self::insert_set_source(rows.pop().expect("single VALUES row"))?;
+                return Ok(Statement::InsertSelect(
+                    name,
+                    columns,
+                    Box::new(select),
+                    self.returning(&target, alias.as_deref())?,
+                    conflict,
+                ));
+            }
             return Ok(Statement::Insert(
                 name,
                 columns,
