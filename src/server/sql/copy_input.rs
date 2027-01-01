@@ -7,6 +7,35 @@ pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROWS: usize = 10000;
 type Rows = Vec<Vec<Option<String>>>;
 
+// Match the source field before text escape processing or CSV unquoting.
+// Keep marker positions separate from data so user text cannot impersonate
+// a DEFAULT expression after decoding.
+#[derive(Default)]
+struct InputFields<'a> {
+    columns: Vec<&'a str>,
+    marker: Option<String>,
+    positions: Vec<(usize, usize)>,
+}
+impl InputFields<'_> {
+    fn text(&mut self, raw: &[u8], row: usize, col: usize) -> Result<Option<String>, SqlError> {
+        if self.marker.as_deref().map(str::as_bytes) == Some(raw) {
+            self.positions.push((row, col));
+            Ok(None)
+        } else {
+            field(raw)
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct CopyProgress {
+    pub file: bool,
+    pub bytes: usize,
+    pub total: usize,
+    pub skipped: usize,
+    pub excluded: usize,
+}
+
 pub struct CopyInput {
     pub(super) plan: engine::PreparedInsert,
     pub path: Option<String>,
@@ -49,7 +78,7 @@ impl CopyInput {
         Ok(())
     }
 
-    pub(super) fn finish(self) -> Result<(engine::PreparedInsert, Rows), SqlError> {
+    pub(super) fn finish(mut self) -> Result<(engine::PreparedInsert, Rows), SqlError> {
         let text = super::encoding::convert(&self.data, &self.encoding).map_err(|mut error| {
             let line = failed_record(&self.data, &self.encoding, self.csv);
             error.context = Some(format!("COPY {}, line {line}", self.plan.copy_target()).into());
@@ -84,16 +113,23 @@ impl CopyInput {
             newline = body.as_bytes().get(len).map(|&b| (b, end - len == 2));
             body = &body[end..];
         }
+        let mut defaults = InputFields {
+            marker: self.plan.copy_marker(),
+            columns: self.plan.copy_columns().collect(),
+            ..Default::default()
+        };
         let rows = if let Some(options) = self.csv {
-            decode_csv(body, self.width(), options, newline)?
+            decode_csv(body, self.width(), options, newline, &mut defaults)?
         } else {
             decode_text(
                 body.as_bytes(),
                 self.width(),
                 newline,
                 Some(self.plan.copy_target()),
+                &mut defaults,
             )?
         };
+        self.plan.copy_marked(defaults.positions, self.data.len());
         Ok((self.plan, rows))
     }
 }
@@ -151,9 +187,15 @@ fn check_header(
     // Normalize the terminator to also decode a last empty field at EOF.
     let line = format!("{raw}\n");
     let header = if let Some(options) = csv {
-        decode_csv(&line, width, options, None)?
+        decode_csv(&line, width, options, None, &mut InputFields::default())?
     } else {
-        decode_text(line.as_bytes(), width, None, None)?
+        decode_text(
+            line.as_bytes(),
+            width,
+            None,
+            None,
+            &mut InputFields::default(),
+        )?
     };
     let fields = header.first().ok_or_else(|| bad("missing COPY header"))?;
     for (i, (name, expected)) in fields.iter().zip(plan.copy_columns()).enumerate() {
@@ -257,7 +299,7 @@ fn field(raw: &[u8]) -> Result<Option<String>, SqlError> {
 
 #[cfg(test)]
 fn decode(data: &[u8], width: usize) -> Result<Rows, SqlError> {
-    decode_text(data, width, None, None)
+    decode_text(data, width, None, None, &mut InputFields::default())
 }
 
 fn decode_text(
@@ -265,6 +307,7 @@ fn decode_text(
     width: usize,
     header: Option<(u8, bool)>,
     target: Option<&str>,
+    defaults: &mut InputFields<'_>,
 ) -> Result<Rows, SqlError> {
     // Input encoding is validated before escape decoding, as in PostgreSQL.
     std::str::from_utf8(data)
@@ -310,7 +353,7 @@ fn decode_text(
                 i += if i + 1 < data.len() { 2 } else { 1 };
             }
             b'\t' => {
-                row.push(field(&data[start..i])?);
+                row.push(defaults.text(&data[start..i], rows.len(), row.len())?);
                 if row.len() >= width {
                     return Err(bad("extra data after last expected column"));
                 }
@@ -329,8 +372,13 @@ fn decode_text(
                     return Err(bad("inconsistent COPY newline style"));
                 }
                 newline = Some(ending);
-                row.push(field(&data[start..i])?);
-                append(&mut rows, std::mem::take(&mut row), width)?;
+                row.push(defaults.text(&data[start..i], rows.len(), row.len())?);
+                append(
+                    &mut rows,
+                    std::mem::take(&mut row),
+                    width,
+                    &defaults.columns,
+                )?;
                 i += if ending == 2 { 2 } else { 1 };
                 start = i;
                 line_start = i;
@@ -339,8 +387,8 @@ fn decode_text(
         }
     }
     if start < data.len() || !row.is_empty() {
-        row.push(field(&data[start..])?);
-        append(&mut rows, row, width)?;
+        row.push(defaults.text(&data[start..], rows.len(), row.len())?);
+        append(&mut rows, row, width, &defaults.columns)?;
     }
     Ok(rows)
 }
@@ -350,6 +398,7 @@ fn decode_csv(
     width: usize,
     options: CsvOptions,
     newline: Option<(u8, bool)>,
+    defaults: &mut InputFields<'_>,
 ) -> Result<Rows, SqlError> {
     let quote = char::from(options.quote);
     let escape = char::from(options.escape);
@@ -384,7 +433,12 @@ fn decode_csv(
                     None => break None,
                 }
             };
-            row.push((quoted || !value.is_empty()).then_some(value));
+            if !quoted && defaults.marker.as_deref() == Some(value.as_str()) {
+                defaults.positions.push((rows.len(), row.len()));
+                row.push(None);
+            } else {
+                row.push((quoted || !value.is_empty()).then_some(value));
+            }
             if delimiter == Some(',') {
                 continue;
             }
@@ -395,7 +449,7 @@ fn decode_csv(
                     return Err(bad("inconsistent COPY newline style"));
                 }
             }
-            append(&mut rows, row, width)?;
+            append(&mut rows, row, width, &defaults.columns)?;
             break;
         }
     }
@@ -406,8 +460,12 @@ fn append(
     rows: &mut Vec<Vec<Option<String>>>,
     row: Vec<Option<String>>,
     width: usize,
+    columns: &[&str],
 ) -> Result<(), SqlError> {
     if row.len() != width {
+        if let Some(name) = columns.get(row.len()) {
+            return Err(bad(&format!(r#"missing data for column "{name}""#)));
+        }
         return Err(bad("missing data for column"));
     }
     if rows.len() >= MAX_ROWS {
@@ -433,7 +491,7 @@ mod tests {
             (input.len() - 1, input.len(), 2)
         );
         assert_eq!(
-            decode_csv(input, 2, opts, None).unwrap(),
+            decode_csv(input, 2, opts, None, &mut InputFields::default()).unwrap(),
             vec![vec![Some("un'ix\nx".into()), Some("a\\b".into())]]
         );
     }
