@@ -399,6 +399,38 @@ impl Session {
             .find(|n| n.schema.as_deref() == Some("public") && !self.is_temporary(n))
     }
 
+    pub(super) fn execute_temporary_copy(
+        &mut self,
+        plan: engine::PreparedInsert,
+        rows: Vec<Vec<Option<String>>>,
+    ) -> Result<Output, SqlError> {
+        let mut context = self.command_context();
+        context.search_path = SearchPath::Public;
+        let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership else {
+            return Err(Self::aborted());
+        };
+        let base = tx.temporary.as_mut().ok_or_else(unsupported)?;
+        let mut staged = base.clone();
+        let target = plan.copy_target().to_owned();
+        let result = staged.with_public_ranges(&tx.working, |catalog| {
+            let plan = plan.with_copy_rows_with_context(rows, catalog, context)?;
+            plan.execute_with_context(catalog, &[], context)
+        });
+        let output = match result {
+            Ok(output) => output,
+            Err(error) => {
+                base.merge_sequence_state(&staged);
+                base.restore_headers(&staged, false);
+                return Err(error);
+            }
+        };
+        staged.temp_command(Some(base), Some(&target))?;
+        context.check_timeout()?;
+        *base = staged;
+        tx.executed = true;
+        Ok(output)
+    }
+
     pub(super) async fn execute_temporary(
         &mut self,
         mut statement: Statement,

@@ -3,7 +3,7 @@ from contextlib import closing
 from pathlib import Path
 import tempfile
 
-from copy_cases import error_code, query
+from copy_cases import copy, error_code, query
 from extended_protocol_reference import Client
 from search_path_reference import NamedClient, rows
 from storage import Server
@@ -59,10 +59,12 @@ def observe(port, native=False):
         check(b, "VACUUM session_only")
         check(b, "CREATE INDEX hidden ON shared (v)")
         check(a, "SELECT * FROM session_only", "42P01")
+        assert not error_code(copy(b, "shared", b"private_sentinel_copy\n"))
+        check(b, "SELECT * FROM shared ORDER BY v")
+        check(a, "SELECT * FROM shared ORDER BY v")
         if native:
             for sql in ["SELECT * FROM shared, public.shared AS persistent",
-                        "CREATE TABLE leaked AS SELECT * FROM shared",
-                        "COPY shared FROM STDIN"]:
+                        "CREATE TABLE leaked AS SELECT * FROM shared"]:
                 assert error_code(query(b, sql)) == "0A000", sql
             assert error_code(b.named_bind("before")) == "0A000"
             b.sync()

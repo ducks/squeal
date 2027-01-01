@@ -584,6 +584,8 @@ pub enum Statement {
         Option<String>,
         bool,
         Option<String>,
+        CopyHeader,
+        CsvOptions,
     ),
 }
 
@@ -4895,10 +4897,40 @@ impl Parser<'_> {
         }
         Ok(columns)
     }
+    fn copy_header(&mut self, modern: bool, from: bool) -> Result<CopyHeader> {
+        if !modern || self.is(",") || self.is(")") {
+            return Ok(CopyHeader::Skip);
+        }
+        let invalid = || SqlError::new("42601", r#"header requires a Boolean value or "match""#);
+        let header = match self.tokens.get(self.cursor).map(|t| &t.kind) {
+            Some(TokenKind::Number(v)) if v == "1" => CopyHeader::Skip,
+            Some(TokenKind::Number(v)) if v == "0" => CopyHeader::None,
+            Some(TokenKind::Word(v) | TokenKind::String(v) | TokenKind::Quoted(v)) => {
+                match v.to_ascii_lowercase().as_str() {
+                    "true" | "on" => CopyHeader::Skip,
+                    "false" | "off" => CopyHeader::None,
+                    "match" if from => CopyHeader::Match,
+                    "match" => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            format!(r#"cannot use "{v}" with HEADER in COPY TO"#),
+                        ));
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            _ => return Err(invalid()),
+        };
+        self.cursor += 1;
+        Ok(header)
+    }
     fn copy_options(
         &mut self,
         mut output: Option<&mut ExportOptions>,
-    ) -> Result<(bool, Option<String>)> {
+    ) -> Result<(bool, Option<String>, CopyHeader, CsvOptions)> {
+        let mut header = None;
+        let mut quote = None;
+        let mut escape = None;
         let with = self.eat("with");
         let modern = self.eat("(");
         let mut format = None;
@@ -4917,19 +4949,15 @@ impl Parser<'_> {
                 format = Some(csv);
             } else if !modern && format.is_none() && self.eat("csv") {
                 format = Some(true);
-            } else if output.is_some() && self.eat("header") {
-                let opts = output.as_deref_mut().unwrap();
-                if opts.header.is_some() {
+            } else if self.eat("header") {
+                if header.is_some() {
                     return Err(self.fail("conflicting or redundant options"));
                 }
-                opts.header = Some(if modern && (self.eat("false") || self.eat("off")) {
-                    false
-                } else {
-                    if modern && !self.eat("true") {
-                        self.eat("on");
-                    }
-                    true
-                });
+                let mode = self.copy_header(modern, output.is_none())?;
+                if let Some(opts) = output.as_deref_mut() {
+                    opts.header = Some(mode == CopyHeader::Skip);
+                }
+                header = Some(mode);
             } else if output.is_some()
                 && ((modern && self.eat("force_quote")) || (!modern && self.eat("force")))
             {
@@ -4952,6 +4980,20 @@ impl Parser<'_> {
                     }
                     ForceQuote::Names(names)
                 });
+            } else if self.is("quote") || self.is("escape") {
+                let option = if self.eat("quote") {
+                    &mut quote
+                } else {
+                    self.expect("escape")?;
+                    &mut escape
+                };
+                if option.is_some() {
+                    return Err(self.fail("conflicting or redundant options"));
+                }
+                if !modern {
+                    self.eat("as");
+                }
+                *option = Some(self.string_literal()?);
             } else if self.eat("encoding") {
                 let Some(TokenKind::String(name)) = self.tokens.get(self.cursor).map(|t| &t.kind)
                 else {
@@ -4965,7 +5007,8 @@ impl Parser<'_> {
                 }
                 encoding = Some(name.clone());
                 self.cursor += 1;
-            } else if modern || (with && format.is_none() && encoding.is_none()) {
+            } else if modern || (with && format.is_none() && encoding.is_none() && header.is_none())
+            {
                 return Err(SqlError::new("0A000", "unsupported COPY options"));
             } else {
                 break;
@@ -4975,7 +5018,9 @@ impl Parser<'_> {
                 break;
             }
         }
-        Ok((format.unwrap_or(false), encoding))
+        let csv = format.unwrap_or(false);
+        let options = CsvOptions::parse(csv, quote, escape)?;
+        Ok((csv, encoding, header.unwrap_or(CopyHeader::None), options))
     }
 
     fn execution(&mut self) -> Result<(String, Vec<Expr>)> {
@@ -7669,8 +7714,10 @@ impl Parser<'_> {
             } else {
                 return Err(SqlError::new("0A000", "COPY requires STDIN or a file path"));
             };
-            let (csv, encoding) = self.copy_options(None)?;
-            return Ok(Statement::CopyFrom(name, columns, path, csv, encoding));
+            let (csv, encoding, header, dialect) = self.copy_options(None)?;
+            return Ok(Statement::CopyFrom(
+                name, columns, path, csv, encoding, header, dialect,
+            ));
         }
         if self.eat("update") {
             return self.update_statement(false);
@@ -8750,13 +8797,70 @@ fn statement_parser_mode<'a>(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyHeader {
+    None,
+    Skip,
+    Match,
+}
+
 pub(super) enum ForceQuote {
     All,
     Names(Vec<String>),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CsvOptions {
+    pub quote: u8,
+    pub escape: u8,
+}
+
+impl Default for CsvOptions {
+    fn default() -> Self {
+        Self {
+            quote: b'"',
+            escape: b'"',
+        }
+    }
+}
+
+impl CsvOptions {
+    fn parse(csv: bool, quote: Option<String>, escape: Option<String>) -> Result<Self> {
+        let byte = |name: &str, value: Option<String>, default: u8| -> Result<u8> {
+            let Some(value) = value else {
+                return Ok(default);
+            };
+            if !csv {
+                return Err(SqlError::new(
+                    "0A000",
+                    format!("COPY {} requires CSV mode", name.to_ascii_uppercase()),
+                ));
+            }
+            match value.as_bytes() {
+                [c] => Ok(*c),
+                _ => Err(SqlError::new(
+                    "0A000",
+                    format!("COPY {name} must be a single one-byte character"),
+                )),
+            }
+        };
+        let quote = byte("quote", quote, b'"')?;
+        if quote == b',' {
+            return Err(SqlError::new(
+                "22023",
+                "COPY delimiter and quote must be different",
+            ));
+        }
+        Ok(Self {
+            quote,
+            escape: byte("escape", escape, quote)?,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ExportOptions {
+    pub csv: CsvOptions,
     pub header: Option<bool>,
     pub quote: Option<ForceQuote>,
 }
@@ -8884,10 +8988,8 @@ fn export_query(
         ));
     };
     let mut options = ExportOptions::default();
-    let (csv, encoding) = parser.copy_options(Some(&mut options))?;
-    if path.is_some() && (!csv || table.is_some()) {
-        return Err(SqlError::new("0A000", "file export requires a CSV query"));
-    }
+    let (csv, encoding, _, csv_options) = parser.copy_options(Some(&mut options))?;
+    options.csv = csv_options;
     if !csv && options.quote.is_some() {
         return Err(SqlError::new("0A000", "COPY FORCE_QUOTE requires CSV mode"));
     }

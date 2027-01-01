@@ -2,9 +2,9 @@
 
 ## In-memory SQL compatibility
 
-At bca0a697, Squeal passed **125 of 235** unchanged PostgreSQL 18.7
-files in memory. All 124 files from [milestone 625](../evidence/milestones/625-column-statistics.json)
-still pass. [Reentrant statistics import](REENTRANT-STATS.md) closes stats_import.
+At 8b4560dc, Squeal passed **125 of 235** unchanged PostgreSQL 18.7
+files in memory. All 125 files from [milestone 630](../evidence/milestones/630-reentrant-stats.json)
+still pass, including [stats_import](REENTRANT-STATS.md).
 Reaching 202 requires 77 more files.
 
 The release run returned pg_regress exit 1 with 108 output mismatches.
@@ -17,19 +17,20 @@ directly and 107 were blocked. Both engines independently passed all
 The table counts added and removed lines in each diff. Only complete
 files with satisfied prerequisites count toward the score.
 
-| File | Milestone 625 | [Milestone 630](../evidence/milestones/630-reentrant-stats.json) |
+| File | Milestone 630 | [Milestone 634](../evidence/milestones/634-copy-roundtrip.json) |
 | --- | ---: | ---: |
-| stats_import | 30 | 0 |
-| copy | 208 | 208 |
+| stats_import | 0 | 0 |
+| copy | 208 | 96 |
 | insert | 1,061 | 1,061 |
 | insert_conflict | 614 | 614 |
 
-Three fresh runs with test_setup produced the same stats_import output
-as the full schedule. The three remaining files in the table now have
-all prerequisites satisfied. Their differences include unsupported COPY
-options, partition routing and conflict handling.
+Three fresh runs with test_setup produced the same copy output as the
+full schedule. [Temporary table CSV transfers](COPY-TEMP-ROUNDTRIP.md)
+and [header checks](COPY-MATCH.md) now match the tested cases. The first
+difference is an attempt to attach a partition with columns in a
+different order. The copy file still fails and receives no credit.
 
-Integrated checks passed with 510 Rust tests, six ignored Rust tests,
+Integrated checks passed with 511 Rust tests, six ignored Rust tests,
 26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
 
 Even a score of 235/235 would establish only the behavior exercised by

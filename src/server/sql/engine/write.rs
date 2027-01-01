@@ -679,6 +679,12 @@ impl PreparedInsert {
         &self.target.name
     }
 
+    pub(in super::super) fn copy_columns(&self) -> impl Iterator<Item = &str> {
+        self.indexes
+            .iter()
+            .map(|index| self.schema[*index].0.as_str())
+    }
+
     pub(in super::super) fn copy_width(&self) -> usize {
         self.indexes.len()
     }
