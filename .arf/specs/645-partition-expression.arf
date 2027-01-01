@@ -1,0 +1,15 @@
+what = "Route LIST partitions over text and lower(text) with multi-value and NULL bounds."
+why = "The upstream INSERT script uses case-folded list keys for both partition selection and constraints."
+how = "Persist the key mode and child bounds, compare rows using C locale lower semantics and validate the same constraints during recovery."
+backup = "Reject other expressions, mixed bound types and unsupported direct writes explicitly."
+[context]
+id = "645-partition-expression"
+status = "complete"
+branch = "feat/partition-expression-645"
+depends_on = ["639-list-remainder"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql"]
+acceptance = ["Compare parent and leaf membership, overlapping bounds, NULLs, defaults, rollback and restart with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal","python3 tests/partition_expression.py","python3 tests/list_remainder.py","python3 tests/partition_layout.py","python3 tests/partition_tree.py","make lint"]
+evidence = ["docs/PARTITION-EXPRESSION.md"]
