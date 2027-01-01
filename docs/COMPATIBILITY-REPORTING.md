@@ -2,6 +2,36 @@
 
 ## In-memory SQL compatibility
 
+At 0668bdea, Squeal retained **126 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 673](../evidence/milestones/673-upstream-catalog.json)
+records the release build, commands, hashes and every qualified file.
+Of 128 raw matches, collate.icu.utf8 skipped its checks and select_distinct_on
+still depends on create_index. Three files failed directly and 106 were
+blocked. The separate btree_gin run retained 28 of 30 contrib passes.
+
+Both engines passed all 90 standalone files independently. Squeal passed
+test_setup alone. The full schedule exposed six dangling references in
+oidjoins after earlier DDL, despite the clean standalone result. Three
+shell types referenced procedure 2306 and three operators referenced
+factorial. The largeobject script lost its connection on an unsupported
+frontend message. The server continued the rest of the schedule.
+
+| Changed lines | Milestone 649 | Milestone 673 |
+| --- | ---: | ---: |
+| oidjoins | 220 | 6 |
+| drop_if_exists | 414 | 105 |
+| brin | 143 | 95 |
+| brin_bloom | 117 | 8 |
+| brin_multi | 254 | 162 |
+| insert | 863 | 338 |
+| insert_conflict | 521 | 523 |
+
+The two additional insert_conflict lines remain a regression to investigate.
+These differences are diagnostic only. The local type inventory needed
+[an update](STATISTIC-INVENTORY.md) before the SQL suite passed.
+
+## Heap storage (649)
+
 At 61aeaad9, Squeal passed **126 of 235** unchanged PostgreSQL 18.7
 files in memory. All 126 files from [milestone 647](../evidence/milestones/647-insert-integration.json)
 still pass, including [COPY](COPY-PROGRESS.md). Reaching 202 requires
