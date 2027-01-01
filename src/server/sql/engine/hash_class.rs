@@ -28,6 +28,13 @@ struct Support {
 }
 
 impl Catalog {
+    pub(super) fn hash_class_for(&self, proc: u32, ty: Type) -> Option<u32> {
+        self.hash_classes
+            .iter()
+            .find(|class| class.input == ty && class.support.is_some_and(|s| s.function == proc))
+            .map(|class| class.oid)
+    }
+
     pub(super) fn has_default_hash_class(&self, input: Type) -> bool {
         self.hash_classes
             .iter()
@@ -479,7 +486,24 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
         }
         _ => {}
     }
-    column_catalogs::relation(name, fields, rows)
+    let mut fields = fields.to_vec();
+    if matches!(name, "pg_opclass" | "pg_opfamily") {
+        fields.push((
+            if name == "pg_opclass" {
+                "opcowner"
+            } else {
+                "opfowner"
+            },
+            Oid,
+        ));
+        for row in &mut rows {
+            let Value::Integer(id) = row[0] else {
+                unreachable!()
+            };
+            row.push(oid(catalog.namespaces.acls.owner_id(id as u32)));
+        }
+    }
+    column_catalogs::relation(name, &fields, rows)
 }
 
 #[test]

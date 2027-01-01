@@ -195,6 +195,8 @@ pub(super) const TYPES: &[(u32, Layout)] = &[
     (6153, Layout(false, b'd', b'x', [6179, 751, 2400, 2401, 0, 0, 3816])),
     (6155, Layout(false, b'i', b'x', [6179, 751, 2400, 2401, 0, 0, 3816])),
     (6157, Layout(false, b'd', b'x', [6179, 751, 2400, 2401, 0, 0, 3816])),
+    (10028, Layout(false, b'd', b'x', [6179, 751, 2400, 2401, 0, 0, 3816])),
+    (10029, Layout(false, b'd', b'x', [0, 2291, 2402, 2403, 0, 0, 0])),
     (12436, Layout(false, b'i', b'x', [6179, 751, 2400, 2401, 0, 0, 3816])),
     (12437, Layout(true, b'i', b'p', [0, 43, 2598, 2407, 0, 0, 0])),
     (12439, Layout(false, b'i', b'x', [6179, 751, 2400, 2401, 0, 0, 3816])),
@@ -332,6 +334,8 @@ pub(super) const SPECIAL: &[CatalogType] = &[
     CatalogType { oid: 6153, name: "_tstzmultirange", kind: b'b', input: 750, element: 4534, array: 0, relation: 0, collation: 0, length: -1 },
     CatalogType { oid: 6155, name: "_datemultirange", kind: b'b', input: 750, element: 4535, array: 0, relation: 0, collation: 0, length: -1 },
     CatalogType { oid: 6157, name: "_int8multirange", kind: b'b', input: 750, element: 4536, array: 0, relation: 0, collation: 0, length: -1 },
+    CatalogType { oid: 10028, name: "_pg_statistic", kind: b'b', input: 750, element: 10029, array: 0, relation: 0, collation: 0, length: -1 },
+    CatalogType { oid: 10029, name: "pg_statistic", kind: b'c', input: 2290, element: 0, array: 10028, relation: 2619, collation: 0, length: -1 },
 ];
 #[rustfmt::skip]
 pub(super) const METHODS: &[(u32, &str, u32, u8)] = &[

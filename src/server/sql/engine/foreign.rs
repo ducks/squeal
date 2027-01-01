@@ -248,3 +248,62 @@ impl Catalog {
         }
     }
 }
+
+// Wrappers and servers are stored by name. Assign distinct snapshot-local
+// identifiers in key order and use the same maps at both ends of each link.
+impl Registry {
+    pub(super) fn table(&self, c: &Catalog, name: &str) -> Table {
+        use Type::{Name, Oid};
+        use Value::{Integer as I, Text as S};
+        let wrappers = self
+            .wrappers
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k, 16384 + i as i64))
+            .collect::<BTreeMap<_, _>>();
+        let servers = self
+            .servers
+            .keys()
+            .enumerate()
+            .map(|(i, k)| (k, 16384 + i as i64))
+            .collect::<BTreeMap<_, _>>();
+        match name {
+            "pg_foreign_data_wrapper" => column_catalogs::relation(
+                name,
+                &[
+                    ("oid", Oid),
+                    ("fdwname", Name),
+                    ("fdwowner", Oid),
+                    ("fdwhandler", Oid),
+                    ("fdwvalidator", Oid),
+                ],
+                wrappers
+                    .iter()
+                    .map(|(&k, &id)| vec![I(id), S(k.clone()), I(10), I(0), I(0)])
+                    .collect(),
+            ),
+            "pg_foreign_server" => column_catalogs::relation(
+                name,
+                &[
+                    ("oid", Oid),
+                    ("srvname", Name),
+                    ("srvowner", Oid),
+                    ("srvfdw", Oid),
+                ],
+                self.servers
+                    .iter()
+                    .map(|(k, w)| vec![I(servers[k]), S(k.clone()), I(10), I(wrappers[w])])
+                    .collect(),
+            ),
+            "pg_foreign_table" => column_catalogs::relation(
+                name,
+                &[("ftrelid", Oid), ("ftserver", Oid)],
+                self.tables
+                    .iter()
+                    .map(|(k, t)| vec![I(c.relation_oids[k].into()), I(servers[&t.server])])
+                    .collect(),
+            ),
+            _ => unreachable!(),
+        }
+    }
+}

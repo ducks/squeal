@@ -33,7 +33,8 @@ def extract(client):
 
     # Retain the bootstrapped system relation row types, their arrays, and
     # PostgreSQL's internal variable-length types with opaque input support.
-    bootstrap = "1247,1249,1255,1259"
+    # pg_statistic is also the row type behind pg_statistic_ext_data.stxdexpr.
+    bootstrap = "1247,1249,1255,1259,2619"
     methods = get("SELECT oid,amname,amhandler::oid,amtype FROM pg_am ORDER BY ctid")
     assert len(methods) == 7
     special = get(f"""WITH bases AS

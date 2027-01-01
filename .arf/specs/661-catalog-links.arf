@@ -1,0 +1,15 @@
+what = "Complete system relation foreign-key projections."
+why = "The unchanged catalog relationship audit reads bootstrap and runtime descriptors which are currently missing."
+how = "Extend procedure and role metadata, expose FK columns for runtime object tables and generate pinned system relation rows."
+backup = "Fail explicitly for unavailable columns and retain all integrity diagnostics."
+[context]
+id = "661-catalog-links"
+status = "complete"
+branch = "feat/catalog-links-661"
+depends_on = ["656-oidjoins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/backend/catalog/genbki.pl"]
+acceptance = ["Verify catalog references with runtime DDL.", "Compare unchanged oidjoins and catalog sanity scripts."]
+validation = ["make lint","python3 tests/catalog_links.py","python3 tests/catalog_foreign_keys.py"]
+evidence = ["docs/CATALOG-LINKS.md"]

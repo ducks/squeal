@@ -487,6 +487,99 @@ impl Catalog {
     }
 }
 
+impl Privileges {
+    pub(super) fn catalog(&self, name: &str) -> Result<Table> {
+        use Type::{Char, Oid};
+        use Value::{Bool as B, Byte as C, Integer as I, Text as S};
+        let mut rows = vec![];
+        let mut bytes = 0;
+        let fields: &[(&str, Type)] = match name {
+            "pg_default_acl" => {
+                let mut grants = self
+                    .defaults
+                    .iter()
+                    .map(|&(creator, ns, _)| (creator, ns))
+                    .collect::<BTreeSet<_>>();
+                grants.extend(
+                    self.roles
+                        .values()
+                        .filter(|r| r.revoke_insert)
+                        .map(|r| (r.oid, 0)),
+                );
+                for (i, (role, ns)) in grants.into_iter().enumerate() {
+                    column_catalogs::append(
+                        &mut rows,
+                        &mut bytes,
+                        vec![I(16384 + i as i64), I(role.into()), I(ns.into()), C(b'r')],
+                    )?;
+                }
+                &[
+                    ("oid", Oid),
+                    ("defaclrole", Oid),
+                    ("defaclnamespace", Oid),
+                    ("defaclobjtype", Char),
+                ]
+            }
+            "pg_db_role_setting" => {
+                for role in self.roles.values() {
+                    if let Some(path) = &role.search_path {
+                        column_catalogs::append(
+                            &mut rows,
+                            &mut bytes,
+                            vec![
+                                I(0),
+                                I(role.oid.into()),
+                                reloptions::array(&[format!("search_path={path}")]),
+                            ],
+                        )?;
+                    }
+                }
+                &[
+                    ("setdatabase", Oid),
+                    ("setrole", Oid),
+                    ("setconfig", Type::Array(Element::Text)),
+                ]
+            }
+            "pg_auth_members" | "pg_shdescription" => {
+                let base = catalog_links::bootstrap(name);
+                for row in &base.rows {
+                    column_catalogs::append(&mut rows, &mut bytes, row.clone())?;
+                }
+                for role in self.roles.values() {
+                    if name == "pg_auth_members" {
+                        for (&id, m) in &role.memberships {
+                            let oid = 16384 + rows.len() as i64;
+                            column_catalogs::append(
+                                &mut rows,
+                                &mut bytes,
+                                vec![
+                                    I(oid),
+                                    I(id.into()),
+                                    I(role.oid.into()),
+                                    I(10),
+                                    B(m.admin),
+                                    B(m.inherit),
+                                    B(m.set),
+                                ],
+                            )?;
+                        }
+                    } else if let Some(text) = &role.comment {
+                        column_catalogs::append(
+                            &mut rows,
+                            &mut bytes,
+                            vec![I(role.oid.into()), I(1260), S(text.clone())],
+                        )?;
+                    }
+                }
+                let mut table = base.clone();
+                table.rows = rows.into();
+                return Ok(table);
+            }
+            _ => unreachable!(),
+        };
+        Ok(column_catalogs::relation(name, fields, rows))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

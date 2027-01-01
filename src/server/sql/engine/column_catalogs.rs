@@ -21,6 +21,7 @@ pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
     available: OnceLock<Box<[Table; 2]>>,
     spaces: CachedTable,
+    links: [CachedTable; catalog_links::DYNAMIC.len()],
     initial: CachedTable,
     roles: CachedTable,
     policy: CachedTable,
@@ -67,6 +68,11 @@ impl ColumnCatalogs {
             return Some(Ok(&self
                 .available
                 .get_or_init(|| Box::new(server_views::extensions(catalog)))[i]));
+        }
+        if let Some(i) = catalog_links::DYNAMIC.iter().position(|n| *n == name) {
+            let entry =
+                self.links[i].get_or_init(|| catalog_links::table(catalog, name).map(Box::new));
+            return Some(entry.as_deref().map_err(|e| (**e).clone()));
         }
         let entry = match name {
             "pg_init_privs" => self
@@ -140,8 +146,20 @@ impl ColumnCatalogs {
             "pg_tablespace" => self.spaces.get_or_init(|| {
                 Ok(Box::new(relation(
                     "pg_tablespace",
-                    &[("oid", Type::Oid), ("spcname", Type::Name)],
-                    catalog.spaces.rows(),
+                    &[
+                        ("oid", Type::Oid),
+                        ("spcname", Type::Name),
+                        ("spcowner", Type::Oid),
+                    ],
+                    catalog
+                        .spaces
+                        .rows()
+                        .into_iter()
+                        .map(|mut row| {
+                            row.push(Value::Integer(10));
+                            row
+                        })
+                        .collect(),
                 )))
             }),
             "pg_statistic" => self
@@ -256,12 +274,19 @@ impl ColumnCatalogs {
             "pg_attrdef" => self
                 .defaults
                 .get_or_init(|| defaults(catalog).map(Box::new)),
-            _ => return None,
+            _ => return catalog_links::fixed(name).map(Ok),
         };
         Some(entry.as_deref().map_err(|e| (**e).clone()))
     }
 
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
+        if let Some(i) = catalog_links::DYNAMIC.iter().position(|n| *n == name) {
+            self.links[i] = CachedTable::from(table.clone());
+            return;
+        }
+        if catalog_links::fixed(name).is_some() {
+            return;
+        }
         let slot = match name {
             "pg_stat_progress_copy" => &mut self.copy_progress,
             "pg_tablespace" => &mut self.spaces,
@@ -436,20 +461,25 @@ fn auxiliary_columns(catalog: &Catalog) -> BTreeMap<u32, (u8, Vec<Column>)> {
         ty,
         qualifier: None,
     };
-    for table in catalog.tables.values() {
-        if let Some(oid) = table.options.as_ref().and_then(|opts| opts.toast_oid) {
-            extra.insert(
-                oid,
-                (
-                    b't',
-                    vec![
-                        col("chunk_id", Type::Oid),
-                        col("chunk_seq", Type::Int4),
-                        col("chunk_data", Type::Bytea),
-                    ],
-                ),
-            );
-        }
+    let builtin = crate::sql::regclass::bootstrap::TOAST
+        .iter()
+        .map(|&(_, oid)| oid);
+    let user = catalog
+        .tables
+        .values()
+        .filter_map(|t| t.options.as_ref()?.toast_oid);
+    for oid in builtin.chain(user) {
+        extra.insert(
+            oid,
+            (
+                b't',
+                vec![
+                    col("chunk_id", Type::Oid),
+                    col("chunk_seq", Type::Int4),
+                    col("chunk_data", Type::Bytea),
+                ],
+            ),
+        );
     }
     for name in catalog.sequences.keys() {
         if let Some(&oid) = catalog.relation_oids.get(name) {

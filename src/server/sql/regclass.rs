@@ -90,6 +90,29 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_publication", 6104),
     ("pg_publication_namespace", 6237),
     ("pg_publication_rel", 6106),
+    ("pg_auth_members", 1261),
+    ("pg_foreign_server", 1417),
+    ("pg_user_mapping", 1418),
+    ("pg_sequence", 2224),
+    ("pg_foreign_data_wrapper", 2328),
+    ("pg_shdescription", 2396),
+    ("pg_language", 2612),
+    ("pg_trigger", 2620),
+    ("pg_db_role_setting", 2964),
+    ("pg_foreign_table", 3118),
+    ("pg_partitioned_table", 3350),
+    ("pg_statistic_ext_data", 3429),
+    ("pg_transform", 3576),
+    ("pg_shseclabel", 3592),
+    ("pg_seclabel", 3596),
+    ("pg_ts_dict", 3600),
+    ("pg_ts_parser", 3601),
+    ("pg_ts_config", 3602),
+    ("pg_ts_config_map", 3603),
+    ("pg_ts_template", 3764),
+    ("pg_subscription", 6100),
+    ("pg_subscription_rel", 6102),
+    ("pg_default_acl", 826),
 ];
 
 // Catalog, primary index name and index OID from the pinned PostgreSQL 18 catalogs.
@@ -100,6 +123,23 @@ pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
         2996,
     ),
     ("pg_database", "pg_database_oid_index", 2672),
+    ("pg_default_acl", "pg_default_acl_oid_index", 828),
+    ("pg_auth_members", "pg_auth_members_oid_index", 6303),
+    ("pg_foreign_server", "pg_foreign_server_oid_index", 113),
+    ("pg_user_mapping", "pg_user_mapping_oid_index", 174),
+    (
+        "pg_foreign_data_wrapper",
+        "pg_foreign_data_wrapper_oid_index",
+        112,
+    ),
+    ("pg_language", "pg_language_oid_index", 2682),
+    ("pg_trigger", "pg_trigger_oid_index", 2702),
+    ("pg_transform", "pg_transform_oid_index", 3574),
+    ("pg_ts_dict", "pg_ts_dict_oid_index", 3605),
+    ("pg_ts_parser", "pg_ts_parser_oid_index", 3607),
+    ("pg_ts_config", "pg_ts_config_oid_index", 3712),
+    ("pg_ts_template", "pg_ts_template_oid_index", 3767),
+    ("pg_subscription", "pg_subscription_oid_index", 6114),
     ("pg_policy", "pg_policy_oid_index", 3257),
     ("pg_statistic_ext", "pg_statistic_ext_oid_index", 3380),
     ("pg_tablespace", "pg_tablespace_oid_index", 2697),
@@ -141,7 +181,6 @@ pub(super) fn oid_index(name: &str) -> Option<(&'static str, u32)> {
 pub(super) fn catalog_oid(name: &str) -> Option<u32> {
     CATALOGS
         .iter()
-        .chain(super::catalog_fk_data::TABLES)
         .find_map(|&(n, oid)| (name == n).then_some(oid))
         .or_else(|| {
             bootstrap::PRIMARY
@@ -153,7 +192,6 @@ pub(super) fn catalog_oid(name: &str) -> Option<u32> {
 pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
     CATALOGS
         .iter()
-        .chain(super::catalog_fk_data::TABLES)
         .find_map(|&(name, id)| (oid == id).then_some(name))
         .or_else(|| {
             bootstrap::PRIMARY

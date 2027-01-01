@@ -5,6 +5,7 @@ mod brin;
 #[cfg(test)]
 mod capacity_tests;
 mod catalog_drops;
+pub(super) mod catalog_links;
 #[cfg(test)]
 mod catalog_tests;
 mod change_column;

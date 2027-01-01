@@ -8,7 +8,7 @@ const MAX_ROLES: usize = 128;
 pub(super) struct Role {
     pub(super) oid: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    revoke_insert: bool,
+    pub(super) revoke_insert: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) connections: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +132,16 @@ impl Privileges {
             ..Role::default()
         };
         std::iter::once(bootstrap.auth_row(self.owner()))
+            .chain(
+                catalog_links::bootstrap("pg_authid")
+                    .rows
+                    .iter()
+                    .cloned()
+                    .map(|mut row| {
+                        row.extend([Value::Null, Value::Null]);
+                        row
+                    }),
+            )
             .chain(self.roles.iter().map(|(n, r)| r.auth_row(n)))
             .collect()
     }
