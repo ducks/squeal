@@ -23,6 +23,7 @@ struct InsertState {
 
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
+    queries: Option<Box<mutation::WriteQueries>>,
     conflict: Option<Box<Conflict>>,
     copy_from: Option<Box<CopyPlan>>,
     returning: Vec<usize>,
@@ -258,43 +259,65 @@ pub(in super::super) fn prepare_insert_with_inferred_parameters(
     catalog: &Catalog,
     initial_types: &[Type],
 ) -> Result<PreparedInsert> {
-    prepare_insert_with_inferred_parameters_with_context(
+    prepare_insert_values(
         name,
         columns,
         inputs,
+        Vec::new(),
         catalog,
-        initial_types,
+        Some(initial_types),
         BindingContext::default(),
     )
 }
 
-pub(in super::super) fn prepare_insert_with_inferred_parameters_with_context(
+pub(in super::super) fn prepare_insert_values(
     name: RelationName,
     columns: Option<Vec<InsertColumn>>,
     mut inputs: Vec<Vec<Expr>>,
+    queries: Vec<Select>,
     catalog: &Catalog,
-    initial_types: &[Type],
+    initial: Option<&[Type]>,
     binding: BindingContext,
 ) -> Result<PreparedInsert> {
-    let targets = super::super::regclass::resolve_rows(
+    if queries.is_empty() && initial.is_none() {
+        return prepare_insert_with_context(name, columns, inputs, catalog, &[], binding);
+    }
+    let mut targets = super::super::regclass::resolve_rows(
         &mut inputs,
         &catalog.relation_names(),
         binding.search_path,
     )?;
-    let context = inference::attach_rows(&mut inputs, initial_types)?;
-    prepare_bound(
+    let inference = if let Some(types) = initial {
+        Some(inference::attach_rows(&mut inputs, types)?)
+    } else {
+        parameters::resolve_rows(&mut inputs, &[])?;
+        None
+    };
+    let nested = mutation::WriteQueries::bind(
+        queries,
+        catalog,
+        initial,
+        inference.as_ref(),
+        binding,
+        &mut targets,
+    )?;
+    let mut plan = prepare_bound(
         name,
         columns,
         inputs,
         catalog,
-        initial_types,
-        Some(context),
-        binding,
-    )
-    .map(|mut plan| {
-        plan.regclass_targets = targets;
-        plan
-    })
+        initial.unwrap_or_default(),
+        inference,
+        BindingContext {
+            membership_types: &nested.types,
+            ..binding
+        },
+    )?;
+    plan.regclass_targets = targets;
+    if !nested.types.is_empty() {
+        plan.queries = Some(Box::new(nested));
+    }
+    Ok(plan)
 }
 
 // Operator errors use the operator's location. A row-width error instead
@@ -557,6 +580,7 @@ fn prepare_bound(
         initial_types.to_vec()
     };
     Ok(PreparedInsert {
+        queries: None,
         conflict: None,
         copy_from: None,
         returning: Vec::new(),
@@ -712,6 +736,10 @@ pub(in crate::sql) fn validate_assignment(
 }
 
 impl PreparedInsert {
+    pub(in super::super) fn has_subqueries(&self) -> bool {
+        self.queries.is_some()
+    }
+
     pub(in super::super) fn with_conflict(mut self, conflict: Option<Box<Conflict>>) -> Self {
         self.conflict = conflict;
         self
@@ -970,7 +998,7 @@ impl PreparedInsert {
     }
 
     pub(in super::super) fn execute_with_sequence_access(
-        self,
+        mut self,
         catalog: &mut Catalog,
         values: &[Value],
         context: EvaluationContext,
@@ -996,6 +1024,18 @@ impl PreparedInsert {
                 > MAX_TABLE_ROWS.saturating_sub(target.rows.len())
         {
             return Err(limit("table row limit exceeded"));
+        }
+        // All VALUES expressions see the pre-statement rows, including when
+        // ON CONFLICT applies each proposed row to a private working copy.
+        let snapshot;
+        let plans;
+        let inputs;
+        let mut context = context;
+        if let Some(queries) = self.queries.take() {
+            snapshot = catalog.clone();
+            plans = queries.plans(&snapshot, &self.parameter_types)?;
+            inputs = membership::Inputs::new(&plans, context.memberships);
+            context.memberships = Some(&inputs);
         }
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);

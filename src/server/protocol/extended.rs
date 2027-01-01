@@ -752,7 +752,12 @@ impl State {
         })?;
         let search_path = session.evaluation_context().search_path;
         // An unqualified prepared target may now be shadowed by a session table.
-        if old.search_path == search_path && !session.has_temporary_tables() {
+        // Source DDL can also change a VALUES expression's assignment type
+        // while leaving the INSERT target descriptor unchanged.
+        if old.search_path == search_path
+            && !session.has_temporary_tables()
+            && !old.plan.has_insert_subqueries()
+        {
             return Ok(old);
         }
         let plan = session

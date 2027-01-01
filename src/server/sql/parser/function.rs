@@ -606,7 +606,8 @@ pub(in crate::sql) fn insert_block(
             return Err(SqlError::new("54000", "too many block statements"));
         }
         let command = p.statement()?;
-        if !matches!(&command, Statement::Insert(_, _, _, returning, _) if returning.is_empty()) {
+        if !matches!(&command, Statement::Insert(_, _, _, returning, _, queries) if returning.is_empty() && queries.is_empty())
+        {
             return Err(SqlError::new(
                 "0A000",
                 "expected INSERT VALUES without RETURNING",

@@ -111,7 +111,7 @@ fn statements(
             Instruction::ExecuteInto(sql, parser.identifier()?)
         } else if parser.is("insert") {
             let statement = parser.statement()?;
-            if !matches!(&statement, Statement::Insert(_,_,_,returning,None) if returning.is_empty())
+            if !matches!(&statement, Statement::Insert(_,_,_,returning,None,queries) if returning.is_empty() && queries.is_empty())
             {
                 return Err(unsupported());
             }

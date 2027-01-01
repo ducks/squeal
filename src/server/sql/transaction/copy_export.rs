@@ -81,7 +81,7 @@ impl Session {
             write => {
                 let path = self.evaluation_context().search_path;
                 let (relation, returning) = match write {
-                    Statement::Insert(name, _, _, columns, _)
+                    Statement::Insert(name, _, _, columns, _, _)
                     | Statement::InsertSelect(name, _, _, columns, _) => {
                         (name, !columns.is_empty())
                     }

@@ -607,6 +607,7 @@ pub enum Statement {
         Vec<Vec<Expr>>,
         Vec<Option<String>>,
         Option<Box<Conflict>>,
+        Vec<Select>,
     ),
     Drop(Vec<RelationName>, bool),
     DropSequence(RelationName),
@@ -7948,6 +7949,7 @@ impl Parser<'_> {
                     vec![vec![]],
                     self.returning(&target, alias.as_deref())?,
                     None,
+                    Vec::new(),
                 ));
             }
             if self.eat("select") {
@@ -7985,9 +7987,11 @@ impl Parser<'_> {
                     vec![row],
                     self.returning(&target, alias.as_deref())?,
                     conflict,
+                    Vec::new(),
                 ));
             }
             self.expect("values")?;
+            let outer = self.memberships.replace(Vec::new());
             let mut rows = Vec::new();
             loop {
                 self.expect("(")?;
@@ -8032,6 +8036,7 @@ impl Parser<'_> {
             {
                 return Err(self.syntax());
             }
+            let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
             let conflict = self.conflict(alias.as_deref())?;
             return Ok(Statement::Insert(
                 name,
@@ -8039,6 +8044,7 @@ impl Parser<'_> {
                 rows,
                 self.returning(&target, alias.as_deref())?,
                 conflict,
+                queries,
             ));
         }
         if self.eat("refresh") {
@@ -9418,7 +9424,10 @@ pub(super) fn validate_enum_references(
             }
             Ok(())
         }
-        Statement::Insert(_, _, rows, _, _) => {
+        Statement::Insert(_, _, rows, _, _, queries) => {
+            for query in queries {
+                validate_select_enum_references(query, enums)?;
+            }
             for expression in rows.iter().flatten() {
                 validate_enum_expression(expression, enums)?;
             }

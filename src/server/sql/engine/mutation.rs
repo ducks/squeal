@@ -15,8 +15,7 @@ pub(crate) struct Mutation {
     from: Option<Box<Source>>,
     pub(in super::super) parameter_types: Vec<Type>,
     regclass_targets: Vec<u32>,
-    queries: Vec<(Select, Type)>,
-    binding: BindingContext<'static>,
+    queries: WriteQueries,
 }
 
 fn from_plan<'a>(
@@ -36,6 +35,76 @@ fn from_plan<'a>(
         0,
         binding,
     )
+}
+
+// Store syntax and result types, never a plan borrowing the preparation catalog.
+#[derive(Clone)]
+pub(super) struct WriteQueries {
+    binding: BindingContext<'static>,
+    queries: Vec<Select>,
+    pub(super) types: Vec<Vec<Type>>,
+}
+
+impl WriteQueries {
+    pub(super) fn bind(
+        mut queries: Vec<Select>,
+        catalog: &Catalog,
+        initial: Option<&[Type]>,
+        inference: Option<&std::sync::Arc<inference::Context>>,
+        binding: BindingContext,
+        regclass_targets: &mut Vec<u32>,
+    ) -> Result<Self> {
+        let mut types = Vec::with_capacity(queries.len());
+        for query in &mut queries {
+            if query.exists_keys.is_some() || query.array_probe {
+                return Err(SqlError::new(
+                    "0A000",
+                    "EXISTS and correlated ARRAY subqueries in mutations are not supported",
+                ));
+            }
+            regclass_targets.extend(regclass::resolve_select(
+                query,
+                &catalog.relation_names(),
+                binding.search_path,
+            )?);
+            let mut syntax = query.clone();
+            if let Some(ctx) = inference {
+                inference::attach_select(&mut syntax, ctx)?;
+            } else {
+                parameters::resolve(&mut syntax, &[])?;
+            }
+            let plan =
+                prepare_select_bound(syntax, catalog, initial.unwrap_or_default(), None, binding)?;
+            // The outer expression validates width and reports its own position.
+            types.push(plan.projections.iter().map(|p| p.ty).collect());
+        }
+        Ok(Self {
+            queries,
+            types,
+            binding: binding.without_enums(),
+        })
+    }
+
+    pub(super) fn plans<'a>(
+        &self,
+        catalog: &'a Catalog,
+        parameter_types: &[Type],
+    ) -> Result<Vec<PreparedSelect<'a>>> {
+        let mut plans = Vec::new();
+        for (query, types) in self.queries.iter().zip(&self.types) {
+            let mut syntax = query.clone();
+            parameters::resolve(&mut syntax, parameter_types)?;
+            let plan = prepare_select_bound(syntax, catalog, parameter_types, None, self.binding)?;
+            if plan.projections.len() != 1 || types.as_slice() != [plan.projections[0].ty] {
+                return Err(SqlError::new(
+                    "0A000",
+                    "prepared subquery result type changed",
+                ));
+            }
+            plans.push(plan);
+        }
+        Ok(plans)
+    }
 }
 
 impl Mutation {
@@ -125,36 +194,16 @@ impl Mutation {
             parameters::resolve_rows(&mut inputs, &[])?;
             None
         };
-        let mut nested = Vec::new();
-        let mut types = Vec::new();
-        for mut query in queries {
-            if query.exists_keys.is_some() {
-                return Err(SqlError::new(
-                    "0A000",
-                    "EXISTS in mutations is not supported",
-                ));
-            }
-            regclass_targets.extend(regclass::resolve_select(
-                &mut query,
-                &catalog.relation_names(),
-                binding.search_path,
-            )?);
-            let mut syntax = query.clone();
-            if let Some(ctx) = &inference {
-                inference::attach_select(&mut syntax, ctx)?;
-            } else {
-                parameters::resolve(&mut syntax, &[])?;
-            }
-            let plan =
-                prepare_select_bound(syntax, catalog, initial.unwrap_or_default(), None, binding)?;
-            let [field] = plan.projections.as_slice() else {
-                return Err(SqlError::new("42601", "subquery has too many columns"));
-            };
-            types.push(vec![field.ty]);
-            nested.push((query, field.ty));
-        }
+        let nested = WriteQueries::bind(
+            queries,
+            catalog,
+            initial,
+            inference.as_ref(),
+            binding,
+            &mut regclass_targets,
+        )?;
         let mut binding = BindingContext {
-            membership_types: &types,
+            membership_types: &nested.types,
             ..binding
         };
         let [values, predicates, returning_exprs] = inputs;
@@ -258,7 +307,6 @@ impl Mutation {
             parameter_types,
             regclass_targets,
             queries: nested,
-            binding: binding.without_enums(),
         })
     }
 
@@ -312,7 +360,7 @@ impl Mutation {
             source,
             self.schema[0].qualifier.as_deref().unwrap(),
             catalog,
-            self.binding,
+            self.queries.binding,
         )?;
         let expected = &self.schema[self.target_len..];
         if plan.columns.len() != expected.len()
@@ -401,20 +449,7 @@ impl Mutation {
         let relations = catalog.relation_names();
         let exclusion_context = context;
         let context = context.with_relations(&relations);
-        let mut plans = Vec::new();
-        for (query, ty) in &self.queries {
-            let mut syntax = query.clone();
-            parameters::resolve(&mut syntax, &self.parameter_types)?;
-            let plan =
-                prepare_select_bound(syntax, catalog, &self.parameter_types, None, self.binding)?;
-            if plan.projections.len() != 1 || plan.projections[0].ty != *ty {
-                return Err(SqlError::new(
-                    "0A000",
-                    "prepared subquery result type changed",
-                ));
-            }
-            plans.push(plan);
-        }
+        let plans = self.queries.plans(catalog, &self.parameter_types)?;
         let inputs = membership::Inputs::new(&plans, None);
         let context = EvaluationContext {
             memberships: Some(&inputs),

@@ -40,6 +40,10 @@ impl PreparedStatement {
         }
     }
 
+    pub(crate) fn has_insert_subqueries(&self) -> bool {
+        matches!(&self.plan, Plan::Insert(plan) if plan.has_subqueries())
+    }
+
     pub(crate) fn returns_rows(&self) -> bool {
         !self.columns.is_empty() || matches!(self.plan, Plan::Select { .. })
     }
@@ -147,15 +151,21 @@ impl PreparedStatement {
                 "0A000",
                 "prepared INSERT SELECT with a source is not supported",
             )),
-            Statement::Insert(name, columns, inputs, returning, conflict) => {
+            Statement::Insert(name, columns, inputs, returning, conflict, queries) => {
                 if conflict.is_some() {
                     return Err(SqlError::new(
                         "0A000",
                         "prepared ON CONFLICT is not supported",
                     ));
                 }
-                let plan = engine::prepare_insert_with_inferred_parameters_with_context(
-                    name, columns, inputs, catalog, initial, binding,
+                let plan = engine::prepare_insert_values(
+                    name,
+                    columns,
+                    inputs,
+                    queries,
+                    catalog,
+                    Some(initial),
+                    binding,
                 )?
                 .with_returning(&returning)?;
                 Ok(Self {

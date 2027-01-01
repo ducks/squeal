@@ -96,9 +96,8 @@ fn actions(
         let action = if parser.is("insert") {
             let statement = parser.statement()?;
             let returning = match &statement {
-                Statement::Insert(_, _, _, r, None) | Statement::InsertSelect(_, _, _, r, None) => {
-                    r
-                }
+                Statement::Insert(_, _, _, r, None, queries) if queries.is_empty() => r,
+                Statement::InsertSelect(_, _, _, r, None) => r,
                 _ => return Err(SqlError::new("0A000", "unsupported anonymous INSERT")),
             };
             if !returning.is_empty() {
