@@ -199,6 +199,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Integer(estimates.pages.into()),
             Value::Integer(estimates.visible.into()),
             Value::Integer(estimates.frozen.into()),
+            Value::Bool(!catalog.unpopulated.contains(&oid)),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -309,6 +310,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relpages", Type::Int4),
                 ("relallvisible", Type::Int4),
                 ("relallfrozen", Type::Int4),
+                ("relispopulated", Type::Bool),
             ],
         ),
         rows: builtins

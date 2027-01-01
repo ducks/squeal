@@ -1,0 +1,15 @@
+what = "Preserve materialized view population state across creation, refresh and recovery."
+why = "COPY TO must distinguish an empty result from an unpopulated materialized view."
+how = "Bind queries without running them when WITH NO DATA is requested and guard reads using persistent state."
+backup = "Reject unsupported operations before publishing changes."
+[context]
+id = "637-matview"
+status = "complete"
+branch = "feat/matview-637"
+depends_on = ["634-copy-roundtrip"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql","src/backend/commands/matview.c"]
+acceptance = ["Compare COPY TO errors, refresh, rollback and restart with PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/matview_population.py","python3 tests/materialized_views.py","make lint"]
+evidence = ["docs/MATVIEW-POPULATION.md"]

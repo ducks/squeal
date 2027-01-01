@@ -180,6 +180,8 @@ pub struct Catalog {
     partitions: Box<hash_partition::Partitions>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     materializations: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    unpopulated: BTreeSet<u32>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     range_keys: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -246,6 +248,7 @@ impl Default for Catalog {
             range_keys: BTreeMap::new(),
             hash_classes: Vec::new(),
             materializations: BTreeMap::new(),
+            unpopulated: BTreeSet::new(),
             relation_estimates: Default::default(),
             relation_comments: Default::default(),
             routines: Default::default(),
@@ -297,6 +300,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             hash_classes: Vec<hash_class::Definition>,
             #[serde(default)]
             materializations: BTreeMap<String, String>,
+            #[serde(default)]
+            unpopulated: BTreeSet<u32>,
             #[serde(default)]
             events: login::Events,
             #[serde(default)]
@@ -361,6 +366,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             range_keys: stored.range_keys,
             hash_classes: stored.hash_classes,
             materializations: stored.materializations,
+            unpopulated: stored.unpopulated,
             relation_estimates: stored.relation_estimates,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
@@ -858,6 +864,10 @@ impl Catalog {
             }
             if let Some(oid) = self.relation_oids.get(&name.name) {
                 catalog.relation_oids.insert(name.name.clone(), *oid);
+                if self.unpopulated.contains(oid) {
+                    charge(&mut bytes, 32, budget)?;
+                    catalog.unpopulated.insert(*oid);
+                }
             }
             catalog.tables.insert(
                 name.name.clone(),
@@ -4769,6 +4779,9 @@ impl PreparedSelect<'_> {
 
     fn validate_execution(&self, parameters: &[Value], context: EvaluationContext) -> Result<()> {
         super::parameters::validate(self.parameter_types(), parameters)?;
+        if let Some(catalog) = self.lookup_catalog.filter(|c| !c.unpopulated.is_empty()) {
+            catalog.check_populated(self)?;
+        }
         let registry = context.enums.unwrap_or(&self.relations.enums);
         for ty in self.parameter_types() {
             if matches!(ty, Type::Halfvec(identity) if !identity.registered(registry)) {
