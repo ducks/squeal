@@ -100,6 +100,7 @@ impl Mutation {
             column.qualifier = Some(qualifier.clone());
         }
         if conflict {
+            binding.ambiguous_excluded = qualifier == "excluded";
             schema.extend(table.columns.iter().cloned().map(|mut column| {
                 column.qualifier = Some("excluded".into());
                 column
@@ -152,7 +153,7 @@ impl Mutation {
             types.push(vec![field.ty]);
             nested.push((query, field.ty));
         }
-        let binding = BindingContext {
+        let mut binding = BindingContext {
             membership_types: &types,
             ..binding
         };
@@ -163,6 +164,7 @@ impl Mutation {
             Some(update::bind(
                 names.into_iter().zip(values).collect(),
                 &schema,
+                &aliases,
                 target_len,
                 binding,
             )?)
@@ -191,6 +193,7 @@ impl Mutation {
         // EXCLUDED is visible only while computing SET and WHERE.
         if conflict {
             schema.truncate(target_len);
+            binding.ambiguous_excluded = false;
         }
         if let Some(c) = &scope.current {
             let (oid, _, _) = c.address.ok_or_else(|| {

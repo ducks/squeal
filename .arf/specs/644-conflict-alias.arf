@@ -1,0 +1,15 @@
+what = "Support AS target aliases on INSERT and distinguish target and EXCLUDED references."
+why = "The upstream insert_conflict file checks visibility, shadowed target names and ambiguous table references."
+how = "Carry the target alias into mutation binding for SET and WHERE and validate qualified RETURNING projections."
+backup = "Keep returning expressions and unsupported conflict targets outside this slice."
+[context]
+id = "644-conflict-alias"
+status = "complete"
+branch = "feat/conflict-alias-644"
+depends_on = ["642-copy-progress"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/analyze.c","src/backend/parser/parse_relation.c"]
+acceptance = ["Compare successful target and EXCLUDED references, shadowed names, ambiguous qualifiers, RETURNING and rollback against PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/conflict_alias.py","python3 tests/row_mutations.py","make lint"]
+evidence = ["docs/CONFLICT-ALIAS.md"]

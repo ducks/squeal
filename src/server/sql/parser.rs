@@ -321,7 +321,12 @@ impl TriggerWhen {
 pub enum Conflict {
     Nothing,
     Ignore(Vec<String>),
-    Update(Vec<String>, Vec<(String, Expr)>, Option<Expr>),
+    Update(
+        Vec<String>,
+        Vec<(String, Expr)>,
+        Option<Expr>,
+        Option<String>,
+    ),
 }
 
 #[derive(Clone, Debug)]
@@ -4795,7 +4800,7 @@ impl Parser<'_> {
         self.eat("where").then(|| self.expr(0)).transpose()
     }
 
-    fn conflict(&mut self) -> Result<Option<Box<Conflict>>> {
+    fn conflict(&mut self, alias: Option<&str>) -> Result<Option<Box<Conflict>>> {
         if !self.eat("on") {
             return Ok(None);
         }
@@ -4818,11 +4823,42 @@ impl Parser<'_> {
         self.expect("set")?;
         let assignments = self.assignments()?;
         let filter = self.mutation_filter()?;
-        Ok(Some(Box::new(Conflict::Update(keys, assignments, filter))))
+        Ok(Some(Box::new(Conflict::Update(
+            keys,
+            assignments,
+            filter,
+            alias.map(str::to_owned),
+        ))))
     }
 
-    fn returning(&mut self) -> Result<Vec<Option<String>>> {
+    fn returning(&mut self, target: &str, alias: Option<&str>) -> Result<Vec<Option<String>>> {
         self.returning_columns(|parser| {
+            if parser.eat("*") {
+                return Ok(None);
+            }
+            let column = parser.identifier()?;
+            let position = parser.tokens[parser.cursor - 1].position;
+            if !parser.eat(".") {
+                return Ok(Some(column));
+            }
+            if column != alias.unwrap_or(target) {
+                let error = if column == target {
+                    SqlError::new(
+                        "42P01",
+                        format!(r#"invalid reference to FROM-clause entry for table "{column}""#),
+                    )
+                    .hint(format!(
+                        r#"Perhaps you meant to reference the table alias "{}"."#,
+                        alias.unwrap()
+                    ))
+                } else {
+                    SqlError::new(
+                        "42P01",
+                        format!(r#"missing FROM-clause entry for table "{column}""#),
+                    )
+                };
+                return Err(error.at(position));
+            }
             if parser.eat("*") {
                 Ok(None)
             } else {
@@ -4838,7 +4874,7 @@ impl Parser<'_> {
         })
     }
 
-    fn returning_columns<T>(&mut self, column: fn(&mut Self) -> Result<T>) -> Result<Vec<T>> {
+    fn returning_columns<T>(&mut self, column: impl Fn(&mut Self) -> Result<T>) -> Result<Vec<T>> {
         let mut names = Vec::new();
         if self.eat("returning") {
             loop {
@@ -7845,6 +7881,8 @@ impl Parser<'_> {
         if self.eat("insert") {
             self.expect("into")?;
             let name = self.relation_name()?;
+            let alias = self.eat("as").then(|| self.identifier()).transpose()?;
+            let target = name.name.clone();
             let columns = if self.eat("(") {
                 let mut cols = Vec::new();
                 loop {
@@ -7868,13 +7906,13 @@ impl Parser<'_> {
                     name,
                     columns,
                     vec![vec![]],
-                    self.returning()?,
+                    self.returning(&target, alias.as_deref())?,
                     None,
                 ));
             }
             if self.eat("select") {
                 let select = self.select()?;
-                let conflict = self.conflict()?;
+                let conflict = self.conflict(alias.as_deref())?;
                 if !select.sources.is_empty()
                     || select.filter.is_some()
                     || !select.unions.is_empty()
@@ -7890,7 +7928,7 @@ impl Parser<'_> {
                         name,
                         columns,
                         Box::new(select),
-                        self.returning()?,
+                        self.returning(&target, alias.as_deref())?,
                         conflict,
                     ));
                 }
@@ -7905,7 +7943,7 @@ impl Parser<'_> {
                     name,
                     columns,
                     vec![row],
-                    self.returning()?,
+                    self.returning(&target, alias.as_deref())?,
                     conflict,
                 ));
             }
@@ -7954,12 +7992,12 @@ impl Parser<'_> {
             {
                 return Err(self.syntax());
             }
-            let conflict = self.conflict()?;
+            let conflict = self.conflict(alias.as_deref())?;
             return Ok(Statement::Insert(
                 name,
                 columns,
                 rows,
-                self.returning()?,
+                self.returning(&target, alias.as_deref())?,
                 conflict,
             ));
         }

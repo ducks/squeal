@@ -1158,7 +1158,7 @@ impl PreparedInsert {
             _ => None,
         };
         let conflict_update = match self.conflict.as_deref() {
-            Some(Conflict::Update(_, assignments, filter)) => {
+            Some(Conflict::Update(_, assignments, filter, alias)) => {
                 let returning = self
                     .returning
                     .iter()
@@ -1177,6 +1177,7 @@ impl PreparedInsert {
                     Some(assignments.clone()),
                     filter.clone(),
                     Box::new(MutationScope {
+                        alias: alias.clone(),
                         returning,
                         ..Default::default()
                     }),
