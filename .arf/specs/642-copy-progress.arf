@@ -4,7 +4,7 @@ how = "Use transaction-scoped notices, physical input counters, prepared SELECTs
 backup = "Limit progress visibility to the running session and reject unsupported trigger programs explicitly."
 [context]
 id = "642-copy-progress"
-status = "in_progress"
+status = "complete"
 branch = "feat/copy-progress-642"
 depends_on = ["635-tableoid","636-copy-options","637-matview","639-list-remainder","640-foreign-ddl","641-record-info"]
 spec = ".arf/SPEC.md"
