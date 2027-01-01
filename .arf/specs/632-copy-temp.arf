@@ -1,0 +1,15 @@
+what = "Load file and STDIN COPY input into session-local temporary tables."
+why = "A temporary table may shadow a persistent table, and an input error must not leave any partial rows."
+how = "Plan against the session catalog, pin the destination through decoding and publish staged rows within the existing transaction."
+backup = "Keep switched roles restricted and preserve the source and scratch directory boundaries."
+[context]
+id = "632-copy-temp"
+status = "complete"
+branch = "feat/copy-temp-632"
+depends_on = ["630-reentrant-stats"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql","src/backend/commands/copyfrom.c"]
+acceptance = ["Compare temporary COPY behavior to PostgreSQL, including errors and transactions.","Check scratch paths and isolation from persistent tables."]
+validation = ["cargo build --bin squeal","python3 tests/copy_temp.py","python3 tests/copy_directory.py","make lint"]
+evidence = ["docs/COPY-TEMP.md"]

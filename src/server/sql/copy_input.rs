@@ -7,6 +7,7 @@ type Rows = Vec<Vec<Option<String>>>;
 pub struct CopyInput {
     pub(super) plan: engine::PreparedInsert,
     pub path: Option<String>,
+    pub(super) temporary: bool,
     csv: bool,
     encoding: String,
     data: Vec<u8>,
@@ -24,6 +25,7 @@ impl CopyInput {
             path,
             csv,
             encoding,
+            temporary: false,
             data: Vec::new(),
         }
     }

@@ -1487,7 +1487,7 @@ impl Session {
         &mut self,
         sql: &str,
     ) -> Result<Option<super::copy_input::CopyInput>, SqlError> {
-        let Ok(Statement::CopyFrom(name, columns, path, csv, encoding)) = parser::parse_mode(
+        let Ok(Statement::CopyFrom(mut name, columns, path, csv, encoding)) = parser::parse_mode(
             sql,
             None,
             self.evaluation_context().search_path,
@@ -1503,13 +1503,16 @@ impl Session {
             self.fail();
             return Err(temporary::outside_role_scope());
         }
-        if self.is_temporary(&name) {
-            self.fail();
-            return Err(temporary::unsupported());
-        }
+        // Resolve the destination once. An explicit public name can refer
+        // to a different table with the same columns as a temporary one.
+        let temporary = self.is_temporary(&name);
         let encoding = encoding.unwrap_or_else(|| self.client_encoding().into());
-        let context = self.command_context();
-        self.prepare_extended(|catalog| {
+        let mut context = self.command_context();
+        if temporary {
+            name.schema = None;
+            context.search_path = super::SearchPath::Public;
+        }
+        let prepare = |catalog: &Catalog| {
             super::encoding::convert(&[], &encoding)?;
             let plan = engine::prepare_insert_with_context(
                 name,
@@ -1522,9 +1525,23 @@ impl Session {
             let relations = catalog.relation_names();
             plan.validate_copy_defaults(context.with_relations(&relations))?;
             Ok(plan)
-        })
-        .await
-        .map(|plan| Some(super::copy_input::CopyInput::new(plan, path, csv, encoding)))
+        };
+        let plan = if temporary {
+            let result = self.start_extended_command().await.and_then(|()| {
+                self.local_catalog()
+                    .ok_or_else(|| SqlError::new("42P01", "temporary relation does not exist"))
+                    .and_then(prepare)
+            });
+            if result.is_err() {
+                self.fail();
+            }
+            result?
+        } else {
+            self.prepare_extended(prepare).await?
+        };
+        let mut input = super::copy_input::CopyInput::new(plan, path, csv, encoding);
+        input.temporary = temporary;
+        Ok(Some(input))
     }
 
     pub async fn finish_copy(
@@ -1535,13 +1552,18 @@ impl Session {
         // and CopyDone, so these are the same settings used to start the COPY.
         let context = self.command_context();
         let mut result: Result<Output, SqlError> = async {
+            let temporary = input.temporary;
             let (plan, rows) = input.finish()?;
-            let plan = self
-                .prepare_extended(|catalog| {
-                    plan.with_copy_rows_with_context(rows, catalog, context)
-                })
-                .await?;
-            let output = self.execute_prepared_insert(plan, &[]).await?;
+            let output = if temporary {
+                self.execute_temporary_copy(plan, rows)?
+            } else {
+                let plan = self
+                    .prepare_extended(|catalog| {
+                        plan.with_copy_rows_with_context(rows, catalog, context)
+                    })
+                    .await?;
+                self.execute_prepared_insert(plan, &[]).await?
+            };
             self.sync_copy().await?;
             Ok(output)
         }
