@@ -23,18 +23,28 @@ pub(in crate::sql) fn parse(body: &str) -> Result<Program> {
         memberships: None,
     };
     let mut locals = Vec::new();
+    let mut records = Vec::new();
     if parser.eat("declare") {
         while !parser.is("begin") {
             let name = parser.identifier()?;
             if name.starts_with("tg_")
                 || locals.contains(&name)
-                || locals.len() >= 128
-                || parser.datatype()? != Type::Int8
+                || records.contains(&name)
+                || locals.len() + records.len() >= 128
             {
                 return Err(unsupported());
             }
+            if parser.eat("record") {
+                if matches!(name.as_str(), "new" | "old") {
+                    return Err(unsupported());
+                }
+                records.push(name);
+            } else if parser.datatype()? == Type::Int8 {
+                locals.push(name);
+            } else {
+                return Err(unsupported());
+            }
             parser.expect(";")?;
-            locals.push(name);
         }
     }
     if parser.is("<<") {
@@ -42,7 +52,7 @@ pub(in crate::sql) fn parse(body: &str) -> Result<Program> {
     }
     parser.expect("begin")?;
     let mut count = 0;
-    let instructions = statements(&mut parser, 0, &mut count)?;
+    let instructions = statements(&mut parser, 0, &mut count, &records)?;
     parser.expect("end")?;
     parser.eat(";");
     if parser.cursor != parser.tokens.len() {
@@ -65,6 +75,7 @@ fn statements(
     parser: &mut Parser<'_>,
     depth: usize,
     count: &mut usize,
+    records: &[String],
 ) -> Result<Vec<Instruction>> {
     if depth > MAX_DEPTH {
         return Err(SqlError::new(
@@ -86,9 +97,14 @@ fn statements(
             ));
         }
         let instruction = if parser.eat("begin") {
-            let nested = statements(parser, depth + 1, count)?;
+            let nested = statements(parser, depth + 1, count, records)?;
             parser.expect("end")?;
             Instruction::Block(nested)
+        } else if parser.is("with") || parser.is("select") {
+            if depth != 0 {
+                return Err(unsupported());
+            }
+            record_select(parser, records)?
         } else if parser.eat("execute") {
             let sql = parser.expr(0)?;
             parser.expect("into")?;
@@ -120,7 +136,7 @@ fn statements(
                 let condition = parser.expr(0)?;
                 super::super::plpgsql::validate_condition(&condition, 0)?;
                 parser.expect("then")?;
-                branches.push((condition, statements(parser, depth + 1, count)?));
+                branches.push((condition, statements(parser, depth + 1, count, records)?));
                 if !parser.eat("elsif") {
                     break;
                 }
@@ -133,7 +149,7 @@ fn statements(
                 }
             }
             let otherwise = if parser.eat("else") {
-                statements(parser, depth + 1, count)?
+                statements(parser, depth + 1, count, records)?
             } else {
                 Vec::new()
             };
@@ -158,12 +174,19 @@ fn statements(
             };
             Instruction::Return(action)
         } else if parser.eat("raise") {
-            if parser.eat("notice") {
+            let info = parser.eat("info");
+            if info || parser.eat("notice") {
                 let fmt = parser.string_literal()?;
                 let mut args = Vec::new();
                 while parser.eat(",") {
                     let arg = parser.expr(0)?;
-                    super::super::plpgsql::validate_condition(&arg, 0)?;
+                    let field = match &arg.kind {
+                        ExprKind::Cast(inner, Type::Text, ..) => &inner.kind,
+                        kind => kind,
+                    };
+                    if !matches!(field, ExprKind::Column(Some(name), _) if records.contains(name)) {
+                        super::super::plpgsql::validate_condition(&arg, 0)?;
+                    }
                     args.push(arg);
                 }
                 let mut chars = fmt.chars().peekable();
@@ -176,7 +199,7 @@ fn statements(
                 if count != args.len() {
                     return Err(parser.fail("wrong number of parameters for RAISE"));
                 }
-                Instruction::Notice(fmt, args)
+                Instruction::Message { fmt, args, info }
             } else {
                 parser.eat("exception");
                 let Some(Token {
@@ -215,4 +238,73 @@ fn statements(
         result.push(instruction);
     }
     Ok(result)
+}
+
+// For a row projection the CTE is the executable query. The consumer is
+// evaluated against its first row, following non-STRICT SELECT INTO.
+fn record_select(parser: &mut Parser<'_>, records: &[String]) -> Result<Instruction> {
+    let cte = if parser.eat("with") {
+        let name = parser.identifier()?;
+        parser.expect("as")?;
+        parser.expect("(")?;
+        parser.expect("select")?;
+        let query = parser.select()?;
+        parser.expect(")")?;
+        Some((name, query))
+    } else {
+        None
+    };
+    parser.expect("select")?;
+    parser.expect("into")?;
+    let target = parser.identifier()?;
+    if !records.contains(&target) {
+        return Err(SqlError::new(
+            "42601",
+            format!(r#""{target}" is not a known variable"#),
+        ));
+    }
+    let select = parser.select()?;
+    let (query, json_field) = if let Some((name, inner)) = cte {
+        if select.distinct
+            || !select.distinct_on.is_empty()
+            || !select.unions.is_empty()
+            || !select.memberships.is_empty()
+            || select.filter.is_some()
+            || !select.group_by.is_empty()
+            || select.having.is_some()
+            || !select.order.is_empty()
+            || select.limit.is_some()
+            || select.offset.is_some()
+        {
+            return Err(unsupported());
+        }
+        let [Source::Table(source, alias)] = select.sources.as_slice() else {
+            return Err(unsupported());
+        };
+        if source.schema.is_some() || source.name != name {
+            return Err(unsupported());
+        }
+        let [Item::Expr(expr, field)] = select.items.as_slice() else {
+            return Err(unsupported());
+        };
+        let ExprKind::Call(function, args) = &expr.kind else {
+            return Err(unsupported());
+        };
+        if function != "to_jsonb"
+            || !matches!(args.as_slice(), [Expr { kind: ExprKind::Column(None, var), .. }] if var == alias.as_ref().unwrap_or(&name))
+        {
+            return Err(unsupported());
+        }
+        (
+            inner,
+            Some(field.clone().unwrap_or_else(|| function.clone())),
+        )
+    } else {
+        (select, None)
+    };
+    Ok(Instruction::SelectInto {
+        target,
+        query: Box::new(query),
+        json_field,
+    })
 }

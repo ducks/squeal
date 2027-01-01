@@ -1,0 +1,15 @@
+what = "Execute statement trigger SELECT INTO record projections and RAISE INFO."
+why = "COPY progress can be observed by a statement trigger with a record variable."
+how = "Parse a single SELECT CTE and row JSONB projection, evaluate against the supplied relation executor and format INFO from typed record fields."
+backup = "Reject unsupported procedural statements, record targets and source projections explicitly."
+[context]
+id = "641-record-info"
+status = "complete"
+branch = "feat/record-info-641"
+depends_on = ["634-copy-roundtrip"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql"]
+acceptance = ["Test arbitrary CTE and record names, row JSON conversion, formatting, null results and invalid forms."]
+validation = ["RUST_MIN_STACK=8388608 cargo test --bin squeal plpgsql","python3 tests/record_info.py","python3 tests/truncate_trigger.py","make lint"]
+evidence = ["docs/RECORD-INFO.md"]
