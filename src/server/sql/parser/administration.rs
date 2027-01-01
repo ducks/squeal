@@ -12,7 +12,18 @@ pub enum Foreign {
 }
 
 #[derive(Clone, Debug)]
+pub enum CatalogObject {
+    AccessMethod,
+    Extension,
+    Language,
+    OpClass(String),
+    OpFamily(String),
+    Collation,
+}
+
+#[derive(Clone, Debug)]
 pub enum Administration {
+    DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),
     DefaultInsert(String, bool),
     Grant(Box<crate::sql::operator::Grant>),

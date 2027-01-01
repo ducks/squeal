@@ -1,3 +1,4 @@
+use super::administration::CatalogObject;
 use super::*;
 
 impl Parser<'_> {
@@ -45,6 +46,25 @@ impl Parser<'_> {
         Ok(())
     }
     fn drop_target(&mut self, conditional: &mut Option<&'static str>) -> Result<Statement> {
+        let global = if self.eat("access") {
+            self.expect("method")?;
+            Some(CatalogObject::AccessMethod)
+        } else if self.eat("extension") {
+            Some(CatalogObject::Extension)
+        } else if self.eat("language") {
+            Some(CatalogObject::Language)
+        } else {
+            None
+        };
+        if let Some(object) = global {
+            let missing = self.eat("if");
+            if missing {
+                self.expect("exists")?;
+            }
+            let name = RelationName::new(None, self.identifier()?);
+            self.eat("restrict");
+            return Ok(Administration::DropCatalog(object, name, missing).statement());
+        }
         if self.is("server") || self.is("foreign") {
             return self.foreign_command(false, conditional);
         }
@@ -117,6 +137,26 @@ impl Parser<'_> {
             return Ok(Administration::DropDomain(name, cascade).statement());
         }
         if self.eat("operator") {
+            if self.is("class") || self.is("family") {
+                let class = self.eat("class");
+                if !class {
+                    self.expect("family")?;
+                }
+                let missing = self.eat("if");
+                if missing {
+                    self.expect("exists")?;
+                }
+                let name = self.relation_name()?;
+                self.expect("using")?;
+                let method = self.identifier()?;
+                self.eat("restrict");
+                let kind = if class {
+                    CatalogObject::OpClass(method)
+                } else {
+                    CatalogObject::OpFamily(method)
+                };
+                return Ok(Administration::DropCatalog(kind, name, missing).statement());
+            }
             self.drop_condition(conditional, "DROP OPERATOR")?;
             return self.domain_equality(false);
         }
@@ -125,7 +165,16 @@ impl Parser<'_> {
         }
         if self.eat("collation") {
             self.drop_condition(conditional, "DROP COLLATION")?;
-            return Ok(Statement::Collation(self.identifier()?, None));
+            let name = self.relation_name()?;
+            if name.schema.as_deref().is_some_and(|n| n != "public") {
+                return Ok(Administration::DropCatalog(
+                    CatalogObject::Collation,
+                    name,
+                    conditional.take().is_some(),
+                )
+                .statement());
+            }
+            return Ok(Statement::Collation(name.name, None));
         }
         if self.eat("rule") {
             self.drop_condition(conditional, "DROP RULE")?;

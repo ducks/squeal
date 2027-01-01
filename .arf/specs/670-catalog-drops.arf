@@ -1,0 +1,15 @@
+what = "Resolve access methods, operator classes and families, extensions and languages in DROP statements."
+why = "Conditional deletion needs independent checks for required access methods and optional targets."
+how = "Use live and pinned catalog identities and issue a notice only for an absent target."
+backup = "Reject removal of installed system objects and unsupported catalog dependencies."
+[context]
+id = "670-catalog-drops"
+status = "complete"
+branch = "feat/catalog-drops-670"
+depends_on = ["665-drop-signatures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/commands/dropcmds.c"]
+acceptance = ["Check target resolution and notice behavior with PostgreSQL.","Reject deletion of existing unsupported targets."]
+validation = ["python3 tests/catalog_drops.py","make lint"]
+evidence = ["docs/CATALOG-DROPS.md"]
