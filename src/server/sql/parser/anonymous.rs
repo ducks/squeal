@@ -1,5 +1,30 @@
 use super::*;
 mod loops;
+mod records;
+
+pub(in crate::sql) enum Program {
+    Integer(loops::Program),
+    Records(records::Program),
+}
+
+impl Program {
+    pub(in crate::sql) fn run(
+        &self,
+        catalog: &mut crate::sql::Catalog,
+        context: EvaluationContext,
+        notices: &mut Vec<SqlError>,
+        check: impl Fn(&mut Statement) -> Result<()>,
+    ) -> Result<bool> {
+        match self {
+            Self::Integer(block) => block.run(catalog, context, notices, check),
+            Self::Records(block) => {
+                block.run(catalog, context, notices, check)?;
+                Ok(false)
+            }
+        }
+    }
+}
+
 use crate::sql::{
     bind::{self, Bound, Column},
     plpgsql::{MAX_BODY_BYTES, MAX_STATEMENTS},
@@ -26,7 +51,7 @@ pub(in crate::sql) fn execute(
     body: &str,
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
-) -> Result<Option<loops::Program>> {
+) -> Result<Option<Program>> {
     if body.len() > MAX_BODY_BYTES {
         return Err(SqlError::new("54000", "anonymous block exceeds byte limit"));
     }
@@ -52,10 +77,15 @@ pub(in crate::sql) fn execute(
             if locals.iter().any(|column| column.name == name) {
                 return Err(parser.fail("duplicate declaration"));
             }
-            let ty = parser.datatype()?;
+            let ty = if parser.eat("record") {
+                Type::Record
+            } else {
+                parser.datatype()?
+            };
             if !matches!(
                 ty,
                 Type::Bool
+                    | Type::Record
                     | Type::Int4
                     | Type::Text
                     | Type::Array(super::super::array::Element::Text)
@@ -73,10 +103,15 @@ pub(in crate::sql) fn execute(
             });
         }
     }
+    if locals.iter().any(|c| c.ty == Type::Record) {
+        return records::compile(&mut parser, locals)
+            .map(Program::Records)
+            .map(Some);
+    }
     if parser.is("begin")
         && matches!(parser.tokens.get(parser.cursor+1).map(|token| &token.kind),Some(TokenKind::Word(name)) if name=="for")
     {
-        return loops::compile(&mut parser).map(Some);
+        return loops::compile(&mut parser).map(Program::Integer).map(Some);
     }
     parser.expect("begin")?;
     let mut actions = Vec::new();

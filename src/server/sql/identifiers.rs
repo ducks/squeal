@@ -112,7 +112,7 @@ pub(super) fn bind(
                 Type::Text
             }
         }
-        (Function::Reverse | Function::QuoteLiteral, 1)
+        (Function::Reverse | Function::QuoteLiteral | Function::QuoteIdent, 1)
         | (Function::TextRight, 2)
         | (Function::Concat, 1..=100)
         | (Function::ConcatWs, 2..=100) => Type::Text,
@@ -478,6 +478,9 @@ pub(super) fn evaluate(
         }
         (Function::ToDate, [Value::Text(input), Value::Text(mask)]) => {
             parse_datetime(input, mask, context, true)
+        }
+        (Function::QuoteIdent, [Value::Text(name)]) => {
+            Ok(Value::Text(super::regclass::quote(name)))
         }
         (Function::QuoteLiteral, [value]) => Ok(Value::Text(formatting::literal(
             &value

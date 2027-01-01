@@ -13,6 +13,7 @@ pub(crate) mod bits;
 mod bytea;
 mod case;
 mod case_data;
+mod catalog_fk_data;
 mod char_type;
 pub(crate) mod clock;
 mod clock_types;

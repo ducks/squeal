@@ -105,6 +105,7 @@ pub enum JoinType {
 #[derive(Clone, Debug)]
 pub enum TableFunction {
     RestoreAttributeStats,
+    CatalogForeignKeys,
     Routine(String),
     Unnest,
     RegexpMatches,
@@ -3692,6 +3693,7 @@ impl Parser<'_> {
             if name.catalog_visible() {
                 let function = match name.name.as_str() {
                     "pg_input_error_info" => Some(TableFunction::InputErrorInfo),
+                    "pg_get_catalog_foreign_keys" => Some(TableFunction::CatalogForeignKeys),
                     "pg_restore_attribute_stats" if lateral => {
                         Some(TableFunction::RestoreAttributeStats)
                     }
