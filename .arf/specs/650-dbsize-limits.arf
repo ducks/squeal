@@ -1,0 +1,15 @@
+what = "Check decimal literal boundaries in the size function comparison."
+why = "The old local guard still expects the 4096-digit decimal ceiling superseded by slice 365."
+how = "Compare the former boundary and the current integer digit limit with the pinned PostgreSQL server."
+backup = "Keep numeric work limits and upstream size fixtures separate."
+[context]
+id = "650-dbsize-limits"
+status = "complete"
+branch = "feat/dbsize-limits-650"
+depends_on = ["365-large-decimals"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c","src/test/regress/sql/dbsize.sql"]
+acceptance = ["Verify accepted values and overflow SQLSTATE against the live reference alongside unchanged dbsize statements."]
+validation = ["cargo build --bin squeal","python3 tests/dbsize.py","python3 tests/large_decimals.py","make lint"]
+evidence = ["docs/DBSIZE.md"]

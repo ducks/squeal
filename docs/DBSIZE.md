@@ -10,7 +10,7 @@ at a rounded magnitude of 10240 until PB.
 optional whitespace and a case-insensitive bytes, B, kB, MB, GB, TB or
 PB suffix. Bare numbers mean bytes. It multiplies before rounding and
 range checking the bigint result. Both functions inherit Squeal's finite
-numeric limits, including 4096 characters for expanded decimal values.
+[numeric limits](LARGE-DECIMALS.md), including 131,072 whole digits.
 Unquoted integer literals outside the signed bigint range enter the same
 numeric path. Bare -9223372036854775808 retains its bigint type.
 
@@ -37,3 +37,21 @@ cmp "$OUT/results/dbsize.out" "$TESTS/expected/dbsize.out"
 The 69 comparison queries matched PostgreSQL. The standalone output matched
 byte for byte with SHA-256
 `7330786a930d99762fafa1e37b816457bb3ab19c74843a7ad84124f95110b042`.
+
+## Decimal literal boundary
+
+Slice 650 replaces a local assertion from before the decimal range
+expansion. Both engines returned the exact input at 4,097 and 131,072
+digits. Both reported SQLSTATE 22003 at 131,073 digits. The 69 size
+comparisons and 37 [large decimal](LARGE-DECIMALS.md) comparisons passed.
+The separate arithmetic work limits remain in effect. These checks
+leave the pinned dbsize.sql and its expected output unchanged.
+
+Run in the project Nix shell with the pinned PostgreSQL reference build.
+
+```sh
+cargo build --bin squeal
+python3 tests/dbsize.py
+python3 tests/large_decimals.py
+make lint
+```
