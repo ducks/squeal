@@ -121,15 +121,15 @@ impl TupleKey {
 
 impl Catalog {
     pub(super) fn tuple_range(&self, parent: &str) -> bool {
-        self.range_keys
-            .get(parent)
-            .is_some_and(|keys| keys.len() > 1)
-            && !self.partitions.roots.contains_key(parent)
+        // Expressions always use typed bounds, even for a single key.
+        self.range_keys.get(parent).is_some_and(|keys| {
+            keys.len() > 1 || self.partitions.range_offsets.contains_key(parent)
+        }) && !self.partitions.roots.contains_key(parent)
             && !self.partitions.lists.contains(parent)
     }
 
     pub(super) fn tuple_key(&self, parent: &str) -> Result<TupleKey> {
-        let invalid = || SqlError::new("0A000", "unsupported multi-column range partition key");
+        let invalid = || SqlError::new("0A000", "unsupported typed range partition key");
         if !self.tuple_range(parent) || self.partitions.children.contains_key(parent) {
             return Err(invalid());
         }
@@ -187,8 +187,15 @@ impl Catalog {
             .map(|(i, name)| {
                 let key = quote(name);
                 match offsets.and_then(|m| m.get(&i)) {
-                    Some(offset) if definition => format!("(({key} + {offset}))"),
-                    Some(offset) => format!("({key} + {offset})"),
+                    Some(offset) => {
+                        let n = partition_constraint::integer(i64::from(*offset), Type::Int4);
+                        let expr = format!("({key} + {n})");
+                        if definition {
+                            format!("({expr})")
+                        } else {
+                            expr
+                        }
+                    }
                     None => key,
                 }
             })
@@ -307,7 +314,7 @@ impl Catalog {
 
     pub(super) fn validate_tuple_child(&self, name: &str, parent: &str) -> Result<()> {
         let key = self.tuple_key(parent)?;
-        let invalid = || limit("invalid multi-column range partition");
+        let invalid = || limit("invalid typed range partition");
         let leaf = self.tables.get(name).ok_or_else(invalid)?;
         let root = &self.tables[parent];
         if self.partitioned(name)

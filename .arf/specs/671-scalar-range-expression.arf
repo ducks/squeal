@@ -1,0 +1,15 @@
+what = "Support integer addition on a single RANGE partition key."
+why = "PostgreSQL insert.sql partitions an intermediate table on b + 0."
+how = "Use the checked range-expression evaluator with one-element bounds and render the evaluated key for failures and introspection."
+backup = "Reject invalid data types, overflow and unsupported expression operators."
+[context]
+id = "671-scalar-range-expression"
+status = "complete"
+branch = "feat/scalar-range-expression-671"
+depends_on = ["666-partition-constraints"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/execPartition.c"]
+acceptance = ["Compare addition, overflow, defaults, failed routing, constraints and recovery with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/scalar_range_expression.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/SCALAR-RANGE-EXPRESSION.md"]
