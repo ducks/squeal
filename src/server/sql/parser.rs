@@ -549,7 +549,7 @@ pub enum Statement {
     DatabaseAcl(Box<(Expr, Expr)>),
     ColumnStorage(RelationName, String, bool),
     StorageOptions(RelationName, Vec<(String, String)>, bool),
-    ChangeColumn(RelationName, String, Option<Type>),
+    ChangeColumn(RelationName, String, Option<(Type, Option<Box<Expr>>)>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CastDdl(Box<super::base::Ddl>),
@@ -5849,11 +5849,13 @@ impl Parser<'_> {
             self.eat("column");
             let column = self.identifier()?;
             if self.eat("type") {
-                return Ok(Statement::ChangeColumn(
-                    name,
-                    column,
-                    Some(self.datatype()?),
-                ));
+                let ty = self.datatype()?;
+                let using = if self.eat("using") {
+                    Some(Box::new(self.expr(0)?))
+                } else {
+                    None
+                };
+                return Ok(Statement::ChangeColumn(name, column, Some((ty, using))));
             }
             let set = self.eat("set");
             if !set {

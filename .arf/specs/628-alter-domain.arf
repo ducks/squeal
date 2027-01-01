@@ -1,0 +1,15 @@
+what = "Change empty table columns to a compatible domain or use a typed conversion expression."
+why = "Statistics restoration needs the column's declared type to change before domain input runs."
+how = "Resolve scoped targets, bind USING expressions and stage dependency-checked empty heap changes."
+backup = "Reject rewrites with unsupported dependencies or existing rows."
+[context]
+id = "628-alter-domain"
+status = "complete"
+branch = "feat/alter-domain-628"
+depends_on = ["625-column-statistics","618-scoped-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Compare scoped ALTER TYPE and USING, rollback and recovery on empty heaps."]
+validation = ["cargo build --bin squeal && python3 tests/alter_domain.py","make lint"]
+evidence = ["docs/ALTER-DOMAIN.md"]
