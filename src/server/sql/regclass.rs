@@ -530,7 +530,7 @@ pub fn cast(
     }
 }
 
-fn resolve_expr_collect(
+pub(super) fn resolve_expr_collect(
     expr: &mut Expr,
     relations: &RelationNames,
     targets: &mut Vec<u32>,

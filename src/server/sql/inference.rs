@@ -185,7 +185,7 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
     Ok(())
 }
 
-fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()> {
+pub(super) fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()> {
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
     }

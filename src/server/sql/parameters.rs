@@ -99,7 +99,7 @@ fn resolve_source(source: &mut Source, types: &[Type], depth: usize) -> Result<(
     Ok(())
 }
 
-fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
+pub(super) fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
     }

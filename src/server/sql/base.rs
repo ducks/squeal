@@ -127,12 +127,6 @@ impl Registry {
     }
     // Only completed int4 I/O types use the signed 32-bit table representation.
     pub(super) fn check_column(&self, ty: Type) -> Result<()> {
-        if matches!(ty, Type::Array(super::array::Element::Composite(..))) {
-            return Err(SqlError::new(
-                "0A000",
-                "stored composite arrays are not supported",
-            ));
-        }
         if matches!(ty, Type::Base(_)) && self.layout(ty)? != Layout::Int4 {
             return Err(SqlError::new(
                 "0A000",

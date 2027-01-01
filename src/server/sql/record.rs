@@ -16,8 +16,7 @@ pub struct Record {
     depth: usize,
 }
 
-// Only scalar fields of named composites may be stored. Rebuild cached
-// text and allocation bounds from the typed values during recovery.
+// Rebuild cached text and allocation bounds from typed values during recovery.
 impl serde::Serialize for Record {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -49,6 +48,9 @@ impl<'de> serde::Deserialize<'de> for Record {
 }
 
 pub(super) fn composite_field(ty: Type) -> bool {
+    if let Type::Array(element) = ty {
+        return composite_field(element.ty());
+    }
     matches!(
         ty,
         Type::Int2
@@ -190,6 +192,10 @@ fn push_field(output: &mut String, text: &str) {
 }
 
 impl Record {
+    pub(super) fn into_fields(self) -> Vec<(Type, Value)> {
+        self.fields
+    }
+
     pub(super) fn matches_descriptor(&self, desc: &[(String, Type)]) -> bool {
         self.fields.len() == desc.len()
             && self
@@ -252,11 +258,12 @@ impl Record {
     }
     pub fn output(&self, context: EvaluationContext) -> String {
         // Stored dates and floats follow the reader's display settings.
-        if !self
-            .fields
-            .iter()
-            .any(|(ty, _)| matches!(ty, Type::Date | Type::Float4 | Type::Float8))
-        {
+        if !self.fields.iter().any(|(ty, _)| {
+            matches!(
+                ty,
+                Type::Date | Type::Float4 | Type::Float8 | Type::Array(_)
+            )
+        }) {
             return self.output.clone();
         }
         let mut output = String::from("(");
