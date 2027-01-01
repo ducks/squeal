@@ -1,0 +1,15 @@
+what = "Generate table CHECK constraint names and enforce array cardinality checks."
+why = "The BRIN operator tables compare cardinalities of parallel arrays with unnamed table-level checks."
+how = "Inspect the parsed constraint's distinct column references, generate names with collision suffixes and bind cardinality against array columns."
+backup = "Keep the immutable CHECK expression subset and reject unsupported forms."
+[context]
+id = "674-check-names"
+status = "complete"
+branch = "feat/check-names-674"
+depends_on = ["668-brin-inputs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/heap.c","src/backend/catalog/pg_constraint.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare generated names, errors and cardinality constraints with PostgreSQL.","Test rollback, restart and unchanged upstream BRIN files."]
+validation = ["python3 tests/check_names.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CHECK-NAMES.md"]

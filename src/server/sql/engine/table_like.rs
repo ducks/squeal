@@ -24,7 +24,7 @@ pub(super) fn columns(
     catalog: &Catalog,
     local: Vec<ColumnDefinition>,
     clauses: Vec<LikeClause>,
-    checks: &mut Vec<(String, String)>,
+    checks: &mut Vec<(Option<String>, String)>,
     defaults: &mut BTreeMap<String, defaults::StoredDefault>,
     path: SearchPath,
 ) -> Result<Vec<ColumnDefinition>> {
@@ -74,7 +74,7 @@ pub(super) fn columns(
                 table
                     .checks
                     .iter()
-                    .map(|(name, sql)| (name.clone(), sql.clone())),
+                    .map(|(name, sql)| (Some(name.clone()), sql.clone())),
             );
         }
     }

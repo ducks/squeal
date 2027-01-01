@@ -3479,6 +3479,7 @@ fn bind_scalar(
                 function @ (Function::RowToJson
                 | Function::ParseIdent
                 | Function::ArrayDims
+                | Function::Cardinality
                 | Function::ArrayLower
                 | Function::ArrayUpper
                 | Function::ArrayLength
