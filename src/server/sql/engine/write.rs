@@ -710,7 +710,12 @@ pub(in crate::sql) fn validate_assignment(
             Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Name
         )
         && !super::super::money::has_cast(bound.ty, target)
-        && !matches!((bound.ty, target), (Type::Text, Type::Char))
+        && !matches!(
+            (bound.ty, target),
+            (Type::Text, Type::Char)
+                | (Type::Inet, Type::Scalar(Scalar::Cidr))
+                | (Type::Scalar(Scalar::Cidr), Type::Inet)
+        )
         && !matches!(
             (bound.ty.numeric_base(), target.numeric_base()),
             (
