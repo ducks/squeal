@@ -4,7 +4,7 @@ how = "Compare multi-row alias writes and diagnostics with PostgreSQL and run th
 backup = "Keep failing INSERT files visible and report diagnostic line differences separately."
 [context]
 id = "647-insert-integration"
-status = "in_progress"
+status = "complete"
 branch = "feat/insert-integration-647"
 depends_on = ["643-insert-arity","644-conflict-alias","645-partition-expression","646-conflict-batch"]
 spec = ".arf/SPEC.md"

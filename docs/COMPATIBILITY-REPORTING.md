@@ -2,10 +2,10 @@
 
 ## In-memory SQL compatibility
 
-At d3d3de07, Squeal passed **126 of 235** unchanged PostgreSQL 18.7
-files in memory. All 125 files from [milestone 634](../evidence/milestones/634-copy-roundtrip.json)
-still pass. [COPY progress and statement triggers](COPY-PROGRESS.md)
-completed the copy file. Reaching 202 requires 76 more files.
+At a2fca2d8, Squeal passed **126 of 235** unchanged PostgreSQL 18.7
+files in memory. All 126 files from [milestone 642](../evidence/milestones/642-copy-progress.json)
+still pass, including [COPY](COPY-PROGRESS.md). Reaching 202 requires
+76 more files.
 
 The release run returned pg_regress exit 1 with 107 output mismatches.
 Of the 128 raw matches, collate.icu.utf8 skipped its checks and
@@ -17,16 +17,24 @@ directly and 107 were blocked. Both engines independently passed all
 The table counts added and removed lines in each diff. Only complete
 files with satisfied prerequisites count toward the score.
 
-| File | Milestone 634 | [Milestone 642](../evidence/milestones/642-copy-progress.json) |
+| File | Milestone 642 | [Milestone 647](../evidence/milestones/647-insert-integration.json) |
 | --- | ---: | ---: |
 | stats_import | 0 | 0 |
-| copy | 96 | 0 |
-| insert | 1,061 | 1,044 |
-| insert_conflict | 614 | 588 |
+| copy | 0 | 0 |
+| insert | 1,044 | 902 |
+| insert_conflict | 588 | 521 |
 
-Three fresh runs with test_setup produced the same copy output as the
-full schedule. Integrated checks passed with 512 Rust tests, six ignored
-Rust tests, 26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
+Three fresh runs of test_setup, insert and insert_conflict reproduced
+the full schedule output hashes for both INSERT files. Neither file
+passes yet. The first remaining insert difference is a scalar subquery
+in VALUES. The first insert_conflict differences involve unique index
+operator classes and explicit collations.
+
+The integrated build matched PostgreSQL on 17 [target count](INSERT-ARITY.md),
+28 [alias](CONFLICT-ALIAS.md), 35 [batch conflict](CONFLICT-BATCH.md)
+and 76 [text LIST partition](PARTITION-EXPRESSION.md) observations.
+Integrated checks passed with 512 Rust tests, six ignored Rust tests,
+26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
 
 Even a score of 235/235 would establish only the behavior exercised by
 this schedule and configuration. For example, two writers can pass
@@ -35,7 +43,7 @@ under Squeal's [serialized transactions](TRANSACTIONS.md). Concurrency,
 [storage recovery](STORAGE.md), extensions and [performance](POSTGRES-BENCHMARK.md)
 each need independent evidence.
 
-The [recorded evidence](../evidence/milestones/642-copy-progress.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/647-insert-integration.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
