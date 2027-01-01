@@ -1,0 +1,15 @@
+what = "Expose physical table OIDs in grouped inherited and partitioned scans."
+why = "The COPY regression checks that tuples reached the correct leaves by grouping on tableoid."
+how = "Carry relation identity through inherited row projection, binding and aggregation."
+backup = "Keep unsupported query forms explicit."
+[context]
+id = "635-tableoid"
+status = "complete"
+branch = "feat/tableoid-635"
+depends_on = ["634-copy-roundtrip"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql"]
+acceptance = ["Compare grouped scans with casts, ordering and counts against PostgreSQL."]
+validation = ["cargo build --bin squeal","python3 tests/tableoid.py","make lint"]
+evidence = ["docs/TABLEOID.md"]

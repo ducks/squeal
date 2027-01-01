@@ -227,9 +227,13 @@ impl Table {
 }
 
 pub(super) fn requested(expr: &mut Expr) -> Result<bool> {
+    references(expr, &["ctid", "cmin"])
+}
+
+fn references(expr: &mut Expr, columns: &[&str]) -> Result<bool> {
     let mut used = false;
     view_query::expressions(expr, &mut |e| {
-        if matches!(&e.kind,ExprKind::Column(_,name) if name=="ctid"||name=="cmin") {
+        if matches!(&e.kind,ExprKind::Column(_,name) if columns.contains(&name.as_str())) {
             used = true;
         }
         Ok(())
@@ -237,10 +241,10 @@ pub(super) fn requested(expr: &mut Expr) -> Result<bool> {
     Ok(used)
 }
 
-pub(super) fn needed(query: &mut Select) -> Result<bool> {
+pub(super) fn needed(query: &mut Select, columns: &[&str]) -> Result<bool> {
     for item in &mut query.items {
         if let Item::Expr(expr, _) = item {
-            if requested(expr)? {
+            if references(expr, columns)? {
                 return Ok(true);
             }
         }
@@ -252,7 +256,7 @@ pub(super) fn needed(query: &mut Select) -> Result<bool> {
         .chain(&mut query.having)
         .chain(query.order.iter_mut().map(|(expr, _)| expr))
     {
-        if requested(expr)? {
+        if references(expr, columns)? {
             return Ok(true);
         }
     }

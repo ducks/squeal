@@ -61,7 +61,11 @@ pub(super) fn optimize(query: &mut PreparedSelect<'_>) {
             (&mut source.kind, column_test(f))
         {
             parts.retain_mut(|part| {
-                if part.table.not_null.contains(&part.indexes[column]) {
+                if part
+                    .indexes
+                    .get(column)
+                    .is_some_and(|i| part.table.not_null.contains(i))
+                {
                     return negate;
                 }
                 part.restriction = Some((column, negate));
