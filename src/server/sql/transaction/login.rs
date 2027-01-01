@@ -33,7 +33,7 @@ impl Session {
                     };
                     let plan = engine::prepare_insert_with_context(
                         name,
-                        Some(columns),
+                        Some(columns.into_iter().map(Into::into).collect()),
                         vec![values],
                         &tx.working,
                         &[],

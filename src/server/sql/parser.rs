@@ -459,6 +459,28 @@ pub struct TruncateOptions {
     pub cascade: bool,
 }
 #[derive(Clone, Debug)]
+pub struct InsertColumn {
+    pub name: String,
+    pub position: Option<usize>,
+}
+
+impl From<String> for InsertColumn {
+    fn from(name: String) -> Self {
+        Self {
+            name,
+            position: None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for InsertColumn {
+    fn from(name: &str) -> Self {
+        name.to_owned().into()
+    }
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
     Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
@@ -566,14 +588,14 @@ pub enum Statement {
     ),
     InsertSelect(
         RelationName,
-        Option<Vec<String>>,
+        Option<Vec<InsertColumn>>,
         Box<Select>,
         Vec<Option<String>>,
         Option<Box<Conflict>>,
     ),
     Insert(
         RelationName,
-        Option<Vec<String>>,
+        Option<Vec<InsertColumn>>,
         Vec<Vec<Expr>>,
         Vec<Option<String>>,
         Option<Box<Conflict>>,
@@ -7844,7 +7866,11 @@ impl Parser<'_> {
             let columns = if self.eat("(") {
                 let mut cols = Vec::new();
                 loop {
-                    cols.push(self.identifier()?);
+                    let name = self.identifier()?;
+                    cols.push(InsertColumn {
+                        name,
+                        position: Some(self.tokens[self.cursor - 1].position),
+                    });
                     if self.eat(")") {
                         break;
                     }

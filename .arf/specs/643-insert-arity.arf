@@ -1,0 +1,15 @@
+what = "Locate excess VALUES expressions and missing INSERT values."
+why = "PostgreSQL distinguishes an excess target column from an extra source value."
+how = "Use parsed source locations when validating row shape against target columns."
+backup = "Keep non-VALUES inserts outside this diagnostic change."
+[context]
+id = "643-insert-arity"
+status = "complete"
+branch = "feat/insert-arity-643"
+depends_on = ["642-copy-progress"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/parser/analyze.c"]
+acceptance = ["Compare PostgreSQL SQLSTATE, message and position on mismatched VALUES statements.","Confirm proper inserts still publish and failures leave no rows."]
+validation = ["cargo build --bin squeal","python3 tests/insert_arity.py","make lint"]
+evidence = ["docs/INSERT-ARITY.md"]
