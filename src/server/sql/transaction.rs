@@ -1,4 +1,5 @@
 mod advisory;
+mod brin;
 mod copy_export;
 pub(super) mod cursors;
 mod lateral_stats;
@@ -1934,6 +1935,9 @@ impl Session {
         }
         if let Statement::Select(select) = &statement {
             if let Some(out) = Box::pin(self.lateral_stats(select, failure)).await? {
+                return Ok((out, None));
+            }
+            if let Some(out) = self.brin_call(select).await? {
                 return Ok((out, None));
             }
             if let Some(out) = self.restore_stats(select).await? {

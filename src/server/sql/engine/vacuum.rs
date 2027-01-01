@@ -5,6 +5,12 @@ pub(super) fn clean(
     parallel: Option<u16>,
     context: EvaluationContext,
 ) -> Result<usize> {
+    if !table.brin_indexes.is_empty() {
+        let pages = table.layout().allocated() / 8192;
+        for index in &mut table.brin_indexes {
+            index.vacuum(pages);
+        }
+    }
     let scans = context.scans;
     let max = usize::from(
         parallel

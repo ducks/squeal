@@ -8,6 +8,9 @@ const ROWS_PER_RANGE: usize = 128;
 struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     group: Option<u32>,
+    // Keep computing bounds as a cache, but never prune a pending group.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pending: bool,
     bounds: Option<(i64, i64)>,
     has_nulls: bool,
 }
@@ -157,6 +160,11 @@ impl Definition {
             ranges: Vec::new(),
         };
         expected.extend(0, &table.rows, self.layout(table).as_deref())?;
+        for (stored, computed) in self.ranges.iter().zip(&mut expected.ranges) {
+            if computed.group.is_some() {
+                computed.pending = stored.pending;
+            }
+        }
         if self.ranges != expected.ranges {
             return Err(limit("invalid BRIN summary"));
         }
@@ -203,6 +211,11 @@ pub(super) fn stage(
         };
         let mut staged = index.clone();
         staged.extend(table.rows.len(), rows, layout)?;
+        // Building an empty index initializes its first range. Later
+        // groups are invisible to pruning until summarized.
+        for summary in &mut staged.ranges[index.ranges.len()..] {
+            summary.pending = summary.group.is_some_and(|g| g > 0);
+        }
         let growth = staged.bytes() - index.bytes();
         *available = available
             .checked_sub(growth)
@@ -210,6 +223,91 @@ pub(super) fn stage(
         indexes.push(staged);
     }
     Ok(indexes)
+}
+
+impl Definition {
+    pub(super) fn preserve_pending(&mut self, before: &Self) {
+        for summary in &mut self.ranges {
+            let Some(group) = summary.group else { continue };
+            summary.pending = match before
+                .ranges
+                .binary_search_by_key(&Some(group), |s| s.group)
+            {
+                Ok(pos) => before.ranges[pos].pending,
+                Err(_) => group > 0,
+            };
+        }
+    }
+
+    fn maintain(&mut self, block: u32, remove: bool) -> i64 {
+        let group = self.group(block);
+        let mut changed = 0;
+        for summary in &mut self.ranges {
+            if (block == u32::MAX || summary.group == Some(group)) && summary.pending != remove {
+                summary.pending = remove;
+                changed += 1;
+            }
+        }
+        changed
+    }
+
+    pub(super) fn vacuum(&mut self, pages: usize) {
+        let per_range = self.pages_per_range.unwrap_or(128) as usize;
+        for summary in &mut self.ranges {
+            if summary
+                .group
+                .is_some_and(|g| (g as usize + 1) * per_range <= pages)
+            {
+                summary.pending = false;
+            }
+        }
+    }
+}
+
+impl Catalog {
+    pub(in crate::sql) fn maintain_brin(
+        &mut self,
+        oid: u32,
+        block: i64,
+        remove: bool,
+        actor: Option<u32>,
+    ) -> Result<(u32, i64)> {
+        let block = u32::try_from(block)
+            .ok()
+            .filter(|n| !remove || *n != u32::MAX)
+            .ok_or_else(|| SqlError::new("22003", format!("block number out of range: {block}")))?;
+        let index = self
+            .relation_oids
+            .iter()
+            .find_map(|(n, &id)| (id == oid).then_some(n.as_str()))
+            .or_else(|| crate::sql::regclass::catalog_name(oid))
+            .ok_or_else(|| {
+                SqlError::new("42P01", format!("could not open relation with OID {oid}"))
+            })?;
+        let (name, table) = self
+            .tables
+            .iter()
+            .find(|(_, t)| t.index_names().any(|i| i == index))
+            .ok_or_else(|| SqlError::new("42809", format!(r#""{index}" is not an index"#)))?;
+        let pos = table
+            .brin_indexes
+            .iter()
+            .position(|i| i.name == index)
+            .ok_or_else(|| SqlError::new("42809", format!(r#""{index}" is not a BRIN index"#)))?;
+        if let Some(actor) = actor {
+            self.check_relation_owner(actor, index, "index")?;
+        }
+        if !table.brin_indexes[pos].paged(table) {
+            return Err(SqlError::new(
+                "0A000",
+                "BRIN maintenance requires page-based summaries",
+            ));
+        }
+        let name = name.clone();
+        let table_oid = self.relation_oids[&name];
+        let idx = &mut self.tables.get_mut(&name).unwrap().brin_indexes[pos];
+        Ok((table_oid, idx.maintain(block, remove)))
+    }
 }
 
 pub(super) struct Probe<'a> {
@@ -239,14 +337,15 @@ impl<'a> Probe<'a> {
             .ranges
             .iter()
             .map(|range| {
-                range.bounds.is_some_and(|(min, max)| match op.as_str() {
-                    "=" => min <= *v && *v <= max,
-                    "<" => min < *v,
-                    "<=" => min <= *v,
-                    ">" => max > *v,
-                    ">=" => max >= *v,
-                    _ => unreachable!(),
-                })
+                range.pending
+                    || range.bounds.is_some_and(|(min, max)| match op.as_str() {
+                        "=" => min <= *v && *v <= max,
+                        "<" => min < *v,
+                        "<=" => min <= *v,
+                        ">" => max > *v,
+                        ">=" => max >= *v,
+                        _ => unreachable!(),
+                    })
             })
             .collect();
         // Favor a sequential scan when at least half the ranges need rechecks.
