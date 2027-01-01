@@ -1,0 +1,15 @@
+what = "Export table rows and text query results to bounded scratch files."
+why = "COPY round trips need to preserve embedded line endings, quotes, nulls and text escapes across table and query sources."
+how = "Use the same projected row encoder for file destinations and STDOUT, retaining the dedicated scratch capability."
+backup = "Deny file access unless the destination passes the existing exclusive scratch checks."
+[context]
+id = "633-copy-export"
+status = "complete"
+branch = "feat/copy-export-633"
+depends_on = ["630-reentrant-stats"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql","src/backend/commands/copyto.c"]
+acceptance = ["Compare exact table and query output bytes and command tags against PostgreSQL 18.7.","Confirm opt-in, directory boundaries and file identity checks."]
+validation = ["cargo build --bin squeal","python3 tests/copy_export.py","python3 tests/copy_roundtrip.py","python3 tests/copy_stdout.py","RUST_MIN_STACK=8388608 cargo test --bin squeal copy_export","make lint"]
+evidence = ["docs/COPY-SCRATCH.md"]
