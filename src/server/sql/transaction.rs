@@ -1462,12 +1462,19 @@ impl Session {
             _ => unreachable!(),
         };
         let mut notices = Vec::new();
-        let result = program.run(&mut working, context, &mut notices, |statement| {
-            if self.uses_temporary(statement)? {
-                return Err(temporary::unsupported());
-            }
-            Ok(())
-        });
+        let mut settings = self.settings.clone();
+        let result = program.run(
+            &mut working,
+            context,
+            &mut notices,
+            &mut settings,
+            |statement| {
+                if self.uses_temporary(statement)? {
+                    return Err(temporary::unsupported());
+                }
+                Ok(())
+            },
+        );
         self.notices.extend(notices.into_iter().filter_map(|n| {
             if n.warning {
                 self.settings.warning(n)
@@ -1476,6 +1483,7 @@ impl Session {
             }
         }));
         let dirty = result?;
+        self.settings = settings;
         let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
             unreachable!()
         };

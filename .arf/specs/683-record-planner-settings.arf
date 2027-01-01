@@ -1,0 +1,15 @@
+what = "Apply sequential and bitmap planner settings inside anonymous read blocks."
+why = "The BRIN regressions compare bitmap scans with sequential scans in the same block."
+how = "Stage a copy of transaction settings, reuse SQL SET validation and refresh the evaluation context after each change."
+backup = "Reject other settings and discard staged settings on failure."
+[context]
+id = "683-record-planner-settings"
+status = "complete"
+branch = "feat/record-planner-settings-683"
+depends_on = ["682-dynamic-select"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_exec.c","src/backend/utils/misc/guc.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare settings inside and after anonymous blocks including rollback and errors.","Confirm dynamic EXPLAIN selects a different real scan."]
+validation = ["python3 tests/dynamic_select.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/RECORD-PLANNER-SETTINGS.md"]
