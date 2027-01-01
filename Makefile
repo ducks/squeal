@@ -695,6 +695,9 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/covering_constraints.py
 	python3 tests/copy_encoding.py
 	python3 tests/copy_roundtrip.py
+	python3 tests/copy_match.py
+	python3 tests/copy_temp.py
+	python3 tests/copy_temp_roundtrip.py
 	python3 tests/client_legacy_encoding.py
 	python3 tests/sum.py
 

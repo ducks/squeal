@@ -1,0 +1,15 @@
+what = "Round-trip temporary tables through scratch files with CSV header matching and custom quoting."
+why = "The unchanged COPY test combines local files, temporary tables and nonstandard CSV quoting."
+how = "Use one parser configuration for input and output. Compare bytes, row results, errors and rollback against PostgreSQL."
+backup = "Keep file access bounded and reject invalid options before opening the destination."
+[context]
+id = "634-copy-roundtrip"
+status = "in_progress"
+branch = "feat/copy-roundtrip-634"
+depends_on = ["631-copy-match","632-copy-temp","633-copy-export"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql"]
+acceptance = ["Compare temporary table round trips using alternate CSV quoting and HEADER MATCH.","Measure changes in unchanged copy output after test_setup."]
+validation = ["cargo build --bin squeal","python3 tests/copy_temp_roundtrip.py","make lint"]
+evidence = ["docs/COPY-TEMP-ROUNDTRIP.md"]
