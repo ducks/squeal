@@ -133,6 +133,17 @@ impl Parser<'_> {
             }
             return Ok(Administration::DropRole(names, missing_ok).statement());
         }
+        if self.eat("conversion") {
+            self.drop_condition(conditional, "DROP CONVERSION")?;
+            let name = self.relation_name()?;
+            if !self.eat("restrict") {
+                self.eat("cascade");
+            }
+            return Ok(
+                Administration::Conversion(Box::new(administration::Conversion::Drop(name)))
+                    .statement(),
+            );
+        }
         if self.eat("domain") {
             self.drop_condition(conditional, "DROP DOMAIN")?;
             let name = self.relation_name()?;
@@ -345,6 +356,7 @@ pub(in crate::sql) fn missing_target(tag: &str, code: &str) -> bool {
                 | "DROP FOREIGN DATA WRAPPER"
                 | "DROP SERVER"
                 | "DROP CAST"
+                | "DROP CONVERSION"
                 | "DROP DOMAIN"
                 | "DROP INDEX"
                 | "DROP RULE"

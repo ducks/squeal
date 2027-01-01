@@ -289,6 +289,7 @@ impl Catalog {
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let tag = match cmd {
+            Conversion(command) => candidate.conversion_command(*command, context)?,
             Foreign(command) => candidate.foreign_command(*command, path)?,
             DefaultInsert(name, grant) => {
                 let roles = &mut candidate.namespaces.acls.roles;

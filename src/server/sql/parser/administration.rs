@@ -22,7 +22,20 @@ pub enum CatalogObject {
 }
 
 #[derive(Clone, Debug)]
+pub enum Conversion {
+    Create {
+        name: RelationName,
+        source: String,
+        destination: String,
+        function: RelationName,
+        default: bool,
+    },
+    Drop(RelationName),
+}
+
+#[derive(Clone, Debug)]
 pub enum Administration {
+    Conversion(Box<Conversion>),
     DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),
     DefaultInsert(String, bool),
