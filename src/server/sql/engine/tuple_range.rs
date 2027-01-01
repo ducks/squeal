@@ -129,11 +129,15 @@ impl Catalog {
     }
 
     pub(super) fn tuple_key(&self, parent: &str) -> Result<TupleKey> {
+        self.tuple_key_for(parent, parent)
+    }
+
+    pub(super) fn tuple_key_for(&self, parent: &str, relation: &str) -> Result<TupleKey> {
         let invalid = || SqlError::new("0A000", "unsupported typed range partition key");
-        if !self.tuple_range(parent) || self.partitions.children.contains_key(parent) {
+        if !self.tuple_range(parent) {
             return Err(invalid());
         }
-        let root = self.tables.get(parent).ok_or_else(invalid)?;
+        let root = self.tables.get(relation).ok_or_else(invalid)?;
         let keys = &self.range_keys[parent];
         let offsets = self.partitions.range_offsets.get(parent);
         if offsets.is_some_and(|m| m.is_empty() || m.keys().any(|i| *i >= keys.len())) {
@@ -280,14 +284,17 @@ impl Catalog {
         let key = self.tuple_key(parent)?;
         self.check_tuple_bound(parent, name, &bound, &key)?;
         if let Some(default) = self.default_child(parent) {
-            for row in self.tables[default].rows.iter() {
-                if TupleKey::tuple(&key.evaluate(row)?).is_some_and(|t| bound.contains(&t)) {
-                    return Err(SqlError::new(
-                        "23514",
-                        format!(
-                            r#"updated partition constraint for default partition "{default}" would be violated by some row"#
-                        ),
-                    ));
+            for name in std::iter::once(default.as_str()).chain(self.descendants(default)) {
+                let layout = self.tuple_key_for(parent, name)?;
+                for row in self.tables[name].rows.iter() {
+                    if TupleKey::tuple(&layout.evaluate(row)?).is_some_and(|t| bound.contains(&t)) {
+                        return Err(SqlError::new(
+                            "23514",
+                            format!(
+                                r#"updated partition constraint for default partition "{default}" would be violated by some row"#
+                            ),
+                        ));
+                    }
                 }
             }
         }
@@ -315,20 +322,6 @@ impl Catalog {
     pub(super) fn validate_tuple_child(&self, name: &str, parent: &str) -> Result<()> {
         let key = self.tuple_key(parent)?;
         let invalid = || limit("invalid typed range partition");
-        let leaf = self.tables.get(name).ok_or_else(invalid)?;
-        let root = &self.tables[parent];
-        if self.partitioned(name)
-            || !leaf.inherited_slots.is_empty()
-            || !matches!(leaf.parents.as_slice(),[p] if p==parent)
-            || leaf.columns.len() != root.columns.len()
-            || leaf
-                .columns
-                .iter()
-                .zip(&root.columns)
-                .any(|(a, b)| a.name != b.name || a.ty != b.ty)
-        {
-            return Err(invalid());
-        }
         if self.partitions.defaults.contains(name) {
             if self.default_child(parent).is_none_or(|n| n != name) {
                 return Err(invalid());
@@ -340,14 +333,6 @@ impl Catalog {
                 self.partitions.tuple_bounds.get(name).ok_or_else(invalid)?,
                 &key,
             )?;
-        }
-        for row in leaf.rows.iter() {
-            if self
-                .tuple_child(parent, &key.evaluate(row)?)
-                .is_none_or(|n| n != name)
-            {
-                return Err(invalid());
-            }
         }
         Ok(())
     }

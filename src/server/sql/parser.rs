@@ -419,6 +419,13 @@ pub struct TupleBound {
     pub upper: Vec<RangeDatum>,
 }
 
+#[derive(Clone, Debug)]
+pub enum PartitionBound {
+    Number((i64, i64), bool),
+    Text(Vec<Option<String>>),
+    Tuple(TupleBound),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub tuple_bound: Option<TupleBound>,
@@ -564,7 +571,7 @@ pub enum Statement {
     ReindexTable(RelationName, bool),
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
-    AttachList(RelationName, RelationName, i64),
+    AttachPartition(RelationName, RelationName, PartitionBound),
     AttachIndex(RelationName, RelationName),
     IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName, &'static str, bool),
@@ -6098,11 +6105,11 @@ impl Parser<'_> {
                 let child = self.relation_name()?;
                 self.expect("for")?;
                 self.expect("values")?;
-                self.expect("in")?;
-                self.expect("(")?;
-                let value = self.sequence_integer()?;
-                self.expect(")")?;
-                return Ok(Statement::AttachList(name, child, value));
+                return Ok(Statement::AttachPartition(
+                    name,
+                    child,
+                    self.partition_bound()?,
+                ));
             }
             if self.eat("replica") {
                 use super::engine::replica::Identity;
@@ -8468,6 +8475,18 @@ impl Parser<'_> {
             parents: vec![parent],
             ..Default::default()
         };
+        match self.partition_bound()? {
+            PartitionBound::Number(bounds, list) => {
+                options.range_bound = Some(bounds);
+                options.list_bound = list;
+            }
+            PartitionBound::Text(values) => options.text_bound = Some(values),
+            PartitionBound::Tuple(bounds) => options.tuple_bound = Some(bounds),
+        }
+        self.partition_tail(&mut options)?;
+        Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
+    }
+    fn partition_bound(&mut self) -> Result<PartitionBound> {
         if self.eat("in") {
             self.expect("(")?;
             if self.is("null")
@@ -8488,17 +8507,19 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(")")?;
-                options.text_bound = Some(values);
+                Ok(PartitionBound::Text(values))
             } else {
-                options.list_bound = true;
                 let value = self.sequence_integer()?;
                 self.expect(")")?;
-                options.range_bound = Some((
-                    value,
-                    value.checked_add(1).ok_or_else(|| {
-                        SqlError::new("22003", "list bound exceeds supported range")
-                    })?,
-                ));
+                Ok(PartitionBound::Number(
+                    (
+                        value,
+                        value.checked_add(1).ok_or_else(|| {
+                            SqlError::new("22003", "list bound exceeds supported range")
+                        })?,
+                    ),
+                    true,
+                ))
             }
         } else {
             self.expect("from")?;
@@ -8526,14 +8547,13 @@ impl Parser<'_> {
                         ));
                     }
                 };
-                options.range_bound = Some((start, end));
+                Ok(PartitionBound::Number((start, end), false))
             } else {
-                options.tuple_bound = Some(TupleBound { lower, upper });
+                Ok(PartitionBound::Tuple(TupleBound { lower, upper }))
             }
         }
-        self.partition_tail(&mut options)?;
-        Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
     }
+
     fn range_endpoint(&mut self) -> Result<Vec<RangeDatum>> {
         self.expect("(")?;
         let mut values = Vec::new();
@@ -9647,7 +9667,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
-        | Statement::AttachList(..)
+        | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)

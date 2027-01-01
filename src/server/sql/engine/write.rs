@@ -1533,6 +1533,7 @@ impl PreparedInsert {
         let count = if !staged.is_empty() && catalog.partitioned(&self.target.name) {
             catalog.route_rows(
                 &self.target.name,
+                &self.target.name,
                 std::mem::take(&mut staged),
                 context,
                 !self.returning.is_empty(),
@@ -1798,7 +1799,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(..)
-        | Statement::AttachList(..)
+        | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
