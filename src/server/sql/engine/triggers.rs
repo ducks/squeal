@@ -2,6 +2,42 @@ use super::super::{SearchPath, parser::TriggerWhen, plpgsql::Action};
 use super::*;
 
 const MAX_TRIGGERS: usize = 128;
+// pg_proc.dat, PostgreSQL 18.7.
+const SUPPRESS_REDUNDANT: u32 = 1291;
+
+fn valid_function(catalog: &Catalog, table: &Table, trigger: &Definition) -> bool {
+    if trigger.function == SUPPRESS_REDUNDANT {
+        // Value equality is representation equality for these types. Numeric
+        // scale and alternate floating point encodings would need byte images.
+        return matches!(
+            trigger.when,
+            TriggerWhen::Events {
+                insert: false,
+                update: true,
+                delete: false,
+                after: false
+            }
+        ) && table.columns.iter().all(|c| {
+            matches!(
+                c.ty,
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Bool
+                    | Type::Text
+                    | Type::Varchar(_)
+                    | Type::Bytea
+                    | Type::Uuid
+                    | Type::Date
+            )
+        });
+    }
+    catalog
+        .routines
+        .definitions
+        .get(&trigger.function)
+        .is_some_and(|d| d.sql.is_none() && !d.event)
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,11 +104,7 @@ pub(super) fn validate(catalog: &Catalog, table: &Table) -> Result<()> {
         if trigger.name.is_empty()
             || trigger.name.contains('\0')
             || previous.is_some_and(|name| name >= &trigger.name)
-            || catalog
-                .routines
-                .definitions
-                .get(&trigger.function)
-                .is_none_or(|d| d.sql.is_some() || d.event)
+            || !valid_function(catalog, table, trigger)
         {
             return Err(limit("invalid stored trigger identity or order"));
         }
@@ -146,15 +178,22 @@ pub(super) fn create(
         }
         Err(pos) => pos,
     };
-    let schema = catalog.function_schema(&function, path)?;
-    let oid = catalog
-        .routines
-        .resolve_signature(&schema, &function.name, &[])
-        .filter(|id| {
-            catalog.routines.definitions[id].sql.is_none()
-                && !catalog.routines.definitions[id].event
-        })
-        .ok_or_else(|| SqlError::new("42883", format!("function {function}() does not exist")))?;
+    let oid = if function.catalog_visible() && function.name == "suppress_redundant_updates_trigger"
+    {
+        SUPPRESS_REDUNDANT
+    } else {
+        let schema = catalog.function_schema(&function, path)?;
+        catalog
+            .routines
+            .resolve_signature(&schema, &function.name, &[])
+            .filter(|id| {
+                catalog.routines.definitions[id].sql.is_none()
+                    && !catalog.routines.definitions[id].event
+            })
+            .ok_or_else(|| {
+                SqlError::new("42883", format!("function {function}() does not exist"))
+            })?
+    };
     let mut candidate = catalog.clone();
     let table = candidate
         .tables
@@ -169,6 +208,12 @@ pub(super) fn create(
             function: oid,
         },
     );
+    if oid == SUPPRESS_REDUNDANT && !valid_function(catalog, table, &table.triggers[pos]) {
+        return Err(SqlError::new(
+            "0A000",
+            "unsupported event or row type for redundant update trigger",
+        ));
+    }
     candidate.validate()?;
     *catalog = candidate;
     Ok(())
@@ -237,12 +282,17 @@ pub(super) fn has_after(table: &Table) -> bool {
         .any(|t| matches!(t.when, TriggerWhen::Events { after: true, .. }))
 }
 
+pub(super) struct Update<'a> {
+    pub old: &'a [Value],
+    pub assignments: &'a [(usize, Bound)],
+}
+
 pub(super) fn retain(
     catalog: &Catalog,
     table: &Table,
     row: &[Value],
     context: EvaluationContext<'_>,
-    updated: Option<&[(usize, Bound)]>,
+    updated: Option<Update<'_>>,
     operation: &str,
     after: bool,
 ) -> Result<bool> {
@@ -267,6 +317,15 @@ pub(super) fn retain(
                     _ => insert,
                 }
             {
+                continue;
+            }
+            if trigger.function == SUPPRESS_REDUNDANT {
+                let original = updated
+                    .as_ref()
+                    .ok_or_else(|| limit("missing original update row"))?;
+                if original.old == row {
+                    return Ok(false);
+                }
                 continue;
             }
             let action = catalog.routines.invoke(
@@ -297,8 +356,9 @@ pub(super) fn retain(
         if after || operation == "DELETE" {
             continue;
         }
-        if updated.is_some_and(|assignments| {
-            !assignments
+        if updated.as_ref().is_some_and(|update| {
+            !update
+                .assignments
                 .iter()
                 .any(|(i, _)| table.columns[*i].name == trigger.update_column)
         }) {

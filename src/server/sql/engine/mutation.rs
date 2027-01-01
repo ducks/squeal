@@ -524,7 +524,7 @@ impl Mutation {
                     target,
                     &new,
                     context,
-                    Some(assignments),
+                    Some(triggers::Update { old, assignments }),
                     "UPDATE",
                     false,
                 )?;
