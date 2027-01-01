@@ -251,16 +251,73 @@ impl Catalog {
         }
         self.enums.as_mut().unwrap().definitions.remove(&oid);
         self.enum_type_catalog.take();
-        for (relation, table) in &self.tables {
-            for col in &table.columns {
-                if !self.enum_types().valid_domain(col.ty) {
-                    return Err(message().detail(format!(
-                        "column {} of table {relation} depends on type {name}",
-                        col.name
-                    )));
+        // Work on the caller's staged catalog. Other dependencies are checked
+        // by validation before any cascade notice is emitted.
+        let mut dependent = self
+            .tables
+            .iter()
+            .filter_map(|(key, table)| {
+                let first = table
+                    .columns
+                    .iter()
+                    .position(|col| !self.enum_types().valid_domain(col.ty))?;
+                Some((self.relation_oids.get(key).copied(), key.clone(), first))
+            })
+            .collect::<Vec<_>>();
+        dependent.sort_unstable();
+        for (_, key, first) in dependent {
+            let table = &self.tables[&key];
+            let relation = match scoped::unpack(&key) {
+                Some((ns, raw)) => {
+                    format!("{}.{raw}", self.namespaces.by_oid(ns).ok_or_else(message)?)
                 }
+                None => key.clone(),
+            };
+            if !cascade {
+                return Err(message().detail(format!(
+                    "column {} of table {relation} depends on type {name}",
+                    table.columns[first].name
+                )));
+            }
+            // Keep every surviving attribute number stable. A middle column
+            // needs a physical dropped slot, and a populated table needs
+            // tuple layout support for the previous descriptor.
+            if table.columns[first..]
+                .iter()
+                .any(|c| self.enum_types().valid_domain(c.ty))
+                || !table.rows.is_empty()
+                || table.heap.is_some()
+                || !table.parents.is_empty()
+                || self.has_children(&key)
+                || self.partitioned(&key)
+                || table.index_names().next().is_some()
+                || !table.foreign_keys.is_empty()
+                || !table.checks.is_empty()
+                || !table.rules.is_empty()
+                || !table.triggers.is_empty()
+                || table.not_null.iter().any(|&i| i >= first)
+                || table.defaults.keys().any(|&i| i >= first)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "domain cascade requires trailing columns on empty unconstrained tables",
+                ));
+            }
+            self.require_no_view_dependents(&key)?;
+            let table = self.tables.get_mut(&key).unwrap();
+            for col in table.columns.drain(first..) {
+                dropped.push(format!(
+                    "drop cascades to column {} of table {relation}",
+                    col.name
+                ));
+            }
+            table.attribute_stats.retain(|s| s.column < first);
+            if let Some((_, counts)) = &mut table.null_counts {
+                counts.truncate(first);
             }
         }
+        self.column_catalogs = Default::default();
+        self.class_catalog.take();
         self.validate().map_err(|_| message())?;
         if !dropped.is_empty() {
             let detail = dropped.join("\n");
