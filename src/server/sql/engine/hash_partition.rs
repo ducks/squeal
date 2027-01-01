@@ -114,6 +114,12 @@ impl Catalog {
         if !self.partitions.roots.contains_key(parent) {
             return Err(SqlError::new("42P17", "parent is not partitioned by hash"));
         }
+        if self.partitioned(name) || self.partitions.children.contains_key(parent) {
+            return Err(SqlError::new(
+                "0A000",
+                "nested hash partitions are unsupported",
+            ));
+        }
         for (p, modulus, remainder) in self.partitions.children.values() {
             if p == parent && (*modulus != m || *remainder == r) {
                 return Err(SqlError::new(
@@ -182,6 +188,7 @@ impl Catalog {
                 return Err(invalid("invalid partition hash support"));
             }
         }
+        let mut moduli = BTreeMap::new();
         let mut distinct = BTreeSet::new();
         for (n, (parent, m, r)) in &self.partitions.children {
             if !self.partitions.roots.contains_key(parent) {
@@ -189,16 +196,116 @@ impl Catalog {
                 continue;
             }
             bounds(*m, *r)?;
-            if !self.partitions.roots.contains_key(parent)
-                || !distinct.insert((parent, m, r))
-                || !self.tables.get(n).is_some_and(|t| {
-                    t.parents.as_slice() == std::slice::from_ref(parent) && t.rows.is_empty()
-                })
+            let root = &self.tables[parent];
+            let leaf = self
+                .tables
+                .get(n)
+                .ok_or_else(|| invalid("missing hash partition"))?;
+            if moduli.insert(parent, m).is_some_and(|other| other != m)
+                || !distinct.insert((parent, r))
+                || self.partitioned(n)
+                || self.partitions.children.contains_key(parent)
+                || leaf.parents.as_slice() != std::slice::from_ref(parent)
+                || !leaf.inherited_slots.is_empty()
+                || leaf.columns.len() != root.columns.len()
+                || leaf
+                    .columns
+                    .iter()
+                    .zip(&root.columns)
+                    .any(|(a, b)| a.name != b.name || a.ty != b.ty)
             {
                 return Err(invalid("invalid hash partition"));
             }
         }
         Ok(())
+    }
+
+    pub(super) fn hash_router(&self, parent: &str) -> Result<Option<HashRouter<'_>>> {
+        let Some(keys) = self.partitions.roots.get(parent) else {
+            return Ok(None);
+        };
+        if keys
+            .iter()
+            .any(|(_, f)| f.is_some_and(|oid| !self.routines.partition_hash_safe(oid)))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "hash routing requires an immutable scalar hash function",
+            ));
+        }
+        let columns = &self.tables[parent].columns;
+        let slots = self.range_keys[parent]
+            .iter()
+            .map(|key| {
+                columns
+                    .iter()
+                    .position(|c| c.name == *key)
+                    .ok_or_else(|| invalid("missing hash partition key"))
+            })
+            .collect::<Result<_>>()?;
+        let mut modulus = 1;
+        let mut children = BTreeMap::new();
+        for (name, (p, m, r)) in &self.partitions.children {
+            if p == parent {
+                modulus = *m as u64;
+                children.insert(*r as u64, name);
+            }
+        }
+        Ok(Some(HashRouter {
+            keys,
+            slots,
+            modulus,
+            children,
+            routines: &self.routines,
+        }))
+    }
+
+    // SQL support procedures are compiled by validate_local before any
+    // stored rows can be checked against their hash partition.
+    pub(super) fn validate_hash_rows(&self) -> Result<()> {
+        for parent in self.partitions.roots.keys() {
+            if !self
+                .partitions
+                .children
+                .iter()
+                .any(|(child, (p, ..))| p == parent && !self.tables[child].rows.is_empty())
+            {
+                continue;
+            }
+            let router = self.hash_router(parent)?.expect("registered hash root");
+            for name in router.children.values() {
+                for row in self.tables[*name].rows.iter() {
+                    if router.child(row)? != Some(*name) {
+                        return Err(invalid("row violates hash partition constraint"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct HashRouter<'a> {
+    keys: &'a [Key],
+    slots: Vec<usize>,
+    modulus: u64,
+    children: BTreeMap<u64, &'a String>,
+    routines: &'a crate::sql::routines::Registry,
+}
+
+impl<'a> HashRouter<'a> {
+    pub(super) fn values(&self, row: &[Value]) -> Vec<Value> {
+        self.slots.iter().map(|&slot| row[slot].clone()).collect()
+    }
+
+    pub(super) fn child(&self, row: &[Value]) -> Result<Option<&'a String>> {
+        let ctx = EvaluationContext {
+            routines: Some(self.routines),
+            ..Default::default()
+        }
+        .maintenance();
+        let hash = row_hash(self.keys, &self.values(row), ctx)?;
+        Ok(self.children.get(&(hash % self.modulus)).copied())
     }
 }
 
@@ -285,8 +392,7 @@ pub(in crate::sql) fn satisfies(
             items.len()
         )));
     }
-    let mut hash = 0u64;
-    for (i, (&(ty, function), value)) in keys.iter().zip(items).enumerate() {
+    for (i, &(ty, _)) in keys.iter().enumerate() {
         let actual = array_type.unwrap_or_else(|| args[i + 3].ty);
         if actual != ty {
             let q = if variadic { "\"" } else { "" };
@@ -297,6 +403,14 @@ pub(in crate::sql) fn satisfies(
                 actual.display_name()
             )));
         }
+    }
+    let hash = row_hash(keys, items, ctx)?;
+    Ok(Value::Bool(hash % (*m as u64) == *r as u64))
+}
+
+fn row_hash(keys: &[Key], items: &[Value], ctx: EvaluationContext) -> Result<u64> {
+    let mut hash = 0u64;
+    for (&(ty, function), value) in keys.iter().zip(items) {
         if value == &Value::Null {
             continue;
         }
@@ -320,5 +434,5 @@ pub(in crate::sql) fn satisfies(
             .wrapping_add(hash << 54)
             .wrapping_add(hash >> 7);
     }
-    Ok(Value::Bool(hash % (*m as u64) == *r as u64))
+    Ok(hash)
 }

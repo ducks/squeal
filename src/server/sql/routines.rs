@@ -128,6 +128,45 @@ impl Registry {
         self.portals.take();
     }
 
+    // Partition validation runs during recovery without a session. Permit only
+    // immutable scalar expressions that can be evaluated from the key and seed.
+    pub(super) fn partition_hash_safe(&self, oid: u32) -> bool {
+        fn safe(expr: &Bound) -> bool {
+            if !matches!(
+                expr.ty,
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Unknown
+            ) {
+                return false;
+            }
+            match &expr.kind {
+                Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
+                Kind::Binary(_, a, b) => safe(a) && safe(b),
+                Kind::Coalesce(args) => args.iter().all(safe),
+                Kind::Cast(a, _)
+                | Kind::CharLength(a, _)
+                | Kind::Abs(a)
+                | Kind::UnaryPlus(a)
+                | Kind::UnaryMinus(a) => safe(a),
+                _ => false,
+            }
+        }
+        self.definitions
+            .get(&oid)
+            .and_then(|d| d.sql.as_ref())
+            .is_some_and(|s| s.volatility == b'i' && !s.plpgsql)
+            && self
+                .programs
+                .get()
+                .and_then(|p| p.get(&oid))
+                .is_some_and(|p| {
+                    p.block.is_none()
+                        && p.fold.is_none()
+                        && p.notice.is_none()
+                        && !p.execute_into
+                        && safe(&p.value)
+                })
+    }
+
     pub(super) fn validate_uuid_check(&self, oid: u32) -> Result<()> {
         let Some(sig) = self.definitions.get(&oid).and_then(|d| d.sql.as_ref()) else {
             return Err(SqlError::new("2BP01", "missing domain check function"));

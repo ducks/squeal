@@ -372,28 +372,6 @@ fn prepare_bound(
                 .hint("To enable inserting into the view, provide an INSTEAD OF INSERT trigger or an unconditional ON INSERT DO INSTEAD rule."));
         }
     }
-    if catalog
-        .partitions
-        .children
-        .get(&name.name)
-        .is_some_and(|(p, ..)| catalog.partitions.roots.contains_key(p))
-    {
-        return Err(SqlError::new("0A000", "partition writes are not supported"));
-    }
-    if catalog.partitioned(&name.name)
-        && !catalog.tuple_range(&name.name)
-        && (!catalog
-            .partitions
-            .children
-            .values()
-            .any(|(p, _, _)| p == &name.name)
-            || catalog.partitions.roots.contains_key(&name.name))
-    {
-        return Err(SqlError::new(
-            "23514",
-            format!("no partition of relation \"{}\" found for row", name.name),
-        ));
-    }
     let table = table_with_path(catalog, &name, binding.search_path)?;
     // A prepared write targets the resolved relation, even after a path change.
     if name.schema.is_none() {

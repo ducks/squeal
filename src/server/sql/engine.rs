@@ -923,6 +923,7 @@ impl Catalog {
             }
         }
         self.validate_local()?;
+        self.validate_hash_rows()?;
         for (name, table) in &self.tables {
             foreign_key::enforce(self, name, &table.rows, false)?;
         }
@@ -2684,7 +2685,12 @@ pub(super) fn execute_from(
                         .local = local_required.contains(&created.columns[i].name);
                 }
             }
-            if tuple_child || range_bound.is_some() || default_bound || text_bound.is_some() {
+            if tuple_child
+                || range_bound.is_some()
+                || default_bound
+                || text_bound.is_some()
+                || hash_bound.is_some()
+            {
                 catalog.inherit_partition_key(&name, context)?;
                 return Ok(Output::command(tag));
             }

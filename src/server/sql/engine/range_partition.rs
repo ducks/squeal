@@ -44,7 +44,7 @@ impl Catalog {
         context: EvaluationContext,
     ) -> Result<()> {
         let (parent, ..) = &self.partitions.children[name];
-        if !self.tuple_range(parent) {
+        if !self.tuple_range(parent) && !self.partitions.roots.contains_key(parent) {
             self.scalar_path(name)?;
         }
         let table = &self.tables[parent];
@@ -247,7 +247,9 @@ impl Catalog {
         let Some((parent, ..)) = self.partitions.children.get(name) else {
             return Ok(());
         };
-        let valid = if self.tuple_range(parent) {
+        let valid = if let Some(hash) = self.hash_router(parent)? {
+            hash.child(row)?.is_some_and(|n| n == name)
+        } else if self.tuple_range(parent) {
             let key = self.tuple_key(parent)?;
             self.tuple_child(parent, &key.evaluate(row)?)
                 .is_some_and(|n| n == name)
@@ -451,7 +453,8 @@ impl Catalog {
             .tuple_range(parent)
             .then(|| self.tuple_key(parent))
             .transpose()?;
-        let key = if tuple.is_none() {
+        let hash = self.hash_router(parent)?;
+        let key = if tuple.is_none() && hash.is_none() {
             Some(self.range_key(parent)?)
         } else {
             None
@@ -467,7 +470,10 @@ impl Catalog {
             .collect::<BTreeMap<_, _>>();
         let mut batches = BTreeMap::<&String, Vec<Vec<Value>>>::new();
         for row in rows {
-            let name = if let Some(tuple) = &tuple {
+            let name = if let Some(hash) = &hash {
+                hash.child(&row)?
+                    .ok_or_else(|| self.missing_partition(parent, &hash.values(&row)))?
+            } else if let Some(tuple) = &tuple {
                 let values = tuple.evaluate(&row)?;
                 self.tuple_child(parent, &values)
                     .ok_or_else(|| self.missing_partition(parent, &values))?

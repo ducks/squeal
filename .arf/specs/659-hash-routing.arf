@@ -1,0 +1,15 @@
+what = "Route hash-partitioned inserts and enforce direct partition constraints."
+why = "PostgreSQL insert.sql exercises a custom immutable SQL hash support function and direct leaf writes."
+how = "Share seeded hash evaluation with satisfies_hash_partition and validate all stored keys against their modulus and remainder."
+backup = "Reject unsupported key layouts and hash support procedures explicitly."
+[context]
+id = "659-hash-routing"
+status = "complete"
+branch = "feat/hash-routing-659"
+depends_on = ["657-deep-partitions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/test/regress/sql/hash_part.sql","src/backend/partitioning/partbounds.c"]
+acceptance = ["Compare default and custom hash routing, direct writes, errors, rollback and restart with PostgreSQL.","Rerun unchanged upstream insert and hash_part."]
+validation = ["python3 tests/hash_routing.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/HASH-ROUTING.md"]
