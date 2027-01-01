@@ -31,13 +31,7 @@ pub enum Administration {
     Owner(RelationName, String),
     RangeOwner(Type, String),
     RangeUsage(Type, String, bool),
-    CreateDomain(
-        RelationName,
-        Type,
-        Vec<String>,
-        Option<crate::sql::domains::RangeCheck>,
-        Option<RelationName>,
-    ),
+    CreateDomain(RelationName, Type, Vec<String>, crate::sql::domains::Checks),
     DropDomain(RelationName, bool),
     SecurityLabel(Option<String>),
 }

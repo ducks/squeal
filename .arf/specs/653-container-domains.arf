@@ -1,0 +1,15 @@
+what = "Enforce array and composite domain constraints on assembled INSERT values."
+why = "The pinned insert test combines multiple paths before testing a domain CHECK."
+how = "Persist validated predicates, bind through domain base types and check complete values before publishing."
+backup = "Reject unsupported predicates and descriptors explicitly."
+[context]
+id = "653-container-domains"
+status = "complete"
+branch = "feat/container-domains-653"
+depends_on = ["652-insert-rules"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/parser/parse_target.c"]
+acceptance = ["Compare domain checks, errors, rollback and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/container_domains.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/CONTAINER-DOMAINS.md"]

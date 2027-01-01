@@ -480,6 +480,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/case_queries.py
 	python3 tests/domain_functions.py
 	python3 tests/int_array_domains.py
+	python3 tests/container_domains.py
 	python3 tests/domain_equality.py
 	python3 tests/sql_cursors.py
 	python3 tests/vacuum_parallel.py

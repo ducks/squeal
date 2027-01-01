@@ -111,6 +111,7 @@ fn double_aligned(def: crate::sql::ranges::Definition) -> bool {
 pub(super) fn append_array(row: &mut Vec<Value>, registry: &enums::Registry, element: u32) {
     let def = &registry.definitions[&element];
     let double = registry.base.composites.contains_key(&element)
+        || matches!(def.scalar_domain, Some(Type::Composite(_)))
         || def.range.is_some_and(double_aligned)
         || matches!(registry.base.types.get(&element), Some(Some(d)) if d.layout == base::Layout::Int8);
     // PostgreSQL arrays use integer alignment unless their element needs double alignment.
@@ -139,6 +140,7 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
         b'd' => {
             let mut meta = match registry.domain(oid).expect("registered domain").base() {
                 Type::Enum(_) => ENUM,
+                Type::Composite(_) => builtin(2249),
                 ty => builtin(ty.oid() as u32),
             };
             meta.3[2] = 2598; // domain_recv

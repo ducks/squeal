@@ -728,7 +728,10 @@ pub fn input(
                     Token::Null
                         if matches!(
                             element,
-                            Element::Domain(super::domains::Domain::UserUuid(_))
+                            Element::Domain(
+                                super::domains::Domain::UserUuid(_)
+                                    | super::domains::Domain::UserComposite(..)
+                            )
                         ) =>
                     {
                         cast_context(Value::Null, Type::Unknown, element.ty(), false, context)?
@@ -979,7 +982,10 @@ pub fn valid(array: &Array, element: Element) -> bool {
     }
     if !array.values.iter().all(|value| match (value, element) {
         (Value::Null, _) | (Value::Integer(_), Element::Int8) => true,
-        (Value::Record(_), Element::Composite(..)) => true,
+        (
+            Value::Record(_),
+            Element::Composite(..) | Element::Domain(super::domains::Domain::UserComposite(..)),
+        ) => true,
         (Value::Integer(value), Element::Int4) => i32::try_from(*value).is_ok(),
         (Value::Text(value), Element::Name) => !value.contains('\0') && value.len() <= 63,
         (Value::Text(value), Element::Text) => !value.contains('\0') && value.len() <= MAX_INPUT,

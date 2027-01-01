@@ -483,6 +483,29 @@ pub fn coerce_mode_with_context(
             ),
         ));
     }
+    if let (Type::Composite(id), Kind::Row(fields)) = (&target, &expr.kind) {
+        let desc = context
+            .enums
+            .and_then(|r| r.base.composites.get(id))
+            .ok_or_else(|| SqlError::new("42704", "unknown composite type"))?;
+        if fields.len() != desc.len() {
+            return Err(SqlError::new("42846", "composite field count mismatch"));
+        }
+        let fields = fields
+            .iter()
+            .zip(desc)
+            .map(|(f, (label, ty))| {
+                let mut value = coerce_mode_with_context(f.clone(), *ty, explicit, context)?;
+                value.label = label.clone();
+                Ok(value)
+            })
+            .collect::<Result<_>>()?;
+        return Ok(Bound {
+            ty: target,
+            label: expr.label,
+            kind: Kind::Row(fields),
+        });
+    }
     if matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)) {
         return super::base::coerce(expr, target, explicit, context);
     }
@@ -1710,29 +1733,6 @@ fn bind_scalar(
             } else {
                 child(inner)?
             };
-            if let (Type::Composite(id), Kind::Row(fields)) = (target, &input.kind) {
-                let desc = context
-                    .enums
-                    .and_then(|r| r.base.composites.get(id))
-                    .ok_or_else(|| SqlError::new("42704", "unknown composite type"))?;
-                if fields.len() != desc.len() {
-                    return Err(SqlError::new("42846", "composite field count mismatch"));
-                }
-                let fields = fields
-                    .iter()
-                    .zip(desc)
-                    .map(|(f, (label, ty))| {
-                        let mut value = coerce_mode(f.clone(), *ty, true)?;
-                        value.label = label.clone();
-                        Ok(value)
-                    })
-                    .collect::<Result<_>>()?;
-                return Ok(Bound {
-                    ty: *target,
-                    label: input.label,
-                    kind: Kind::Row(fields),
-                });
-            }
             let original_unknown =
                 input.ty == Type::Unknown && !matches!(input.kind, Kind::Field(..));
             let label = if let Some(
@@ -1747,15 +1747,16 @@ fn bind_scalar(
             } else {
                 type_label.clone().unwrap_or_else(|| target.name().into())
             };
-            let mut result = coerce_mode(input, *target, true).map_err(|error| {
-                if original_unknown {
-                    error.at(inner.position)
-                } else if error.code == "42846" {
-                    error.at(cast_position.unwrap_or(expr.position))
-                } else {
-                    error
-                }
-            })?;
+            let mut result =
+                coerce_mode_with_context(input, *target, true, context).map_err(|error| {
+                    if original_unknown {
+                        error.at(inner.position)
+                    } else if error.code == "42846" {
+                        error.at(cast_position.unwrap_or(expr.position))
+                    } else {
+                        error
+                    }
+                })?;
             result.label = label;
             return Ok(result);
         }
@@ -1817,7 +1818,7 @@ fn bind_scalar(
                 return super::geometry::spatial::bind_op(op, a, child(b)?, expr.position);
             }
             if op == "[]" {
-                let element = match a.ty {
+                let element = match a.ty.domain_base() {
                     Type::Array(element) => element.ty(),
                     Type::AclArray => Type::AclItem,
                     ty => super::discovery::vector_element(ty)
@@ -2326,7 +2327,7 @@ fn bind_scalar(
         }
         ExprKind::Field(inner, name) => {
             let input = child(inner)?;
-            if let Type::Composite(oid) = input.ty {
+            if let Type::Composite(oid) = input.ty.domain_base() {
                 let (i, (_, ty)) = context
                     .enums
                     .and_then(|e| e.base.composites.get(&oid))

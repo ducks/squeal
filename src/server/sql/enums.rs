@@ -43,6 +43,8 @@ pub struct Definition {
     pub scalar_domain: Option<Type>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range_check: Option<super::domains::RangeCheck>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub container_checks: Vec<super::domains::ContainerCheck>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uuid_check: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -306,6 +308,9 @@ impl Registry {
         if let Some((base, _)) = &d.enum_domain {
             return Some(super::domains::Domain::UserEnum(oid, *base));
         }
+        if let Some(Type::Composite(base)) = d.scalar_domain {
+            return Some(super::domains::Domain::UserComposite(oid, base));
+        }
         if d.scalar_domain == Some(Type::Int4) {
             return Some(super::domains::Domain::UserInt4(oid));
         }
@@ -349,6 +354,7 @@ impl Registry {
             }
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserEnum(oid, _)
+                | super::domains::Domain::UserComposite(oid, _)
                 | super::domains::Domain::UserInt4(oid)
                 | super::domains::Domain::UserInt4Range(oid)
                 | super::domains::Domain::UserInt4MultiRange(oid)
@@ -402,6 +408,8 @@ impl Registry {
                 .values()
                 .map(|definition| {
                     272 + definition.name.len()
+                        + definition.container_checks.len()
+                            * std::mem::size_of::<super::domains::ContainerCheck>()
                         + definition.array_schema().map_or(0, String::len)
                         + definition.companion.as_ref().map_or(0, String::len)
                         + definition
@@ -572,6 +580,13 @@ impl Registry {
                                 .definition(*base)
                                 .is_some_and(|d| allowed.iter().all(|id| d.label_oids.contains(id)))
                     })
+                || definition.container_checks.len() > 32
+                || definition.container_checks.iter().any(|c| {
+                    !self
+                        .domain(*oid)
+                        .is_some_and(|d| c.valid(d.base(), Some(self)))
+                })
+                || matches!(definition.scalar_domain,Some(Type::Composite(id)) if !self.base.composites.contains_key(&id))
                 || (definition.uuid_check.is_some() && definition.scalar_domain != Some(Type::Uuid))
                 || (definition.range_check.is_some()
                     && !matches!(
@@ -582,6 +597,7 @@ impl Registry {
                     !matches!(
                         ty,
                         Type::Date
+                            | Type::Composite(_)
                             | Type::Bool
                             | Type::Int4
                             | Type::Int4Range
@@ -883,6 +899,7 @@ impl Registry {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                container_checks: vec![],
                 uuid_check: None,
                 int_array_domain: false,
                 enum_domain: None,
@@ -1198,6 +1215,7 @@ mod tests {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                container_checks: vec![],
                 uuid_check: None,
                 int_array_domain: false,
                 enum_domain: None,
@@ -1227,6 +1245,7 @@ mod tests {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                container_checks: vec![],
                 uuid_check: None,
                 int_array_domain: false,
                 enum_domain: None,

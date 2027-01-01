@@ -1,4 +1,13 @@
 use super::types::*;
+mod container;
+pub use container::ContainerCheck;
+
+#[derive(Clone, Debug, Default)]
+pub struct Checks {
+    pub range: Option<RangeCheck>,
+    pub function: Option<super::relation::RelationName>,
+    pub container: Vec<ContainerCheck>,
+}
 
 // The local namespace and type identities follow the pinned initdb build.
 // Other installations assign different OIDs to information_schema objects.
@@ -7,6 +16,7 @@ use super::types::*;
 )]
 pub enum Domain {
     UserEnum(u32, u32),
+    UserComposite(u32, u32),
     UserText(u32),
     UserVarchar(u32),
     UserBool(u32),
@@ -63,16 +73,33 @@ impl RangeCheck {
         else {
             return true;
         };
-        match self.operator {
-            Comparison::Less => bound < self.limit,
-            Comparison::LessEqual => bound <= self.limit,
-            Comparison::Greater => bound > self.limit,
-            Comparison::GreaterEqual => bound >= self.limit,
+        self.operator.accepts(bound.into(), self.limit.into())
+    }
+}
+
+impl Comparison {
+    fn accepts(self, bound: i64, limit: i64) -> bool {
+        match self {
+            Comparison::Less => bound < limit,
+            Comparison::LessEqual => bound <= limit,
+            Comparison::Greater => bound > limit,
+            Comparison::GreaterEqual => bound >= limit,
         }
     }
 }
 
-pub(super) fn uuid_violation(d: &super::enums::Definition) -> SqlError {
+impl Checks {
+    pub(super) fn container_expr(
+        &mut self,
+        expr: &super::parser::Expr,
+        base: Type,
+        registry: Option<&super::enums::Registry>,
+    ) -> Result<()> {
+        ContainerCheck::compile(expr, base, registry, &mut self.container)
+    }
+}
+
+pub(super) fn registered_violation(d: &super::enums::Definition) -> SqlError {
     let name = super::regclass::quote(&d.name);
     let display = if let Some(schema) = &d.composite_schema {
         format!("{}.{name}", super::regclass::quote(schema))
@@ -105,6 +132,7 @@ impl Domain {
             TimeStamp => 12448,
             YesOrNo => 12450,
             UserEnum(oid, _)
+            | UserComposite(oid, _)
             | UserBool(oid)
             | UserInt4(oid)
             | UserInt4Range(oid)
@@ -120,6 +148,7 @@ impl Domain {
     pub fn array_oid(self) -> i32 {
         match self {
             UserEnum(oid, _)
+            | UserComposite(oid, _)
             | UserBool(oid)
             | UserInt4(oid)
             | UserInt4Range(oid)
@@ -136,6 +165,7 @@ impl Domain {
     pub fn name(self) -> &'static str {
         match self {
             UserEnum(..)
+            | UserComposite(..)
             | UserBool(_)
             | UserInt4(_)
             | UserInt4Range(_)
@@ -156,6 +186,7 @@ impl Domain {
     pub fn array_name(self) -> &'static str {
         match self {
             UserEnum(..)
+            | UserComposite(..)
             | UserBool(_)
             | UserInt4(_)
             | UserInt4Range(_)
@@ -176,6 +207,7 @@ impl Domain {
     pub fn array_display_name(self) -> &'static str {
         match self {
             UserEnum(..)
+            | UserComposite(..)
             | UserBool(_)
             | UserInt4(_)
             | UserInt4Range(_)
@@ -195,6 +227,7 @@ impl Domain {
     }
     pub fn base(self) -> Type {
         match self {
+            UserComposite(_, id) => Type::Composite(id),
             UserEnum(_, base) => Type::Enum(base),
             UserText(_) => Type::Text,
             UserBool(_) => Type::Bool,
@@ -223,7 +256,7 @@ impl Domain {
             .ok_or_else(|| SqlError::new("42704", "missing uuid domain"))?;
         if let Some(oid) = d.uuid_check {
             if super::routines::Call::uuid_check(oid, value, context)? == Value::Bool(false) {
-                return Err(uuid_violation(d));
+                return Err(registered_violation(d));
             }
         }
         Ok(())
@@ -234,6 +267,18 @@ impl Domain {
         value: &Value,
         enums: Option<&super::enums::Registry>,
     ) -> Result<()> {
+        if let UserIntArray(id) | UserComposite(id, _) = self {
+            let definition = enums
+                .and_then(|r| r.definitions.get(&id))
+                .ok_or_else(|| SqlError::new("42704", "missing container domain"))?;
+            if !definition
+                .container_checks
+                .iter()
+                .all(|check| check.accepts(value))
+            {
+                return Err(registered_violation(definition));
+            }
+        }
         if let UserInt4Range(id) | UserInt4MultiRange(id) = self {
             let parts = match (self, value) {
                 (_, Value::Null) => return Ok(()),
@@ -284,6 +329,27 @@ impl Domain {
         error.constraint = Some(constraint.to_owned().into());
         Err(error)
     }
+}
+
+pub(super) fn check_container(
+    ty: Type,
+    value: &Value,
+    registry: &super::enums::Registry,
+) -> Result<()> {
+    match (ty, value) {
+        (Type::Domain(d @ (UserComposite(..) | UserIntArray(_))), _) => {
+            d.check_registered(value, Some(registry))?
+        }
+        (Type::Array(super::array::Element::Domain(d @ UserComposite(..))), Value::Array(a)) => {
+            for item in &a.values {
+                if !matches!(item, Value::Null) {
+                    d.check_registered(item, Some(registry))?;
+                }
+            }
+        }
+        _ => (),
+    }
+    Ok(())
 }
 
 pub fn input(values: &[Value], context: EvaluationContext) -> Result<Value> {
