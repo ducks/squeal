@@ -41,6 +41,7 @@ pub enum Conversion {
 #[derive(Clone, Debug)]
 pub enum Administration {
     Conversion(Box<Conversion>),
+    CopyConfig(RelationName, RelationName),
     DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),
     DefaultInsert(String, bool),

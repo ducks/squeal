@@ -107,6 +107,8 @@ pub(super) fn fixed(name: &str) -> Option<&'static Table> {
 }
 
 pub(super) const DYNAMIC: &[&str] = &[
+    "pg_ts_config",
+    "pg_ts_config_map",
     "pg_sequence",
     "pg_partitioned_table",
     "pg_trigger",
@@ -123,6 +125,7 @@ pub(super) fn table(c: &Catalog, name: &str) -> Result<Table> {
     use Type::*;
     use Value::{Bool as B, Integer as I};
     match name {
+        "pg_ts_config" | "pg_ts_config_map" => Ok(c.search.table(name)),
         "pg_sequence" => Ok(column_catalogs::relation(
             name,
             &[

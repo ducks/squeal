@@ -759,6 +759,19 @@ impl Catalog {
                 candidate.create_domain(base, name, path, labels, checks)?;
                 "CREATE DOMAIN"
             }
+            CopyConfig(name, source) => {
+                candidate.search.create(name, source, path)?;
+                "CREATE TEXT SEARCH CONFIGURATION"
+            }
+            DropCatalog(
+                crate::sql::parser::administration::CatalogObject::Search {
+                    relation: "pg_ts_config",
+                    tag,
+                    ..
+                },
+                ref name,
+                _,
+            ) if candidate.search.drop_copy(name, path) => tag,
             DropCatalog(kind, name, missing) => {
                 return self.resolve_drop(kind, name, missing, context, notices);
             }

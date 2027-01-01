@@ -228,6 +228,7 @@ impl Catalog {
             + self.routines.bytes() * 2
             + self.events.bytes()
             + self.hash_classes.len() * 1024
+            + self.search.size()
             + self.comment_bytes() * 2
             + self.unpopulated.len() * 32
             + self.view_bytes()

@@ -6674,6 +6674,17 @@ impl Parser<'_> {
             if self.is("server") || self.is("foreign") {
                 return self.foreign_command(true, &mut None);
             }
+            if self.eat("text") {
+                self.expect("search")?;
+                self.expect("configuration")?;
+                let name = self.relation_name()?;
+                self.expect("(")?;
+                self.expect("copy")?;
+                self.expect("=")?;
+                let source = self.relation_name()?;
+                self.expect(")")?;
+                return Ok(Administration::CopyConfig(name, source).statement());
+            }
             if self.eat("collation") {
                 let name = self.identifier()?;
                 self.expect("(")?;

@@ -5502,6 +5502,7 @@ fn evaluate_scalar(
             evaluate(b, row, parameters, context)?,
         )?,
         Kind::TextSearch(function, a, b) => super::tsvector::search::evaluate(
+            context,
             *function,
             evaluate(a, row, parameters, context)?,
             evaluate(b, row, parameters, context)?,
