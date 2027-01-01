@@ -4,7 +4,7 @@ how = "Convert arrays, run domain checks on supplied elements, guard active ALTE
 backup = "Reject unsupported DDL targets and role contexts without publishing side effects."
 [context]
 id = "630-reentrant-stats"
-status = "in_progress"
+status = "complete"
 branch = "feat/reentrant-stats-630"
 depends_on = ["626-uuid-domain","627-routine-ddl","628-alter-domain","629-domain-column-cascade"]
 spec = ".arf/SPEC.md"
