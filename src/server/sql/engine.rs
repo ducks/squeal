@@ -4,6 +4,7 @@ mod attribute_stats;
 mod brin;
 #[cfg(test)]
 mod capacity_tests;
+mod catalog_drops;
 #[cfg(test)]
 mod catalog_tests;
 mod change_column;

@@ -745,7 +745,20 @@ impl Catalog {
                 candidate.create_domain(base, name, path, labels, checks)?;
                 "CREATE DOMAIN"
             }
+            DropCatalog(kind, name, missing) => {
+                return self.resolve_drop(kind, name, missing, context, notices);
+            }
             DropDomain(name, cascade) => {
+                if let Some(schema) = name
+                    .schema
+                    .as_deref()
+                    .filter(|s| self.namespaces.oid(s).is_none())
+                {
+                    return Err(SqlError::new(
+                        "3F000",
+                        format!(r#"schema "{schema}" does not exist"#),
+                    ));
+                }
                 candidate.drop_domain(name, path, cascade, notices)?;
                 "DROP DOMAIN"
             }
