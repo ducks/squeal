@@ -1,11 +1,13 @@
 use super::*;
 
-// The native heap is a sequence of rows, without PostgreSQL page boundaries.
+// Legacy timestamp indexes group by row number. Keep their serialized layout.
 const ROWS_PER_RANGE: usize = 128;
 
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Summary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<u32>,
     bounds: Option<(i64, i64)>,
     has_nulls: bool,
 }
@@ -14,7 +16,7 @@ impl Summary {
     fn add(&mut self, value: Option<&Value>) -> Result<()> {
         match value {
             Some(Value::Null) => self.has_nulls = true,
-            Some(Value::Timestamp(t) | Value::Timestamptz(t)) => {
+            Some(Value::Integer(t) | Value::Timestamp(t) | Value::Timestamptz(t)) => {
                 let (min, max) = self.bounds.get_or_insert((*t, *t));
                 *min = (*min).min(*t);
                 *max = (*max).max(*t);
@@ -30,21 +32,32 @@ impl Summary {
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pages_per_range: Option<u32>,
     ranges: Vec<Summary>,
 }
 
 impl Definition {
-    pub(super) fn build(name: String, columns: &[usize], table: &Table) -> Result<Self> {
+    pub(super) fn build(
+        name: String,
+        columns: &[usize],
+        table: &Table,
+        pages_per_range: Option<u32>,
+    ) -> Result<Self> {
         let &[column] = columns else {
-            return Err(SqlError::new("0A000", "BRIN requires one timestamp column"));
+            return Err(SqlError::new(
+                "0A000",
+                "BRIN requires one integer or timestamp column",
+            ));
         };
         let mut index = Self {
             name,
             column,
+            pages_per_range,
             ranges: Vec::new(),
         };
         index.check_column(table)?;
-        index.extend(0, &table.rows)?;
+        index.extend(0, &table.rows, index.layout(table).as_deref())?;
         Ok(index)
     }
 
@@ -52,11 +65,19 @@ impl Definition {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid stored BRIN index name"));
         }
+        if self
+            .pages_per_range
+            .is_some_and(|p| !(1..=131072).contains(&p))
+        {
+            return Err(limit("invalid BRIN page range size"));
+        }
         match table.columns.get(self.column).map(|c| c.ty) {
-            Some(Type::Timestamp(_) | Type::Timestamptz(_)) => Ok(()),
+            Some(
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Timestamp(_) | Type::Timestamptz(_),
+            ) => Ok(()),
             Some(_) => Err(SqlError::new(
                 "0A000",
-                "BRIN supports only timestamp columns",
+                "BRIN supports only integer or timestamp columns",
             )),
             None => Err(limit("invalid stored BRIN column")),
         }
@@ -68,7 +89,55 @@ impl Definition {
             + std::mem::size_of_val(self.ranges.as_slice())
     }
 
-    fn extend(&mut self, previous: usize, rows: &[Vec<Value>]) -> Result<()> {
+    fn paged(&self, table: &Table) -> bool {
+        self.pages_per_range.is_some()
+            || matches!(
+                table.columns[self.column].ty,
+                Type::Int2 | Type::Int4 | Type::Int8
+            )
+    }
+
+    fn layout<'a>(&self, table: &'a Table) -> Option<std::borrow::Cow<'a, heap::Layout>> {
+        self.paged(table).then(|| table.layout())
+    }
+
+    fn group(&self, block: u32) -> u32 {
+        block / self.pages_per_range.unwrap_or(128)
+    }
+
+    fn extend(
+        &mut self,
+        previous: usize,
+        rows: &[Vec<Value>],
+        layout: Option<&heap::Layout>,
+    ) -> Result<()> {
+        if let Some(layout) = layout {
+            // TIDs can move out of logical row order after updates, and deleted
+            // tuples may leave holes. Keep only groups containing live tuples.
+            let tids = layout
+                .live
+                .get(previous..)
+                .filter(|t| t.len() == rows.len())
+                .ok_or_else(|| limit("invalid BRIN heap layout"))?;
+            for (row, &(block, _)) in rows.iter().zip(tids) {
+                let group = Some(self.group(block));
+                let pos = self
+                    .ranges
+                    .binary_search_by_key(&group, |s| s.group)
+                    .unwrap_or_else(|pos| {
+                        self.ranges.insert(
+                            pos,
+                            Summary {
+                                group,
+                                ..Default::default()
+                            },
+                        );
+                        pos
+                    });
+                self.ranges[pos].add(row.get(self.column))?;
+            }
+            return Ok(());
+        }
         self.ranges.resize_with(
             (previous + rows.len()).div_ceil(ROWS_PER_RANGE),
             Summary::default,
@@ -81,34 +150,36 @@ impl Definition {
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
         self.check_column(table)?;
-        if self.ranges.len() != table.rows.len().div_ceil(ROWS_PER_RANGE) {
-            return Err(limit("invalid BRIN range count"));
-        }
-        for (range, rows) in self.ranges.iter().zip(table.rows.chunks(ROWS_PER_RANGE)) {
-            let mut expected = Summary::default();
-            for row in rows {
-                expected.add(row.get(self.column))?;
-            }
-            if *range != expected {
-                return Err(limit("invalid BRIN summary"));
-            }
+        let mut expected = Self {
+            name: self.name.clone(),
+            column: self.column,
+            pages_per_range: self.pages_per_range,
+            ranges: Vec::new(),
+        };
+        expected.extend(0, &table.rows, self.layout(table).as_deref())?;
+        if self.ranges != expected.ranges {
+            return Err(limit("invalid BRIN summary"));
         }
         Ok(())
     }
 
-    pub(super) fn project_delta(
-        &mut self,
-        previous: usize,
-        rows: &[Vec<Value>],
-    ) -> anyhow::Result<()> {
+    pub(super) fn project_delta(&mut self, previous: usize, table: &Table) -> anyhow::Result<()> {
+        self.check_column(table)
+            .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+        let layout = self.layout(table);
+        let total = previous + table.rows.len();
         anyhow::ensure!(
-            self.ranges.len() == (previous + rows.len()).div_ceil(ROWS_PER_RANGE),
+            if layout.is_some() {
+                self.ranges.len() <= total
+            } else {
+                self.ranges.len() == total.div_ceil(ROWS_PER_RANGE)
+            },
             "invalid BRIN delta range count"
         );
-        // The first appended row may share a range with the predecessor. Only
-        // the shape-check copy is rebased. Apply checks every original summary.
+        // Only the shape-check copy is rebased. Apply checks all summaries
+        // against the reconstructed heap including the predecessor's rows.
         self.ranges.clear();
-        self.extend(0, rows)
+        self.extend(0, &table.rows, layout.as_deref())
             .map_err(|e| anyhow::anyhow!("{}", e.message))
     }
 }
@@ -118,18 +189,94 @@ pub(super) fn stage(
     rows: &[Vec<Value>],
     available: &mut usize,
 ) -> Result<Vec<Definition>> {
-    let total = (table.rows.len() + rows.len()).div_ceil(ROWS_PER_RANGE);
+    let mut appended = None;
     let mut indexes = Vec::with_capacity(table.brin_indexes.len());
     for index in &table.brin_indexes {
-        let growth = (total - index.ranges.len()) * std::mem::size_of::<Summary>();
+        let layout = if index.paged(table) {
+            Some(&*appended.get_or_insert_with(|| {
+                let mut layout = table.layout().into_owned();
+                layout.append(&table.columns, rows, table.options.as_deref());
+                layout
+            }))
+        } else {
+            None
+        };
+        let mut staged = index.clone();
+        staged.extend(table.rows.len(), rows, layout)?;
+        let growth = staged.bytes() - index.bytes();
         *available = available
             .checked_sub(growth)
             .ok_or_else(|| limit("BRIN summary budget exceeded"))?;
-        let mut staged = index.clone();
-        staged.extend(table.rows.len(), rows)?;
         indexes.push(staged);
     }
     Ok(indexes)
+}
+
+pub(super) struct Probe<'a> {
+    pub(super) index: &'a Definition,
+    candidates: Vec<bool>,
+}
+
+impl<'a> Probe<'a> {
+    pub(super) fn resolve(table: &'a Table, predicate: &Bound, seqscan: bool) -> Option<Self> {
+        let Kind::Binary(op, left, right) = &predicate.kind else {
+            return None;
+        };
+        let (Kind::Column(column), Kind::Literal(Value::Integer(v))) = (&left.kind, &right.kind)
+        else {
+            return None;
+        };
+        if !matches!(left.ty, Type::Int2 | Type::Int4 | Type::Int8)
+            || !matches!(op.as_str(), "=" | "<" | "<=" | ">" | ">=")
+        {
+            return None;
+        }
+        let index = table
+            .brin_indexes
+            .iter()
+            .find(|idx| idx.column == *column)?;
+        let candidates: Vec<_> = index
+            .ranges
+            .iter()
+            .map(|range| {
+                range.bounds.is_some_and(|(min, max)| match op.as_str() {
+                    "=" => min <= *v && *v <= max,
+                    "<" => min < *v,
+                    "<=" => min <= *v,
+                    ">" => max > *v,
+                    ">=" => max >= *v,
+                    _ => unreachable!(),
+                })
+            })
+            .collect();
+        // Favor a sequential scan when at least half the ranges need rechecks.
+        if seqscan && candidates.iter().filter(|&&x| x).count() * 2 >= candidates.len() {
+            return None;
+        }
+        Some(Self { index, candidates })
+    }
+
+    pub(super) fn scan(
+        &self,
+        table: &Table,
+        context: EvaluationContext,
+        emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        let layout = table.layout();
+        for (row, &(block, _)) in table.rows.iter().zip(&layout.live) {
+            context.check_timeout()?;
+            let group = Some(self.index.group(block));
+            let pos = self
+                .index
+                .ranges
+                .binary_search_by_key(&group, |s| s.group)
+                .map_err(|_| limit("missing BRIN summary"))?;
+            if self.candidates[pos] && !emit(row)? {
+                break;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[test]
@@ -164,14 +311,61 @@ fn unsupported_brin_definitions_leave_no_index() {
     .unwrap();
     let before = serde_json::to_vec(&catalog).unwrap();
     for suffix in [
-        "(id)",
+        "(id,ts)",
         "(ts,seen)",
         "(ts) WHERE ts IS NOT NULL",
-        "(ts) WITH (pages_per_range=4)",
+        "(ts) WITH (pages_per_range=0)",
         "(ts timestamp_minmax_ops)",
     ] {
         let sql = format!("CREATE INDEX bad ON events USING brin {suffix}");
         assert!(run(&sql, &mut catalog).is_err(), "{sql}");
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+    }
+}
+
+#[test]
+fn page_ranges_reject_invalid_summaries_after_delta_application() {
+    use crate::sql::run;
+    let mut before = Catalog::default();
+    run(
+        "CREATE TABLE entries (n integer) WITH (fillfactor=10)",
+        &mut before,
+    )
+    .unwrap();
+    run(
+        "CREATE INDEX small ON entries USING brin(n) WITH (pages_per_range=2)",
+        &mut before,
+    )
+    .unwrap();
+    run(
+        "INSERT INTO entries SELECT x FROM generate_series(1,80) t(x)",
+        &mut before,
+    )
+    .unwrap();
+    let mut catalog = before.clone();
+    run(
+        "INSERT INTO entries VALUES (NULL), (80), (1900)",
+        &mut catalog,
+    )
+    .unwrap();
+    let table = &catalog.tables["entries"];
+    let index = &table.brin_indexes[0];
+    let ranges = &index.ranges;
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(ranges[0].bounds, Some((1, 44)));
+    assert_eq!(ranges[1].bounds, Some((45, 1900)));
+    assert!(ranges[1].has_nulls);
+    catalog.delta_from(&before, 1).apply(&before).unwrap();
+    for corrupt in 0..4 {
+        let mut broken = catalog.clone();
+        let index = &mut broken.tables.get_mut("entries").unwrap().brin_indexes[0];
+        match corrupt {
+            0 => index.ranges[0].bounds = Some((0, 44)),
+            1 => index.ranges[1].group = Some(0),
+            2 => index.ranges[1].has_nulls = false,
+            _ => index.pages_per_range = Some(0),
+        }
+        assert!(broken.validate().is_err());
+        assert!(broken.delta_from(&before, 1).apply(&before).is_err());
     }
 }

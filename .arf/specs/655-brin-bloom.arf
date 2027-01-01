@@ -1,0 +1,15 @@
+what = "Index integer columns by heap page ranges and scan selective minmax summaries."
+why = "The three BRIN regressions compare bitmap plans on clustered data against sequential scans on uncorrelated data."
+how = "Use heap tuple locations and pages_per_range to maintain min/max summaries, estimate coverage and recheck selected ranges."
+backup = "Preserve legacy timestamp summary layout and reject unsupported opclasses and keys explicitly."
+[context]
+id = "655-brin-bloom"
+status = "complete"
+branch = "feat/brin-bloom-655"
+depends_on = ["011b100-brin-timestamps","654-tuple-range"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin.c","src/backend/access/brin/brin_minmax.c","src/backend/access/common/reloptions.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare integer range plans and results with PostgreSQL.","Verify writes and restart.","Rerun brin, brin_bloom and brin_multi unchanged."]
+validation = ["make lint","python3 tests/brin.py","cargo test --bin squeal brin"]
+evidence = ["docs/BRIN-INTEGERS.md"]

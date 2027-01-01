@@ -688,7 +688,8 @@ impl Table {
             index.invalidate();
         }
         for index in std::mem::take(&mut self.brin_indexes) {
-            let rebuilt = brin::Definition::build(index.name, &[index.column], self)?;
+            let rebuilt =
+                brin::Definition::build(index.name, &[index.column], self, index.pages_per_range)?;
             retained = write::budget(retained, rebuilt.bytes())?;
             self.brin_indexes.push(rebuilt);
         }

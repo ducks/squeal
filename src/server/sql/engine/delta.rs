@@ -147,9 +147,11 @@ impl CatalogDelta {
                 heap.validate(previous + table.rows.len())
                     .map_err(|e| anyhow::anyhow!("{}", e.message))?;
             }
-            for index in &mut table.brin_indexes {
-                index.project_delta(previous, &table.rows)?;
+            let mut brin = std::mem::take(&mut table.brin_indexes);
+            for index in &mut brin {
+                index.project_delta(previous, table)?;
             }
+            table.brin_indexes = brin;
             for index in &mut table.gin_indexes {
                 index.project_delta(previous, table.rows.len())?;
             }
