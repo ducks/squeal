@@ -1,0 +1,15 @@
+what = "Support the built-in trigger suppress_redundant_updates_trigger on BEFORE UPDATE."
+why = "drop_if_exists attaches the trigger and drops it again."
+how = "Recognize the pinned procedure identity, validate the event and compare the original and proposed row in trigger order."
+backup = "Reject unsupported event combinations and data representations."
+[context]
+id = "677-redundant-update"
+status = "complete"
+branch = "feat/redundant-update-677"
+depends_on = ["670-catalog-drops"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/utils/adt/trigfuncs.c"]
+acceptance = ["Compare changed, unchanged, null and mixed updates before and after restart.","Rerun unchanged drop_if_exists."]
+validation = ["python3 tests/redundant_update.py","make lint"]
+evidence = ["docs/REDUNDANT-UPDATE.md"]
