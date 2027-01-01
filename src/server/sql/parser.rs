@@ -249,9 +249,16 @@ pub enum NumericKey {
     Add(i32),
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrinClass {
+    pub name: String,
+    pub options: Vec<(String, String)>,
+}
+
 #[derive(Clone, Debug)]
 pub enum IndexKind {
-    Brin(Option<u32>),
+    Brin(Option<u32>, Vec<BrinClass>),
     Gist,
     Rtree,
     InetGist,
@@ -6770,6 +6777,7 @@ impl Parser<'_> {
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
                 let mut inet_ops = false;
+                let mut brin_classes = Vec::new();
                 let mut range_expression = None;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
@@ -6902,6 +6910,52 @@ impl Parser<'_> {
                     }
                     if method == "gist" && self.eat("inet_ops") {
                         inet_ops = true;
+                    }
+                    if method == "brin"
+                        && self.at_identifier()
+                        && !self.is("asc")
+                        && !self.is("desc")
+                        && !self.is("nulls")
+                        && !self.is("collate")
+                    {
+                        let class = self.relation_name()?;
+                        if !class.catalog_visible() {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "only built-in BRIN operator classes are supported",
+                            ));
+                        }
+                        let mut options = Vec::new();
+                        if self.eat("(") {
+                            loop {
+                                let key = self.identifier()?;
+                                self.expect("=")?;
+                                let sign = if self.eat("-") {
+                                    "-"
+                                } else {
+                                    self.eat("+");
+                                    ""
+                                };
+                                let Some(
+                                    TokenKind::Decimal(value)
+                                    | TokenKind::Number(value)
+                                    | TokenKind::String(value),
+                                ) = self.tokens.get(self.cursor).map(|t| &t.kind)
+                                else {
+                                    return Err(self.fail("expected numeric BRIN option"));
+                                };
+                                options.push((key, format!("{sign}{value}")));
+                                self.cursor += 1;
+                                if self.eat(")") {
+                                    break;
+                                }
+                                self.expect(",")?;
+                            }
+                        }
+                        brin_classes.push(BrinClass {
+                            name: class.name,
+                            options,
+                        });
                     }
                     if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
@@ -7132,7 +7186,7 @@ impl Parser<'_> {
                         } else {
                             None
                         };
-                        IndexKind::Brin(pages)
+                        IndexKind::Brin(pages, brin_classes)
                     } else if unique {
                         IndexKind::Unique {
                             include,

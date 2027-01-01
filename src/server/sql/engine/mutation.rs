@@ -693,9 +693,10 @@ impl Table {
         for index in std::mem::take(&mut self.brin_indexes) {
             let mut rebuilt = brin::Definition::build(
                 index.name.clone(),
-                &[index.column],
+                &index.columns(),
                 self,
                 index.pages_per_range,
+                index.classes(),
             )?;
             if mutation {
                 rebuilt.preserve_pending(&index);

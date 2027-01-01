@@ -78,6 +78,7 @@ test-brin:
 	python3 tests/brin.py
 	python3 tests/brin_integer.py
 	python3 tests/brin_maintenance.py
+	python3 tests/brin_filters.py
 
 .PHONY: test-unique-indexes
 test-unique-indexes:

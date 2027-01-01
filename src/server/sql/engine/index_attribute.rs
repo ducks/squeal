@@ -17,17 +17,18 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
     } else if let Some(i) = t.ordered_indexes.iter().find(|i| i.name.as_ref() == name) {
         i.attributes(t.columns.len()).1
     } else {
+        if let Some(index) = t.brin_indexes.iter().find(|i| i.name == name) {
+            return index
+                .columns()
+                .into_iter()
+                .map(|i| t.columns.get(i).cloned())
+                .collect();
+        }
         if let Some(slot) = t
             .gin_indexes
             .iter()
             .find(|i| i.name == name)
             .map(|i| i.column)
-            .or_else(|| {
-                t.brin_indexes
-                    .iter()
-                    .find(|i| i.name == name)
-                    .map(|i| i.column)
-            })
         {
             return Some(vec![t.columns.get(slot)?.clone()]);
         }
@@ -252,7 +253,10 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
                 _ => None,
             };
         }
-        if t.brin_indexes.iter().any(|i| i.name == index) {
+        if let Some(definition) = t.brin_indexes.iter().find(|i| i.name == index) {
+            if let Some(class) = definition.bloom_oid(k) {
+                return Some(class);
+            }
             return match oid {
                 20 => Some(10098),
                 21 => Some(10101),
