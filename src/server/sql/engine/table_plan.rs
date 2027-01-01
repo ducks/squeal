@@ -52,6 +52,7 @@ pub(super) struct Plan<'a> {
     range: Option<gist::range::Scan<'a>>,
     window: bool,
     spatial_order: Option<&'a Bound>,
+    brin: Option<brin::Probe<'a>>,
     pair: Option<bitmap::Pair<'a>>,
     composite: Option<covering::Scan<'a>>,
     disabled: bool,
@@ -360,6 +361,7 @@ impl<'a> Plan<'a> {
             range: None,
             window: query.window.is_some(),
             spatial_order: None,
+            brin: None,
             pair: None,
             composite: None,
             disabled: !scans.seqscan,
@@ -555,6 +557,16 @@ impl<'a> Plan<'a> {
                 plan.index = Some(index);
             }
         }
+        if plan.index.is_none() && scans.bitmapscan {
+            if let [term] = plan.filters.as_slice() {
+                if let Some(probe) = brin::Probe::resolve(table, term, scans.seqscan) {
+                    plan.brin = Some(probe);
+                    plan.bitmap = true;
+                    plan.disabled = false;
+                    plan.conditions = std::mem::take(&mut plan.filters);
+                }
+            }
+        }
         if let Some(index) = &plan.index {
             let unordered_range = order.is_none()
                 && matches!(index.access, Access::Ordinary(_))
@@ -703,6 +715,9 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(probe) = &self.brin {
+            return probe.scan(self.table, context, &mut emit);
+        }
         if let Some(probe) = &self.regex {
             return probe.scan(self.table, &mut emit);
         }
@@ -999,6 +1014,7 @@ impl<'a> Plan<'a> {
             .index
             .as_ref()
             .map(|i| i.name)
+            .or_else(|| self.brin.as_ref().map(|p| p.index.name.as_str()))
             .or_else(|| self.range.as_ref().map(|s| s.name()))
             .or_else(|| self.spatial.as_ref().map(|s| s.name()))
             .filter(|_| self.bitmap)

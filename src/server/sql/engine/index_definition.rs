@@ -392,7 +392,9 @@ impl Catalog {
                     false,
                     vec![column(idx.column)],
                     vec![column(idx.column).into()],
-                    String::new(),
+                    idx.pages_per_range
+                        .map(|p| format!(" WITH (pages_per_range='{p}')"))
+                        .unwrap_or_default(),
                 );
             }
             for idx in &table.gin_indexes {

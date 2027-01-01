@@ -227,7 +227,7 @@ pub enum NumericKey {
 
 #[derive(Clone, Debug)]
 pub enum IndexKind {
-    Brin,
+    Brin(Option<u32>),
     Gist,
     Rtree,
     InetGist,
@@ -7037,7 +7037,26 @@ impl Parser<'_> {
                             IndexKind::Gist
                         }
                     } else if method == "brin" {
-                        IndexKind::Brin
+                        let pages = if self.eat("with") {
+                            self.expect("(")?;
+                            self.expect("pages_per_range")?;
+                            self.expect("=")?;
+                            let n = self.sequence_integer()?;
+                            self.expect(")")?;
+                            if !(1..=131072).contains(&n) {
+                                return Err(SqlError::new(
+                                    "22023",
+                                    format!(
+                                        r#"value {n} out of bounds for option "pages_per_range""#
+                                    ),
+                                )
+                                .detail(r#"Valid values are between "1" and "131072"."#));
+                            }
+                            Some(n as u32)
+                        } else {
+                            None
+                        };
+                        IndexKind::Brin(pages)
                     } else if unique {
                         IndexKind::Unique {
                             include,
