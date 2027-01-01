@@ -4114,7 +4114,7 @@ impl Parser<'_> {
         Ok(outer)
     }
 
-    fn nonrecursive_ctes(&mut self) -> Result<Select> {
+    fn nonrecursive_ctes(&mut self) -> Result<Statement> {
         let mut names = std::collections::BTreeSet::new();
         let mut sources = Vec::new();
         let mut independent = true;
@@ -4137,22 +4137,34 @@ impl Parser<'_> {
                 self.expect("select")?;
                 let mut outer = self.select()?;
                 Self::expand_values_cte(&mut outer, name, labels, values)?;
-                return Ok(outer);
+                return Ok(Statement::Select(outer));
             }
             self.expect("as")?;
             self.expect("(")?;
             self.expect("select")?;
             let query = self.nested_select()?;
             self.expect(")")?;
-            if sources.is_empty()
-                && self.is("select")
+            let direct = self.is("select")
                 && !self
                     .tokens
                     .get(self.cursor + 1)
-                    .is_some_and(|token| matches!(&token.kind,TokenKind::Symbol(op) if op=="("))
-            {
-                self.expect("select")?;
-                let mut outer = self.select()?;
+                    .is_some_and(|token| matches!(&token.kind,TokenKind::Symbol(op) if op=="("));
+            if sources.is_empty() && (direct || self.is("insert")) {
+                let mut statement = if self.eat("select") {
+                    Statement::Select(self.select()?)
+                } else {
+                    self.statement()?
+                };
+                let outer = match &mut statement {
+                    Statement::Select(select) => select,
+                    Statement::InsertSelect(_, _, select, _, None) => select.as_mut(),
+                    _ => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "expected INSERT SELECT from WITH query",
+                        ));
+                    }
+                };
                 for source in &outer.sources {
                     if let Source::Sample(table, ..) = source {
                         if table.schema.is_none() && table.name == name {
@@ -4169,7 +4181,7 @@ impl Parser<'_> {
                 let sources = std::mem::take(&mut outer.sources);
                 // A nested reference to this CTE must not fall through to a physical table.
                 let mut names = std::collections::BTreeSet::new();
-                super::engine::collect_query_sources(&outer, &mut names)?;
+                super::engine::collect_query_sources(outer, &mut names)?;
                 if names
                     .iter()
                     .any(|relation| relation.schema.is_none() && relation.name == name)
@@ -4197,7 +4209,7 @@ impl Parser<'_> {
                         ));
                     }
                 }
-                return Ok(outer);
+                return Ok(statement);
             }
             independent &= query.sources.iter().all(|source| match source {
                 Source::Table(table, _) => table.schema.is_some() || !names.contains(&table.name),
@@ -4224,7 +4236,7 @@ impl Parser<'_> {
                 .is_some_and(|t| matches!(&t.kind,TokenKind::Word(w) if w=="select"))
         {
             let outer = self.select()?;
-            return Self::cte_chain(sources, outer);
+            return Self::cte_chain(sources, outer).map(Statement::Select);
         }
         if !independent {
             return Err(SqlError::new("0A000", "expected independent WITH inputs"));
@@ -4258,7 +4270,7 @@ impl Parser<'_> {
                 "unused WITH inputs are not supported",
             ));
         }
-        Ok(Select {
+        Ok(Statement::Select(Select {
             distinct_on: Default::default(),
             distinct: false,
             unions: vec![],
@@ -4273,13 +4285,10 @@ impl Parser<'_> {
             order: vec![],
             limit: None,
             offset: None,
-        })
+        }))
     }
 
     fn recursive_select(&mut self) -> Result<Select> {
-        if !self.eat("recursive") {
-            return self.nonrecursive_ctes();
-        }
         let name = self.identifier()?;
         let mut labels = Vec::new();
         if self.eat("(") {
@@ -6533,7 +6542,11 @@ impl Parser<'_> {
             return Err(SqlError::new("0A000", "unsupported EXPLAIN target"));
         }
         if self.eat("with") {
-            return self.recursive_select().map(Statement::Select);
+            return if self.eat("recursive") {
+                self.recursive_select().map(Statement::Select)
+            } else {
+                self.nonrecursive_ctes()
+            };
         }
         if self.eat("values") {
             let query = self.values_query(false)?;
