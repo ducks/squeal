@@ -1,0 +1,15 @@
+what = "Attach list partitions with reordered columns and route writes using physical slot maps."
+why = "A compatible child may store columns in a different order from its parent."
+how = "Resolve attribute names and types on attachment, reuse inherited slot maps, validate bounds and project parent rows before inserting."
+backup = "Reject unsupported dependencies and invalid layouts before publication."
+[context]
+id = "638-partition-layout"
+status = "complete"
+branch = "feat/partition-layout-638"
+depends_on = ["634-copy-roundtrip"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare attachment, parent and child reads, rollback and recovery on PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal","python3 tests/partition_layout.py","make lint"]
+evidence = ["docs/PARTITION-LAYOUT.md"]

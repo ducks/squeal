@@ -183,8 +183,28 @@ impl Catalog {
             .tables
             .get(name)
             .ok_or_else(|| limit("missing range partition"))?;
+        let root_table = &self.tables[parent];
+        let physical = |i: usize| t.inherited_slots.get(i).map_or(i, |&n| usize::from(n));
+        let key = physical(key);
+        if !t.inherited_slots.is_empty() {
+            // Foreign-key scans still consume parent ordinals directly.
+            let root_oid = self.relation_oids.get(parent);
+            if !root_table.foreign_keys.is_empty()
+                || self.tables.values().any(|other| {
+                    other
+                        .foreign_keys
+                        .iter()
+                        .any(|fk| Some(&fk.parent) == root_oid)
+                })
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "foreign keys on reordered partitions are unsupported",
+                ));
+            }
+        }
         if let Some((root, start, end)) = self.partitions.children.get(parent) {
-            let root_key = self.range_key(root)?;
+            let root_key = physical(self.range_key(root)?);
             if self.partitioned(name) || t.rows.iter().any(|row| {
                 !matches!(row.get(root_key), Some(Value::Integer(n)) if (start..end).contains(&n))
             }) {
@@ -192,10 +212,10 @@ impl Catalog {
             }
         }
         if !matches!(t.parents.as_slice(),[p] if p==parent)
-            || t.columns
-                .iter()
-                .map(|c| (&c.name, c.ty))
-                .ne(self.tables[parent].columns.iter().map(|c| (&c.name, c.ty)))
+            || t.columns.len()!=root_table.columns.len()
+            || root_table.columns.iter().enumerate().any(|(i, c)| {
+                t.columns.get(physical(i)).is_none_or(|leaf| leaf.name != c.name || leaf.ty != c.ty)
+            })
             || t.rows.iter().any(|row| {
                 if default {
                     self.partitions.children.values().any(|(p,start,end)| {
@@ -210,7 +230,14 @@ impl Catalog {
         }
         Ok(())
     }
-    pub(super) fn route_rows(&mut self, parent: &str, rows: Vec<Vec<Value>>) -> Result<()> {
+    pub(super) fn route_rows(
+        &mut self,
+        parent: &str,
+        rows: Vec<Vec<Value>>,
+        context: EvaluationContext,
+        returning: bool,
+    ) -> Result<usize> {
+        let mut inserted = 0;
         let key = self.range_key(parent)?;
         let routes = self
             .partitions
@@ -238,20 +265,40 @@ impl Catalog {
             }
             .or_else(|| self.default_child(parent))
             .ok_or_else(missing)?;
+            let leaf = &self.tables[name];
+            let row = if leaf.inherited_slots.is_empty() {
+                row
+            } else {
+                let mut physical = vec![Value::Null; row.len()];
+                for (&slot, value) in leaf.inherited_slots.iter().zip(row) {
+                    physical[usize::from(slot)] = value;
+                }
+                physical
+            };
+            if !leaf.triggers.is_empty() {
+                if returning || triggers::has_after(leaf) || self.partitioned(name) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "partition triggers require a leaf BEFORE INSERT without RETURNING",
+                    ));
+                }
+                if !triggers::retain(self, leaf, &row, context, None, "INSERT", false)? {
+                    continue;
+                }
+            }
             batches.entry(name).or_default().push(row);
         }
         let mut candidate = self.clone();
         for (name, rows) in batches {
             if candidate.partitioned(name) {
-                candidate.route_rows(name, rows)?;
+                inserted += candidate.route_rows(name, rows, context, returning)?;
                 continue;
             }
             let table = candidate
                 .tables
                 .get_mut(name)
                 .ok_or_else(|| limit("missing range partition"))?;
-            if !table.triggers.is_empty() || !table.checks.is_empty() || !table.defaults.is_empty()
-            {
+            if !table.checks.is_empty() || !table.defaults.is_empty() {
                 return Err(SqlError::new(
                     "0A000",
                     "unsupported range partition write constraints",
@@ -263,12 +310,13 @@ impl Catalog {
             if let Some(layout) = &mut table.heap {
                 layout.append(&table.columns, &rows, table.options.as_deref())
             }
+            inserted += rows.len();
             table.rows.extend(rows);
             table.rebuild_indexes()?;
         }
         candidate.validate()?;
         *self = candidate;
-        Ok(())
+        Ok(inserted)
     }
 }
 
@@ -290,7 +338,6 @@ impl Catalog {
             || self.has_children(&child.name)
             || root.index_names().next().is_some()
             || !root.checks.is_empty()
-            || !root.not_null.is_subset(&leaf.not_null)
         {
             return Err(SqlError::new(
                 "0A000",
@@ -301,6 +348,24 @@ impl Catalog {
             .checked_add(1)
             .ok_or_else(|| SqlError::new("22003", "list bound exceeds supported range"))?;
         let mut staged = self.clone();
+        let mut slots = Vec::with_capacity(root.columns.len());
+        for (i, col) in root.columns.iter().enumerate() {
+            let slot = leaf
+                .columns
+                .iter()
+                .position(|c| c.name == col.name && c.ty == col.ty)
+                .ok_or_else(|| SqlError::new("42804", "incompatible partition column"))?;
+            if root.not_null.contains(&i) && !leaf.not_null.contains(&slot) {
+                return Err(SqlError::new(
+                    "42804",
+                    "partition column must be marked NOT NULL",
+                ));
+            }
+            slots.push(slot as u8);
+        }
+        if slots.iter().enumerate().any(|(i, &n)| i != usize::from(n)) {
+            staged.tables.get_mut(&child.name).unwrap().inherited_slots = slots;
+        }
         let parents = vec![parent.name];
         staged.tables.get_mut(&child.name).unwrap().parents = parents.clone();
         staged.add_range_child(&child.name, &parents, (value, upper), true)?;
