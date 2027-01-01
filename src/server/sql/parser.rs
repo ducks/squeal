@@ -6593,6 +6593,27 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.is("conversion") || self.is("default") {
+                let default = self.eat("default");
+                self.expect("conversion")?;
+                let name = self.relation_name()?;
+                self.expect("for")?;
+                let source = self.string_literal()?;
+                self.expect("to")?;
+                let destination = self.string_literal()?;
+                self.expect("from")?;
+                let function = self.relation_name()?;
+                return Ok(Administration::Conversion(Box::new(
+                    administration::Conversion::Create {
+                        name,
+                        source,
+                        destination,
+                        function,
+                        default,
+                    },
+                ))
+                .statement());
+            }
             if self.is("server") || self.is("foreign") {
                 return self.foreign_command(true, &mut None);
             }

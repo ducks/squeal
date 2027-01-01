@@ -97,6 +97,56 @@ fn id(name: &str, role: &str) -> Result<i64> {
     }
 }
 
+pub(super) fn builtin(name: &str) -> bool {
+    data::ROWS.iter().any(|row| row.1 == name)
+}
+
+pub(super) fn supports(source: i64, destination: i64, function: u32) -> bool {
+    data::ROWS
+        .iter()
+        .any(|row| row.2 == source && row.3 == destination && row.4 == function)
+}
+
+pub(super) fn check_pair(source: i64, destination: i64, procedure: u32) -> Result<()> {
+    if supports(source, destination, procedure) {
+        return Ok(());
+    }
+    let mut rows = data::ROWS.iter().filter(|row| row.4 == procedure);
+    if let Some(first) = rows.next() {
+        let (label, expected, got) = if rows.clone().all(|r| r.2 == first.2) && source != first.2 {
+            ("source", first.2, source)
+        } else if rows.all(|r| r.3 == first.3) && destination != first.3 {
+            ("destination", first.3, destination)
+        } else {
+            return Err(SqlError::new(
+                "XX000",
+                "conversion function does not support the encoding pair",
+            ));
+        };
+        return Err(SqlError::new(
+            "XX000",
+            format!(
+                "expected {label} encoding \"{}\", but got \"{}\"",
+                encoding(expected),
+                encoding(got)
+            ),
+        ));
+    }
+    Err(SqlError::new(
+        "42883",
+        "unknown encoding conversion function",
+    ))
+}
+
+pub(super) fn ddl_encoding(name: &str, role: &str) -> Result<i64> {
+    id(name, role).map_err(|_| {
+        SqlError::new(
+            "42704",
+            format!("{role} encoding \"{name}\" does not exist"),
+        )
+    })
+}
+
 pub(super) fn convert(bytes: &[u8], source: &str, destination: &str) -> Result<Vec<u8>> {
     let src = id(source, "source")?;
     let dst = id(destination, "destination")?;

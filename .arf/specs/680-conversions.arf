@@ -1,0 +1,15 @@
+what = "Persist named character conversions backed by pinned conversion procedures."
+why = "DROP CONVERSION and pg_conversion require live object identity and encoding checks."
+how = "Validate conversion procedure pairs, store namespace descriptors and project live catalog rows."
+backup = "Reject unsupported conversion implementations and modifications to builtins."
+[context]
+id = "680-conversions"
+status = "complete"
+branch = "feat/conversions-680"
+depends_on = ["665-drop-signatures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/commands/conversioncmds.c"]
+acceptance = ["Compare conversion catalog, validation and restart with PostgreSQL.","Rerun unchanged drop_if_exists."]
+validation = ["python3 tests/conversion_ddl.py","make lint"]
+evidence = ["docs/CONVERSION-DDL.md"]

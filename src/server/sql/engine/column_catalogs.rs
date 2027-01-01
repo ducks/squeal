@@ -21,6 +21,7 @@ pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
     available: OnceLock<Box<[Table; 2]>>,
     spaces: CachedTable,
+    conversions: CachedTable,
     links: [CachedTable; catalog_links::DYNAMIC.len()],
     initial: CachedTable,
     roles: CachedTable,
@@ -75,6 +76,9 @@ impl ColumnCatalogs {
             return Some(entry.as_deref().map_err(|e| (**e).clone()));
         }
         let entry = match name {
+            "pg_conversion" if !catalog.namespaces.conversions.is_empty() => self
+                .conversions
+                .get_or_init(|| Ok(Box::new(catalog.namespaces.conversion_table()))),
             "pg_init_privs" => self
                 .initial
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.initial()))),

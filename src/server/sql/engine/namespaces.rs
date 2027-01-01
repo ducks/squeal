@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod conversions;
+
 const FIRST_USER_OID: u64 = 16384;
 const MAX_SCHEMAS: usize = 128;
 
@@ -10,6 +12,8 @@ pub(super) struct Namespaces {
     version: u8,
     next_oid: u64,
     entries: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) conversions: BTreeMap<u32, conversions::Definition>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) scoped: BTreeMap<String, ScopedTable>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -24,6 +28,7 @@ impl Default for Namespaces {
             version: 1,
             next_oid: FIRST_USER_OID,
             entries: BTreeMap::new(),
+            conversions: BTreeMap::new(),
             scoped: BTreeMap::new(),
             public_privileges: BTreeMap::new(),
             acls: Default::default(),
@@ -184,6 +189,7 @@ impl Namespaces {
                 .values()
                 .map(|entry| 1024 + entry.table.columns.len() * 512 + entry.table.rows.bytes())
                 .sum::<usize>()
+            + self.conversions.len() * 512
             + self.acls.bytes()
             + 1536
     }
@@ -244,7 +250,7 @@ impl Namespaces {
         {
             return Err(limit("invalid stored namespace catalog"));
         }
-        Ok(())
+        self.validate_conversions(&mut ids)
     }
 
     pub(super) fn create(&mut self, name: String) -> Result<u32> {
@@ -561,6 +567,8 @@ impl Catalog {
                 Ok("CREATE SCHEMA")
             }
             SchemaCommand::Drop(name, cascade) => {
+                self.namespaces
+                    .drop_schema_conversions(&name, cascade, notices)?;
                 if let Some(def) = self
                     .enum_types()
                     .definitions
