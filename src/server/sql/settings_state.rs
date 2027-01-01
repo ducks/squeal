@@ -99,6 +99,14 @@ impl SettingsState {
     pub fn allows_notice(&self) -> bool {
         self.current.allows_notice("NOTICE")
     }
+    pub(super) fn stats_diagnostic(&self, mut diagnostic: SqlError) -> Option<SqlError> {
+        if diagnostic.code == "00000" {
+            return self.allows_notice().then_some(diagnostic);
+        }
+        diagnostic.warning = true;
+        self.warning(diagnostic)
+    }
+
     pub fn warning(&self, warning: SqlError) -> Option<SqlError> {
         self.current.allows_notice("WARNING").then_some(warning)
     }

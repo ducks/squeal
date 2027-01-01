@@ -2,37 +2,32 @@
 
 ## In-memory SQL compatibility
 
-At a8885c1f, Squeal passed **124 of 235** unchanged PostgreSQL 18.7
-files in memory. All 124 files from [milestone 613](../evidence/milestones/613-restore-relation-stats.json) still pass.
-Reaching 202 requires 78 more files.
+At bca0a697, Squeal passed **125 of 235** unchanged PostgreSQL 18.7
+files in memory. All 124 files from [milestone 625](../evidence/milestones/625-column-statistics.json)
+still pass. [Reentrant statistics import](REENTRANT-STATS.md) closes stats_import.
+Reaching 202 requires 77 more files.
 
-The release run returned pg_regress exit 1 with 109 output mismatches.
-Of the 126 raw matches, collate.icu.utf8 skipped its checks and
-select_distinct_on depends on a failed create_index. One file failed
-directly and 110 were blocked. Both engines independently passed all
+The release run returned pg_regress exit 1 with 108 output mismatches.
+Of the 127 raw matches, collate.icu.utf8 skipped its checks and
+select_distinct_on depends on a failed create_index. Three files failed
+directly and 107 were blocked. Both engines independently passed all
 89 standalone files. Squeal passed setup alone. The separate
 [btree_gin suite](SCALAR-GIN.md) retained 28 of 30 unchanged contrib passes.
 
 The table counts added and removed lines in each diff. Only complete
 files with satisfied prerequisites count toward the score.
 
-| File | Milestone 613 | [Milestone 625](../evidence/milestones/625-column-statistics.json) |
+| File | Milestone 625 | [Milestone 630](../evidence/milestones/630-reentrant-stats.json) |
 | --- | ---: | ---: |
-| opr_sanity | 0 | 0 |
-| stats_import | 765 | 30 |
+| stats_import | 30 | 0 |
+| copy | 208 | 208 |
+| insert | 1,061 | 1,061 |
+| insert_conflict | 614 | 614 |
 
-The [lateral transfer](LATERAL-STATS.md) copied statistics for five
-[table columns](ATTRIBUTE-STATS.md) and one
-[expression index](INDEX-ATTRIBUTE-STATS.md) to the clone.
-The [catalog](STATISTIC-CATALOG.md) comparisons found no differences in
-either direction. Three fresh runs with test_setup produced the same
-stats_import output as the full schedule.
-
-The remaining cases invoke PL/pgSQL from UUID domain checks during import.
-They require rejecting an attempt to alter an active table and detecting
-a column removed by DROP DOMAIN CASCADE. The missing functions and domains
-also change the final [schema cleanup](SCHEMA-CASCADE.md) notice.
-The file still fails and receives no pass credit.
+Three fresh runs with test_setup produced the same stats_import output
+as the full schedule. The three remaining files in the table now have
+all prerequisites satisfied. Their differences include unsupported COPY
+options, partition routing and conflict handling.
 
 Integrated checks passed with 510 Rust tests, six ignored Rust tests,
 26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.

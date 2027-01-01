@@ -1,3 +1,4 @@
+mod domain;
 mod slots;
 use super::*;
 use crate::sql::{
@@ -359,7 +360,14 @@ impl Catalog {
                 _ => None,
             }
             .unwrap_or_else(|| initial(0.));
-            update(&mut values, &cols[i], args.values, notices, context)?;
+            update(
+                &mut values,
+                &cols[i],
+                args.values,
+                notices,
+                context,
+                |values, notices| domain::check(self, &owner, &cols[i], values, notices, context),
+            )?;
             Some(Box::new(values))
         };
         let order = match &fields {
@@ -394,6 +402,7 @@ fn update(
     mut supplied: BTreeMap<String, Value>,
     warnings: &mut Vec<SqlError>,
     context: EvaluationContext,
+    check: impl Fn(&[Value], &mut Vec<SqlError>) -> Result<()>,
 ) -> Result<()> {
     let invalid = |message: String| SqlError::new("22023", message);
     for name in [
@@ -494,6 +503,9 @@ fn update(
         let converted = array::input(&text, e, false, context).and_then(|a| {
             if a.dimensions.len()!=1{return Err(invalid(format!("\"{name}\" must be a one-dimensional array")));}
             if a.values.contains(&Value::Null){return Err(invalid(format!("\"{name}\" array must not contain null values")));}
+            if matches!(name, "most_common_vals" | "histogram_bounds") {
+                check(&a.values, warnings)?;
+            }
             let count = match supplied.get("most_common_freqs"){Some(Value::Array(b))=>Some(b.values.len()),_=>None};
             if name=="most_common_vals" && count!=Some(a.values.len()){
                 return Err(invalid("could not parse \"most_common_vals\": incorrect number of elements (same as \"most_common_freqs\" required)".into()));

@@ -1,0 +1,15 @@
+what = "Respect UUID domain callbacks during attribute statistics import."
+why = "An input check may issue DDL against the active table or its column type."
+how = "Convert arrays, run domain checks on supplied elements, guard active ALTER targets and revalidate column identity in a staged catalog before publication."
+backup = "Reject unsupported DDL targets and role contexts without publishing side effects."
+[context]
+id = "630-reentrant-stats"
+status = "complete"
+branch = "feat/reentrant-stats-630"
+depends_on = ["626-uuid-domain","627-routine-ddl","628-alter-domain","629-domain-column-cascade"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/stats_import.sql","src/backend/statistics/attribute_stats.c"]
+acceptance = ["Match PostgreSQL errors, notices and transaction rollback for reentrant statistics calls.","Check the unchanged stats_import file with test_setup and in the full release schedule."]
+validation = ["cargo build --bin squeal","python3 tests/reentrant_stats.py","make lint","RUST_MIN_STACK=8388608 make test","make test-storage","make test-sql","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/REENTRANT-STATS.md"]
