@@ -376,14 +376,7 @@ fn prepare_bound(
         .partitions
         .children
         .get(&name.name)
-        .is_some_and(|(p, ..)| {
-            let root = catalog
-                .partitions
-                .children
-                .get(p)
-                .map_or(p, |(root, ..)| root);
-            !catalog.partitions.text_keys.contains_key(root) && !catalog.tuple_range(root)
-        })
+        .is_some_and(|(p, ..)| catalog.partitions.roots.contains_key(p))
     {
         return Err(SqlError::new("0A000", "partition writes are not supported"));
     }

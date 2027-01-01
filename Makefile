@@ -633,6 +633,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/type_ownership.py
 	python3 tests/multirange_owner.py
 	python3 tests/partition_tree.py
+	python3 tests/deep_partitions.py
 	python3 tests/cursor_memory.py
 	python3 tests/double_casts.py
 	python3 tests/float_math.py

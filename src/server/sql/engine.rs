@@ -2605,13 +2605,11 @@ pub(super) fn execute_from(
             }
             if default_bound {
                 if catalog.partitioned(&name)
-                    && !parents
-                        .first()
-                        .is_some_and(|p| catalog.partitions.text_keys.contains_key(p))
+                    && parents.first().is_some_and(|p| catalog.tuple_range(p))
                 {
                     return Err(SqlError::new(
                         "0A000",
-                        "partitioned default requires a text list parent",
+                        "nested multi-column ranges are unsupported",
                     ));
                 }
                 catalog.add_default_child(&name, &parents)?;

@@ -1,0 +1,15 @@
+what = "Route and validate scalar LIST and RANGE trees deeper than two levels."
+why = "PostgreSQL insert.sql creates a third partitioning level beneath an expression LIST key."
+how = "Walk each ancestor bound for direct writes and restored rows, cap recursion and scan ordered scalar paths."
+backup = "Reject unsupported layouts and excessive nesting explicitly."
+[context]
+id = "657-deep-partitions"
+status = "complete"
+branch = "feat/deep-partitions-657"
+depends_on = ["654-tuple-range"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/execPartition.c"]
+acceptance = ["Compare three-level routing, direct writes, errors, rollback and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/deep_partitions.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/DEEP-PARTITIONS.md"]
