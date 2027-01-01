@@ -238,7 +238,7 @@ fn create_one(
         IndexKind::Unique { include, .. } => columns.len() - include,
         IndexKind::Gin
         | IndexKind::Hash { .. }
-        | IndexKind::Brin(_)
+        | IndexKind::Brin(..)
         | IndexKind::Rtree
         | IndexKind::InetGist
         | IndexKind::Gist
@@ -278,9 +278,9 @@ fn create_one(
                 },
             )?)
         }
-        IndexKind::Brin(pages) => owner
-            .brin_indexes
-            .push(brin::Definition::build(name, &columns, target, pages)?),
+        IndexKind::Brin(pages, classes) => owner.brin_indexes.push(brin::Definition::build(
+            name, &columns, target, pages, classes,
+        )?),
         IndexKind::Gin => owner.gin_indexes.push(gin_array::Definition::build(
             name,
             &columns,

@@ -10,7 +10,7 @@ pub(super) fn is_reserved(name: &str) -> bool {
 
 pub(super) fn classes(catalog: &super::Catalog) -> Table {
     let unlogged = catalog.unlogged_names();
-    let mut factors = std::collections::BTreeMap::new();
+    let mut index_options = std::collections::BTreeMap::new();
     let mut methods = std::collections::BTreeMap::new();
     let mut referenced = std::collections::BTreeSet::new();
     let mut partitioned_indexes = std::collections::BTreeSet::new();
@@ -28,7 +28,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
         for index in &table.ordered_indexes {
             if let Some(f) = index.fillfactor {
-                factors.insert(index.name.as_ref(), f);
+                index_options.insert(index.name.as_ref(), format!("fillfactor={f}"));
             }
         }
         for index in &table.gist_indexes {
@@ -39,6 +39,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         }
         for index in &table.brin_indexes {
             methods.insert(index.name.as_str(), 3580);
+            if let Some(pages) = index.pages_per_range {
+                index_options.insert(index.name.as_str(), format!("pages_per_range={pages}"));
+            }
         }
         for index in &table.gin_indexes {
             methods.insert(index.name.as_str(), if index.hash { 405 } else { 2742 });
@@ -150,8 +153,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 catalog.partitions.children.contains_key(name)
                     || catalog.partitions.indexes.contains_key(name),
             ),
-            if let Some(factor) = factors.get(name) {
-                super::reloptions::array(&[format!("fillfactor={factor}")])
+            if let Some(option) = index_options.get(name) {
+                super::reloptions::array(std::slice::from_ref(option))
             } else if let Some(values) = options {
                 super::reloptions::array(values)
             } else if let Some(opts) = table.and_then(|t| t.options.as_deref()) {

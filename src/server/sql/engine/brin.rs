@@ -1,4 +1,6 @@
 use super::*;
+mod bloom;
+use crate::sql::parser::BrinClass;
 
 // Legacy timestamp indexes group by row number. Keep their serialized layout.
 const ROWS_PER_RANGE: usize = 128;
@@ -11,6 +13,8 @@ struct Summary {
     // Keep computing bounds as a cache, but never prune a pending group.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pending: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    filters: Vec<bloom::Filter>,
     bounds: Option<(i64, i64)>,
     has_nulls: bool,
 }
@@ -37,6 +41,8 @@ pub(super) struct Definition {
     pub(super) column: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pages_per_range: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bloom: Vec<bloom::Key>,
     ranges: Vec<Summary>,
 }
 
@@ -46,8 +52,12 @@ impl Definition {
         columns: &[usize],
         table: &Table,
         pages_per_range: Option<u32>,
+        classes: Vec<BrinClass>,
     ) -> Result<Self> {
-        let &[column] = columns else {
+        if columns.is_empty()
+            || (classes.is_empty() && columns.len() != 1)
+            || (!classes.is_empty() && classes.len() != columns.len())
+        {
             return Err(SqlError::new(
                 "0A000",
                 "BRIN requires one integer or timestamp column",
@@ -55,8 +65,13 @@ impl Definition {
         };
         let mut index = Self {
             name,
-            column,
+            column: columns[0],
             pages_per_range,
+            bloom: columns
+                .iter()
+                .zip(classes)
+                .map(|(&column, class)| bloom::Key { column, class })
+                .collect(),
             ranges: Vec::new(),
         };
         index.check_column(table)?;
@@ -74,6 +89,15 @@ impl Definition {
         {
             return Err(limit("invalid BRIN page range size"));
         }
+        if !self.bloom.is_empty() {
+            if self.bloom.len() > 32 || self.bloom[0].column != self.column {
+                return Err(limit("invalid BRIN Bloom keys"));
+            }
+            for key in &self.bloom {
+                key.validate(table)?;
+            }
+            return Ok(());
+        }
         match table.columns.get(self.column).map(|c| c.ty) {
             Some(
                 Type::Int2 | Type::Int4 | Type::Int8 | Type::Timestamp(_) | Type::Timestamptz(_),
@@ -90,10 +114,18 @@ impl Definition {
         std::mem::size_of::<Self>()
             + self.name.len()
             + std::mem::size_of_val(self.ranges.as_slice())
+            + self.bloom.iter().map(bloom::Key::bytes).sum::<usize>()
+            + self
+                .ranges
+                .iter()
+                .flat_map(|s| &s.filters)
+                .map(bloom::Filter::bytes)
+                .sum::<usize>()
     }
 
     fn paged(&self, table: &Table) -> bool {
-        self.pages_per_range.is_some()
+        !self.bloom.is_empty()
+            || self.pages_per_range.is_some()
             || matches!(
                 table.columns[self.column].ty,
                 Type::Int2 | Type::Int4 | Type::Int8
@@ -122,6 +154,14 @@ impl Definition {
                 .get(previous..)
                 .filter(|t| t.len() == rows.len())
                 .ok_or_else(|| limit("invalid BRIN heap layout"))?;
+            let shapes = self
+                .bloom
+                .iter()
+                .map(|key| key.shape(self.pages_per_range.unwrap_or(128)))
+                .collect::<Result<Vec<_>>>()?;
+            let mut available = MAX_BYTES
+                .checked_sub(self.bytes())
+                .ok_or_else(|| limit("BRIN index exceeds memory budget"))?;
             for (row, &(block, _)) in rows.iter().zip(tids) {
                 let group = Some(self.group(block));
                 let pos = self
@@ -137,7 +177,26 @@ impl Definition {
                         );
                         pos
                     });
-                self.ranges[pos].add(row.get(self.column))?;
+                if self.bloom.is_empty() {
+                    self.ranges[pos].add(row.get(self.column))?;
+                } else {
+                    let summary = &mut self.ranges[pos];
+                    if summary.filters.is_empty() {
+                        let extra = std::mem::size_of::<Summary>()
+                            + self.bloom.len() * std::mem::size_of::<bloom::Filter>();
+                        available = available
+                            .checked_sub(extra)
+                            .ok_or_else(|| limit("BRIN Bloom index exceeds memory budget"))?;
+                        summary
+                            .filters
+                            .resize_with(self.bloom.len(), bloom::Filter::default);
+                    }
+                    for ((filter, key), shape) in
+                        summary.filters.iter_mut().zip(&self.bloom).zip(&shapes)
+                    {
+                        filter.add(key, shape, row, &mut available)?;
+                    }
+                }
             }
             return Ok(());
         }
@@ -157,6 +216,7 @@ impl Definition {
             name: self.name.clone(),
             column: self.column,
             pages_per_range: self.pages_per_range,
+            bloom: self.bloom.clone(),
             ranges: Vec::new(),
         };
         expected.extend(0, &table.rows, self.layout(table).as_deref())?;
@@ -317,6 +377,9 @@ pub(super) struct Probe<'a> {
 
 impl<'a> Probe<'a> {
     pub(super) fn resolve(table: &'a Table, predicate: &Bound, seqscan: bool) -> Option<Self> {
+        if let Some(probe) = Self::bloom(table, predicate, seqscan) {
+            return Some(probe);
+        }
         let Kind::Binary(op, left, right) = &predicate.kind else {
             return None;
         };
@@ -332,7 +395,7 @@ impl<'a> Probe<'a> {
         let index = table
             .brin_indexes
             .iter()
-            .find(|idx| idx.column == *column)?;
+            .find(|idx| idx.bloom.is_empty() && idx.column == *column)?;
         let candidates: Vec<_> = index
             .ranges
             .iter()
@@ -348,6 +411,10 @@ impl<'a> Probe<'a> {
                     })
             })
             .collect();
+        Self::choose(index, candidates, seqscan)
+    }
+
+    fn choose(index: &'a Definition, candidates: Vec<bool>, seqscan: bool) -> Option<Self> {
         // Favor a sequential scan when at least half the ranges need rechecks.
         if seqscan && candidates.iter().filter(|&&x| x).count() * 2 >= candidates.len() {
             return None;

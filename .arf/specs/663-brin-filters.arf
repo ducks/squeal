@@ -1,0 +1,15 @@
+what = "Support multicolumn BRIN Bloom indexes and equality rechecks."
+why = "The brin_bloom file covers 23 columns with distinct operators, parameter checks and bitmaps."
+how = "Validate typed operator classes, store Bloom filters and null flags per column per range, use lossy scans and verify recovered filters."
+backup = "Reject unsupported keys and mixed classes. Bound the memory used by each filter."
+[context]
+id = "663-brin-filters"
+status = "complete"
+branch = "feat/brin-filters-663"
+depends_on = ["660-brin-maintenance"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin_bloom.c","src/test/regress/sql/brin_bloom.sql","src/include/catalog/pg_opclass.dat"]
+acceptance = ["Compare option errors and multicolumn scans with PostgreSQL.","Validate filters through writes and restart.","Rerun brin_bloom unchanged."]
+validation = ["make lint","make test-brin","cargo test --bin squeal brin"]
+evidence = ["docs/BRIN-FILTERS.md"]
