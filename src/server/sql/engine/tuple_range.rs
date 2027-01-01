@@ -1,0 +1,347 @@
+use super::*;
+use crate::sql::{
+    parser::{RangeDatum as Datum, TupleBound},
+    regclass::quote,
+};
+
+impl TupleBound {
+    pub(super) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self
+                .lower
+                .iter()
+                .chain(&self.upper)
+                .map(|v| {
+                    std::mem::size_of::<Datum>() + if let Datum::Text(s) = v { s.len() } else { 0 }
+                })
+                .sum::<usize>()
+    }
+
+    pub(super) fn definition(&self) -> String {
+        let endpoint = |values: &[Datum]| {
+            values
+                .iter()
+                .map(|v| match v {
+                    Datum::Integer(i) => i.to_string(),
+                    Datum::Text(s) => format!("'{}'", s.replace('\'', "''")),
+                    Datum::Min => "MINVALUE".into(),
+                    Datum::Max => "MAXVALUE".into(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        format!(
+            "FOR VALUES FROM ({}) TO ({})",
+            endpoint(&self.lower),
+            endpoint(&self.upper)
+        )
+    }
+
+    fn contains(&self, key: &[Datum]) -> bool {
+        self.lower.as_slice() <= key && key < self.upper.as_slice()
+    }
+}
+
+pub(super) struct TupleKey {
+    columns: Vec<(usize, Type, Option<i32>)>,
+}
+
+impl TupleKey {
+    fn check(&self, values: &[Datum], clause: &str) -> Result<()> {
+        if values.len() != self.columns.len() {
+            return Err(SqlError::new(
+                "42P16",
+                format!("{clause} must specify exactly one value per partitioning column"),
+            ));
+        }
+        let mut infinite = None;
+        for (v, (_, ty, _)) in values.iter().zip(&self.columns) {
+            if let Some(previous) = infinite.filter(|previous| *previous != v) {
+                let kind = if previous == &Datum::Min {
+                    "MINVALUE"
+                } else {
+                    "MAXVALUE"
+                };
+                return Err(SqlError::new(
+                    "42804",
+                    format!("every bound following {kind} must also be {kind}"),
+                ));
+            }
+            match (ty, v) {
+                (_, Datum::Min | Datum::Max) => infinite = Some(v),
+                (Type::Text, Datum::Text(s)) if !s.contains('\0') => (),
+                (Type::Int4, Datum::Integer(n)) if i32::try_from(*n).is_ok() => (),
+                (Type::Int2, Datum::Integer(n)) if i16::try_from(*n).is_ok() => (),
+                (Type::Int8, Datum::Integer(_)) => (),
+                _ => {
+                    return Err(SqlError::new(
+                        "42804",
+                        "range bound does not match partition key type",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn evaluate(&self, row: &[Value]) -> Result<Vec<Value>> {
+        self.columns
+            .iter()
+            .map(|(i, ty, offset)| match (row.get(*i), ty) {
+                (Some(Value::Null), _) => Ok(Value::Null),
+                (Some(v @ Value::Text(_)), Type::Text) => Ok(v.clone()),
+                (Some(Value::Integer(n)), Type::Int2 | Type::Int4 | Type::Int8) => {
+                    if let Some(offset) = offset {
+                        let sum = i32::try_from(*n)
+                            .ok()
+                            .and_then(|x| x.checked_add(*offset))
+                            .ok_or_else(|| SqlError::new("22003", "integer out of range"))?;
+                        Ok(Value::Integer(sum.into()))
+                    } else {
+                        Ok(Value::Integer(*n))
+                    }
+                }
+                _ => Err(limit("invalid range partition row")),
+            })
+            .collect()
+    }
+
+    // A NULL in any position excludes the row from all non-default ranges.
+    fn tuple(values: &[Value]) -> Option<Vec<Datum>> {
+        values
+            .iter()
+            .map(|v| match v {
+                Value::Integer(n) => Some(Datum::Integer(*n)),
+                Value::Text(s) => Some(Datum::Text(s.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Catalog {
+    pub(super) fn tuple_range(&self, parent: &str) -> bool {
+        self.range_keys
+            .get(parent)
+            .is_some_and(|keys| keys.len() > 1)
+            && !self.partitions.roots.contains_key(parent)
+            && !self.partitions.lists.contains(parent)
+    }
+
+    pub(super) fn tuple_key(&self, parent: &str) -> Result<TupleKey> {
+        let invalid = || SqlError::new("0A000", "unsupported multi-column range partition key");
+        if !self.tuple_range(parent) || self.partitions.children.contains_key(parent) {
+            return Err(invalid());
+        }
+        let root = self.tables.get(parent).ok_or_else(invalid)?;
+        let keys = &self.range_keys[parent];
+        let offsets = self.partitions.range_offsets.get(parent);
+        if offsets.is_some_and(|m| m.is_empty() || m.keys().any(|i| *i >= keys.len())) {
+            return Err(invalid());
+        }
+        let columns = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| {
+                let (slot, col) = root
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .find(|(_, c)| c.name == *key)
+                    .ok_or_else(invalid)?;
+                let offset = offsets.and_then(|m| m.get(&i)).copied();
+                if !matches!(col.ty, Type::Text | Type::Int2 | Type::Int4 | Type::Int8)
+                    || offset.is_some() && col.ty != Type::Int4
+                {
+                    return Err(invalid());
+                }
+                Ok((slot, col.ty, offset))
+            })
+            .collect::<Result<_>>()?;
+        Ok(TupleKey { columns })
+    }
+
+    pub(super) fn partition_key_sql(
+        &self,
+        parent: &str,
+        keys: &[String],
+        definition: bool,
+    ) -> String {
+        let offsets = self.partitions.range_offsets.get(parent);
+        if let [name] = keys {
+            let key = quote(name);
+            if self.partitions.text_keys.get(parent) == Some(&true) {
+                return format!("lower({key})");
+            }
+            if let Some(divisor) = self.partitions.divisors.get(parent) {
+                let expr = format!("({key} % {divisor})");
+                return if definition {
+                    format!("({expr})")
+                } else {
+                    expr
+                };
+            }
+        }
+        keys.iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let key = quote(name);
+                match offsets.and_then(|m| m.get(&i)) {
+                    Some(offset) if definition => format!("(({key} + {offset}))"),
+                    Some(offset) => format!("({key} + {offset})"),
+                    None => key,
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub(super) fn missing_partition(&self, parent: &str, values: &[Value]) -> SqlError {
+        let keys = self.partition_key_sql(parent, &self.range_keys[parent], false);
+        let values = checks::row_values(values);
+        SqlError::new(
+            "23514",
+            format!(r#"no partition of relation "{parent}" found for row"#),
+        )
+        .detail(format!(
+            "Partition key of the failing row contains ({keys}) = ({values})."
+        ))
+    }
+
+    fn tuple_bounds<'a>(
+        &'a self,
+        parent: &str,
+    ) -> impl Iterator<Item = (&'a String, &'a TupleBound)> {
+        self.partitions
+            .tuple_bounds
+            .iter()
+            .filter(move |(child, _)| {
+                self.partitions
+                    .children
+                    .get(*child)
+                    .is_some_and(|(p, ..)| p == parent)
+            })
+    }
+
+    pub(super) fn tuple_child(&self, parent: &str, values: &[Value]) -> Option<&String> {
+        if let Some(tuple) = TupleKey::tuple(values) {
+            if let Some((child, _)) = self
+                .tuple_bounds(parent)
+                .find(|(_, bound)| bound.contains(&tuple))
+            {
+                return Some(child);
+            }
+        }
+        self.default_child(parent)
+    }
+
+    fn check_tuple_bound(
+        &self,
+        parent: &str,
+        name: &str,
+        bound: &TupleBound,
+        key: &TupleKey,
+    ) -> Result<()> {
+        key.check(&bound.lower, "FROM")?;
+        key.check(&bound.upper, "TO")?;
+        if bound.lower >= bound.upper {
+            return Err(SqlError::new(
+                "42P17",
+                "empty range bound specified for partition",
+            ));
+        }
+        for (other, b) in self.tuple_bounds(parent) {
+            if other != name && b.lower < bound.upper && bound.lower < b.upper {
+                return Err(SqlError::new(
+                    "42P17",
+                    format!(r#"partition "{name}" would overlap partition "{other}""#),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn add_tuple_child(
+        &mut self,
+        name: &str,
+        parents: &[String],
+        bound: TupleBound,
+    ) -> Result<()> {
+        let [parent] = parents else {
+            return Err(limit("missing partition parent"));
+        };
+        let key = self.tuple_key(parent)?;
+        self.check_tuple_bound(parent, name, &bound, &key)?;
+        if let Some(default) = self.default_child(parent) {
+            for row in self.tables[default].rows.iter() {
+                if TupleKey::tuple(&key.evaluate(row)?).is_some_and(|t| bound.contains(&t)) {
+                    return Err(SqlError::new(
+                        "23514",
+                        format!(
+                            r#"updated partition constraint for default partition "{default}" would be violated by some row"#
+                        ),
+                    ));
+                }
+            }
+        }
+        self.partitions.tuple_bounds.insert(name.into(), bound);
+        self.partitions
+            .children
+            .insert(name.into(), (parent.clone(), 0, 0));
+        Ok(())
+    }
+
+    pub(super) fn validate_tuple_metadata(&self) -> Result<()> {
+        for parent in self.partitions.range_offsets.keys() {
+            self.tuple_key(parent)?;
+        }
+        for name in self.partitions.tuple_bounds.keys() {
+            if self.partitions.defaults.contains(name)
+                || !matches!(self.partitions.children.get(name),Some((parent,0,0)) if self.tuple_range(parent))
+            {
+                return Err(limit("invalid tuple partition bound"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_tuple_child(&self, name: &str, parent: &str) -> Result<()> {
+        let key = self.tuple_key(parent)?;
+        let invalid = || limit("invalid multi-column range partition");
+        let leaf = self.tables.get(name).ok_or_else(invalid)?;
+        let root = &self.tables[parent];
+        if self.partitioned(name)
+            || !leaf.inherited_slots.is_empty()
+            || !matches!(leaf.parents.as_slice(),[p] if p==parent)
+            || leaf.columns.len() != root.columns.len()
+            || leaf
+                .columns
+                .iter()
+                .zip(&root.columns)
+                .any(|(a, b)| a.name != b.name || a.ty != b.ty)
+        {
+            return Err(invalid());
+        }
+        if self.partitions.defaults.contains(name) {
+            if self.default_child(parent).is_none_or(|n| n != name) {
+                return Err(invalid());
+            }
+        } else {
+            self.check_tuple_bound(
+                parent,
+                name,
+                self.partitions.tuple_bounds.get(name).ok_or_else(invalid)?,
+                &key,
+            )?;
+        }
+        for row in leaf.rows.iter() {
+            if self
+                .tuple_child(parent, &key.evaluate(row)?)
+                .is_none_or(|n| n != name)
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}

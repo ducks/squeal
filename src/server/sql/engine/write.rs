@@ -382,12 +382,13 @@ fn prepare_bound(
                 .children
                 .get(p)
                 .map_or(p, |(root, ..)| root);
-            !catalog.partitions.text_keys.contains_key(root)
+            !catalog.partitions.text_keys.contains_key(root) && !catalog.tuple_range(root)
         })
     {
         return Err(SqlError::new("0A000", "partition writes are not supported"));
     }
     if catalog.partitioned(&name.name)
+        && !catalog.tuple_range(&name.name)
         && (!catalog
             .partitions
             .children
@@ -1413,7 +1414,7 @@ impl PreparedInsert {
                     }
                 }
                 checks::enforce(&self.check_plan, &row, &self.target.name)?;
-                catalog.check_text_leaf(&self.target.name, &row)?;
+                catalog.check_partition_leaf(&self.target.name, &row)?;
                 if let Some((key, nulls_equal)) = &arbiter {
                     let target = table(catalog, &self.target)?;
                     if let Some(i) = target.rows.iter().position(|old| {

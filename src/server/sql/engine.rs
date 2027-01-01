@@ -86,6 +86,7 @@ mod range_partition;
 mod table_like;
 #[cfg(test)]
 mod trigram_tests;
+mod tuple_range;
 #[cfg(test)]
 mod unaccent_tests;
 mod vacuum;
@@ -2143,6 +2144,8 @@ pub(super) fn execute_from(
             let mut list_bound = false;
             let mut default_bound = false;
             let mut range_bound = None;
+            let mut tuple_bound = None;
+            let mut range_offsets = BTreeMap::new();
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut unlogged = false;
@@ -2160,6 +2163,8 @@ pub(super) fn execute_from(
                         }
                         hash_ops = options.hash_ops;
                         range_bound = options.range_bound;
+                        tuple_bound = options.tuple_bound;
+                        range_offsets = options.range_offsets;
                         list_key = options.list_key;
                         list_divisor = options.list_divisor;
                         list_lower = options.list_lower;
@@ -2590,6 +2595,12 @@ pub(super) fn execute_from(
                     }
                     catalog.partitions.lists.insert(name.clone());
                 }
+                if !range_offsets.is_empty() {
+                    catalog
+                        .partitions
+                        .range_offsets
+                        .insert(name.clone(), range_offsets);
+                }
                 catalog.range_keys.insert(name.clone(), range_keys);
             }
             if default_bound {
@@ -2607,6 +2618,10 @@ pub(super) fn execute_from(
             }
             if let Some(bound) = &text_bound {
                 catalog.add_text_child(&name, &parents, bound)?;
+            }
+            let tuple_child = tuple_bound.is_some();
+            if let Some(bound) = tuple_bound {
+                catalog.add_tuple_child(&name, &parents, bound)?;
             }
             if let Some(bound) = range_bound {
                 catalog.add_range_child(&name, &parents, bound, list_bound)?;
@@ -2671,7 +2686,7 @@ pub(super) fn execute_from(
                         .local = local_required.contains(&created.columns[i].name);
                 }
             }
-            if range_bound.is_some() || default_bound || text_bound.is_some() {
+            if tuple_child || range_bound.is_some() || default_bound || text_bound.is_some() {
                 catalog.inherit_partition_key(&name, context)?;
                 return Ok(Output::command(tag));
             }

@@ -188,6 +188,23 @@ impl Catalog {
             + self.foreign.bytes()
             + self
                 .partitions
+                .tuple_bounds
+                .iter()
+                .map(|(n, b)| n.len() + size_of::<String>() + b.bytes())
+                .sum::<usize>()
+            + self
+                .partitions
+                .range_offsets
+                .iter()
+                .map(|(n, m)| {
+                    n.len()
+                        + size_of::<String>()
+                        + std::mem::size_of_val(m)
+                        + m.len() * size_of::<(usize, i32)>()
+                })
+                .sum::<usize>()
+            + self
+                .partitions
                 .text_keys
                 .keys()
                 .map(|name| name.len() + size_of::<String>() + 1)

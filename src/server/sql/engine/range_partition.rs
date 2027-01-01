@@ -50,7 +50,7 @@ impl Catalog {
         Ok(())
     }
 
-    fn default_child(&self, parent: &str) -> Option<&String> {
+    pub(super) fn default_child(&self, parent: &str) -> Option<&String> {
         self.partitions.defaults.iter().find(|n| {
             self.partitions
                 .children
@@ -62,7 +62,11 @@ impl Catalog {
         let [parent] = parents else {
             return Err(limit("missing default partition parent"));
         };
-        self.range_key(parent)?;
+        if self.tuple_range(parent) {
+            self.tuple_key(parent)?;
+        } else {
+            self.range_key(parent)?;
+        }
         if self.default_child(parent).is_some() {
             return Err(SqlError::new("42P17", "default partition already exists"));
         }
@@ -169,10 +173,24 @@ impl Catalog {
         Ok(())
     }
 
-    pub(super) fn check_text_leaf(&self, name: &str, row: &[Value]) -> Result<()> {
+    pub(super) fn check_partition_leaf(&self, name: &str, row: &[Value]) -> Result<()> {
         let Some((parent, start, end)) = self.partitions.children.get(name) else {
             return Ok(());
         };
+        if self.tuple_range(parent) {
+            let key = self.tuple_key(parent)?;
+            if self
+                .tuple_child(parent, &key.evaluate(row)?)
+                .is_some_and(|n| n == name)
+            {
+                return Ok(());
+            }
+            return Err(SqlError::new(
+                "23514",
+                format!(r#"new row for relation "{name}" violates partition constraint"#),
+            )
+            .detail(checks::failing_row(row)));
+        }
         let (root, branch) = match self.partitions.children.get(parent) {
             Some((root, ..)) => (root, parent.as_str()),
             None => (parent, name),
@@ -296,6 +314,12 @@ impl Catalog {
                 "partition bound is incompatible with partitioning method",
             ));
         }
+        if self.tuple_range(parent) {
+            return Err(SqlError::new(
+                "42P16",
+                "FROM must specify exactly one value per partitioning column",
+            ));
+        }
         let key = self.check_range(name, parent, lower, upper)?;
         if let Some(default) = self.default_child(parent) {
             if self.tables[default].rows.iter().any(|r| {
@@ -322,6 +346,9 @@ impl Catalog {
         lower: i64,
         upper: i64,
     ) -> Result<()> {
+        if self.tuple_range(parent) {
+            return self.validate_tuple_child(name, parent);
+        }
         let default = self.partitions.defaults.contains(name);
         let key = if default {
             if self.default_child(parent).is_none_or(|d| d != name)
@@ -414,7 +441,15 @@ impl Catalog {
         returning: bool,
     ) -> Result<usize> {
         let mut inserted = 0;
-        let key = self.range_key(parent)?;
+        let tuple = self
+            .tuple_range(parent)
+            .then(|| self.tuple_key(parent))
+            .transpose()?;
+        let key = if tuple.is_none() {
+            Some(self.range_key(parent)?)
+        } else {
+            None
+        };
         let routes = self
             .partitions
             .children
@@ -426,25 +461,34 @@ impl Catalog {
             .collect::<BTreeMap<_, _>>();
         let mut batches = BTreeMap::<&String, Vec<Vec<Value>>>::new();
         for row in rows {
-            let missing = || {
-                SqlError::new(
-                    "23514",
-                    format!("no partition of relation \"{parent}\" found for row"),
-                )
-            };
-            let name = if self.partitions.text_keys.contains_key(parent) {
-                self.text_child(parent, &row[key])
+            let name = if let Some(tuple) = &tuple {
+                let values = tuple.evaluate(&row)?;
+                self.tuple_child(parent, &values)
+                    .ok_or_else(|| self.missing_partition(parent, &values))?
             } else {
-                match self.partition_value(parent, row.get(key)) {
-                    Some(n) => routes
-                        .range(..=n)
-                        .next_back()
-                        .and_then(|(_, (end, name))| (n < *end).then_some(*name)),
-                    _ => None,
+                let key = key.expect("scalar partition key");
+                if self.partitions.text_keys.contains_key(parent) {
+                    self.text_child(parent, &row[key])
+                } else {
+                    match self.partition_value(parent, row.get(key)) {
+                        Some(n) => routes
+                            .range(..=n)
+                            .next_back()
+                            .and_then(|(_, (end, name))| (n < *end).then_some(*name)),
+                        _ => None,
+                    }
+                    .or_else(|| self.default_child(parent))
                 }
-                .or_else(|| self.default_child(parent))
-            }
-            .ok_or_else(missing)?;
+                .ok_or_else(|| {
+                    let value = if self.partitions.text_keys.contains_key(parent) {
+                        self.text_value(parent, &row[key]).map(Value::Text)
+                    } else {
+                        self.partition_value(parent, row.get(key))
+                            .map(Value::Integer)
+                    };
+                    self.missing_partition(parent, &[value.unwrap_or(Value::Null)])
+                })?
+            };
             let leaf = &self.tables[name];
             let row = if leaf.inherited_slots.is_empty() {
                 row

@@ -106,6 +106,8 @@ pub(super) fn execute(
         catalog.partitions.roots.remove(name);
         catalog.partitions.lists.remove(name);
         catalog.partitions.divisors.remove(name);
+        catalog.partitions.range_offsets.remove(name);
+        catalog.partitions.tuple_bounds.remove(name);
         catalog.partitions.text_keys.remove(name);
         catalog.partitions.text_bounds.remove(name);
         catalog.partitions.defaults.remove(name);

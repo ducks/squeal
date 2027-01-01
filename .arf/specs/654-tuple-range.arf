@@ -1,0 +1,15 @@
+what = "Route multi-column RANGE inserts and enforce direct partition bounds."
+why = "The pinned insert regression combines text with an integer expression and tests defaults, NULLs and missing routes."
+how = "Store typed tuple bounds, evaluate checked addition, compare keys lexicographically and validate restored rows."
+backup = "Reject incompatible keys, bounds and unsupported nesting explicitly."
+[context]
+id = "654-tuple-range"
+status = "complete"
+branch = "feat/tuple-range-654"
+depends_on = ["653-container-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/partitioning/partbounds.c"]
+acceptance = ["Compare routing, errors, scan order, atomicity and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/tuple_range.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/TUPLE-RANGE.md"]
