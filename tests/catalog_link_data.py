@@ -51,6 +51,9 @@ def extract(client):
     _, keys = get("SELECT * FROM pg_get_catalog_foreign_keys()")
     links = [f'SELECT {cols[1:-1]}::oid FROM {fk}' for fk, cols, pk, *_ in keys
              if fk in targets and pk == 'pg_proc']
+    # Prefix operators created after initdb can reference factorial. The
+    # bootstrap operator inventory has no remaining operator for this routine.
+    links.append("SELECT 'pg_catalog.factorial(bigint)'::regprocedure::oid")
     predicates = {
         'pg_authid': 'WHERE oid <> 10',
         'pg_proc': f"""WHERE oid IN (WITH RECURSIVE dependencies(oid) AS (

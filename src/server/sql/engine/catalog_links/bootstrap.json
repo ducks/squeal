@@ -1210,6 +1210,7 @@
 ["1356", "timetz_ge", "11", "16", "2", "timetz_ge", "i", "t", "f", "s", "f", "f", "t", "1266 1266", "12", "0", "0", null, null, null, null, null, null, "10", "1", "0", "0"],
 ["1357", "timetz_gt", "11", "16", "2", "timetz_gt", "i", "t", "f", "s", "f", "f", "t", "1266 1266", "12", "0", "0", null, null, null, null, null, null, "10", "1", "0", "0"],
 ["1358", "timetz_cmp", "11", "23", "2", "timetz_cmp", "i", "t", "f", "s", "f", "f", "t", "1266 1266", "12", "0", "0", null, null, null, null, null, null, "10", "1", "0", "0"],
+["1376", "factorial", "11", "1700", "1", "numeric_fac", "i", "t", "f", "s", "f", "f", "f", "20", "12", "0", "0", null, null, null, null, null, null, "10", "1", "0", "0"],
 ["1422", "box_add", "11", "603", "2", "box_add", "i", "t", "f", "s", "f", "f", "f", "603 600", "12", "0", "0", null, null, null, null, null, null, "10", "1", "0", "0"],
 ["1423", "box_sub", "11", "603", "2", "box_sub", "i", "t", "f", "s", "f", "f", "f", "603 600", "12", "0", "0", null, null, null, null, null, null, "10", "1", "0", "0"],
 ["1424", "box_mul", "11", "603", "2", "box_mul", "i", "t", "f", "s", "f", "f", "f", "603 600", "12", "0", "0", null, null, null, null, null, null, "10", "1", "0", "0"],

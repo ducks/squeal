@@ -616,6 +616,7 @@ pub(super) const BUILTINS: &[(i64, i64, &str)] = &[
     (1255, 1358, "less-equal-greater"),
     (1255, 1364, "planner support for textregexeq"),
     (1255, 1370, "convert time to interval"),
+    (1255, 1376, "factorial"),
     (1255, 1389, "finite timestamp?"),
     (1255, 1394, "absolute value"),
     (1255, 1395, "absolute value"),
