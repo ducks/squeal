@@ -448,6 +448,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/mixed_joins.py
 	python3 tests/partition_keys.py
 	python3 tests/tuple_range.py
+	python3 tests/returning_loop.py
 	python3 tests/conditional_drop.py
 	python3 tests/drop_signatures.py
 	python3 tests/catalog_drops.py

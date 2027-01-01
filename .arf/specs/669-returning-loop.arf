@@ -1,0 +1,15 @@
+what = "Bind INSERT RETURNING ctid and bounded procedural INSERT loops with EXIT WHEN."
+why = "The BRIN regressions use a TID variable and stop inserting as soon as a new heap page is reached."
+how = "Project the real staged heap location from INSERT, bind a scalar loop target and evaluate the exit predicate after each successful write."
+backup = "Reject partitioned routing, conflicts and unsupported block commands. Discard partial changes on errors and iteration limits."
+[context]
+id = "669-returning-loop"
+status = "complete"
+branch = "feat/returning-loop-669"
+depends_on = ["656-oidjoins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/brin_bloom.sql","src/pl/plpgsql/src/pl_exec.c"]
+acceptance = ["Compare real returned tuple locations across inserts, rollback and restart.","Test bounded DO loops and atomic failure."]
+validation = ["python3 tests/returning_loop.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/RETURNING-LOOP.md"]

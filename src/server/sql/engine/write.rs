@@ -29,12 +29,17 @@ struct InsertState {
     affected: BTreeSet<usize>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Returning {
+    Column(usize),
+    Ctid,
+}
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
     queries: Option<Box<mutation::WriteQueries>>,
     conflict: Option<Box<Conflict>>,
     copy_from: Option<Box<CopyPlan>>,
-    returning: Vec<usize>,
+    returning: Vec<Returning>,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
     not_null_names: Option<BTreeMap<usize, String>>,
@@ -970,9 +975,14 @@ impl PreparedInsert {
                 return Err(limit("RETURNING column limit exceeded"));
             }
             let Some(name) = name else {
-                self.returning.extend(0..self.schema.len());
+                self.returning
+                    .extend((0..self.schema.len()).map(Returning::Column));
                 continue;
             };
+            if name == "ctid" && self.schema.iter().all(|(column, _)| column != name) {
+                self.returning.push(Returning::Ctid);
+                continue;
+            }
             let index = self
                 .schema
                 .iter()
@@ -980,7 +990,7 @@ impl PreparedInsert {
                 .ok_or_else(|| {
                     SqlError::new("42703", format!("column \"{name}\" does not exist"))
                 })?;
-            self.returning.push(index);
+            self.returning.push(Returning::Column(index));
         }
         Ok(self)
     }
@@ -988,10 +998,13 @@ impl PreparedInsert {
     pub fn describe(&self) -> Vec<Column> {
         self.returning
             .iter()
-            .map(|&i| Column {
-                qualifier: None,
-                name: self.schema[i].0.clone(),
-                ty: self.schema[i].1,
+            .map(|&item| match item {
+                Returning::Column(i) => Column {
+                    qualifier: None,
+                    name: self.schema[i].0.clone(),
+                    ty: self.schema[i].1,
+                },
+                Returning::Ctid => heap::system_column(None),
             })
             .collect()
     }
@@ -1037,6 +1050,17 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
+        if self.returning.contains(&Returning::Ctid)
+            && (self.conflict.is_some()
+                || catalog.partitioned(&self.target.name)
+                || !target.rules.is_empty()
+                || !target.triggers.is_empty())
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "RETURNING ctid requires a plain INSERT without rules, triggers or partition routing",
+            ));
+        }
         if self.copy_from.is_none()
             && rules::suppress(
                 target,
@@ -1298,12 +1322,12 @@ impl PreparedInsert {
         let conflict_update = match self.conflict.as_deref() {
             Some(Conflict::Update(_, assignments, filter, alias)) => {
                 let returning = self
-                    .returning
-                    .iter()
-                    .map(|&i| {
+                    .describe()
+                    .into_iter()
+                    .map(|column| {
                         (
                             Expr {
-                                kind: ExprKind::Column(None, self.schema[i].0.clone()),
+                                kind: ExprKind::Column(None, column.name),
                                 position: 1,
                             },
                             None,
@@ -1479,12 +1503,28 @@ impl PreparedInsert {
         if !self.returning.is_empty() {
             output.columns = columns;
             let mut retained = 0;
+            let destination = table(catalog, &self.target)?;
+            let mut layout = self
+                .returning
+                .contains(&Returning::Ctid)
+                .then(|| destination.layout().into_owned());
             for row in &mut staged {
+                // Use the same heap allocator and stored row image as publication.
+                let tid = layout.as_mut().map(|heap| {
+                    heap.allocate(&destination.columns, row, destination.options.as_deref())
+                });
                 generation.project(row, true)?;
                 let mut projected = Vec::with_capacity(self.returning.len());
-                for &i in &self.returning {
-                    retained = budget(retained, row[i].bytes() + std::mem::size_of::<Value>())?;
-                    projected.push(row[i].clone());
+                for &item in &self.returning {
+                    let value = match item {
+                        Returning::Column(i) => row[i].clone(),
+                        Returning::Ctid => {
+                            let (block, offset) = tid.expect("requested tuple location");
+                            Value::Tid(block, offset)
+                        }
+                    };
+                    retained = budget(retained, value.bytes() + std::mem::size_of::<Value>())?;
+                    projected.push(value);
                 }
                 generation.clear_virtual(row);
                 output.rows.push(projected);
