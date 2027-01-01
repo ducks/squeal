@@ -18,7 +18,7 @@ impl Definition {
             + self.name.len()
             + self.update_column.len()
             + match &self.when {
-                TriggerWhen::Events { .. } => 0,
+                TriggerWhen::Events { .. } | TriggerWhen::AfterInsertStatement => 0,
                 TriggerWhen::Truncate { args, .. } => {
                     args.iter().map(|a| a.len() + size_of::<String>()).sum()
                 }
@@ -31,7 +31,9 @@ impl Definition {
 
     fn field(&self, table: &Table) -> Result<usize> {
         let (name, values) = match &self.when {
-            TriggerWhen::Events { .. } | TriggerWhen::Truncate { .. } => {
+            TriggerWhen::AfterInsertStatement
+            | TriggerWhen::Events { .. }
+            | TriggerWhen::Truncate { .. } => {
                 return Err(limit("trigger has no field"));
             }
             TriggerWhen::NotNull(name) => (name, None),
@@ -73,6 +75,13 @@ pub(super) fn validate(catalog: &Catalog, table: &Table) -> Result<()> {
                 .is_none_or(|d| d.sql.is_some() || d.event)
         {
             return Err(limit("invalid stored trigger identity or order"));
+        }
+        if matches!(trigger.when, TriggerWhen::AfterInsertStatement) {
+            if !trigger.update_column.is_empty() {
+                return Err(limit("invalid statement trigger column"));
+            }
+            previous = Some(&trigger.name);
+            continue;
         }
         if let TriggerWhen::Truncate { args, .. } = &trigger.when {
             if !trigger.update_column.is_empty()
@@ -238,7 +247,10 @@ pub(super) fn retain(
     after: bool,
 ) -> Result<bool> {
     for trigger in &table.triggers {
-        if matches!(trigger.when, TriggerWhen::Truncate { .. }) {
+        if matches!(
+            trigger.when,
+            TriggerWhen::Truncate { .. } | TriggerWhen::AfterInsertStatement
+        ) {
             continue;
         }
         if let TriggerWhen::Events {
@@ -315,6 +327,99 @@ pub(super) fn retain(
         }
     }
     Ok(true)
+}
+
+pub(super) fn has_statement(table: &Table) -> bool {
+    table
+        .triggers
+        .iter()
+        .any(|t| matches!(t.when, TriggerWhen::AfterInsertStatement))
+}
+
+pub(super) fn progress_view(rows: Vec<Vec<Value>>) -> Table {
+    column_catalogs::relation(
+        "pg_stat_progress_copy",
+        &[
+            ("pid", Type::Int4),
+            ("datid", Type::Oid),
+            ("datname", Type::Name),
+            ("relid", Type::Oid),
+            ("command", Type::Text),
+            ("type", Type::Text),
+            ("bytes_processed", Type::Int8),
+            ("bytes_total", Type::Int8),
+            ("tuples_processed", Type::Int8),
+            ("tuples_excluded", Type::Int8),
+            ("tuples_skipped", Type::Int8),
+        ],
+        rows,
+    )
+}
+
+impl Catalog {
+    // PostgreSQL holds the first backend activity snapshot until transaction end.
+    pub(crate) fn with_copy_progress(
+        &self,
+        select: &crate::sql::parser::Select,
+        context: EvaluationContext,
+        rows: &[Vec<Value>],
+    ) -> Option<Self> {
+        if !select.sources.iter().any(|source| matches!(source, crate::sql::parser::Source::Table(n, _) if n.catalog_visible() && n.name == "pg_stat_progress_copy")) {
+            return None;
+        }
+        let visible = context.txid.map_or(rows, |tx| {
+            tx.copy_progress.get_or_init(|| rows.to_vec()).as_slice()
+        });
+        let mut snapshot = self.clone();
+        snapshot
+            .column_catalogs
+            .retain("pg_stat_progress_copy", &progress_view(visible.to_vec()));
+        Some(snapshot)
+    }
+}
+
+pub(super) fn after_statement(
+    catalog: &Catalog,
+    name: &str,
+    progress: Option<(crate::sql::copy_input::CopyProgress, usize)>,
+    context: EvaluationContext,
+) -> Result<()> {
+    let rows = progress
+        .into_iter()
+        .map(|(p, count)| {
+            vec![
+                Value::Integer(context.backend_pid.into()),
+                Value::Integer(catalog.database_oid.into()),
+                Value::Text(catalog.database_name.clone()),
+                Value::Integer(catalog.relation_oids[name].into()),
+                Value::Text("COPY FROM".into()),
+                Value::Text(if p.file { "FILE" } else { "PIPE" }.into()),
+                Value::Integer(p.bytes as i64),
+                Value::Integer(p.total as i64),
+                Value::Integer(count as i64),
+                Value::Integer(p.excluded as i64),
+                Value::Integer(p.skipped as i64),
+            ]
+        })
+        .collect::<Vec<_>>();
+    for trigger in &catalog.tables[name].triggers {
+        if !matches!(trigger.when, TriggerWhen::AfterInsertStatement) {
+            continue;
+        }
+        let function = &catalog.routines.definitions[&trigger.function];
+        let program = crate::sql::plpgsql::Program::compile(&function.body)?;
+        program.invoke_statement(context, |select| {
+            let snapshot = catalog.with_copy_progress(&select, context, &rows);
+            let plan = prepare_select_with_parameters_with_context(
+                select,
+                snapshot.as_ref().unwrap_or(catalog),
+                &[],
+                context.into(),
+            )?;
+            plan.execute_with_context(&[], context)
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

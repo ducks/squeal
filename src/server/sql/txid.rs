@@ -90,6 +90,7 @@ pub struct Transaction {
     pub(super) random: Option<std::sync::Arc<super::random_stream::Stream>>,
     id: OnceLock<i64>,
     local_id: OnceLock<u64>,
+    pub(super) copy_progress: OnceLock<Vec<Vec<Value>>>,
     notices: Mutex<Vec<SqlError>>,
     copy_boundaries: Mutex<Option<Vec<usize>>>,
 }

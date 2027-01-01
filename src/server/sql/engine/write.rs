@@ -939,7 +939,7 @@ impl PreparedInsert {
         }
         if self.conflict.is_none()
             && target.triggers.is_empty()
-            && !self.copy_from.as_ref().is_some_and(|c| c.filter.is_some())
+            && self.copy_from.as_ref().is_none_or(|c| c.filter.is_none())
             && self.rows.len() + self.projected.len()
                 > MAX_TABLE_ROWS.saturating_sub(target.rows.len())
         {
@@ -948,7 +948,24 @@ impl PreparedInsert {
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
         effects::preflight(&self.rows, values, context)?;
-        self.execute_validated(catalog, values, context, allocate)
+        if !triggers::has_statement(target) {
+            return self.execute_validated(catalog, values, context, allocate, &mut None);
+        }
+        if self.conflict.is_some() || context.role_oid.is_some_and(|role| role != 10) {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported statement trigger execution context",
+            ));
+        }
+        let name = self.target.name.clone();
+        // The statement and any work observed by its triggers publish together.
+        let mut candidate = catalog.clone();
+        let mut progress = None;
+        let output =
+            self.execute_validated(&mut candidate, values, context, allocate, &mut progress)?;
+        triggers::after_statement(&candidate, &name, progress, context)?;
+        *catalog = candidate;
+        Ok(output)
     }
 
     pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
@@ -995,6 +1012,7 @@ impl PreparedInsert {
         values: &[Value],
         context: EvaluationContext,
         allocate: &mut effects::Allocator<'_>,
+        progress: &mut Option<(CopyProgress, usize)>,
     ) -> Result<Output> {
         let relations = catalog.relation_names();
         let exclusion_context = context;
@@ -1255,6 +1273,10 @@ impl PreparedInsert {
         } else {
             staged.len()
         };
+        *progress = self
+            .copy_from
+            .as_ref()
+            .map(|copy| (copy.progress.clone(), count));
         output.tag = if self.copy_from.is_some() {
             format!("COPY {count}")
         } else {

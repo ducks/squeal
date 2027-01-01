@@ -7,6 +7,7 @@ pub(super) const NAMES: &[&str] = &[
     "pg_config",
     "pg_timezone_names",
     "pg_timezone_abbrevs",
+    "pg_stat_progress_copy",
     "pg_stat_slru",
     "pg_stat_wal",
     "pg_settings",

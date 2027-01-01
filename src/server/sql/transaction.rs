@@ -1267,9 +1267,9 @@ impl Session {
                             Ok(output)
                         });
                     let messages = tx.identity.take_notices();
-                    if self.settings.allows_notice() {
-                        self.notices.extend(messages);
-                    }
+                    let notices = self.settings.allows_notice();
+                    self.notices
+                        .extend(messages.into_iter().filter(|n| n.info || notices));
                     // The transaction owns the database lock through publication.
                     // An INSERT error rolls back rows but still consumes its defaults.
                     let result = publish_sequences(&mut tx.committed, changes).and(result);
@@ -1518,7 +1518,9 @@ impl Session {
         let prepare = |catalog: &Catalog| {
             super::encoding::convert(&[], &encoding)?;
             if options.freeze {
-                let message = if catalog.partitioned(&name.name) {
+                let message = if catalog.is_foreign_table(&name.name) {
+                    "cannot perform COPY FREEZE on a foreign table"
+                } else if catalog.partitioned(&name.name) {
                     "cannot perform COPY FREEZE on a partitioned table"
                 } else {
                     "COPY FREEZE is unsupported"
@@ -2184,6 +2186,8 @@ impl Session {
                 Some(catalog.with_runtime_stats()?)
             }else{None};
             let catalog = runtime.as_ref().unwrap_or(catalog);
+            let progress = catalog.with_copy_progress(&select, context, &[]);
+            let catalog = progress.as_ref().unwrap_or(catalog);
             let planner_catalog=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_settings" && n.catalog_visible())){
                 Some(catalog.with_planner_settings(self.settings.planner_rows()?))
             }else{None};

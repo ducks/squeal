@@ -39,6 +39,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_config", 12130),
     ("pg_timezone_names", 12126),
     ("pg_timezone_abbrevs", 12122),
+    ("pg_stat_progress_copy", 12333),
     ("pg_stat_slru", 12236),
     ("pg_stat_wal", 12305),
     ("pg_settings", 12104),

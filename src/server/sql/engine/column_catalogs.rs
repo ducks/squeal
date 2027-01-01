@@ -54,6 +54,7 @@ pub(super) struct ColumnCatalogs {
     settings: Option<Box<Table>>,
     zones: Option<Box<Table>>,
     abbrevs: Option<Box<Table>>,
+    copy_progress: CachedTable,
     wal: Option<Box<Table>>,
     slru: Option<Box<Table>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
@@ -179,6 +180,9 @@ impl ColumnCatalogs {
             }
             "pg_timezone_names" => return self.zones.as_deref().map(Ok),
             "pg_timezone_abbrevs" => return self.abbrevs.as_deref().map(Ok),
+            "pg_stat_progress_copy" => self
+                .copy_progress
+                .get_or_init(|| Ok(Box::new(triggers::progress_view(Vec::new())))),
             "pg_stat_wal" => return self.wal.as_deref().map(Ok),
             "pg_stat_slru" => return self.slru.as_deref().map(Ok),
             "pg_settings" => return self.settings.as_deref().map(Ok),
@@ -259,6 +263,7 @@ impl ColumnCatalogs {
 
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         let slot = match name {
+            "pg_stat_progress_copy" => &mut self.copy_progress,
             "pg_tablespace" => &mut self.spaces,
             "pg_roles" => &mut self.roles,
             "pg_rewrite" => &mut self.rewrite,

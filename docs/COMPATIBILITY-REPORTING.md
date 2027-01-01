@@ -2,14 +2,14 @@
 
 ## In-memory SQL compatibility
 
-At 8b4560dc, Squeal passed **125 of 235** unchanged PostgreSQL 18.7
-files in memory. All 125 files from [milestone 630](../evidence/milestones/630-reentrant-stats.json)
-still pass, including [stats_import](REENTRANT-STATS.md).
-Reaching 202 requires 77 more files.
+At d3d3de07, Squeal passed **126 of 235** unchanged PostgreSQL 18.7
+files in memory. All 125 files from [milestone 634](../evidence/milestones/634-copy-roundtrip.json)
+still pass. [COPY progress and statement triggers](COPY-PROGRESS.md)
+completed the copy file. Reaching 202 requires 76 more files.
 
-The release run returned pg_regress exit 1 with 108 output mismatches.
-Of the 127 raw matches, collate.icu.utf8 skipped its checks and
-select_distinct_on depends on a failed create_index. Three files failed
+The release run returned pg_regress exit 1 with 107 output mismatches.
+Of the 128 raw matches, collate.icu.utf8 skipped its checks and
+select_distinct_on depends on a failed create_index. Two files failed
 directly and 107 were blocked. Both engines independently passed all
 89 standalone files. Squeal passed setup alone. The separate
 [btree_gin suite](SCALAR-GIN.md) retained 28 of 30 unchanged contrib passes.
@@ -17,21 +17,16 @@ directly and 107 were blocked. Both engines independently passed all
 The table counts added and removed lines in each diff. Only complete
 files with satisfied prerequisites count toward the score.
 
-| File | Milestone 630 | [Milestone 634](../evidence/milestones/634-copy-roundtrip.json) |
+| File | Milestone 634 | [Milestone 642](../evidence/milestones/642-copy-progress.json) |
 | --- | ---: | ---: |
 | stats_import | 0 | 0 |
-| copy | 208 | 96 |
-| insert | 1,061 | 1,061 |
-| insert_conflict | 614 | 614 |
+| copy | 96 | 0 |
+| insert | 1,061 | 1,044 |
+| insert_conflict | 614 | 588 |
 
 Three fresh runs with test_setup produced the same copy output as the
-full schedule. [Temporary table CSV transfers](COPY-TEMP-ROUNDTRIP.md)
-and [header checks](COPY-MATCH.md) now match the tested cases. The first
-difference is an attempt to attach a partition with columns in a
-different order. The copy file still fails and receives no credit.
-
-Integrated checks passed with 511 Rust tests, six ignored Rust tests,
-26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
+full schedule. Integrated checks passed with 512 Rust tests, six ignored
+Rust tests, 26 Python unit tests, 2,108 SQL comparisons and 205 storage tests.
 
 Even a score of 235/235 would establish only the behavior exercised by
 this schedule and configuration. For example, two writers can pass
@@ -40,7 +35,7 @@ under Squeal's [serialized transactions](TRANSACTIONS.md). Concurrency,
 [storage recovery](STORAGE.md), extensions and [performance](POSTGRES-BENCHMARK.md)
 each need independent evidence.
 
-The [recorded evidence](../evidence/milestones/613-restore-relation-stats.json) includes the commands, complete pass lists,
+The [recorded evidence](../evidence/milestones/642-copy-progress.json) includes the commands, complete pass lists,
 source pin, revision and checksums. In-memory runs establish no crash recovery,
 durability, isolation or operational readiness.
 
