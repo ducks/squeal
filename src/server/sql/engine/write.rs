@@ -1582,9 +1582,19 @@ impl PreparedInsert {
         let new_layout = (table.heap.is_none() && table.tracks_storage() && !staged.is_empty())
             .then(|| Box::new(table.layout().into_owned()));
         if table.heap.is_some() || new_layout.is_some() {
+            // An append can close at most one reserved page per input row.
+            let per_row = if table
+                .options
+                .as_deref()
+                .is_some_and(|s| s.fillfactor() < 100)
+            {
+                8 + 64
+            } else {
+                8
+            };
             available = available
                 .checked_sub(
-                    staged.len() * 8 + new_layout.as_deref().map_or(0, heap::Layout::bytes),
+                    staged.len() * per_row + new_layout.as_deref().map_or(0, heap::Layout::bytes),
                 )
                 .ok_or_else(|| limit("tuple directory memory limit exceeded"))?;
         }
