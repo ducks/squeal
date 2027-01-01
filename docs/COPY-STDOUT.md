@@ -12,9 +12,9 @@ from the executor's materialized SELECT result. The existing 8 MiB
 serialization limit applies per record and to complete scratch files.
 
 Text format uses tab separators, backslash escaping and `\N` for SQL NULL.
-CSV supports HEADER and FORCE_QUOTE in modern and legacy syntax. The named
-encoding or active client encoding applies after escaping. File output still
-requires a CSV query and an authorized scratch path.
+CSV supports HEADER, FORCE_QUOTE, QUOTE and ESCAPE in modern and legacy
+syntax. The named encoding or active client encoding applies after escaping.
+File output shares the encoder and requires an authorized scratch path.
 
 The export holds the existing catalog lock through the transfer. This
 supports FOR UPDATE for direct column projections of a single table,
@@ -24,7 +24,7 @@ with coarser locking than PostgreSQL. Binary COPY is unsupported.
 
 After building the server, run `python3 tests/copy_stdout.py`,
 `python3 tests/copy_export.py` and `python3 tests/copy_roundtrip.py` in the
-Nix shell. PostgreSQL 18.7 matched 39 raw wire and psql comparisons,
-14 existing CSV export checks and 15 encoding round-trip observations.
+Nix shell. PostgreSQL 18.7 matched 45 raw wire and psql comparisons,
+32 file export checks and 15 encoding round-trip observations.
 The unchanged copyselect.sql fixture still requires JOIN USING and
 multi-command simple queries in separate changes.

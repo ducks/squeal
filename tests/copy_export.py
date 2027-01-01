@@ -31,6 +31,39 @@ def observe(port, directory):
         observations.append(check(client, f"COPY (SELECT i FROM csv_input) TO '{path}' WITH (FORMAT csv)"))
         check(client, 'ROLLBACK')
         observations.append(path.read_bytes())
+        check(client, 'CREATE TEMP TABLE lines (id int, "mess,age" text, label text)')
+        check(client, r"""INSERT INTO lines VALUES
+              (3, E'Mac\rstyle', NULL),
+              (1, E'DOS\r\nstyle', ''),
+              (2, E'Unix\nstyle', E'esc\\ape'),
+              (4, E'a\\r\\\r\\\n\\nb', 'it''s "quoted"'),
+              (5, E'back\\slash', 'a,b'),
+              (6, '\.', '東京')""")
+        for source, options in [
+            ('lines', 'csv'),
+            ('lines', r"csv quote '''' escape E'\\'"),
+            ('lines', r"csv quote as '''' escape as E'\\'"),
+            ('lines', "(format csv, header, quote '''')"),
+            ('lines', "(escape '!', quote '''', format csv, force_quote *)"),
+            ('lines (label, id)', '(format csv, header)'),
+            ('lines ("mess,age")', 'csv'),
+            ('lines', '(format text, header)'),
+            ('(SELECT * FROM lines ORDER BY id)', ''),
+            ('(SELECT * FROM lines ORDER BY id)', '(format text)'),
+            ('(SELECT * FROM lines WHERE false)', '(format csv, header)'),
+            ('csv_input', 'csv'),
+        ]:
+            response = check(client, f"COPY {source} TO '{path}' {options}")
+            observations.append((response, path.read_bytes()))
+        for options, code in [
+            ("(format csv, quote ',')", '22023'),
+            ("(format csv, quote '')", '0A000'),
+            ("(format csv, escape 'あ')", '0A000'),
+            ("(format csv, quote '?', quote '!')", '42601'),
+            ("(format text, quote '!')", '0A000'),
+            ("(format text, escape '!')", '0A000'),
+        ]:
+            observations.append(check(client, f"COPY lines TO '{path}' {options}", code))
     return observations
 
 
@@ -49,6 +82,8 @@ def boundaries(port, directory):
                      'pg_regress.log', '.hidden.csv', './data.csv', '/test.csv']:
             export(f'{directory}/{name}')
         export('file.csv')
+        check(client, f"COPY csv_input TO '{directory}/link.csv' csv", '42501')
+        check(client, f"COPY (SELECT 1) TO '{directory}/../outside.csv'", '42501')
         assert outside.read_text() == 'private'
         assert (directory / 'existing.csv').read_text() == 'existing'
         check(client, f"COPY csv_input FROM '{directory}/existing.csv' WITH (FORMAT csv)", '42501')
@@ -90,11 +125,13 @@ def main():
             try:
                 with closing(NamedClient(db.port)) as client:
                     target = scratch / ('roundtrip.csv' if extra else 'disabled.csv')
+                    check(client, f"COPY csv_input TO '{target}' csv", '42501')
+                    check(client, f"COPY (SELECT 2) TO '{target}'", '42501')
                     check(client, f"COPY (SELECT 2) TO '{target}' WITH (FORMAT csv)", '42501')
                     check(client, f"COPY csv_input FROM '{scratch}/roundtrip.csv' WITH (FORMAT csv)", '42501')
             finally:
                 db.kill()
-        print(len(expected), 'CSV export checks matched PostgreSQL, scratch boundaries passed')
+        print(len(expected), 'COPY export checks matched PostgreSQL, scratch boundaries passed')
 
 
 if __name__ == '__main__':

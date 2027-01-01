@@ -7,6 +7,7 @@ pub struct Export {
     context: EvaluationContext<'static>,
     encoding: &'static str,
     csv: bool,
+    csv_options: parser::CsvOptions,
     header: bool,
     columns: Vec<usize>,
     force: Vec<bool>,
@@ -187,6 +188,7 @@ impl Session {
             context: self.command_context(),
             encoding,
             csv: export.csv,
+            csv_options: export.options.csv,
             header: export.options.header.unwrap_or(false),
             columns,
             force,
@@ -249,9 +251,13 @@ impl Export {
             match value {
                 None if self.csv => (),
                 None => append(&mut data, b"\\N")?,
-                Some(s) if self.csv => {
-                    field(&mut data, &s, self.width() == 1, !header && self.force[i])?
-                }
+                Some(s) if self.csv => field(
+                    &mut data,
+                    &s,
+                    self.width() == 1,
+                    !header && self.force[i],
+                    self.csv_options,
+                )?,
                 Some(s) => text_field(&mut data, &s)?,
             }
         }
@@ -299,22 +305,31 @@ fn append(data: &mut Vec<u8>, bytes: &[u8]) -> Result<(), SqlError> {
     Ok(())
 }
 
-fn field(data: &mut Vec<u8>, text: &str, single: bool, force: bool) -> Result<(), SqlError> {
+fn field(
+    data: &mut Vec<u8>,
+    text: &str,
+    single: bool,
+    force: bool,
+    csv: parser::CsvOptions,
+) -> Result<(), SqlError> {
     let quote = force
         || text.is_empty()
         || (single && text == r"\.")
-        || text.contains([',', '"', '\n', '\r']);
+        || text.contains([',', char::from(csv.quote), '\n', '\r']);
     if !quote {
         return append(data, text.as_bytes());
     }
-    append(data, b"\"")?;
-    for part in text.split_inclusive('"') {
-        append(data, part.as_bytes())?;
-        if part.ends_with('"') {
-            append(data, b"\"")?;
+    append(data, &[csv.quote])?;
+    let mut start = 0;
+    for (i, byte) in text.bytes().enumerate() {
+        if byte == csv.quote || byte == csv.escape {
+            append(data, &text.as_bytes()[start..i])?;
+            append(data, &[csv.escape])?;
+            start = i;
         }
     }
-    append(data, b"\"")
+    append(data, &text.as_bytes()[start..])?;
+    append(data, &[csv.quote])
 }
 
 #[cfg(test)]
@@ -378,7 +393,7 @@ mod tests {
         for invalid in [
             "COPY (SELECT n FROM absent) TO '/data/n' WITH (FORMAT csv)",
             "COPY (SELECT 1) TO STDOUT WITH (FORMAT binary)",
-            "COPY (SELECT 1) TO '/data/n' WITH (FORMAT text)",
+            "COPY (SELECT 1) TO '/data/n' WITH (FORMAT text, QUOTE '!')",
             "COPY (SELECT 1) TO '/data/n' WITH (FORMAT csv, ENCODING 'UTF16')",
             "COPY (SELECT 1) TO '/data/n' WITH (FORMAT csv); DELETE FROM data",
         ] {
@@ -393,7 +408,9 @@ mod tests {
     fn copy_export_bounds_escape_expansion() {
         let mut data = vec![0; MAX_BYTES - 3];
         assert_eq!(
-            field(&mut data, "\"", true, false).unwrap_err().code,
+            field(&mut data, "\"", true, false, parser::CsvOptions::default())
+                .unwrap_err()
+                .code,
             "54000"
         );
         assert_eq!(data.len(), MAX_BYTES);
