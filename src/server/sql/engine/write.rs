@@ -3,11 +3,21 @@ use super::super::parser::{Conflict, ExprKind, MutationScope};
 use super::super::{inference, parameters};
 use super::*;
 mod effects;
+use crate::sql::{copy_input::CopyProgress, parser::CopyOptions};
+
+#[derive(Clone, Default)]
+struct CopyPlan {
+    marker: Option<String>,
+    marked: Vec<(usize, usize)>,
+    ignore: bool,
+    filter: Option<Bound>,
+    progress: CopyProgress,
+}
 
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
     conflict: Option<Box<Conflict>>,
-    copy_from: bool,
+    copy_from: Option<Box<CopyPlan>>,
     returning: Vec<usize>,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
@@ -496,7 +506,7 @@ fn prepare_bound(
     };
     Ok(PreparedInsert {
         conflict: None,
-        copy_from: false,
+        copy_from: None,
         returning: Vec::new(),
         target_oid: catalog.relation_oids.get(&name.name).copied(),
         not_null: table.not_null.clone(),
@@ -655,6 +665,64 @@ impl PreparedInsert {
         self
     }
 
+    pub(in super::super) fn prepare_copy(
+        &mut self,
+        options: &CopyOptions,
+        file: bool,
+        catalog: &Catalog,
+        context: EvaluationContext,
+    ) -> Result<()> {
+        let filter = if let Some(filter) = &options.filter {
+            let target = table(catalog, &self.target)?;
+            if (0..target.columns.len()).any(|i| target.generation(i).is_some()) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "COPY WHERE on generated columns is unsupported",
+                ));
+            }
+            let mut columns = target.columns.clone();
+            for col in &mut columns {
+                col.qualifier = Some(self.target.name.clone());
+            }
+            let predicate =
+                bind::boolean_expr(bind::bind_with_context(filter, &columns, context.into())?)?;
+            if bind::volatile(&predicate) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "volatile COPY filters are unsupported",
+                ));
+            }
+            Some(predicate)
+        } else {
+            None
+        };
+        self.copy_from = Some(Box::new(CopyPlan {
+            marker: options.marker.clone(),
+            ignore: options.ignore,
+            filter,
+            progress: CopyProgress {
+                file,
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+        self.validate_copy_defaults(context)
+    }
+
+    pub(in super::super) fn copy_marker(&self) -> Option<String> {
+        self.copy_from.as_ref()?.marker.clone()
+    }
+
+    pub(in super::super) fn copy_marked(&mut self, fields: Vec<(usize, usize)>, bytes: usize) {
+        if let Some(plan) = self.copy_from.as_mut() {
+            plan.marked = fields;
+            plan.progress.bytes = bytes;
+            if plan.progress.file {
+                plan.progress.total = bytes;
+            }
+        }
+    }
+
     pub(in super::super) fn validate_copy_defaults(
         &self,
         context: EvaluationContext,
@@ -668,7 +736,9 @@ impl PreparedInsert {
         // PostgreSQL plans omitted-column defaults before entering COPY mode,
         // including constant-folding errors when no data rows will arrive.
         for (index, default) in &self.defaults {
-            if !self.indexes.contains(index) {
+            if !self.indexes.contains(index)
+                || self.copy_from.as_ref().is_some_and(|p| p.marker.is_some())
+            {
                 default.validate_copy_planning(context)?;
             }
         }
@@ -710,20 +780,63 @@ impl PreparedInsert {
             .iter()
             .map(|index| self.schema[*index].0.clone())
             .collect();
-        let inputs = rows
-            .into_iter()
-            .map(|row| {
-                row.into_iter()
-                    .map(|field| Expr {
-                        position: 1,
-                        kind: super::super::parser::ExprKind::Literal(
-                            field.map_or(Value::Null, Value::Text),
+        let mut copy = self.copy_from.unwrap_or_default();
+        let mut markers = std::mem::take(&mut copy.marked).into_iter().peekable();
+        let mut inputs = Vec::with_capacity(rows.len());
+        let relations = catalog.relation_names();
+        let conversion_context = context.with_relations(&relations);
+        for (n, row) in rows.into_iter().enumerate() {
+            if row.len() != self.indexes.len() {
+                return Err(SqlError::new("22P04", "incorrect COPY input width"));
+            }
+            let mut expressions = Vec::with_capacity(row.len());
+            let mut skip = false;
+            for (column, field) in row.into_iter().enumerate() {
+                let i = self.indexes[column];
+                let kind = if markers.next_if_eq(&(n, column)).is_some() {
+                    if !self.defaults.contains_key(&i) {
+                        return Err(SqlError::new(
+                            "22P04",
+                            "unexpected default marker in COPY data",
+                        )
+                        .detail(format!(
+                            "Column \"{}\" has no default value.",
+                            self.schema[i].0
+                        )));
+                    }
+                    ExprKind::Default
+                } else {
+                    let value = field.map_or(Value::Null, Value::Text);
+                    if copy.ignore && value != Value::Null && !skip {
+                        // Conversion failures are skippable. Defaults, constraints
+                        // and expression errors run outside this handler.
+                        let ty = self.schema[i].1;
+                        match crate::sql::types::cast_context(
+                            value,
                             Type::Unknown,
-                        ),
-                    })
-                    .collect()
-            })
-            .collect();
+                            ty,
+                            false,
+                            conversion_context,
+                        ) {
+                            Ok(v) => ExprKind::Literal(v, ty),
+                            Err(e) if e.code.starts_with("22") => {
+                                skip = true;
+                                continue;
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    } else {
+                        ExprKind::Literal(value, Type::Unknown)
+                    }
+                };
+                expressions.push(Expr { position: 1, kind });
+            }
+            if skip {
+                copy.progress.skipped += 1;
+            } else {
+                inputs.push(expressions);
+            }
+        }
         let mut plan = prepare_insert_with_context(
             self.target,
             Some(columns),
@@ -732,7 +845,7 @@ impl PreparedInsert {
             &[],
             context.into(),
         )?;
-        plan.copy_from = true;
+        plan.copy_from = Some(copy);
         Ok(plan)
     }
 
@@ -814,7 +927,7 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
-        if !self.copy_from
+        if self.copy_from.is_none()
             && rules::suppress(
                 target,
                 &self.target.name,
@@ -826,6 +939,7 @@ impl PreparedInsert {
         }
         if self.conflict.is_none()
             && target.triggers.is_empty()
+            && !self.copy_from.as_ref().is_some_and(|c| c.filter.is_some())
             && self.rows.len() + self.projected.len()
                 > MAX_TABLE_ROWS.saturating_sub(target.rows.len())
         {
@@ -876,7 +990,7 @@ impl PreparedInsert {
     }
 
     fn execute_validated(
-        self,
+        mut self,
         catalog: &mut Catalog,
         values: &[Value],
         context: EvaluationContext,
@@ -1018,6 +1132,15 @@ impl PreparedInsert {
                         row[*index] = value;
                     }
                 }
+                if let Some(copy) = &mut self.copy_from {
+                    if let Some(filter) = &copy.filter {
+                        if bind::evaluate(filter, &row, &[], context)? != Value::Bool(true) {
+                            copy.progress.excluded += 1;
+                            bytes = before_row;
+                            continue;
+                        }
+                    }
+                }
                 if has_triggers {
                     let target = table(catalog, &self.target)?;
                     if !triggers::retain(catalog, target, &row, context, None, "INSERT", false)? {
@@ -1099,7 +1222,16 @@ impl PreparedInsert {
             }
         }
         let count = staged.len();
-        let mut output = Output::command(if self.copy_from {
+        if let (Some(copy), Some(identity)) = (&self.copy_from, context.txid) {
+            let skipped = copy.progress.skipped;
+            if skipped > 0 {
+                let words = if skipped == 1 { "row was" } else { "rows were" };
+                identity.notice(&format!(
+                    "{skipped} {words} skipped due to data type incompatibility"
+                ))?;
+            }
+        }
+        let mut output = Output::command(if self.copy_from.is_some() {
             format!("COPY {count}")
         } else {
             format!("INSERT 0 {count}")

@@ -1487,14 +1487,12 @@ impl Session {
         &mut self,
         sql: &str,
     ) -> Result<Option<super::copy_input::CopyInput>, SqlError> {
-        let Ok(Statement::CopyFrom(mut name, columns, path, csv, encoding, header, dialect)) =
-            parser::parse_mode(
-                sql,
-                None,
-                self.evaluation_context().search_path,
-                self.legacy_strings(),
-            )
-        else {
+        let Ok(Statement::CopyFrom(mut name, columns, path, mut options)) = parser::parse_mode(
+            sql,
+            None,
+            self.evaluation_context().search_path,
+            self.legacy_strings(),
+        ) else {
             return Ok(None);
         };
         if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
@@ -1508,7 +1506,10 @@ impl Session {
         // Resolve the destination once. An explicit public name can refer
         // to a different table with the same columns as a temporary one.
         let temporary = self.is_temporary(&name);
-        let encoding = encoding.unwrap_or_else(|| self.client_encoding().into());
+        let encoding = options
+            .encoding
+            .take()
+            .unwrap_or_else(|| self.client_encoding().into());
         let mut context = self.command_context();
         if temporary {
             name.schema = None;
@@ -1516,7 +1517,15 @@ impl Session {
         }
         let prepare = |catalog: &Catalog| {
             super::encoding::convert(&[], &encoding)?;
-            let plan = engine::prepare_insert_with_context(
+            if options.freeze {
+                let message = if catalog.partitioned(&name.name) {
+                    "cannot perform COPY FREEZE on a partitioned table"
+                } else {
+                    "COPY FREEZE is unsupported"
+                };
+                return Err(SqlError::new("0A000", message));
+            }
+            let mut plan = engine::prepare_insert_with_context(
                 name,
                 columns,
                 vec![],
@@ -1525,7 +1534,12 @@ impl Session {
                 context.into(),
             )?;
             let relations = catalog.relation_names();
-            plan.validate_copy_defaults(context.with_relations(&relations))?;
+            plan.prepare_copy(
+                &options,
+                path.is_some(),
+                catalog,
+                context.with_relations(&relations),
+            )?;
             Ok(plan)
         };
         let plan = if temporary {
@@ -1541,8 +1555,14 @@ impl Session {
         } else {
             self.prepare_extended(prepare).await?
         };
-        let mut input =
-            super::copy_input::CopyInput::new(plan, path, csv, encoding, header, dialect);
+        let mut input = super::copy_input::CopyInput::new(
+            plan,
+            path,
+            options.csv,
+            encoding,
+            options.header,
+            options.dialect,
+        );
         input.temporary = temporary;
         Ok(Some(input))
     }

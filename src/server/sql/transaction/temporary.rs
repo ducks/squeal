@@ -414,8 +414,19 @@ impl Session {
         let target = plan.copy_target().to_owned();
         let result = staged.with_public_ranges(&tx.working, |catalog| {
             let plan = plan.with_copy_rows_with_context(rows, catalog, context)?;
-            plan.execute_with_context(catalog, &[], context)
+            plan.execute_with_context(
+                catalog,
+                &[],
+                crate::sql::EvaluationContext {
+                    txid: Some(&tx.identity),
+                    ..context
+                },
+            )
         });
+        let messages = tx.identity.take_notices();
+        if self.settings.allows_notice() {
+            self.notices.extend(messages);
+        }
         let output = match result {
             Ok(output) => output,
             Err(error) => {

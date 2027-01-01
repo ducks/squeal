@@ -1,0 +1,15 @@
+what = "Support COPY FROM filtering, default markers and conversion error handling."
+why = "The PostgreSQL COPY tests mix filtering, skipped inputs and defaults with partition checks."
+how = "Parse COPY options, bind filters against the target and convert each row before accepting it."
+backup = "Reject unsupported FREEZE targets, option combinations and expressions explicitly."
+[context]
+id = "636-copy-options"
+status = "complete"
+branch = "feat/copy-options-636"
+depends_on = ["634-copy-roundtrip"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql","src/backend/commands/copyfrom.c"]
+acceptance = ["Compare COPY FROM results and target diagnostics with PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal","python3 tests/copy_options.py","make lint"]
+evidence = ["docs/COPY-OPTIONS.md"]
