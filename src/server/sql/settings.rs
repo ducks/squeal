@@ -24,6 +24,8 @@ pub(crate) struct ScanSettings {
     pub min_table_blocks: u32,
     pub setup_cost: u64,
     pub tuple_cost: u64,
+    // Session preference only. The interpreter has no JIT provider.
+    jit_above_cost: u64,
     pub maintenance_workers: u16,
     pub min_index_blocks: u32,
     pub work_mem_kb: u32,
@@ -41,6 +43,13 @@ impl ScanSettings {
             "max_parallel_workers_per_gather" => return Some(self.gather_workers.to_string()),
             "min_parallel_table_scan_size" => u64::from(self.min_table_blocks) * 8,
             "parallel_setup_cost" => return Some(f64::from_bits(self.setup_cost).to_string()),
+            "jit_above_cost" => {
+                // PostgreSQL shows real GUCs with %g (six significant digits).
+                return Some(super::float8::render(
+                    super::float8::Float8::new(f64::from_bits(self.jit_above_cost)),
+                    -9,
+                ));
+            }
             "parallel_tuple_cost" => return Some(f64::from_bits(self.tuple_cost).to_string()),
             "max_parallel_maintenance_workers" => {
                 return Some(self.maintenance_workers.to_string());
@@ -69,6 +78,7 @@ impl Default for ScanSettings {
             min_table_blocks: 1024,
             setup_cost: 1000f64.to_bits(),
             tuple_cost: 0.1f64.to_bits(),
+            jit_above_cost: 100000f64.to_bits(),
             maintenance_workers: 2,
             min_index_blocks: 64,
             work_mem_kb: 4096,
@@ -278,6 +288,7 @@ impl Settings {
             "max_parallel_workers_per_gather" => Ok("max_parallel_workers_per_gather"),
             "min_parallel_table_scan_size" => Ok("min_parallel_table_scan_size"),
             "parallel_setup_cost" => Ok("parallel_setup_cost"),
+            "jit_above_cost" => Ok("jit_above_cost"),
             "parallel_tuple_cost" => Ok("parallel_tuple_cost"),
             "max_parallel_maintenance_workers" => Ok("max_parallel_maintenance_workers"),
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
@@ -333,6 +344,7 @@ impl Settings {
             | "min_parallel_table_scan_size"
             | "parallel_setup_cost"
             | "parallel_tuple_cost"
+            | "jit_above_cost"
             | "max_parallel_maintenance_workers"
             | "min_parallel_index_scan_size"
             | "work_mem" => {
@@ -477,6 +489,13 @@ impl Settings {
                     }
                 }
                 .into();
+            }
+            "jit_above_cost" => {
+                let n = value.trim().parse::<f64>().map_err(|_| invalid())?;
+                if !(-1.0..=f64::MAX).contains(&n) {
+                    return Err(invalid());
+                }
+                self.scans.jit_above_cost = n.to_bits();
             }
             "parallel_setup_cost" | "parallel_tuple_cost" => {
                 let n = value.trim().parse::<f64>().map_err(|_| invalid())?;
