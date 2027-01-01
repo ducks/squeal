@@ -725,6 +725,14 @@ pub fn input(
                     return Err(capacity("array element limit exceeded (10000)"));
                 }
                 let value = match token {
+                    Token::Null
+                        if matches!(
+                            element,
+                            Element::Domain(super::domains::Domain::UserUuid(_))
+                        ) =>
+                    {
+                        cast_context(Value::Null, Type::Unknown, element.ty(), false, context)?
+                    }
                     Token::Null => Value::Null,
                     Token::Value(value) => cast_context(
                         Value::Text(value),

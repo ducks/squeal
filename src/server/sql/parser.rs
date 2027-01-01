@@ -1205,6 +1205,7 @@ impl Parser<'_> {
                 | super::domains::Domain::UserInt4Range(_)
                 | super::domains::Domain::UserInt4MultiRange(_)
                 | super::domains::Domain::UserTsVector(_)
+                | super::domains::Domain::UserUuid(_)
                 | super::domains::Domain::UserIntArray(_),
             )
             | Type::Range(super::ranges::Kind::User(..))
@@ -6264,6 +6265,7 @@ impl Parser<'_> {
                 let base = self.datatype()?;
                 let mut labels = Vec::new();
                 let mut range_check = None;
+                let mut uuid_check = None;
                 if matches!(base, Type::Int4Range | Type::Int4MultiRange) {
                     if self.eat("check") {
                         use super::domains::{Comparison, RangeCheck};
@@ -6300,6 +6302,15 @@ impl Parser<'_> {
                             limit,
                         });
                     }
+                } else if base == Type::Uuid {
+                    if self.eat("check") {
+                        self.expect("(")?;
+                        uuid_check = Some(self.relation_name()?);
+                        self.expect("(")?;
+                        self.expect("value")?;
+                        self.expect(")")?;
+                        self.expect(")")?;
+                    }
                 } else if matches!(base, Type::Enum(_)) {
                     self.expect("check")?;
                     self.expect("(")?;
@@ -6326,9 +6337,14 @@ impl Parser<'_> {
                 ) {
                     return Err(SqlError::new("0A000", "unsupported domain base type"));
                 }
-                return Ok(
-                    Administration::CreateDomain(name, base, labels, range_check).statement(),
-                );
+                return Ok(Administration::CreateDomain(
+                    name,
+                    base,
+                    labels,
+                    range_check,
+                    uuid_check,
+                )
+                .statement());
             }
             if self.eat("operator") {
                 return if !self.is("class") {

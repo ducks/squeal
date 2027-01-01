@@ -15,6 +15,7 @@ pub enum Domain {
     UserInt4Range(u32),
     UserInt4MultiRange(u32),
     UserTsVector(u32),
+    UserUuid(u32),
     UserIntArray(u32),
     CardinalNumber,
     CharacterData,
@@ -71,11 +72,25 @@ impl RangeCheck {
     }
 }
 
-fn violation(name: &str) -> SqlError {
+pub(super) fn uuid_violation(d: &super::enums::Definition) -> SqlError {
+    let name = super::regclass::quote(&d.name);
+    let display = if let Some(schema) = &d.composite_schema {
+        format!("{}.{name}", super::regclass::quote(schema))
+    } else {
+        name
+    };
+    named_violation(&display, &d.name)
+}
+
+pub(super) fn violation(name: &str) -> SqlError {
+    named_violation(name, name)
+}
+
+fn named_violation(display: &str, name: &str) -> SqlError {
     let constraint = format!("{name}_check");
     let mut error = SqlError::new(
         "23514",
-        format!(r#"value for domain {name} violates check constraint "{constraint}""#),
+        format!(r#"value for domain {display} violates check constraint "{constraint}""#),
     );
     error.constraint = Some(constraint.into());
     error
@@ -95,6 +110,7 @@ impl Domain {
             | UserInt4Range(oid)
             | UserInt4MultiRange(oid)
             | UserTsVector(oid)
+            | UserUuid(oid)
             | UserDate(oid)
             | UserVarchar(oid)
             | UserText(oid)
@@ -109,6 +125,7 @@ impl Domain {
             | UserInt4Range(oid)
             | UserInt4MultiRange(oid)
             | UserTsVector(oid)
+            | UserUuid(oid)
             | UserDate(oid)
             | UserVarchar(oid)
             | UserText(oid)
@@ -124,6 +141,7 @@ impl Domain {
             | UserInt4Range(_)
             | UserInt4MultiRange(_)
             | UserTsVector(_)
+            | UserUuid(_)
             | UserDate(_)
             | UserVarchar(_)
             | UserText(_)
@@ -143,6 +161,7 @@ impl Domain {
             | UserInt4Range(_)
             | UserInt4MultiRange(_)
             | UserTsVector(_)
+            | UserUuid(_)
             | UserDate(_)
             | UserVarchar(_)
             | UserText(_)
@@ -162,6 +181,7 @@ impl Domain {
             | UserInt4Range(_)
             | UserInt4MultiRange(_)
             | UserTsVector(_)
+            | UserUuid(_)
             | UserDate(_)
             | UserVarchar(_)
             | UserText(_)
@@ -183,6 +203,7 @@ impl Domain {
             UserInt4Range(_) => Type::Int4Range,
             UserInt4MultiRange(_) => Type::Int4MultiRange,
             UserTsVector(_) => Type::TsVector,
+            UserUuid(_) => Type::Uuid,
             UserVarchar(_) => Type::Varchar(None),
             UserIntArray(_) => Type::Array(super::array::Element::Int4),
             CardinalNumber => Type::Int4,
@@ -192,6 +213,22 @@ impl Domain {
             YesOrNo => Type::Varchar(Some(3)),
         }
     }
+    // Function checks run on conversion. Recovery validates the function
+    // identity and signature without re-executing potentially volatile SQL.
+    pub(super) fn check_function(self, value: &Value, context: EvaluationContext) -> Result<()> {
+        let UserUuid(id) = self else { return Ok(()) };
+        let d = context
+            .enums
+            .and_then(|r| r.definitions.get(&id))
+            .ok_or_else(|| SqlError::new("42704", "missing uuid domain"))?;
+        if let Some(oid) = d.uuid_check {
+            if super::routines::Call::uuid_check(oid, value, context)? == Value::Bool(false) {
+                return Err(uuid_violation(d));
+            }
+        }
+        Ok(())
+    }
+
     pub fn check_registered(
         self,
         value: &Value,

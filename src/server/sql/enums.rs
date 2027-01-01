@@ -43,6 +43,8 @@ pub struct Definition {
     pub scalar_domain: Option<Type>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range_check: Option<super::domains::RangeCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uuid_check: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub int_array_domain: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -313,6 +315,9 @@ impl Registry {
         if d.scalar_domain == Some(Type::Int4MultiRange) {
             return Some(super::domains::Domain::UserInt4MultiRange(oid));
         }
+        if d.scalar_domain == Some(Type::Uuid) {
+            return Some(super::domains::Domain::UserUuid(oid));
+        }
         if d.scalar_domain == Some(Type::TsVector) {
             return Some(super::domains::Domain::UserTsVector(oid));
         }
@@ -348,6 +353,7 @@ impl Registry {
                 | super::domains::Domain::UserInt4Range(oid)
                 | super::domains::Domain::UserInt4MultiRange(oid)
                 | super::domains::Domain::UserTsVector(oid)
+                | super::domains::Domain::UserUuid(oid)
                 | super::domains::Domain::UserBool(oid)
                 | super::domains::Domain::UserDate(oid)
                 | super::domains::Domain::UserVarchar(oid)
@@ -566,6 +572,7 @@ impl Registry {
                                 .definition(*base)
                                 .is_some_and(|d| allowed.iter().all(|id| d.label_oids.contains(id)))
                     })
+                || (definition.uuid_check.is_some() && definition.scalar_domain != Some(Type::Uuid))
                 || (definition.range_check.is_some()
                     && !matches!(
                         definition.scalar_domain,
@@ -580,6 +587,7 @@ impl Registry {
                             | Type::Int4Range
                             | Type::Int4MultiRange
                             | Type::TsVector
+                            | Type::Uuid
                     ) || definition.enum_domain.is_some()
                         || definition.varchar_domain
                         || definition.text_domain
@@ -875,6 +883,7 @@ impl Registry {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                uuid_check: None,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),
@@ -1189,6 +1198,7 @@ mod tests {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                uuid_check: None,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),
@@ -1217,6 +1227,7 @@ mod tests {
                 varchar_domain: false,
                 scalar_domain: None,
                 range_check: None,
+                uuid_check: None,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),

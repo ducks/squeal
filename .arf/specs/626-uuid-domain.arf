@@ -1,0 +1,15 @@
+what = "Support UUID domains with a scalar function check."
+why = "A domain can invoke user code while converting statistics values."
+how = "Bind a UUID to boolean check by routine identity, enforce it during conversion and validate its dependencies on recovery."
+backup = "Keep unsupported checks and routine effects explicit."
+[context]
+id = "626-uuid-domain"
+status = "complete"
+branch = "feat/uuid-domain-626"
+depends_on = ["625-column-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/test/regress/sql/stats_import.sql"]
+acceptance = ["Compare scoped UUID domain checks and recovery with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/uuid_domain.py","make lint"]
+evidence = ["docs/UUID-DOMAIN.md"]

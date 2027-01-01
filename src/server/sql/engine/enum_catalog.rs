@@ -128,6 +128,7 @@ impl Catalog {
         path: crate::sql::SearchPath,
         labels: Vec<String>,
         range_check: Option<crate::sql::domains::RangeCheck>,
+        uuid_check: Option<RelationName>,
     ) -> Result<()> {
         let schema = name.schema.as_deref().filter(|s| *s != "public");
         if matches!(
@@ -169,6 +170,19 @@ impl Catalog {
                 format!(r#"type "{}" already exists"#, name.name),
             ));
         }
+        let uuid_check = if let Some(function) = uuid_check {
+            let schema = self.function_schema(&function, path)?;
+            let oid = self
+                .routines
+                .resolve_signature(&schema, &function.name, &[Type::Uuid])
+                .ok_or_else(|| {
+                    SqlError::new("42883", format!("function {function}(uuid) does not exist"))
+                })?;
+            self.routines.validate_uuid_check(oid)?;
+            Some(oid)
+        } else {
+            None
+        };
         // The domain owns the immediately following OID for its array type.
         let oid = self.reserve_relation_oid()?;
         self.reserve_relation_oid()?;
@@ -179,6 +193,7 @@ impl Catalog {
         d.enum_domain = domain;
         d.text_domain = base == Type::Text;
         d.range_check = range_check;
+        d.uuid_check = uuid_check;
         d.scalar_domain = matches!(
             base,
             Type::Bool
@@ -187,6 +202,7 @@ impl Catalog {
                 | Type::Int4Range
                 | Type::Int4MultiRange
                 | Type::TsVector
+                | Type::Uuid
         )
         .then_some(base);
         d.varchar_domain = base == Type::Varchar(None);

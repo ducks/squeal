@@ -528,6 +528,19 @@ fn default_bound(table: &Table, index: usize, bytes: &mut usize) -> Result<Bound
     }
     table.defaults.get(&index).map_or_else(
         || {
+            // An omitted UUID domain value still needs a conversion. Its
+            // CHECK function may reject NULL even without a NOT NULL clause.
+            let ty = table.columns[index].ty;
+            if matches!(ty, Type::Domain(super::super::domains::Domain::UserUuid(_))) {
+                return bind::coerce(
+                    Bound {
+                        kind: Kind::Literal(Value::Null),
+                        ty: Type::Uuid,
+                        label: "?column?".into(),
+                    },
+                    ty,
+                );
+            }
             Ok(Bound {
                 kind: if table.columns[index].ty
                     == Type::Domain(super::super::domains::Domain::TimeStamp)

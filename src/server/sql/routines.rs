@@ -127,7 +127,23 @@ impl Registry {
         self.portals.take();
     }
 
+    pub(super) fn validate_uuid_check(&self, oid: u32) -> Result<()> {
+        let Some(sig) = self.definitions.get(&oid).and_then(|d| d.sql.as_ref()) else {
+            return Err(SqlError::new("2BP01", "missing domain check function"));
+        };
+        if sig.types() != [Type::Uuid] || sig.result != Type::Bool || sig.setof {
+            return Err(SqlError::new(
+                "42804",
+                "domain check function must return boolean",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self, enums: &super::enums::Registry) -> Result<()> {
+        for oid in enums.definitions.values().filter_map(|d| d.uuid_check) {
+            self.validate_uuid_check(oid)?;
+        }
         let mut names = BTreeSet::new();
         let mut programs = BTreeMap::new();
         let mut portals = BTreeMap::new();
@@ -484,6 +500,7 @@ fn supported(ty: Type) -> bool {
             | Type::Int8
             | Type::Text
             | Type::Bytea
+            | Type::Uuid
             | Type::Regclass
             | Type::Record
             | Type::Enum(_)
@@ -1123,6 +1140,25 @@ pub(super) fn domain_equality(
 }
 
 impl Call {
+    pub(super) fn uuid_check(
+        oid: u32,
+        value: &Value,
+        mut context: EvaluationContext,
+    ) -> Result<Value> {
+        if context.sql_depth >= 9 {
+            return Err(SqlError::new(
+                "54000",
+                "domain check nesting limit exceeded",
+            ));
+        }
+        context.sql_depth += 1;
+        Self {
+            oid,
+            arg_types: vec![Type::Uuid],
+            volatile: true,
+        }
+        .invoke(std::slice::from_ref(value), context)
+    }
     pub(super) fn hash(oid: u32, ty: Type) -> Self {
         Self {
             oid,

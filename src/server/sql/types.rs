@@ -1102,6 +1102,7 @@ pub fn cast_context(
         let value = cast_context(value, source, domain.base(), explicit, context)?;
         domain.check(&value)?;
         domain.check_registered(&value, context.enums)?;
+        domain.check_function(&value, context)?;
         return Ok(value);
     }
     let source = if matches!(
