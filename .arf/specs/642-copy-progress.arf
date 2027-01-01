@@ -1,0 +1,15 @@
+what = "Report COPY FROM counters to AFTER INSERT statement triggers."
+why = "The upstream COPY file checks progress at statement completion before the command returns."
+how = "Use transaction-scoped notices, physical input counters, prepared SELECTs and the existing trigger function registry."
+backup = "Limit progress visibility to the running session and reject unsupported trigger programs explicitly."
+[context]
+id = "642-copy-progress"
+status = "in_progress"
+branch = "feat/copy-progress-642"
+depends_on = ["635-tableoid","636-copy-options","637-matview","639-list-remainder","640-foreign-ddl","641-record-info"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql","src/backend/catalog/system_views.sql"]
+acceptance = ["Compare progress fields, trigger notices, rollback, restart and idle visibility.","Verify unchanged COPY in the pinned schedule."]
+validation = ["cargo build --bin squeal","python3 tests/copy_progress.py","make lint","RUST_MIN_STACK=8388608 make test","make test-sql","make test-storage","target/release/squeal-regress run --engine squeal --server target/release/squeal --reference-build .cache/core-reference --in-memory --profile core-diagnostic --timeout-secs 3600"]
+evidence = ["docs/COPY-PROGRESS.md"]
