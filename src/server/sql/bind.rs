@@ -1581,6 +1581,13 @@ fn bind_scalar(
         }
         ExprKind::Column(qualifier, name) => {
             if let Some(qualifier) = qualifier {
+                if context.ambiguous_excluded && qualifier == "excluded" {
+                    return Err(SqlError::new(
+                        "42P09",
+                        r#"table reference "excluded" is ambiguous"#,
+                    )
+                    .at(expr.position));
+                }
                 if !columns
                     .iter()
                     .any(|column| column.qualifier.as_ref() == Some(qualifier))

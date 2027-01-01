@@ -162,6 +162,7 @@ impl<'a> EvaluationContext<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
     pub(super) view_descriptors: bool,
+    pub(super) ambiguous_excluded: bool,
     pub database: Option<&'a str>,
     pub date_order: super::date::Order,
     pub date_style: super::date::Style,
@@ -192,6 +193,7 @@ impl<'a> BindingContext<'a> {
             local_variables: self.local_variables,
             working_columns: self.working_columns,
             view_descriptors: self.view_descriptors,
+            ambiguous_excluded: self.ambiguous_excluded,
             membership_types: self.membership_types,
             enums: Some(enums),
             search_path: self.search_path,
@@ -222,6 +224,7 @@ impl<'a> BindingContext<'a> {
             local_variables: &[],
             working_columns: &[],
             view_descriptors: false,
+            ambiguous_excluded: false,
             membership_types: &[],
             enums: None,
         }
@@ -252,6 +255,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             local_variables: &[],
             working_columns: &[],
             view_descriptors: false,
+            ambiguous_excluded: false,
             membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,

@@ -1065,7 +1065,7 @@ impl PreparedInsert {
             ));
         }
         let conflict_update = match self.conflict.as_deref() {
-            Some(Conflict::Update(names, assignments, filter)) => {
+            Some(Conflict::Update(names, assignments, filter, alias)) => {
                 let mut key = Vec::new();
                 for name in names {
                     let i = target
@@ -1116,6 +1116,7 @@ impl PreparedInsert {
                     Some(assignments.clone()),
                     filter.clone(),
                     Box::new(MutationScope {
+                        alias: alias.clone(),
                         returning,
                         ..Default::default()
                     }),

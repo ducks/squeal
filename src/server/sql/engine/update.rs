@@ -3,6 +3,7 @@ use super::*;
 pub(super) fn bind(
     assignments: Vec<(String, Expr)>,
     columns: &[Column],
+    aliases: &BTreeMap<String, String>,
     target_len: usize,
     binding: BindingContext,
 ) -> Result<Vec<(usize, Bound)>> {
@@ -26,7 +27,7 @@ pub(super) fn bind(
                 "UPDATE SET DEFAULT is not supported",
             ));
         }
-        let value = bind::bind_with_context(&expr, columns, binding)?;
+        let value = bind::bind_with_aliases(&expr, columns, aliases, binding)?;
         write::validate_assignment(&value, column, expr.position)?;
         plan.push((index, bind::coerce_with_context(value, column.ty, binding)?));
     }
