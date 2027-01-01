@@ -1,0 +1,15 @@
+what = "Evaluate date and day offsets and convert network values on assignment."
+why = "Upstream BRIN setup projects dates with an integer offset and stores inet arithmetic in CIDR columns."
+how = "Bind integral offsets, add with date range checks, and use native network masks for assignment casts."
+backup = "Reject unsupported arithmetic and preserve existing implicit comparison resolution."
+[context]
+id = "668-brin-inputs"
+status = "complete"
+branch = "feat/brin-inputs-668"
+depends_on = ["663-brin-filters"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c","src/backend/utils/adt/network.c","src/test/regress/sql/brin_bloom.sql"]
+acceptance = ["Compare date arithmetic, NULLs, infinite dates, assignment casts and projected writes.","Rerun unchanged BRIN tests."]
+validation = ["python3 tests/brin_inputs.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-INPUTS.md"]

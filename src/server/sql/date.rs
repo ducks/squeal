@@ -33,6 +33,17 @@ pub fn valid(value: i32) -> bool {
     value == i32::MIN || value == i32::MAX || (MIN..END).contains(&value)
 }
 
+pub(super) fn shift_days(day: i32, offset: i64) -> Result<i32> {
+    if matches!(day, i32::MIN | i32::MAX) {
+        return Ok(day);
+    }
+    i64::from(day)
+        .checked_add(offset)
+        .and_then(|d| i32::try_from(d).ok())
+        .filter(|d| (MIN..END).contains(d))
+        .ok_or_else(|| SqlError::new("22008", "date out of range"))
+}
+
 pub fn input(original: &str) -> Result<i32> {
     input_with_context(original, EvaluationContext::default())
 }

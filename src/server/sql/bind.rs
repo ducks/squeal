@@ -474,6 +474,14 @@ pub fn coerce_mode_with_context(
     explicit: bool,
     context: BindingContext,
 ) -> Result<Bound> {
+    if super::network::accepts(expr.ty) && super::network::accepts(target) && expr.ty != target {
+        let function = if target == Type::Inet { "inet" } else { "cidr" };
+        return Ok(Bound {
+            label: expr.label.clone(),
+            ty: target,
+            kind: Kind::Network(function.into(), vec![expr]),
+        });
+    }
     if expr.ty == Type::Unknown && target != Type::Unknown && matches!(expr.kind, Kind::Field(..)) {
         return Err(SqlError::new(
             "XX000",
@@ -1077,6 +1085,8 @@ pub(super) fn arithmetic(
             Type::PgLsn
         }
         ("-", Type::Date, Type::Date) => Type::Int4,
+        ("+" | "-", Type::Date, Type::Int2 | Type::Int4)
+        | ("+", Type::Int2 | Type::Int4, Type::Date) => Type::Date,
         ("%", Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8))
         | ("%", ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
             a = coerce_with_context(a, ty, context)?;
@@ -4494,6 +4504,17 @@ fn evaluate_scalar(
                 }
                 "+" | "-" if types.0 == Type::Date && temporal::clock(types.1) => {
                     temporal::combine_values(a, evaluate(b, row, parameters, context)?, op == "-")?
+                }
+                "+" | "-" if expr.ty == Type::Date => {
+                    let right = evaluate(b, row, parameters, context)?;
+                    match (a, right) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Date(day), Value::Integer(n))
+                        | (Value::Integer(n), Value::Date(day)) => Value::Date(
+                            super::date::shift_days(day, if op == "-" { -n } else { n })?,
+                        ),
+                        _ => unreachable!("bound date and day count"),
+                    }
                 }
                 "-" if types == (Type::Date, Type::Date) => {
                     match (a, evaluate(b, row, parameters, context)?) {
