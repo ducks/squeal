@@ -1,0 +1,15 @@
+what = "Audit the independent upstream conditional DROP script."
+why = "The script probes absent names, creates every user object it needs, and requires only installed core resources."
+how = "Run on fresh databases and verify the original diff again in full schedule order."
+backup = "Keep failures and ordering intact, including name collisions with earlier scripts."
+[context]
+id = "696-drop-audit"
+status = "complete"
+branch = "feat/drop-audit-696"
+depends_on = ["658-drop-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/test/regress/parallel_schedule"]
+acceptance = ["Run the pinned script on an empty PostgreSQL database and a separate Squeal database.", "Retain prerequisite requirements of other scripts."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/DROP-AUDIT.md"]
