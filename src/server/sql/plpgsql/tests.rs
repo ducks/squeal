@@ -93,10 +93,29 @@ fn exception_text_and_missing_return_are_real_errors() {
 }
 
 #[test]
+fn before_insert_assignment_changes_the_returned_row() {
+    let body = Program::compile("BEGIN NEW.source := 1; RETURN NEW; END").unwrap();
+    let mut row = [Value::Null];
+    let context = EvaluationContext::default();
+    assert_eq!(
+        body.invoke_event(&columns(), &mut row, context, "INSERT", false)
+            .unwrap(),
+        Action::Keep
+    );
+    assert_eq!(row, [Value::Integer(1)]);
+    assert_eq!(
+        body.invoke_event(&columns(), &mut row, context, "UPDATE", false)
+            .unwrap_err()
+            .code,
+        "0A000"
+    );
+}
+
+#[test]
 fn unsupported_operations_are_never_silently_ignored() {
     for body in [
         "BEGIN PERFORM 1; RETURN NEW; END",
-        "BEGIN NEW.source := 1; RETURN NEW; END",
+        "BEGIN NEW.source := now(); RETURN NEW; END",
         "BEGIN LOOP RETURN NEW; END LOOP; END",
         "BEGIN RAISE WARNING 'warning'; RETURN NEW; END",
         "BEGIN RAISE EXCEPTION '%', NEW.source; END",

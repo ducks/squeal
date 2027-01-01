@@ -1364,9 +1364,14 @@ impl PreparedInsert {
                 }
                 if has_triggers {
                     let target = table(catalog, &self.target)?;
-                    if !triggers::retain(catalog, target, &row, context, None, "INSERT", false)? {
+                    if !triggers::retain(catalog, target, &mut row, context, None, "INSERT", false)?
+                    {
                         bytes = before_row;
                         continue;
+                    }
+                    bytes = before_row;
+                    for value in &row {
+                        bytes = catalog_budget(bytes, value.bytes())?;
                     }
                     if self.conflict.is_none() && staged.len() >= remaining {
                         return Err(limit("table row limit exceeded"));
@@ -1439,7 +1444,7 @@ impl PreparedInsert {
             if has_triggers {
                 let target = table(catalog, &self.target)?;
                 if triggers::has_after(target) {
-                    for row in &staged {
+                    for row in &mut staged {
                         triggers::retain(catalog, target, row, context, None, "INSERT", true)?;
                     }
                 }

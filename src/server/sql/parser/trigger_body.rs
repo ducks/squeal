@@ -117,19 +117,28 @@ fn statements(
             }
             Instruction::Insert(Box::new(statement))
         } else if parser.eat("new") {
-            if !parser.eat(":") {
-                return Err(unsupported());
+            if parser.eat(".") {
+                let field = parser.identifier()?;
+                parser.eat(":");
+                parser.expect("=")?;
+                let value = parser.expr(0)?;
+                super::super::plpgsql::validate_condition(&value, 0)?;
+                Instruction::Assign(field, value)
+            } else {
+                if !parser.eat(":") {
+                    return Err(unsupported());
+                }
+                parser.expect("=")?;
+                let expr = parser.expr(0)?;
+                let (ExprKind::Call(_, args) | ExprKind::RoutineCall(_, args)) = &expr.kind else {
+                    return Err(unsupported());
+                };
+                if !matches!(args.as_slice(),[Expr{kind:ExprKind::Column(None,name),..}] if name=="new")
+                {
+                    return Err(unsupported());
+                }
+                Instruction::Repack(expr)
             }
-            parser.expect("=")?;
-            let expr = parser.expr(0)?;
-            let (ExprKind::Call(_, args) | ExprKind::RoutineCall(_, args)) = &expr.kind else {
-                return Err(unsupported());
-            };
-            if !matches!(args.as_slice(),[Expr{kind:ExprKind::Column(None,name),..}] if name=="new")
-            {
-                return Err(unsupported());
-            }
-            Instruction::Repack(expr)
         } else if parser.eat("if") {
             let mut branches = Vec::new();
             loop {

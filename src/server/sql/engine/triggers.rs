@@ -240,7 +240,7 @@ pub(super) fn has_after(table: &Table) -> bool {
 pub(super) fn retain(
     catalog: &Catalog,
     table: &Table,
-    row: &[Value],
+    row: &mut [Value],
     context: EvaluationContext<'_>,
     updated: Option<&[(usize, Bound)]>,
     operation: &str,
