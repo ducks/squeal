@@ -1,7 +1,7 @@
 use super::*;
 
 type Key = (Type, Option<u32>);
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Partitions {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -20,7 +20,9 @@ pub(super) struct Partitions {
     // true applies lower(text) using the database C locale, false uses the raw column.
     pub(super) text_keys: BTreeMap<String, bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) text_bounds: BTreeMap<String, BTreeSet<Option<String>>>,
+    // Store declaration order for pg_get_expr and constraint deparsing. Old
+    // snapshots serialized their sorted set as the same JSON array.
+    pub(super) text_bounds: BTreeMap<String, Vec<Option<String>>>,
     pub(super) roots: BTreeMap<String, Vec<Key>>,
     pub(super) children: BTreeMap<String, (String, i64, i64)>,
 }

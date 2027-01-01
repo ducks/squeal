@@ -131,17 +131,16 @@ impl Catalog {
             .or_else(|| self.default_child(parent))
     }
 
-    fn check_text_bounds(
-        &self,
-        name: &str,
-        parent: &str,
-        bounds: &BTreeSet<Option<String>>,
-    ) -> Result<()> {
+    fn check_text_bounds(&self, name: &str, parent: &str, bounds: &[Option<String>]) -> Result<()> {
         if !self.partitions.text_keys.contains_key(parent) || bounds.is_empty() {
             return Err(SqlError::new(
                 "0A000",
                 "text bounds require a text list partition key",
             ));
+        }
+        let unique: BTreeSet<_> = bounds.iter().collect();
+        if unique.len() != bounds.len() {
+            return Err(limit("duplicate stored text list bound"));
         }
         for (other, existing) in &self.partitions.text_bounds {
             if other != name
@@ -150,7 +149,7 @@ impl Catalog {
                     .children
                     .get(other)
                     .is_some_and(|(p, ..)| p == parent)
-                && !bounds.is_disjoint(existing)
+                && existing.iter().any(|value| unique.contains(value))
             {
                 return Err(SqlError::new(
                     "42P17",
@@ -170,7 +169,8 @@ impl Catalog {
         let [parent] = parents else {
             return Err(limit("missing partition parent"));
         };
-        let bounds = values.iter().cloned().collect();
+        let mut seen = BTreeSet::new();
+        let bounds: Vec<_> = values.iter().filter(|v| seen.insert(*v)).cloned().collect();
         self.check_text_bounds(name, parent, &bounds)?;
         let key = self.range_key(parent)?;
         if let Some(default) = self.default_child(parent) {

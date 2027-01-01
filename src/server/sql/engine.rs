@@ -80,6 +80,7 @@ mod namespace_tests;
 mod operator;
 mod operator_data;
 mod ordered_index;
+pub(super) mod partition_constraint;
 mod partition_lookup;
 mod primary_key;
 mod range_partition;

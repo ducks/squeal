@@ -162,6 +162,7 @@ impl Catalog {
             schema_grants,
             comments: self.relation_comments.clone(),
             enums: self.enum_types().clone(),
+            partition_constraints: self.partition_constraints().into(),
             partition_keys: self
                 .range_keys
                 .iter()

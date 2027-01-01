@@ -243,7 +243,7 @@ impl Catalog {
                 bounds
                     .iter()
                     .flatten()
-                    .next()
+                    .min()
                     .map_or(ScanBound::Null, |s| ScanBound::Text(s))
             } else {
                 ScanBound::Number(*lower)
