@@ -76,6 +76,9 @@ impl Resolver<'_> {
                     )?;
                     return table.layout().latest(tid).ok_or_else(invalid);
                 }
+                relation_identity::RelationKind::Foreign => {
+                    return Err(unsupported("foreign tables have no local row identity"));
+                }
                 relation_identity::RelationKind::Sequence => {
                     if tid.1 == 0 || tid.0 != 0 {
                         return Err(invalid());

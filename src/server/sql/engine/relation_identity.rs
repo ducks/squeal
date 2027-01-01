@@ -6,6 +6,7 @@ const EXHAUSTED: u64 = u32::MAX as u64 + 1;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in super::super) enum RelationKind {
     Table,
+    Foreign,
     Sequence,
     View,
     Index,
@@ -240,6 +241,8 @@ impl Catalog {
         if name.public_visible() {
             let kind = if self.tables.contains_key(&name.name) {
                 Some(RelationKind::Table)
+            } else if self.is_foreign_table(&name.name) {
+                Some(RelationKind::Foreign)
             } else if self.sequences.contains_key(&name.name) {
                 Some(RelationKind::Sequence)
             } else if self.views.contains_key(&name.name) {
@@ -272,6 +275,7 @@ impl Catalog {
         if self.relation_format.is_none() {
             return if self.next_relation_oid.is_none()
                 && self.relation_oids.is_empty()
+                && self.foreign.tables.is_empty()
                 && self
                     .tables
                     .values()
@@ -287,6 +291,7 @@ impl Catalog {
             || !(FIRST_USER_OID..=EXHAUSTED).contains(&next)
             || self.relation_oids.len()
                 != self.tables.len()
+                    + self.foreign.tables.len()
                     + self.sequences.len()
                     + self.views.len()
                     + self
@@ -302,6 +307,12 @@ impl Catalog {
             .tables
             .keys()
             .map(|name| (name.as_str(), RelationKind::Table))
+            .chain(
+                self.foreign
+                    .tables
+                    .keys()
+                    .map(|name| (name.as_str(), RelationKind::Foreign)),
+            )
             .chain(
                 self.sequences
                     .keys()

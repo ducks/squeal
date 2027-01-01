@@ -23,6 +23,7 @@ mod distinct_on;
 mod drop_tables;
 mod explain;
 mod folding;
+mod foreign;
 mod gist;
 mod heap;
 mod index_attribute;
@@ -172,6 +173,8 @@ pub struct Catalog {
     pub(in crate::sql) database_oid: u32,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     databases: BTreeMap<String, databases::Entry>,
+    #[serde(skip_serializing_if = "foreign::Registry::empty")]
+    foreign: Box<foreign::Registry>,
     #[serde(skip_serializing_if = "login::Events::empty")]
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -241,6 +244,7 @@ impl Default for Catalog {
             database_name: "postgres".into(),
             database_oid: 5,
             databases: Default::default(),
+            foreign: Default::default(),
             events: Default::default(),
             partitions: Default::default(),
             range_keys: BTreeMap::new(),
@@ -289,6 +293,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         struct Stored {
             #[serde(default)]
             databases: BTreeMap<String, databases::Entry>,
+            #[serde(default)]
+            foreign: Box<foreign::Registry>,
             #[serde(default)]
             partitions: Box<hash_partition::Partitions>,
             #[serde(default)]
@@ -356,6 +362,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             database_name: "postgres".into(),
             database_oid: 5,
             databases: stored.databases,
+            foreign: stored.foreign,
             events: stored.events,
             partitions: stored.partitions,
             range_keys: stored.range_keys,
@@ -918,6 +925,7 @@ impl Catalog {
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
         self.validate_databases()?;
+        self.foreign.validate()?;
         self.validate_casts()?;
         self.validate_routines()?;
         self.validate_events()?;
@@ -926,7 +934,9 @@ impl Catalog {
         inheritance::validate(self)?;
         self.validate_views()?;
         self.validate_materializations()?;
-        if self.tables.len() + self.sequences.len() + self.views.len() > MAX_RELATIONS {
+        if self.tables.len() + self.sequences.len() + self.views.len() + self.foreign.tables.len()
+            > MAX_RELATIONS
+        {
             return Err(limit("too many stored relations"));
         }
         if self
@@ -1439,6 +1449,11 @@ fn lookup_table<'a>(
         .flatten()
     {
         return Ok(table);
+    }
+    if path.public_visible(name.schema.as_deref()) {
+        if let Some(error) = catalog.foreign.missing_handler(&name.name) {
+            return Err(error);
+        }
     }
     if path.public_visible(name.schema.as_deref()) && catalog.sequences.contains_key(&name.name) {
         return Err(SqlError::new(

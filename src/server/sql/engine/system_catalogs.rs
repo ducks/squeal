@@ -93,7 +93,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             },
             // No user relation has a PostgreSQL heap file. Zero denotes a
             // storage-less view or a mapped PostgreSQL bootstrap catalog.
-            if kind == b'v'
+            if matches!(kind, b'v' | b'f')
                 || matches!(
                     oid,
                     1213 | 1247 | 1249 | 1255 | 1259 | 1260 | 2697 | 2703 | 2690 | 2662 | 2677
@@ -228,6 +228,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             b'p'
         } else if catalog.tables.contains_key(name) {
             b'r'
+        } else if catalog.is_foreign_table(name) {
+            b'f'
         } else if catalog.sequences.contains_key(name) {
             b'S'
         } else if catalog.views.contains_key(name) {

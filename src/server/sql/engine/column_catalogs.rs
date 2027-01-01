@@ -394,6 +394,11 @@ pub(super) fn attribute_count(catalog: &Catalog, name: &str, oid: u32, kind: u8)
     }
     match kind {
         b't' | b'S' => 3,
+        b'f' => catalog
+            .foreign
+            .tables
+            .get(name)
+            .map_or(0, |def| def.columns.len() as i64),
         b'i' | b'I' => index_attribute::columns(catalog, name).map_or(0, |cols| cols.len() as i64),
         b'v' => catalog
             .views
@@ -563,6 +568,8 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             cols.as_slice()
         } else if let Some(t) = table {
             t.columns.as_slice()
+        } else if let Some(definition) = catalog.foreign.tables.get(name) {
+            &definition.columns
         } else if let Some(definition) = catalog.views.get(name) {
             view = view_query::StoredQuery::decode(definition.as_bytes())?;
             view.columns()

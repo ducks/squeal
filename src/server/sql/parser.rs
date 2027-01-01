@@ -6281,6 +6281,9 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.is("server") || self.is("foreign") {
+                return self.foreign_command(true);
+            }
             if self.eat("collation") {
                 let name = self.identifier()?;
                 self.expect("(")?;
@@ -7859,6 +7862,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.is("server") || self.is("foreign") {
+                return self.foreign_command(false);
+            }
             if self.eat("database") {
                 return Ok(RoleCommand::DropDatabase(self.identifier()?).statement());
             }
