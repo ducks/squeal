@@ -114,7 +114,9 @@ impl Catalog {
     fn text_value(&self, parent: &str, value: &Value) -> Option<String> {
         match value {
             Value::Text(s) if self.partitions.text_keys[parent] => Some(s.to_ascii_lowercase()),
-            Value::Text(s) => Some(s.clone()),
+            Value::Text(s) | Value::Scalar(crate::sql::discovery::Kind::Bpchar, s) => {
+                Some(s.clone())
+            }
             _ => None,
         }
     }
@@ -142,6 +144,16 @@ impl Catalog {
                 "0A000",
                 "text bounds require a text list partition key",
             ));
+        }
+        let slot = self.range_key(parent)?;
+        if let Type::Character(width) = self.tables[parent].columns[slot].ty {
+            if bounds
+                .iter()
+                .flatten()
+                .any(|v| v.chars().count() != width as usize)
+            {
+                return Err(limit("invalid character list bound"));
+            }
         }
         let unique: BTreeSet<_> = bounds.iter().collect();
         if unique.len() != bounds.len() {
@@ -174,10 +186,29 @@ impl Catalog {
         let [parent] = parents else {
             return Err(limit("missing partition parent"));
         };
+        let slot = self.range_key(parent)?;
+        let ty = self.tables[parent].columns[slot].ty;
         let mut seen = BTreeSet::new();
-        let bounds: Vec<_> = values.iter().filter(|v| seen.insert(*v)).cloned().collect();
+        let mut bounds = Vec::new();
+        let mut bytes = 0;
+        for value in values {
+            let bound = match (ty, value) {
+                (Type::Character(width), Some(value)) => {
+                    bytes = write::budget(bytes, width as usize + value.len())?;
+                    let Value::Scalar(_, s) =
+                        crate::sql::varchar::character(value.clone(), width, false)?
+                    else {
+                        unreachable!()
+                    };
+                    Some(s)
+                }
+                _ => value.clone(),
+            };
+            if seen.insert(bound.clone()) {
+                bounds.push(bound);
+            }
+        }
         self.check_text_bounds(name, parent, &bounds)?;
-        self.range_key(parent)?;
         if let Some(default) = self.default_child(parent) {
             if self.default_matches(parent, default, |value| {
                 bounds.contains(&self.text_value(parent, value))
@@ -331,6 +362,8 @@ impl Catalog {
                 c.name == *key
                     && if self.partitions.text_keys.contains_key(parent) {
                         c.ty == Type::Text
+                            || !self.partitions.text_keys[parent]
+                                && matches!(c.ty, Type::Character(_))
                     } else {
                         matches!(c.ty, Type::Int2 | Type::Int4 | Type::Int8)
                     }

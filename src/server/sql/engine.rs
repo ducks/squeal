@@ -2589,9 +2589,11 @@ pub(super) fn execute_from(
                 if list_key {
                     if range_keys.len() == 1
                         && list_divisor.is_none()
-                        && columns
-                            .iter()
-                            .any(|c| c.name == range_keys[0] && c.ty == Type::Text)
+                        && columns.iter().any(|c| {
+                            c.name == range_keys[0]
+                                && (c.ty == Type::Text
+                                    || !list_lower && matches!(c.ty, Type::Character(_)))
+                        })
                     {
                         catalog
                             .partitions

@@ -73,7 +73,13 @@ pub(super) fn integer(n: i64, ty: Type) -> String {
 fn literal(value: &Datum, ty: Type) -> String {
     match value {
         Datum::Integer(n) => integer(*n, ty),
-        Datum::Text(s) => format!("'{}'::text", s.replace('\'', "''")),
+        Datum::Text(s) => {
+            let text = s.replace("'", "''");
+            match ty {
+                Type::Character(width) => format!("'{text}'::character({width})"),
+                _ => format!("'{text}'::text"),
+            }
+        }
         _ => unreachable!("infinite bounds do not produce comparisons"),
     }
 }
