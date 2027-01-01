@@ -42,7 +42,13 @@ pub(super) fn columns(
             ));
         }
         let table = table_with_path(catalog, &parent, path)?;
-        if !table.defaults.is_empty() || !table.checks.is_empty() {
+        if !table.defaults.is_empty() && !catalog.partitioned(&parent.name)
+            || !table
+                .defaults
+                .values()
+                .all(defaults::StoredDefault::plain_random)
+            || !table.checks.is_empty()
+        {
             return Err(SqlError::new(
                 "0A000",
                 "inheriting defaults and CHECK constraints is not supported",
@@ -70,7 +76,11 @@ pub(super) fn columns(
                 }
                 existing.2 = existing.2.take().or(required);
             } else {
-                result.push((column.name.clone(), column.ty, required, None));
+                let default = table.defaults.get(&i).map(|_| Expr {
+                    position: 1,
+                    kind: crate::sql::parser::ExprKind::Call("random".into(), vec![]),
+                });
+                result.push((column.name.clone(), column.ty, required, default));
             }
         }
     }
@@ -133,7 +143,13 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
                 return Err(invalid());
             }
             let table = catalog.tables.get(parent).ok_or_else(invalid)?;
-            if !table.defaults.is_empty() || !table.checks.is_empty() {
+            if !table.defaults.is_empty() && !catalog.partitioned(parent)
+                || !table
+                    .defaults
+                    .values()
+                    .all(defaults::StoredDefault::plain_random)
+                || !table.checks.is_empty()
+            {
                 return Err(invalid());
             }
             for (i, column) in table.columns.iter().enumerate() {

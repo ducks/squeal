@@ -1,0 +1,15 @@
+what = "Route integer list partitions by remainder and evaluate random defaults for each input row."
+why = "COPY can alternate between partitions while volatile defaults are evaluated."
+how = "Store the divisor in partition metadata and use the same integer expression for routing and validation. Bind random() at execution."
+backup = "Reject unrecognized keys, invalid divisors and unsupported inherited default expressions."
+[context]
+id = "639-list-remainder"
+status = "complete"
+branch = "feat/list-remainder-639"
+depends_on = ["638-partition-layout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copy.sql"]
+acceptance = ["Verify signed keys, per-row defaults and restart against PostgreSQL 18.7."]
+validation = ["cargo build --bin squeal","python3 tests/list_remainder.py","make lint"]
+evidence = ["docs/LIST-REMAINDER.md"]

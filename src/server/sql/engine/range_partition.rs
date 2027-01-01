@@ -72,6 +72,16 @@ impl Catalog {
             .insert(name.into(), (parent.clone(), 0, 0));
         Ok(())
     }
+    fn partition_value(&self, parent: &str, value: Option<&Value>) -> Option<i64> {
+        let Value::Integer(n) = value? else {
+            return None;
+        };
+        match self.partitions.divisors.get(parent) {
+            Some(&d) => n.checked_rem(i64::from(d)),
+            None => Some(*n),
+        }
+    }
+
     fn range_key(&self, parent: &str) -> Result<usize> {
         let unsupported =
             || SqlError::new("0A000", "range partition routing requires one integer key");
@@ -145,11 +155,10 @@ impl Catalog {
         }
         let key = self.check_range(name, parent, lower, upper)?;
         if let Some(default) = self.default_child(parent) {
-            if self.tables[default]
-                .rows
-                .iter()
-                .any(|r| matches!(r[key],Value::Integer(n) if (lower..upper).contains(&n)))
-            {
+            if self.tables[default].rows.iter().any(|r| {
+                self.partition_value(parent, r.get(key))
+                    .is_some_and(|n| (lower..upper).contains(&n))
+            }) {
                 return Err(SqlError::new(
                     "23514",
                     format!(
@@ -205,24 +214,33 @@ impl Catalog {
         }
         if let Some((root, start, end)) = self.partitions.children.get(parent) {
             let root_key = physical(self.range_key(root)?);
-            if self.partitioned(name) || t.rows.iter().any(|row| {
-                !matches!(row.get(root_key), Some(Value::Integer(n)) if (start..end).contains(&n))
-            }) {
+            if self.partitioned(name)
+                || t.rows.iter().any(|row| {
+                    self.partition_value(root, row.get(root_key))
+                        .is_none_or(|n| !(*start..*end).contains(&n))
+                })
+            {
                 return Err(limit("invalid nested partition"));
             }
         }
         if !matches!(t.parents.as_slice(),[p] if p==parent)
-            || t.columns.len()!=root_table.columns.len()
+            || t.columns.len() != root_table.columns.len()
             || root_table.columns.iter().enumerate().any(|(i, c)| {
-                t.columns.get(physical(i)).is_none_or(|leaf| leaf.name != c.name || leaf.ty != c.ty)
+                t.columns
+                    .get(physical(i))
+                    .is_none_or(|leaf| leaf.name != c.name || leaf.ty != c.ty)
             })
             || t.rows.iter().any(|row| {
                 if default {
-                    self.partitions.children.values().any(|(p,start,end)| {
-                        p==parent && matches!(row.get(key), Some(Value::Integer(n)) if (start..end).contains(&n))
+                    self.partitions.children.values().any(|(p, start, end)| {
+                        p == parent
+                            && self
+                                .partition_value(parent, row.get(key))
+                                .is_some_and(|n| (*start..*end).contains(&n))
                     })
                 } else {
-                    !matches!(row.get(key),Some(Value::Integer(n)) if (lower..upper).contains(n))
+                    self.partition_value(parent, row.get(key))
+                        .is_none_or(|n| !(lower..upper).contains(&n))
                 }
             })
         {
@@ -256,8 +274,8 @@ impl Catalog {
                     format!("no partition of relation \"{parent}\" found for row"),
                 )
             };
-            let name = match row[key] {
-                Value::Integer(n) => routes
+            let name = match self.partition_value(parent, row.get(key)) {
+                Some(n) => routes
                     .range(..=n)
                     .next_back()
                     .and_then(|(_, (end, name))| (n < *end).then_some(*name)),
@@ -298,7 +316,12 @@ impl Catalog {
                 .tables
                 .get_mut(name)
                 .ok_or_else(|| limit("missing range partition"))?;
-            if !table.checks.is_empty() || !table.defaults.is_empty() {
+            if !table.checks.is_empty()
+                || !table
+                    .defaults
+                    .values()
+                    .all(defaults::StoredDefault::plain_random)
+            {
                 return Err(SqlError::new(
                     "0A000",
                     "unsupported range partition write constraints",

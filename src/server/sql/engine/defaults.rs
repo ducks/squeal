@@ -25,6 +25,7 @@ enum Source {
     Nextval,
     TransactionTimestamp,
     RandomUuid,
+    Random,
     UuidV4,
     UuidV7,
     Now,
@@ -39,6 +40,7 @@ impl<'de> serde::Deserialize<'de> for Source {
         match source.as_str() {
             "nextval" => Ok(Self::Nextval),
             "transaction_timestamp" => Ok(Self::TransactionTimestamp),
+            "random" => Ok(Self::Random),
             "random_uuid" => Ok(Self::RandomUuid),
             "uuid_v7" => Ok(Self::UuidV7),
             "uuid_v4" => Ok(Self::UuidV4),
@@ -221,7 +223,7 @@ fn normalize(expr: &Expr, depth: usize, context: BindingContext) -> Result<Bound
             bind::bind_with_context(expr, &[], context)
         }
         ExprKind::Call(name, _)
-            if matches!(super::super::functions::named(name), Some(super::super::functions::Function::Now | super::super::functions::Function::GenRandomUuid | super::super::functions::Function::UuidV4 | super::super::functions::Function::UuidV7)) =>
+            if matches!(super::super::functions::named(name), Some(super::super::functions::Function::Random | super::super::functions::Function::Now | super::super::functions::Function::GenRandomUuid | super::super::functions::Function::UuidV4 | super::super::functions::Function::UuidV7)) =>
         {
             bind::bind_with_context(expr, &[], context)
         }
@@ -434,6 +436,7 @@ impl StoredDefault {
                 format!("nextval({}::regclass)", quoted_literal(&qualified))
             }
             Some(Source::NextvalNull) => "nextval(NULL::regclass)".into(),
+            Some(Source::Random) => "random()".into(),
             Some(Source::RandomUuid) => "gen_random_uuid()".into(),
             Some(Source::UuidV7) => "uuidv7()".into(),
             Some(Source::UuidV4) => "uuidv4()".into(),
@@ -489,6 +492,10 @@ impl StoredDefault {
         Ok(sql)
     }
 
+    pub(super) fn plain_random(&self) -> bool {
+        self.source == Some(Source::Random) && self.steps.is_empty() && self.generation.is_none()
+    }
+
     pub(super) fn validate_copy_planning(&self, context: EvaluationContext) -> Result<()> {
         if self.sequence_id.is_some() {
             return Err(SqlError::new(
@@ -501,6 +508,7 @@ impl StoredDefault {
             Some(
                 Source::TransactionTimestamp
                     | Source::Now
+                    | Source::Random
                     | Source::RandomUuid
                     | Source::UuidV4
                     | Source::UuidV7
@@ -653,6 +661,18 @@ impl StoredDefault {
                         sequence_id: Some(id),
                     });
                 }
+                Kind::Random => {
+                    steps.reverse();
+                    return Ok(Self {
+                        oid: None,
+                        generation: None,
+                        value: Value::Null,
+                        ty: Type::Float8,
+                        steps,
+                        source: Some(Source::Random),
+                        sequence_id: None,
+                    });
+                }
                 Kind::RandomUuid(function) => {
                     steps.reverse();
                     return Ok(Self {
@@ -746,6 +766,11 @@ impl StoredDefault {
             }
             (Some(Source::UuidV4), None) if self.ty == Type::Uuid && self.value == Value::Null => {
                 Kind::RandomUuid(Function::UuidV4)
+            }
+            (Some(Source::Random), None)
+                if self.value == Value::Null && self.ty == Type::Float8 =>
+            {
+                Kind::Random
             }
             (Some(Source::RandomUuid), None)
                 if self.value == Value::Null && self.ty == Type::Uuid =>

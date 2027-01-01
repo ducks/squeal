@@ -374,6 +374,7 @@ pub struct CreateOptions {
     pub range_bound: Option<(i64, i64)>,
     pub default_bound: bool,
     pub list_key: bool,
+    pub list_divisor: Option<i32>,
     pub list_bound: bool,
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
@@ -7642,7 +7643,21 @@ impl Parser<'_> {
                 }
                 self.expect("(")?;
                 loop {
-                    options.range_keys.push(self.identifier()?);
+                    if options.list_key && self.eat("(") {
+                        options.range_keys.push(self.identifier()?);
+                        self.expect("%")?;
+                        let divisor = self.sequence_integer()?;
+                        if !(1..=i64::from(i32::MAX)).contains(&divisor) {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "expected a positive integer partition divisor",
+                            ));
+                        }
+                        options.list_divisor = Some(divisor as i32);
+                        self.expect(")")?;
+                    } else {
+                        options.range_keys.push(self.identifier()?);
+                    }
                     if hash {
                         options.hash_ops.push(if self.is(",") || self.is(")") {
                             None
