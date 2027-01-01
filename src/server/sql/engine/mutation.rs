@@ -633,7 +633,7 @@ impl Mutation {
             layout.live.append(&mut appended);
             table.heap = Some(Box::new(layout));
             table.rows = rows.into();
-            table.rebuild_indexes()?;
+            table.rebuild_index_data(EvaluationContext::default(), true)?;
             for index in table.gist_indexes.iter().filter(|i| i.exclusion) {
                 index.recheck(table, exclusion_context)?;
             }
@@ -672,6 +672,9 @@ impl Table {
         self.rebuild_with_context(EvaluationContext::default())
     }
     pub(super) fn rebuild_with_context(&mut self, context: EvaluationContext) -> Result<()> {
+        self.rebuild_index_data(context, false)
+    }
+    fn rebuild_index_data(&mut self, context: EvaluationContext, mutation: bool) -> Result<()> {
         let mut retained = self.rows.bytes();
         for mut index in std::mem::take(&mut self.ordered_indexes) {
             index.rebuild_with_context(self, context)?;
@@ -688,8 +691,15 @@ impl Table {
             index.invalidate();
         }
         for index in std::mem::take(&mut self.brin_indexes) {
-            let rebuilt =
-                brin::Definition::build(index.name, &[index.column], self, index.pages_per_range)?;
+            let mut rebuilt = brin::Definition::build(
+                index.name.clone(),
+                &[index.column],
+                self,
+                index.pages_per_range,
+            )?;
+            if mutation {
+                rebuilt.preserve_pending(&index);
+            }
             retained = write::budget(retained, rebuilt.bytes())?;
             self.brin_indexes.push(rebuilt);
         }
