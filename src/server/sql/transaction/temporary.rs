@@ -141,7 +141,7 @@ impl Session {
                     .is_some_and(|s| !matches!(s, "public" | "pg_temp" | "pg_catalog"))
                     && q.simple_series()
             }
-            Insert(name, ..) => {
+            Insert(name, .., queries) => {
                 if name.schema.is_some() && !self.is_temporary(name) {
                     let denied = match &self.ownership {
                         Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
@@ -159,7 +159,11 @@ impl Session {
                         ));
                     }
                 }
-                owned(name)
+                let mut names = std::collections::BTreeSet::new();
+                for query in queries {
+                    engine::collect_query_sources(query, &mut names)?;
+                }
+                owned(name) && names.into_iter().all(owned)
             }
             Select(query) => {
                 let mut names = std::collections::BTreeSet::new();
@@ -249,9 +253,13 @@ impl Session {
                     sources.table(self, name);
                 }
             }
-            Vacuum(Some(name), ..) | Analyze(Some(name)) | Insert(name, ..) => {
-                sources.table(self, name)
+            Insert(name, .., queries) => {
+                sources.table(self, name);
+                for query in queries {
+                    sources.select(self, query);
+                }
             }
+            Vacuum(Some(name), ..) | Analyze(Some(name)) => sources.table(self, name),
             LockRows(query) => sources.select(self, query),
             Explain(query, _) | Select(query) => sources.select(self, query),
             InsertSelect(name, _, query, ..) => {

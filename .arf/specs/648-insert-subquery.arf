@@ -1,0 +1,15 @@
+what = "Evaluate scalar SELECT expressions inside INSERT VALUES."
+why = "The next upstream insert failure uses scalar subqueries alongside DEFAULT in a multi-row command."
+how = "Bind nested query outputs as typed input expressions and execute them lazily against the pre-statement catalog."
+backup = "Reject unsupported correlated sources and changed prepared query output types explicitly."
+[context]
+id = "648-insert-subquery"
+status = "complete"
+branch = "feat/insert-subquery-648"
+depends_on = ["647-insert-integration"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/nodeSubplan.c"]
+acceptance = ["Compare zero, one and multiple rows, atomic failure, statement visibility, prepared execution and restart.","Measure the unchanged insert file without claiming a full pass."]
+validation = ["cargo build --bin squeal","python3 tests/insert_subquery.py","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["docs/INSERT-SUBQUERY.md"]

@@ -143,9 +143,7 @@ pub(super) use write::{PreparedInsert, validate_assignment};
 #[cfg(test)]
 pub(super) use write::{prepare_insert, prepare_insert_with_inferred_parameters};
 pub(super) use write::{prepare_insert_select, prepare_utility};
-pub(super) use write::{
-    prepare_insert_with_context, prepare_insert_with_inferred_parameters_with_context,
-};
+pub(super) use write::{prepare_insert_values, prepare_insert_with_context};
 
 pub(super) fn builtin_description_cache_bytes() -> usize {
     let table = system_catalogs::table("pg_description").expect("built-in description catalog");
@@ -2760,11 +2758,19 @@ pub(super) fn execute_from(
                 .with_returning(&returning)?
                 .execute_with_context(catalog, &[], context)
         }
-        Statement::Insert(name, columns, inputs, returning, conflict) => {
-            prepare_insert_with_context(name, columns, inputs, catalog, &[], context.into())?
-                .with_returning(&returning)?
-                .with_conflict(conflict)
-                .execute_with_context(catalog, &[], context)
+        Statement::Insert(name, columns, inputs, returning, conflict, queries) => {
+            prepare_insert_values(
+                name,
+                columns,
+                inputs,
+                queries,
+                catalog,
+                None,
+                context.into(),
+            )?
+            .with_returning(&returning)?
+            .with_conflict(conflict)
+            .execute_with_context(catalog, &[], context)
         }
         Statement::Explain(select, verbose) => {
             let query =

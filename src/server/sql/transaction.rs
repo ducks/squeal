@@ -1904,13 +1904,14 @@ impl Session {
             };
             let context = self.evaluation_context();
             let plan = match statement {
-                Statement::Insert(name, columns, inputs, returning, conflict) => {
-                    engine::prepare_insert_with_context(
+                Statement::Insert(name, columns, inputs, returning, conflict, queries) => {
+                    engine::prepare_insert_values(
                         name,
                         columns,
                         inputs,
+                        queries,
                         catalog,
-                        &[],
+                        None,
                         context.into(),
                     )?
                     .with_returning(&returning)?

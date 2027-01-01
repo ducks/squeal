@@ -26,8 +26,9 @@ files with satisfied prerequisites count toward the score.
 
 Three fresh runs of test_setup, insert and insert_conflict reproduced
 the full schedule output hashes for both INSERT files. Neither file
-passes yet. The first remaining insert difference is a scalar subquery
-in VALUES. The first insert_conflict differences involve unique index
+passes yet. At milestone 647 the first insert difference was a scalar subquery
+in VALUES. A later [focused debug run](INSERT-SUBQUERY.md) resolved that
+case and reduced the insert diff to 887 lines. The first insert_conflict differences involve unique index
 operator classes and explicit collations.
 
 The integrated build matched PostgreSQL on 17 [target count](INSERT-ARITY.md),

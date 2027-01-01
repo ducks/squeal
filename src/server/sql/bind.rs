@@ -2279,20 +2279,29 @@ fn bind_scalar(
             )
         }
         ExprKind::ScalarSelect(slot) => {
-            let ty = *context
+            let types = context
                 .membership_types
                 .get(*slot)
-                .and_then(|types| types.first())
                 .ok_or_else(|| SqlError::new("0A000", "scalar subquery outside its scope"))?;
+            let &[ty] = types.as_slice() else {
+                return Err(
+                    SqlError::new("42601", "subquery must return only one column")
+                        .at(expr.position),
+                );
+            };
             (Kind::ScalarSelect(*slot), ty, "?column?".into())
         }
         ExprKind::InSelect(left, slot, negate) => {
             let needle = child(left)?;
-            let ty = *context
+            let types = context
                 .membership_types
                 .get(*slot)
-                .and_then(|types| types.first())
                 .ok_or_else(|| SqlError::new("0A000", "subquery outside its SELECT"))?;
+            let &[ty] = types.as_slice() else {
+                return Err(
+                    SqlError::new("42601", "subquery has too many columns").at(expr.position)
+                );
+            };
             let needle = super::engine::membership::bind(needle, ty, context, expr.position)?;
             (
                 Kind::InSelect(Box::new(needle), *slot, *negate),

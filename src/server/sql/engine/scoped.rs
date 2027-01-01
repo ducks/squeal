@@ -342,8 +342,13 @@ impl Scope<'_> {
                 self.relation(n, false)?;
                 self.select(q)?;
             }
-            Statement::Insert(n, ..)
-            | Statement::Mutation(n, ..)
+            Statement::Insert(n, .., queries) => {
+                self.relation(n, false)?;
+                for query in queries {
+                    self.select(query)?;
+                }
+            }
+            Statement::Mutation(n, ..)
             | Statement::DropView(n, ..)
             | Statement::ChangeColumn(n, ..)
             | Statement::NullConstraint(n, ..)
