@@ -185,6 +185,9 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 
 fn standalone_audit(name: &str) -> Option<&'static str> {
     Some(match name {
+        "oidjoins" => {
+            "standalone: reads only system catalog relationships, scheduled late for coverage"
+        }
         "indirect_toast" => {
             "standalone: registers a pinned regression export and creates its own heap and trigger"
         }
@@ -1150,7 +1153,7 @@ mod tests {
     #[test]
     fn standalone_paths_and_inheritance_require_no_prior_stage() {
         let prior = vec!["test_setup".to_owned(), "create_table".to_owned()];
-        for name in ["create_misc", "jsonpath", "date", "timestamp"] {
+        for name in ["create_misc", "jsonpath", "date", "timestamp", "oidjoins"] {
             assert!(dependencies(name, &prior).1.is_empty());
         }
         assert_eq!(dependencies("select_distinct_on", &prior).1, prior);

@@ -1,0 +1,15 @@
+what = "Audit the upstream catalog foreign key check as a standalone regression."
+why = "The schedule runs oidjoins late for coverage. Its dynamic queries only read system relations."
+how = "Verify the pinned file on empty databases and preserve its upstream position in the core run."
+backup = "Retain actual core failures even if isolated checks passed."
+[context]
+id = "667-oidjoins-audit"
+status = "complete"
+branch = "feat/oidjoins-audit-667"
+depends_on = ["656-oidjoins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/test/regress/parallel_schedule"]
+acceptance = ["Verify the script independently of earlier DDL with the reference engine.","Keep the full schedule order and all checks intact."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/OIDJOINS-AUDIT.md"]
