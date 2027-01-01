@@ -1,0 +1,15 @@
+what = "Refresh unchanged upstream compatibility evidence after catalog relationship and partition work."
+why = "A standalone oidjoins success must also hold after earlier scheduled DDL."
+how = "Run release binaries on the verified source, compare qualified names and preserve raw matches separately."
+backup = "Record any losses, partial diffs and unmet dependencies without granting credit."
+[context]
+id = "673-upstream-catalog"
+status = "complete"
+branch = "feat/upstream-catalog-673"
+depends_on = ["661-catalog-links","667-oidjoins-audit","671-scalar-range-expression","678-recursive-insert","697-statistic-inventory"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/test/regress/parallel_schedule"]
+acceptance = ["Verify all schedule entries on the same clean revision.", "Validate reporting links, output hashes and the qualified list."]
+validation = ["make lint","RUST_MIN_STACK=8388608 make test","make test-sql","cargo build --release --locked --bin squeal --bin squeal-regress"]
+evidence = ["evidence/milestones/673-upstream-catalog.json","docs/COMPATIBILITY-REPORTING.md"]
