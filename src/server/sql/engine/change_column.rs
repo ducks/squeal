@@ -7,7 +7,7 @@ pub(super) fn execute(
     catalog: &mut Catalog,
     name: RelationName,
     column: String,
-    target: Option<Type>,
+    target: Option<(Type, Option<Box<Expr>>)>,
     path: crate::sql::SearchPath,
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
@@ -64,15 +64,44 @@ pub(super) fn execute(
     }
     let mut staged = catalog.clone();
     let t = staged.tables.get_mut(key).unwrap();
-    if let Some(ty) = target {
-        if !matches!(
-            (t.columns[i].ty, ty),
+    if let Some((ty, ref using)) = target {
+        let source = t.columns[i].ty;
+        let widening = matches!(
+            (source, ty),
             (Type::Int2, Type::Int4 | Type::Int8) | (Type::Int4, Type::Int8)
-        ) {
-            return Err(SqlError::new(
-                "0A000",
-                "only widening integer conversions are supported",
-            ));
+        );
+        if using.is_some() || !widening {
+            if !t.rows.is_empty() || t.index_names().next().is_some() || !t.rules.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "column conversion requires an empty table without indexes or rules",
+                ));
+            }
+            // Bind against the old column layout. An empty heap has no tuples
+            // on which to evaluate the conversion or its domain constraints.
+            let registry = catalog.enum_types();
+            match (ty, using) {
+                (Type::Int4Range, Some(expr)) => {
+                    let bound = bind::bind_with_context(
+                        expr,
+                        &t.columns,
+                        BindingContext {
+                            enums: Some(registry),
+                            ..Default::default()
+                        },
+                    )?;
+                    if bound.ty != ty {
+                        return Err(SqlError::new(
+                            "42804",
+                            "USING expression must yield int4range",
+                        ));
+                    }
+                }
+                (Type::Domain(domain), None)
+                    if registry.domain(domain.oid() as u32) == Some(domain)
+                        && source.domain_base() == domain.base() => {}
+                _ => return Err(SqlError::new("0A000", "unsupported column conversion")),
+            }
         }
         t.columns[i].ty = ty;
     } else {
