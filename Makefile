@@ -443,6 +443,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/partition_keys.py
 	python3 tests/tuple_range.py
 	python3 tests/conditional_drop.py
+	python3 tests/drop_signatures.py
 	python3 tests/polygon_operators.py
 	python3 tests/reg_aliases.py
 	python3 tests/role_attributes.py

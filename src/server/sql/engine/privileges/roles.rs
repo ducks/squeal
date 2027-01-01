@@ -362,6 +362,16 @@ impl Catalog {
                 candidate.schema_command(*command, self.effective_role(role)?.0, notices)?
             }
             Operator(op) => {
+                if matches!(op.action, crate::sql::operator::Action::Drop) {
+                    if let Some(schema) = op.schema.as_deref().filter(|s| {
+                        !matches!(*s, "public" | "pg_catalog") && self.namespaces.oid(s).is_none()
+                    }) {
+                        return Err(SqlError::new(
+                            "3F000",
+                            format!(r#"schema "{schema}" does not exist"#),
+                        ));
+                    }
+                }
                 if op.schema.as_deref().is_some_and(|s| s != "public") {
                     return Err(SqlError::new(
                         "0A000",
@@ -382,7 +392,23 @@ impl Catalog {
                     candidate.create_comparison(name, function, commutator, negator)?;
                     "CREATE OPERATOR"
                 } else {
-                    candidate.drop_comparison(&name)?;
+                    if candidate
+                        .routines
+                        .operators
+                        .values()
+                        .any(|o| o.name == name && o.args == [Type::Int8; 2])
+                    {
+                        let op = crate::sql::operator::Command {
+                            schema: None,
+                            name,
+                            args: [Type::Int8; 2],
+                            action: crate::sql::operator::Action::Drop,
+                            warnings: vec![],
+                        };
+                        candidate.operator(op, actor)?;
+                    } else {
+                        candidate.drop_comparison(&name)?;
+                    }
                     "DROP OPERATOR"
                 }
             }
