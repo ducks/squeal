@@ -36,7 +36,7 @@ pub(super) fn execute(
                     .into_iter()
                     .map(str::to_owned),
             );
-            expand_partitions(catalog, &name.name, &mut targets);
+            catalog.expand_partitions(&name.name, &mut targets);
         }
     }
     let priority = |parent: &str| {
@@ -74,7 +74,7 @@ pub(super) fn execute(
             {
                 blockers.push((child, parent));
                 additions.insert(child.clone());
-                expand_partitions(catalog, child, &mut additions);
+                catalog.expand_partitions(child, &mut additions);
             }
         }
         if additions.is_empty() {
@@ -151,15 +151,4 @@ pub(super) fn execute(
     candidate.validate()?;
     *catalog = candidate;
     Ok(())
-}
-
-fn expand_partitions(catalog: &Catalog, root: &str, targets: &mut BTreeSet<String>) {
-    let mut stack = vec![root.to_owned()];
-    while let Some(parent) = stack.pop() {
-        for (child, (p, ..)) in &catalog.partitions.children {
-            if p == &parent && targets.insert(child.clone()) {
-                stack.push(child.clone());
-            }
-        }
-    }
 }

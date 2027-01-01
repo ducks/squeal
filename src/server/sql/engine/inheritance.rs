@@ -264,7 +264,7 @@ pub(super) fn source<'a>(
         Vec::new()
     } else {
         let mut children = catalog.descendants(name);
-        if catalog.tuple_range(name) || catalog.partitions.text_keys.contains_key(name) {
+        if catalog.partitioned(name) && !catalog.partitions.roots.contains_key(name) {
             children.sort_by_cached_key(|child| catalog.scan_path(child, name));
         }
         children

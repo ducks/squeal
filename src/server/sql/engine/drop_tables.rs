@@ -41,20 +41,10 @@ pub(super) fn execute(
         })?;
         indexes.extend(owner.index_names().map(str::to_owned));
     }
-    let children: Vec<_> = catalog
-        .partitions
-        .children
-        .iter()
-        .filter(|(_, (p, _, _))| {
-            targets.contains(p.as_str())
-                || catalog
-                    .partitions
-                    .children
-                    .get(p)
-                    .is_some_and(|(root, ..)| targets.contains(root.as_str()))
-        })
-        .map(|(n, _)| n.clone())
-        .collect();
+    let mut children = BTreeSet::new();
+    for root in &targets {
+        catalog.expand_partitions(root, &mut children);
+    }
     for child in &children {
         if targets.insert(child.as_str()) {
             catalog.require_no_view_dependents(child)?;

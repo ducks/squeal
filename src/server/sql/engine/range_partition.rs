@@ -1,6 +1,29 @@
 use super::*;
 
+// Routing descends recursively. Bound the number of partitioning keys on
+// every root-to-leaf path, including paths restored from disk.
+const MAX_LEVELS: usize = 8;
+
+struct ScalarBound<'a> {
+    child: &'a str,
+    parent: &'a str,
+    slot: usize,
+    lower: i64,
+    upper: i64,
+}
+
 impl Catalog {
+    pub(super) fn expand_partitions(&self, root: &str, targets: &mut BTreeSet<String>) {
+        let mut stack = vec![root.to_owned()];
+        while let Some(parent) = stack.pop() {
+            for (child, (p, ..)) in &self.partitions.children {
+                if p == &parent && targets.insert(child.clone()) {
+                    stack.push(child.clone());
+                }
+            }
+        }
+    }
+
     pub(super) fn partition_rows<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a Vec<Value>> {
         let extra = if self.partitioned(name) {
             self.descendants(name)
@@ -21,11 +44,8 @@ impl Catalog {
         context: EvaluationContext,
     ) -> Result<()> {
         let (parent, ..) = &self.partitions.children[name];
-        if self.partitioned(name) && self.partitions.children.contains_key(parent) {
-            return Err(SqlError::new(
-                "0A000",
-                "partition nesting beyond two levels is unsupported",
-            ));
+        if !self.tuple_range(parent) {
+            self.scalar_path(name)?;
         }
         let table = &self.tables[parent];
         let Some(pk) = &table.primary_key else {
@@ -173,53 +193,67 @@ impl Catalog {
         Ok(())
     }
 
+    fn scalar_path<'a>(&'a self, name: &'a str) -> Result<Vec<ScalarBound<'a>>> {
+        let table = self
+            .tables
+            .get(name)
+            .ok_or_else(|| limit("missing range partition"))?;
+        let mut child = name;
+        let mut path = Vec::new();
+        while let Some((parent, lower, upper)) = self.partitions.children.get(child) {
+            if path.len() + usize::from(self.partitioned(name)) >= MAX_LEVELS {
+                return Err(limit("partition nesting limit exceeded"));
+            }
+            // Only standalone leaves may be attached with reordered columns.
+            // All ancestors share their immediate parent's ordinal layout.
+            let key = self.range_key(parent)?;
+            path.push(ScalarBound {
+                child,
+                parent,
+                slot: table
+                    .inherited_slots
+                    .get(key)
+                    .map_or(key, |&n| usize::from(n)),
+                lower: *lower,
+                upper: *upper,
+            });
+            child = parent;
+        }
+        Ok(path)
+    }
+
+    fn matches_path(&self, path: &[ScalarBound<'_>], row: &[Value]) -> bool {
+        path.iter().all(|bound| {
+            let Some(value) = row.get(bound.slot) else {
+                return false;
+            };
+            let parent = bound.parent;
+            if self.partitions.text_keys.contains_key(parent) {
+                return self
+                    .text_child(parent, value)
+                    .is_some_and(|n| n == bound.child);
+            }
+            let key = self.partition_value(parent, Some(value));
+            if self.partitions.defaults.contains(bound.child) {
+                return !self.partitions.children.values().any(|(p, lo, hi)| {
+                    p == parent && key.is_some_and(|n| (*lo..*hi).contains(&n))
+                });
+            }
+            key.is_some_and(|n| (bound.lower..bound.upper).contains(&n))
+        })
+    }
+
     pub(super) fn check_partition_leaf(&self, name: &str, row: &[Value]) -> Result<()> {
-        let Some((parent, start, end)) = self.partitions.children.get(name) else {
+        let Some((parent, ..)) = self.partitions.children.get(name) else {
             return Ok(());
         };
-        if self.tuple_range(parent) {
+        let valid = if self.tuple_range(parent) {
             let key = self.tuple_key(parent)?;
-            if self
-                .tuple_child(parent, &key.evaluate(row)?)
+            self.tuple_child(parent, &key.evaluate(row)?)
                 .is_some_and(|n| n == name)
-            {
-                return Ok(());
-            }
-            return Err(SqlError::new(
-                "23514",
-                format!(r#"new row for relation "{name}" violates partition constraint"#),
-            )
-            .detail(checks::failing_row(row)));
-        }
-        let (root, branch) = match self.partitions.children.get(parent) {
-            Some((root, ..)) => (root, parent.as_str()),
-            None => (parent, name),
+        } else {
+            self.matches_path(&self.scalar_path(name)?, row)
         };
-        if !self.partitions.text_keys.contains_key(root)
-            || !self.tables[name].inherited_slots.is_empty()
-        {
-            return Err(SqlError::new("0A000", "partition writes are not supported"));
-        }
-        let root_key = self.range_key(root)?;
-        let key = self.range_key(parent)?;
-        let valid = self
-            .text_child(root, &row[root_key])
-            .is_some_and(|n| n == branch)
-            && (parent == root
-                || if self.partitions.text_keys.contains_key(parent) {
-                    self.text_child(parent, &row[key])
-                        .is_some_and(|n| n == name)
-                } else if self.partitions.defaults.contains(name) {
-                    !self.partitions.children.values().any(|(p, lo, hi)| {
-                        p == parent
-                            && self
-                                .partition_value(parent, row.get(key))
-                                .is_some_and(|n| (*lo..*hi).contains(&n))
-                    })
-                } else {
-                    self.partition_value(parent, row.get(key))
-                        .is_some_and(|n| (*start..*end).contains(&n))
-                });
         if !valid {
             return Err(SqlError::new(
                 "23514",
@@ -322,10 +356,18 @@ impl Catalog {
         }
         let key = self.check_range(name, parent, lower, upper)?;
         if let Some(default) = self.default_child(parent) {
-            if self.tables[default].rows.iter().any(|r| {
-                self.partition_value(parent, r.get(key))
-                    .is_some_and(|n| (lower..upper).contains(&n))
-            }) {
+            let overlaps = |name: &str| {
+                let table = &self.tables[name];
+                let slot = table
+                    .inherited_slots
+                    .get(key)
+                    .map_or(key, |&i| usize::from(i));
+                table.rows.iter().any(|r| {
+                    self.partition_value(parent, r.get(slot))
+                        .is_some_and(|n| (lower..upper).contains(&n))
+                })
+            };
+            if overlaps(default) || self.descendants(default).into_iter().any(overlaps) {
                 return Err(SqlError::new(
                     "23514",
                     format!(
@@ -349,59 +391,39 @@ impl Catalog {
         if self.tuple_range(parent) {
             return self.validate_tuple_child(name, parent);
         }
-        let default = self.partitions.defaults.contains(name);
-        let key = if default {
-            if self.default_child(parent).is_none_or(|d| d != name)
-                || (self.partitioned(name) && !self.partitions.text_keys.contains_key(parent))
-            {
+        if self.partitions.defaults.contains(name) {
+            if self.default_child(parent).is_none_or(|d| d != name) {
                 return Err(limit("invalid default partition"));
             }
-            self.range_key(parent)?
         } else if let Some(bounds) = self.partitions.text_bounds.get(name) {
             self.check_text_bounds(name, parent, bounds)?;
-            self.range_key(parent)?
         } else {
-            self.check_range(name, parent, lower, upper)?
-        };
+            self.check_range(name, parent, lower, upper)?;
+        }
+        let path = self.scalar_path(name)?;
         let t = self
             .tables
             .get(name)
             .ok_or_else(|| limit("missing range partition"))?;
         let root_table = &self.tables[parent];
         let physical = |i: usize| t.inherited_slots.get(i).map_or(i, |&n| usize::from(n));
-        let key = physical(key);
+        if self.partitioned(name) && (!t.inherited_slots.is_empty() || !t.rows.is_empty()) {
+            return Err(limit("invalid intermediate partition"));
+        }
         if !t.inherited_slots.is_empty() {
             // Foreign-key scans still consume parent ordinals directly.
-            let root_oid = self.relation_oids.get(parent);
-            if !root_table.foreign_keys.is_empty()
-                || self.tables.values().any(|other| {
-                    other
-                        .foreign_keys
-                        .iter()
-                        .any(|fk| Some(&fk.parent) == root_oid)
-                })
-            {
+            if path.iter().any(|bound| {
+                let oid = self.relation_oids.get(bound.parent);
+                !self.tables[bound.parent].foreign_keys.is_empty()
+                    || self
+                        .tables
+                        .values()
+                        .any(|other| other.foreign_keys.iter().any(|fk| Some(&fk.parent) == oid))
+            }) {
                 return Err(SqlError::new(
                     "0A000",
                     "foreign keys on reordered partitions are unsupported",
                 ));
-            }
-        }
-        if let Some((root, start, end)) = self.partitions.children.get(parent) {
-            let root_key = physical(self.range_key(root)?);
-            if self.partitioned(name)
-                || t.rows.iter().any(|row| {
-                    if self.partitions.text_keys.contains_key(root) {
-                        return row
-                            .get(root_key)
-                            .and_then(|v| self.text_child(root, v))
-                            .is_none_or(|n| n != parent);
-                    }
-                    self.partition_value(root, row.get(root_key))
-                        .is_none_or(|n| !(*start..*end).contains(&n))
-                })
-            {
-                return Err(limit("invalid nested partition"));
             }
         }
         if !matches!(t.parents.as_slice(),[p] if p==parent)
@@ -411,23 +433,7 @@ impl Catalog {
                     .get(physical(i))
                     .is_none_or(|leaf| leaf.name != c.name || leaf.ty != c.ty)
             })
-            || t.rows.iter().any(|row| {
-                if self.partitions.text_keys.contains_key(parent) {
-                    row.get(key)
-                        .and_then(|v| self.text_child(parent, v))
-                        .is_none_or(|n| n != name)
-                } else if default {
-                    self.partitions.children.values().any(|(p, start, end)| {
-                        p == parent
-                            && self
-                                .partition_value(parent, row.get(key))
-                                .is_some_and(|n| (*start..*end).contains(&n))
-                    })
-                } else {
-                    self.partition_value(parent, row.get(key))
-                        .is_none_or(|n| !(lower..upper).contains(&n))
-                }
-            })
+            || t.rows.iter().any(|row| !self.matches_path(&path, row))
         {
             return Err(limit("invalid range partition"));
         }
