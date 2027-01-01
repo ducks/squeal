@@ -1,0 +1,15 @@
+what = "Resolve parser, template, dictionary and configuration names in DROP TEXT SEARCH."
+why = "Distinguish absent names from installed text search resources."
+how = "Use live and pinned catalog identities and issue a notice only for an absent target."
+backup = "Reject removal of installed system objects and unsupported catalog dependencies."
+[context]
+id = "681-search-drops"
+status = "complete"
+branch = "feat/search-drops-681"
+depends_on = ["670-catalog-drops","661-catalog-links"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/commands/dropcmds.c"]
+acceptance = ["Check target resolution and notice behavior with PostgreSQL.","Reject deletion of existing unsupported targets."]
+validation = ["python3 tests/search_drops.py","make lint"]
+evidence = ["docs/SEARCH-DROPS.md"]

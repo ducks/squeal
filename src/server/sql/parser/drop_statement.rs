@@ -52,6 +52,46 @@ impl Parser<'_> {
         Ok(())
     }
     fn drop_target(&mut self, conditional: &mut Option<&'static str>) -> Result<Statement> {
+        if self.eat("text") {
+            self.expect("search")?;
+            let (relation, label, tag) = if self.eat("parser") {
+                (
+                    "pg_ts_parser",
+                    "text search parser",
+                    "DROP TEXT SEARCH PARSER",
+                )
+            } else if self.eat("template") {
+                (
+                    "pg_ts_template",
+                    "text search template",
+                    "DROP TEXT SEARCH TEMPLATE",
+                )
+            } else if self.eat("dictionary") {
+                (
+                    "pg_ts_dict",
+                    "text search dictionary",
+                    "DROP TEXT SEARCH DICTIONARY",
+                )
+            } else {
+                self.expect("configuration")?;
+                (
+                    "pg_ts_config",
+                    "text search configuration",
+                    "DROP TEXT SEARCH CONFIGURATION",
+                )
+            };
+            self.drop_condition(conditional, tag)?;
+            return Ok(Administration::DropCatalog(
+                CatalogObject::Search {
+                    relation,
+                    label,
+                    tag,
+                },
+                self.relation_name()?,
+                conditional.take().is_some(),
+            )
+            .statement());
+        }
         let global = if self.eat("access") {
             self.expect("method")?;
             Some(CatalogObject::AccessMethod)
