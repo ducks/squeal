@@ -607,7 +607,7 @@ pub enum Statement {
     Empty,
     LockRows(Box<Select>),
     Select(Select),
-    Explain(Select, bool),
+    Explain(Select, bool, bool),
     Create(
         RelationName,
         Vec<ColumnDefinition>,
@@ -6417,6 +6417,12 @@ impl Parser<'_> {
                 return self.update_statement(true);
             }
             self.cursor = start;
+            if self.eat("select") {
+                let query = self.project(Some(&mut None))?;
+                return self
+                    .select_tail(query)
+                    .map(|q| Statement::Explain(q, false, true));
+            }
             let parenthesized = self.eat("(");
             let verbose = parenthesized && self.eat("verbose");
             if verbose {
@@ -6443,13 +6449,15 @@ impl Parser<'_> {
             }
             if self.eat("select") {
                 let q = self.project(Some(&mut None))?;
-                return self.select_tail(q).map(|q| Statement::Explain(q, verbose));
+                return self
+                    .select_tail(q)
+                    .map(|q| Statement::Explain(q, verbose, false));
             }
             if self.is("create") {
                 match self.statement()? {
                     Statement::CreateAs(_, _, q, ..)
                     | Statement::Materialized(_, Materialize::Create(q, _)) => {
-                        return Ok(Statement::Explain(*q, false));
+                        return Ok(Statement::Explain(*q, false, false));
                     }
                     Statement::Prepared(cmd) => {
                         if let SqlPrepared::Execute(name, args, Some(_)) = *cmd {
@@ -9538,7 +9546,7 @@ pub(super) fn validate_enum_references(
             validate_select_enum_references(select, enums)
         }
         Statement::Select(select)
-        | Statement::Explain(select, _)
+        | Statement::Explain(select, ..)
         | Statement::CreateView(_, select, ..) => validate_select_enum_references(select, enums),
         Statement::Create(_, columns, ..) => {
             for (_, ty, _, default) in columns {

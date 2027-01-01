@@ -237,7 +237,7 @@ impl Session {
                 } else {
                     self.revalidate_statement(&plan).await?;
                 }
-                self.execute_statement(Statement::Explain(query, false))
+                self.execute_statement(Statement::Explain(query, false, false))
                     .await?
             }
             SqlPrepared::Execute(name, args, into) => {

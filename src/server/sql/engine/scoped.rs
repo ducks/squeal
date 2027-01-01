@@ -262,7 +262,7 @@ impl Scope<'_> {
     fn statement(&self, s: &mut Statement) -> Result<()> {
         match s {
             Statement::ConditionalDrop(inner, _) => self.statement(inner)?,
-            Statement::Select(q) | Statement::Explain(q, _) => self.select(q)?,
+            Statement::Select(q) | Statement::Explain(q, ..) => self.select(q)?,
             Statement::LockRows(q) => self.select(q)?,
             Statement::Cursor(c) => {
                 if let CursorCommand::Declare(_, q, _) = c.as_mut() {

@@ -2837,9 +2837,18 @@ pub(super) fn execute_from(
             .with_conflict(conflict)
             .execute_with_context(catalog, &[], context)
         }
-        Statement::Explain(select, verbose) => {
+        Statement::Explain(select, verbose, costs) => {
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
+            if !verbose && let Some(scan) = brin::HeapAggregate::build(&query, context.scans) {
+                return scan.explain(&query, context, costs);
+            }
+            if costs {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only EXPLAIN (COSTS OFF) SELECT is supported",
+                ));
+            }
             explain::plan(&query, context, verbose)
         }
         Statement::LockRows(select) => {

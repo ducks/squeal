@@ -240,6 +240,8 @@ pub(super) fn scan(
         series::visit(args, &[], parameters, context, max, |n| {
             accumulate(&[n]).map(|_| ())
         })?;
+    } else if let Some(scan) = brin::HeapAggregate::build(plan, context.scans) {
+        scan.scan(context, &mut accumulate)?;
     } else {
         view_execution::scan(
             &plan.plans,
