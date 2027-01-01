@@ -621,6 +621,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/copy_returning.py
 	python3 tests/row_trigger_events.py
 	python3 tests/write_rules.py
+	python3 tests/insert_rules.py
 	python3 tests/whole_row.py
 	python3 tests/replica_identity.py
 	python3 tests/replica_constraints.py

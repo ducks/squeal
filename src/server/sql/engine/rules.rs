@@ -1,4 +1,7 @@
 use super::*;
+mod insert;
+pub(super) use insert::apply;
+pub use insert::{Input, InsertAction};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub enum Event {
@@ -11,6 +14,7 @@ pub enum Event {
 pub enum Action {
     DeleteAll,
     InsertDefault,
+    Insert(Box<InsertAction>),
     Notify(String),
 }
 
@@ -25,6 +29,19 @@ pub struct Rule {
 }
 
 impl Rule {
+    pub(in crate::sql) fn insert(&self) -> Option<&InsertAction> {
+        match self.actions.as_slice() {
+            [Action::Insert(action)] => Some(action),
+            _ => None,
+        }
+    }
+    fn slot(&self) -> u32 {
+        self.insert()
+            .map_or_else(|| event_key(&self.event), |a| a.slot)
+    }
+    fn clashes(&self, other: &Self) -> bool {
+        self.event == other.event && (self.insert().is_none() || other.insert().is_none())
+    }
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.name.len()
@@ -37,10 +54,12 @@ impl Rule {
                 .iter()
                 .map(|a| {
                     std::mem::size_of::<Action>()
-                        + if let Action::Notify(name) = a {
-                            name.len()
-                        } else {
-                            0
+                        + match a {
+                            Action::Notify(name) => name.len(),
+                            Action::Insert(action) => {
+                                std::mem::size_of::<InsertAction>() + action.bytes()
+                            }
+                            _ => 0,
                         }
                 })
                 .sum::<usize>()
@@ -81,8 +100,8 @@ impl Rule {
     }
 }
 
-pub(super) fn validate(table: &Table) -> Result<()> {
-    if table.rules.len() > 3 {
+pub(super) fn validate(catalog: &Catalog, name: &str, table: &Table) -> Result<()> {
+    if table.rules.len() > 6 {
         return Err(limit("too many write rules"));
     }
     for (i, rule) in table.rules.iter().enumerate() {
@@ -91,13 +110,21 @@ pub(super) fn validate(table: &Table) -> Result<()> {
             || rule.actions.len() > 32
             || table.rules[..i]
                 .iter()
-                .any(|r| r.event == rule.event || r.name == rule.name)
+                .any(|r| r.clashes(rule) || r.name == rule.name || r.slot() == rule.slot())
             || rule
                 .actions
                 .iter()
                 .any(|a| matches!(a,Action::Notify(name) if name.is_empty() || name.contains('\0')))
         {
             return Err(limit("invalid write rule"));
+        }
+        if rule.actions.iter().any(|a| matches!(a, Action::Insert(_))) {
+            if rule.event != Event::Insert || rule.instead || rule.condition.is_some() {
+                return Err(limit("invalid INSERT rule event"));
+            }
+            rule.insert()
+                .ok_or_else(|| limit("invalid INSERT rule actions"))?
+                .validate(catalog, name, table)?;
         }
         if let Some((name, _)) = &rule.condition {
             let col = table
@@ -132,18 +159,25 @@ pub(super) fn change(
         .get_mut(&relation.name)
         .ok_or_else(|| SqlError::new("42P01", format!("relation \"{relation}\" does not exist")))?;
     let index = table.rules.iter().position(|r| r.name == name);
-    let command = if let Some(rule) = rule {
+    let command = if let Some(mut rule) = rule {
         if index.is_some() {
             return Err(SqlError::new(
                 "42710",
                 format!("rule \"{name}\" for relation \"{relation}\" already exists"),
             ));
         }
-        if table.rules.iter().any(|r| r.event == rule.event) {
+        if table.rules.iter().any(|r| r.clashes(&rule)) {
             return Err(SqlError::new(
                 "0A000",
                 "only one rule per event is supported",
             ));
+        }
+        if let [Action::Insert(action)] = rule.actions.as_mut_slice() {
+            require_writable_with_path(&action.target, path, "relation")?;
+            action.target.schema = Some("public".into());
+            action.slot = (4..8)
+                .find(|n| !table.rules.iter().any(|r| r.slot() == *n))
+                .ok_or_else(|| limit("too many INSERT rules"))?;
         }
         table.rules.push(rule);
         "CREATE RULE"
@@ -199,6 +233,9 @@ pub(super) fn suppress(table: &Table, name: &str, event: Event, returning: bool)
     let Some(rule) = table.rules.iter().find(|r| r.event == event) else {
         return Ok(false);
     };
+    if rule.insert().is_some() {
+        return Ok(false);
+    }
     if !rule.actions.is_empty() || rule.condition.is_some() || !rule.instead {
         return Err(SqlError::new(
             "0A000",
@@ -211,8 +248,8 @@ pub(super) fn suppress(table: &Table, name: &str, event: Event, returning: bool)
     Ok(true)
 }
 
-// Squeal stores one rule per event. Derive a stable catalog key from the
-// relation identity and event, reserving slot zero for the view SELECT rule.
+// Reserve slot zero for views, 1..=3 for single-event rules and
+// 4..=7 for additional INSERT actions. Dropping a sibling preserves IDs.
 fn event_key(event: &Event) -> u32 {
     match event {
         Event::Update => 1,
@@ -221,19 +258,25 @@ fn event_key(event: &Event) -> u32 {
     }
 }
 
+// Keep pre-existing view and single-event OIDs stable. The high bit
+// selects a second bank of four slots for cross-table INSERT actions.
+const INSERT_BANK: u32 = 1 << 31;
+
 pub(super) fn catalog(catalog: &Catalog) -> Result<Table> {
     let mut rows = vec![];
     for (name, &oid) in &catalog.relation_oids {
         let mut add = |slot: u32, rule: &str, instead: bool| -> Result<()> {
             let id = oid
                 .checked_mul(4)
+                .filter(|id| *id < INSERT_BANK)
                 .ok_or_else(|| limit("rewrite rule identity limit exceeded"))?
-                + slot;
+                + slot % 4;
+            let id = if slot >= 4 { id | INSERT_BANK } else { id };
             rows.push(vec![
                 Value::Integer(id.into()),
                 Value::Text(rule.to_owned()),
                 Value::Integer(oid.into()),
-                Value::Byte(b'1' + slot as u8),
+                Value::Byte(if slot >= 4 { b'3' } else { b'1' + slot as u8 }),
                 Value::Byte(b'O'),
                 Value::Bool(instead),
             ]);
@@ -244,7 +287,7 @@ pub(super) fn catalog(catalog: &Catalog) -> Result<Table> {
         }
         if let Some(table) = catalog.tables.get(name) {
             for rule in &table.rules {
-                add(event_key(&rule.event), &rule.name, rule.instead)?
+                add(rule.slot(), &rule.name, rule.instead)?
             }
         }
     }
@@ -270,10 +313,14 @@ pub(in crate::sql) fn definition(
     use crate::sql::regclass::quote;
     let unsupported = || SqlError::new("0A000", "unsupported rule definition for pretty printing");
     let catalog = context.resolver.ok_or_else(unsupported)?.0;
-    let Some((name, _)) = catalog.relation_oids.iter().find(|(_, id)| **id == oid / 4) else {
+    let Some((name, _)) = catalog
+        .relation_oids
+        .iter()
+        .find(|(_, id)| **id == (oid & !INSERT_BANK) / 4)
+    else {
         return Ok(Value::Null);
     };
-    let slot = oid % 4;
+    let slot = oid % 4 + if oid & INSERT_BANK != 0 { 4 } else { 0 };
     if slot == 0 {
         let Some(view) = catalog.views.get(name) else {
             return Ok(Value::Null);
@@ -292,14 +339,14 @@ pub(in crate::sql) fn definition(
     let Some(rule) = catalog
         .tables
         .get(name)
-        .and_then(|table| table.rules.iter().find(|r| event_key(&r.event) == slot))
+        .and_then(|table| table.rules.iter().find(|r| r.slot() == slot))
     else {
         return Ok(Value::Null);
     };
     if !pretty
         || !context.search_path.public_visible(None)
         || rule.condition.is_some()
-        || !rule.actions.is_empty()
+        || (!rule.actions.is_empty() && rule.insert().is_none())
     {
         return Err(unsupported());
     }
@@ -308,9 +355,14 @@ pub(in crate::sql) fn definition(
         Event::Insert => "INSERT",
         Event::Delete => "DELETE",
     };
+    let action = rule
+        .insert()
+        .map(InsertAction::render)
+        .transpose()?
+        .unwrap_or_else(|| "NOTHING".to_owned());
     let instead = if rule.instead { "INSTEAD " } else { "" };
     Ok(Value::Text(format!(
-        "CREATE RULE {} AS\n    ON {event} TO {} DO {instead}NOTHING;",
+        "CREATE RULE {} AS\n    ON {event} TO {} DO {instead}{action};",
         quote(&rule.name),
         quote(name)
     )))

@@ -70,6 +70,13 @@ impl Catalog {
             column.qualifier = Some(new.clone());
         }
         for child in self.tables.values_mut() {
+            for rule in &mut child.rules {
+                if let [rules::Action::Insert(action)] = rule.actions.as_mut_slice() {
+                    if action.target.name == old {
+                        action.target.name.clone_from(&new);
+                    }
+                }
+            }
             for parent in &mut child.parents {
                 if parent == old {
                     parent.clone_from(&new);

@@ -1053,7 +1053,7 @@ impl Catalog {
             table.validate_not_null_names()?;
 
             triggers::validate(self, table)?;
-            rules::validate(table)?;
+            rules::validate(self, name, table)?;
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
             }
