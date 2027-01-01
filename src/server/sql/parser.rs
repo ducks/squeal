@@ -550,6 +550,30 @@ pub enum StorageStrategy {
     Extended,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutineKind {
+    Function,
+    Procedure,
+    Routine,
+}
+
+impl RoutineKind {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Function => "function",
+            Self::Procedure => "procedure",
+            Self::Routine => "routine",
+        }
+    }
+    pub(super) fn drop_tag(self) -> &'static str {
+        match self {
+            Self::Function => "DROP FUNCTION",
+            Self::Procedure => "DROP PROCEDURE",
+            Self::Routine => "DROP ROUTINE",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Statement {
     Prepared(Box<SqlPrepared>),
@@ -586,7 +610,8 @@ pub enum Statement {
     CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
-    DropFunction(Vec<(RelationName, Option<Vec<Type>>)>),
+    Call(RelationName, Vec<Expr>),
+    DropRoutine(RoutineKind, Vec<(RelationName, Option<Vec<Type>>)>),
     CreateView(RelationName, Select, Vec<String>, bool, bool),
     DropView(RelationName, bool),
     Materialized(RelationName, Materialize),
@@ -5438,6 +5463,11 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("call") {
+            let name = self.relation_name()?;
+            self.expect("(")?;
+            return Ok(Statement::Call(name, self.arguments()?));
+        }
         if self.eat("prepare") {
             let name = self.identifier()?;
             let mut types = Vec::new();
@@ -7288,8 +7318,9 @@ impl Parser<'_> {
             if self.eat("aggregate") {
                 return self.create_aggregate(replace);
             }
-            if self.eat("function") {
-                return self.create_function(replace);
+            let procedure = self.eat("procedure");
+            if procedure || self.eat("function") {
+                return self.create_function(replace, procedure);
             }
             if replace {
                 return Err(SqlError::new(
@@ -9621,7 +9652,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
         | Statement::AggregateDdl(..)
-        | Statement::DropFunction(..)
+        | Statement::DropRoutine(..)
+        | Statement::Call(..)
         | Statement::CreateTrigger(..)
         | Statement::Collation(..)
         | Statement::WriteRule(..)

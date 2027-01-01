@@ -304,7 +304,12 @@ impl Catalog {
             })
             .collect::<Vec<_>>();
         for (name, types) in functions {
-            self.drop_function(name, Some(&types), SearchPath::Public)?;
+            self.drop_routine(
+                name,
+                Some(&types),
+                SearchPath::Public,
+                crate::sql::parser::RoutineKind::Routine,
+            )?;
         }
         let types = self
             .enum_types()

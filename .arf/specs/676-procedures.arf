@@ -1,0 +1,15 @@
+what = "Create, invoke and drop PL/pgSQL procedures with empty blocks."
+why = "Overloaded procedure signatures share a routine namespace and need distinct invocation and deletion checks."
+how = "Store procedure kind with validated routine signatures and resolve CALL arguments using routine binding."
+backup = "Reject nonempty procedure bodies and unsupported signatures."
+[context]
+id = "676-procedures"
+status = "complete"
+branch = "feat/procedures-676"
+depends_on = ["665-drop-signatures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/drop_if_exists.sql","src/backend/parser/parse_func.c"]
+acceptance = ["Compare procedure catalog, execution, overload errors and restart with PostgreSQL.","Rerun unchanged drop_if_exists."]
+validation = ["python3 tests/procedures.py","make lint"]
+evidence = ["docs/PROCEDURES.md"]

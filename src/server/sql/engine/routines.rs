@@ -1,5 +1,6 @@
 mod procedure_fields;
 use super::*;
+use crate::sql::parser::RoutineKind;
 
 use super::super::routines::conflicts_with_public_function;
 
@@ -384,6 +385,12 @@ impl Catalog {
         if let Some(oid) = old {
             let previous = &self.routines.definitions[&oid];
             if replace
+                && previous.sql.as_ref().is_some_and(|s| s.procedure)
+                    != sql.as_ref().is_some_and(|s| s.procedure)
+            {
+                return Err(SqlError::new("42809", "cannot change routine kind"));
+            }
+            if replace
                 && (previous.event != event
                     || previous.sql.as_ref().map(|s| s.result) != sql.as_ref().map(|s| s.result))
             {
@@ -486,42 +493,90 @@ impl Catalog {
         self.validate_routines()
     }
 
-    pub(super) fn drop_function(
+    pub(super) fn drop_routine(
         &mut self,
         name: RelationName,
         types: Option<&[Type]>,
         path: super::super::SearchPath,
+        target: RoutineKind,
     ) -> Result<()> {
+        let kind = target.name();
         if name.schema.is_none() && path == super::super::SearchPath::Empty {
             return Err(SqlError::new(
                 "42883",
-                format!("function {}() does not exist", name),
+                format!("{kind} {}() does not exist", name),
             ));
         }
         let schema = self.function_schema(&name, path)?;
-        let oid = if let Some(types) = types {
-            self.routines.resolve_signature(&schema, &name.name, types)
-        } else {
-            let mut candidates = self.routines.named(&schema, &name.name);
-            let first = candidates.next();
-            if candidates.next().is_some() {
-                return Err(SqlError::new(
-                    "42725",
-                    format!("function name \"{name}\" is not unique"),
-                )
-                .hint("Specify the argument list to select the function unambiguously."));
-            }
-            first.map(|(oid, _)| oid)
-        }
-        .ok_or_else(|| {
+        // With a signature, report a wrong object kind. Without one,
+        // resolve ambiguity among objects eligible for the requested kind.
+        let acceptable = |procedure| {
+            target == RoutineKind::Routine || (target == RoutineKind::Procedure) == procedure
+        };
+        let (first, ambiguous) = {
+            let functions = self
+                .routines
+                .named(&schema, &name.name)
+                .filter_map(|(id, d)| {
+                    let procedure = d.sql.as_ref().is_some_and(|s| s.procedure);
+                    types
+                        .map_or_else(|| acceptable(procedure), |t| t == d.types())
+                        .then_some(id)
+                });
+            let aggregates = self.routines.aggregates.iter().filter_map(|(&id, agg)| {
+                (agg.schema == schema
+                    && agg.name == name.name
+                    && types.map_or_else(|| acceptable(false), |t| t == agg.args))
+                .then_some(id)
+            });
+            let mut candidates = functions.chain(aggregates);
+            (candidates.next(), candidates.next().is_some())
+        };
+        let signature = || {
             let args = types
                 .unwrap_or_default()
                 .iter()
                 .map(|t| t.display_name())
                 .collect::<Vec<_>>()
                 .join(", ");
-            SqlError::new("42883", format!("function {name}({args}) does not exist"))
+            format!("{name}({args})")
+        };
+        let oid = first.ok_or_else(|| {
+            if types.is_none() {
+                SqlError::new("42883", format!("could not find a {kind} named \"{name}\""))
+            } else {
+                SqlError::new("42883", format!("{kind} {} does not exist", signature()))
+            }
         })?;
+        if ambiguous {
+            return Err(
+                SqlError::new("42725", format!("{kind} name \"{name}\" is not unique")).hint(
+                    format!("Specify the argument list to select the {kind} unambiguously."),
+                ),
+            );
+        }
+        let procedure = self
+            .routines
+            .definitions
+            .get(&oid)
+            .and_then(|d| d.sql.as_ref())
+            .is_some_and(|s| s.procedure);
+        if !acceptable(procedure) {
+            return Err(SqlError::new(
+                "42809",
+                format!("{} is not a {kind}", signature()),
+            ));
+        }
+        if let Some(agg) = self.routines.aggregates.get(&oid) {
+            if target == RoutineKind::Function {
+                return Err(
+                    SqlError::new("42809", format!("{name} is an aggregate function"))
+                        .hint("Use DROP AGGREGATE to drop aggregate functions."),
+                );
+            }
+            let drop = crate::sql::parser::aggregate::Ddl::Drop(name, agg.args.clone());
+            return self.aggregate_ddl(drop, path).map(|_| ());
+        }
         if self
             .routines
             .aggregates
@@ -676,7 +731,11 @@ impl Catalog {
                         Value::Bool(d.sql.as_ref().is_some_and(|s| s.strict)),
                         Value::Bool(false),
                         Value::Byte(d.sql.as_ref().map_or(b'u', |s| s.parallel)),
-                        Value::Byte(b'f'),
+                        Value::Byte(if d.sql.as_ref().is_some_and(|s| s.procedure) {
+                            b'p'
+                        } else {
+                            b'f'
+                        }),
                         Value::Bool(d.sql.as_ref().is_some_and(|s| s.setof)),
                         Value::Bool(d.sql.as_ref().is_some_and(|s| s.leakproof)),
                         Value::Scalar(
@@ -749,6 +808,30 @@ mod tests {
     use crate::sql::{Database, Session, run};
     use std::sync::Arc;
     use tokio::sync::Mutex;
+
+    #[test]
+    fn procedures_validate_empty_blocks_at_creation_and_recovery() {
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE PROCEDURE p(a int) LANGUAGE plpgsql AS $$begin end;$$",
+            &mut catalog,
+        )
+        .unwrap();
+        let oid = catalog.function_oid("public", "p", &[Type::Int4]).unwrap();
+        for sql in [
+            "CREATE OR REPLACE PROCEDURE p(a int) LANGUAGE plpgsql AS $$begin raise exception 'fail'; end;$$",
+            "CREATE OR REPLACE PROCEDURE p(a int) LANGUAGE plpgsql AS $$begin end; begin end;$$",
+            "CREATE PROCEDURE p(a int, a int) LANGUAGE plpgsql AS $$begin end;$$",
+            "CREATE PROCEDURE p() LANGUAGE sql AS 'select 1'",
+            "CREATE PROCEDURE p() LANGUAGE plpgsql AS $$begin$$",
+            "SELECT p(1)",
+        ] {
+            assert!(run(sql, &mut catalog).is_err(), "{sql}");
+        }
+        run("CALL p(1)", &mut catalog).unwrap();
+        catalog.routines.definitions.get_mut(&oid).unwrap().body = "begin commit; end".into();
+        assert!(catalog.validate().is_err());
+    }
 
     #[test]
     fn count_limits_and_failed_replacement_leave_catalog_intact() {

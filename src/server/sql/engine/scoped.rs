@@ -269,7 +269,7 @@ impl Scope<'_> {
                     self.select(q)?
                 }
             }
-            Statement::DropFunction(functions) if self.path.iter().any(|s| custom(s)) => {
+            Statement::DropRoutine(_, functions) if self.path.iter().any(|s| custom(s)) => {
                 if let Some(&schema) = self
                     .path
                     .iter()
@@ -280,7 +280,7 @@ impl Scope<'_> {
                     }
                 }
             }
-            Statement::CreateFunction(n, ..)
+            Statement::CreateFunction(n, ..) | Statement::Call(n, ..)
                 if n.schema.is_none() && self.path.iter().any(|s| custom(s)) =>
             {
                 if let Some(&schema) = self
@@ -579,10 +579,11 @@ impl Catalog {
             }
         }
         for (_, function) in functions.into_iter().rev() {
-            staged.drop_function(
+            staged.drop_routine(
                 RelationName::new(Some(schema.into()), function.name.clone()),
                 Some(&function.types()),
                 crate::sql::SearchPath::Public,
+                crate::sql::parser::RoutineKind::Routine,
             )?;
         }
         // Type drops use RESTRICT after the local relations and routines are
