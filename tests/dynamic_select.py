@@ -37,6 +37,25 @@ def observe(port, restart=False):
                   "FOR line IN EXECUTE 'EXPLAIN (COSTS OFF) SELECT * FROM history' LOOP "
                   "RAISE NOTICE '%', line; END LOOP; END $$")
             check("DO $$ DECLARE n int; BEGIN EXECUTE NULL INTO n; END $$", '22004')
+            check("CREATE INDEX history_idx ON history USING brin(a) WITH (pages_per_range=1)")
+            check("DO $$ DECLARE line text; BEGIN "
+                  "SET enable_bitmapscan=1; SET enable_seqscan=0; "
+                  "FOR line IN EXECUTE 'EXPLAIN (COSTS OFF) SELECT * FROM history WHERE a=2' LOOP "
+                  "RAISE NOTICE '%', line; END LOOP; "
+                  "SET enable_seqscan=1; SET enable_bitmapscan=0; "
+                  "FOR line IN EXECUTE 'EXPLAIN (COSTS OFF) SELECT * FROM history WHERE a=2' LOOP "
+                  "RAISE NOTICE '%', line; END LOOP; END $$")
+            check("SHOW enable_seqscan")
+            check("SHOW enable_bitmapscan")
+            check("BEGIN")
+            check("DO $$ BEGIN SET enable_bitmapscan=on; SET enable_seqscan=off; END $$")
+            check("SHOW enable_seqscan")
+            check("SHOW enable_bitmapscan")
+            check("ROLLBACK")
+            check("SHOW enable_seqscan")
+            check("SHOW enable_bitmapscan")
+            check("DO $$ BEGIN SET enable_seqscan=0; SET enable_bitmapscan='invalid'; END $$", '22023')
+            check("SHOW enable_seqscan")
         else:
             check("DO $$ DECLARE r record; ids tid[]; other tid[]; BEGIN "
                   "FOR r IN SELECT a FROM history ORDER BY a LOOP "

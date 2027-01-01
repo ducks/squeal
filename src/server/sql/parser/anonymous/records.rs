@@ -2,7 +2,9 @@
 //! Record field types are known only after planning each query, especially
 //! EXECUTE. Bind local expressions against the current row descriptor.
 use super::*;
-use crate::sql::{Catalog, engine, record};
+use crate::sql::{
+    Catalog, engine, record, settings::SettingsCommand, settings_state::SettingsState,
+};
 
 pub(in crate::sql) struct Program {
     locals: Vec<Column>,
@@ -12,6 +14,7 @@ pub(in crate::sql) struct Program {
 enum Action {
     Assign(String, Box<Expr>),
     Into(String, Box<Expr>),
+    Set(SettingsCommand),
     If(Box<Expr>, Vec<Action>, Vec<Action>),
     Raise(bool, String, Vec<Expr>),
     For(String, Source, Vec<Action>),
@@ -86,6 +89,18 @@ fn actions(p: &mut Parser<'_>, depth: usize, budget: &mut usize) -> Result<Vec<A
             p.expect("end")?;
             p.expect("if")?;
             Action::If(Box::new(test), yes, no)
+        } else if p.is("set") {
+            let Statement::Setting(command) = p.statement()? else {
+                return Err(p.fail("expected SET"));
+            };
+            if !matches!(&command, SettingsCommand::Set { name, .. } if matches!(name.as_str(), "enable_seqscan" | "enable_bitmapscan"))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported planner setting in anonymous block",
+                ));
+            }
+            Action::Set(command)
         } else if p.eat("execute") {
             let command = Box::new(p.expr(0)?);
             p.expect("into")?;
@@ -122,10 +137,12 @@ impl Program {
         catalog: &mut Catalog,
         context: EvaluationContext,
         notices: &mut Vec<SqlError>,
+        settings: &mut SettingsState,
         check: impl Fn(&mut Statement) -> Result<()>,
     ) -> Result<()> {
         let mut env = Runtime {
             catalog,
+            settings,
             context,
             notices,
             check: &check,
@@ -140,6 +157,7 @@ impl Program {
 
 struct Runtime<'a> {
     catalog: &'a mut Catalog,
+    settings: &'a mut SettingsState,
     context: EvaluationContext<'a>,
     notices: &'a mut Vec<SqlError>,
     check: &'a dyn Fn(&mut Statement) -> Result<()>,
@@ -277,6 +295,10 @@ impl Runtime<'_> {
         for action in body {
             self.charge(0)?;
             match action {
+                Action::Set(command) => {
+                    self.settings.execute(command.clone(), true)?;
+                    self.context.scans = self.settings.evaluation_context().scans;
+                }
                 Action::Into(name, expr) => {
                     let slot = self.slot(name)?;
                     let stmt = self.dynamic(expr)?;

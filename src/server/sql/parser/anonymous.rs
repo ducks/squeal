@@ -15,13 +15,14 @@ impl Program {
         catalog: &mut crate::sql::Catalog,
         context: EvaluationContext,
         notices: &mut Vec<SqlError>,
+        settings: &mut crate::sql::settings_state::SettingsState,
         check: impl Fn(&mut Statement) -> Result<()>,
     ) -> Result<bool> {
         match self {
             Self::Integer(block) => block.run(catalog, context, notices, check),
             Self::Returning(block) => block.run(catalog, context, check),
             Self::Records(block) => {
-                block.run(catalog, context, notices, check)?;
+                block.run(catalog, context, notices, settings, check)?;
                 Ok(false)
             }
         }
@@ -111,6 +112,10 @@ pub(in crate::sql) fn execute(
         }
     }
     if locals.iter().any(|c| c.ty == Type::Record)
+        || parser.tokens[parser.cursor..].windows(2).any(|pair| {
+            matches!((&pair[0].kind, &pair[1].kind), (TokenKind::Word(set), TokenKind::Word(name))
+                if set == "set" && matches!(name.as_str(),"enable_seqscan"|"enable_bitmapscan"))
+        })
         || parser.tokens[parser.cursor..]
             .iter()
             .any(|token| matches!(&token.kind,TokenKind::Word(word) if word=="execute"))
