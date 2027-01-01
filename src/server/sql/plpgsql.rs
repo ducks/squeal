@@ -21,7 +21,16 @@ pub(super) enum Instruction {
     Insert(Box<parser::Statement>),
     Return(Action),
     Raise(String),
-    Notice(String, Vec<Expr>),
+    Message {
+        fmt: String,
+        args: Vec<Expr>,
+        info: bool,
+    },
+    SelectInto {
+        query: Box<parser::Select>,
+        target: String,
+        json_field: Option<String>,
+    },
     Repack(Expr),
     Null,
     Block(Vec<Instruction>),
@@ -95,6 +104,15 @@ impl Program {
         after: bool,
         args: Vec<String>,
     ) -> Result<()> {
+        if self
+            .instructions
+            .iter()
+            .any(|i| matches!(i, Instruction::SelectInto { .. }))
+        {
+            return self.invoke_statement(context, |select| {
+                engine::execute_with_context(parser::Statement::Select(select), catalog, context)
+            });
+        }
         let mut columns = Vec::new();
         let mut values = Vec::new();
         for (key, text, ty) in [
@@ -348,34 +366,11 @@ fn execute(
                 }
                 None
             }
-            Instruction::Notice(fmt, args) => {
-                let mut message = String::new();
-                let mut chars = fmt.chars().peekable();
-                let mut args = args.iter();
-                while let Some(c) = chars.next() {
-                    if c != '%' || chars.next_if_eq(&'%').is_some() {
-                        message.push(c);
-                        continue;
-                    }
-                    let expr = args.next().expect("checked format");
-                    let bound = bind::bind_with_context(expr, columns, context.into())?;
-                    let value = bind::evaluate(&bound, row, &[], context)?;
-                    message.push_str(
-                        value
-                            .wire_with_context(context)
-                            .as_deref()
-                            .unwrap_or("<NULL>"),
-                    );
-                    if message.len() > MAX_BODY_BYTES {
-                        return Err(SqlError::new("54000", "trigger notice too long"));
-                    }
-                }
-                context
-                    .txid
-                    .ok_or_else(|| SqlError::new("0A000", "routine notices require a session"))?
-                    .notice(&message)?;
+            Instruction::Message { fmt, args, info } => {
+                emit(fmt, args, *info, columns, row, context)?;
                 None
             }
+            Instruction::SelectInto { .. } => return Err(statement_only()),
             Instruction::Null => None,
             Instruction::Block(nested) => {
                 execute(nested, columns, row, context, catalog.as_deref_mut())?
@@ -418,6 +413,142 @@ fn execute(
         }
     }
     Ok(None)
+}
+
+fn emit(
+    fmt: &str,
+    args: &[Expr],
+    info: bool,
+    columns: &[Column],
+    row: &[Value],
+    context: EvaluationContext,
+) -> Result<()> {
+    let mut message = String::new();
+    let mut chars = fmt.chars().peekable();
+    let mut args = args.iter();
+    while let Some(c) = chars.next() {
+        if c != '%' || chars.next_if_eq(&'%').is_some() {
+            message.push(c);
+            continue;
+        }
+        let expr = args.next().expect("checked format");
+        let bound = bind::bind_with_context(expr, columns, context.into())?;
+        let value = bind::evaluate(&bound, row, &[], context)?;
+        message.push_str(
+            value
+                .wire_with_context(context)
+                .as_deref()
+                .unwrap_or("<NULL>"),
+        );
+        if message.len() > MAX_BODY_BYTES {
+            return Err(SqlError::new("54000", "trigger notice too long"));
+        }
+    }
+
+    let tx = context
+        .txid
+        .ok_or_else(|| SqlError::new("0A000", "routine notices require a session"))?;
+    if info {
+        tx.info(&message)
+    } else {
+        tx.notice(&message)
+    }
+}
+
+fn row_json(columns: &[Column], values: Vec<Value>) -> Result<Value> {
+    let mut json = String::from("{");
+    for (index, (column, value)) in columns.iter().zip(values).enumerate() {
+        super::json::check_value(column.ty)?;
+        if index != 0 {
+            json.push(',');
+        }
+        super::jsonb::write_string(&column.name, &mut json);
+        json.push(':');
+        super::json::append(&mut json, value)?;
+    }
+    json.push('}');
+    Ok(Value::Jsonb(Box::new(super::jsonb::input(&json)?)))
+}
+
+impl Program {
+    pub(super) fn invoke_statement(
+        &self,
+        context: EvaluationContext,
+        mut query: impl FnMut(parser::Select) -> Result<engine::Output>,
+    ) -> Result<()> {
+        let mut columns = Vec::<Column>::new();
+        let mut values = Vec::new();
+        for instruction in &self.instructions {
+            match instruction {
+                Instruction::SelectInto {
+                    query: select,
+                    target,
+                    json_field,
+                } => {
+                    let output = query(*select.clone())?;
+                    let first = output.rows.into_iter().next();
+                    if first
+                        .as_ref()
+                        .is_some_and(|r| r.len() != output.columns.len())
+                    {
+                        return Err(SqlError::new("XX000", "invalid query result descriptor"));
+                    }
+                    // Assignment replaces the previous tuple descriptor,
+                    // including when no row was found.
+                    let mut index = 0;
+                    values.retain(|_| {
+                        let keep = columns[index].qualifier.as_ref() != Some(target);
+                        index += 1;
+                        keep
+                    });
+                    columns.retain(|c| c.qualifier.as_ref() != Some(target));
+                    if let Some(field) = json_field {
+                        columns.push(Column {
+                            qualifier: Some(target.clone()),
+                            name: field.clone(),
+                            ty: Type::Jsonb,
+                        });
+                        values.push(match first {
+                            Some(row) => row_json(&output.columns, row)?,
+                            None => Value::Null,
+                        });
+                    } else {
+                        values.extend(
+                            first.unwrap_or_else(|| vec![Value::Null; output.columns.len()]),
+                        );
+                        columns.extend(output.columns.into_iter().map(|mut c| {
+                            c.qualifier = Some(target.clone());
+                            c
+                        }));
+                    }
+                    if columns.len() > 128
+                        || values.iter().map(Value::bytes).sum::<usize>() > 1024 * 1024
+                    {
+                        return Err(SqlError::new(
+                            "54000",
+                            "trigger record storage limit exceeded",
+                        ));
+                    }
+                }
+                Instruction::Message { fmt, args, info } => {
+                    emit(fmt, args, *info, &columns, &values, context)?
+                }
+                Instruction::Null => {}
+                Instruction::Return(_) => return Ok(()),
+                Instruction::Raise(text) => return Err(SqlError::new("P0001", text)),
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported statement trigger instruction",
+                    ));
+                }
+            }
+        }
+        Err(SqlError::new(
+            "2F005",
+            "control reached end of trigger procedure without RETURN",
+        ))
+    }
 }
 
 #[cfg(test)]

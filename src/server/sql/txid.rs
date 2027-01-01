@@ -148,11 +148,19 @@ impl Transaction {
     }
 
     pub fn notice(&self, message: &str) -> Result<()> {
+        self.emit(message, false)
+    }
+    pub fn info(&self, message: &str) -> Result<()> {
+        self.emit(message, true)
+    }
+    fn emit(&self, message: &str, info: bool) -> Result<()> {
         let mut notices = self.notices.lock().unwrap();
         if notices.len() >= 128 {
             return Err(SqlError::new("54000", "too many routine notices"));
         }
-        notices.push(SqlError::new("00000", message));
+        let mut notice = SqlError::new("00000", message);
+        notice.info = info;
+        notices.push(notice);
         Ok(())
     }
     pub fn take_notices(&self) -> Vec<SqlError> {

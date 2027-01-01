@@ -238,3 +238,50 @@ fn postgres_reference_cases() {
         }
     }
 }
+
+#[test]
+fn statement_record_info() {
+    let program = Program::compile(
+        r#"
+        DECLARE payload record;
+        BEGIN
+          WITH source AS (SELECT 4 AS n, true AS flag, 'x'::text AS label)
+          SELECT INTO payload (to_jsonb(t)) AS item FROM source t;
+          RAISE INFO 'row %% %', payload.item::text;
+          SELECT INTO payload 9 AS amount;
+          RAISE INFO 'amount %', payload.amount;
+          SELECT INTO payload 3 AS n WHERE false;
+          RAISE INFO 'missing %', payload.n;
+          RETURN NEW;
+        END;
+    "#,
+    )
+    .unwrap();
+    let tx = crate::sql::txid::Transaction::default();
+    let context = EvaluationContext {
+        txid: Some(&tx),
+        ..Default::default()
+    };
+    let mut catalog = Catalog::default();
+    program
+        .invoke_statement(context, |query| {
+            engine::execute_with_context(parser::Statement::Select(query), &mut catalog, context)
+        })
+        .unwrap();
+    let notices = tx.take_notices();
+    assert_eq!(notices.len(), 3);
+    assert!(notices.iter().all(|n| n.info && n.code == "00000"));
+    assert_eq!(
+        notices[0].message,
+        r#"row % {"n": 4, "flag": true, "label": "x"}"#
+    );
+    assert_eq!(notices[1].message, "amount 9");
+    assert_eq!(notices[2].message, "missing <NULL>");
+    for body in [
+        "BEGIN SELECT INTO r 3 AS n; RETURN NEW; END",
+        "DECLARE r record; BEGIN WITH s AS (SELECT 1 AS x) SELECT INTO r to_jsonb(f) FROM s g; RETURN NEW; END",
+        "DECLARE r record; BEGIN WITH s AS (SELECT 1 AS x) SELECT INTO r to_jsonb(f) FROM s f WHERE false; RETURN NEW; END",
+    ] {
+        assert!(Program::compile(body).is_err(), "{body}");
+    }
+}
