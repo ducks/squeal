@@ -1051,6 +1051,14 @@ impl PreparedInsert {
         {
             return Ok(Output::command("INSERT 0 0"));
         }
+        let rewrite = self.copy_from.is_none() && target.rules.iter().any(|r| r.insert().is_some());
+        if rewrite && (self.conflict.is_some() || context.role_oid.is_some_and(|role| role != 10)) {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported INSERT rule execution context",
+            ));
+        }
+        let start = target.rows.len();
         if self.conflict.is_none()
             && target.triggers.is_empty()
             && self.copy_from.as_ref().is_none_or(|c| c.filter.is_none())
@@ -1089,7 +1097,7 @@ impl PreparedInsert {
             }
             return self.execute_conflict_batch(catalog, values, context, allocate);
         }
-        if !triggers::has_statement(target) {
+        if !rewrite && !triggers::has_statement(target) {
             return self.execute_validated(
                 catalog,
                 values,
@@ -1110,7 +1118,11 @@ impl PreparedInsert {
         let mut state = InsertState::default();
         let output =
             self.execute_validated(&mut candidate, values, context, allocate, &mut state)?;
-        triggers::after_statement(&candidate, &name, state.progress, context)?;
+        if rewrite {
+            rules::apply(&mut candidate, &name, start, context)?;
+        } else {
+            triggers::after_statement(&candidate, &name, state.progress, context)?;
+        }
         *catalog = candidate;
         Ok(output)
     }

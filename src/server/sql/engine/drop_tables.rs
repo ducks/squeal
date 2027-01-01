@@ -69,6 +69,20 @@ pub(super) fn execute(
         if targets.contains(child.as_str()) {
             continue;
         }
+        if let Some(action) = table
+            .rules
+            .iter()
+            .filter_map(rules::Rule::insert)
+            .find(|a| targets.contains(a.target.name.as_str()))
+        {
+            return Err(SqlError::new(
+                "2BP01",
+                format!(
+                    "cannot drop table {} because other objects depend on it",
+                    action.target.name
+                ),
+            ));
+        }
         if let Some(name) = table.parents.iter().find(|p| targets.contains(p.as_str())) {
             return Err(SqlError::new(
                 "2BP01",

@@ -466,12 +466,12 @@ pub struct TruncateOptions {
     pub only: Vec<bool>,
     pub cascade: bool,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum InsertStep {
     Field(String),
     Index(Box<Expr>),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct InsertColumn {
     pub path: Vec<InsertStep>,
     pub name: String,
@@ -5306,6 +5306,40 @@ impl Parser<'_> {
         Ok(data)
     }
 
+    fn insert_columns(&mut self) -> Result<Vec<InsertColumn>> {
+        let mut cols = Vec::new();
+        loop {
+            let name = self.identifier()?;
+            let position = Some(self.tokens[self.cursor - 1].position);
+            let mut path = Vec::new();
+            while self.is(".") || self.is("[") {
+                if path.len() >= 12 {
+                    return Err(SqlError::new(
+                        "54000",
+                        "INSERT target nesting limit exceeded",
+                    ));
+                }
+                if self.eat(".") {
+                    path.push(InsertStep::Field(self.identifier()?));
+                } else {
+                    self.expect("[")?;
+                    path.push(InsertStep::Index(Box::new(self.expr(0)?)));
+                    self.expect("]")?;
+                }
+            }
+            cols.push(InsertColumn {
+                name,
+                position,
+                path,
+            });
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        Ok(cols)
+    }
+
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("prepare") {
             let name = self.identifier()?;
@@ -7943,37 +7977,7 @@ impl Parser<'_> {
             };
             let outer = self.memberships.replace(Vec::new());
             let columns = if !select_source(self) && self.eat("(") {
-                let mut cols = Vec::new();
-                loop {
-                    let name = self.identifier()?;
-                    let position = Some(self.tokens[self.cursor - 1].position);
-                    let mut path = Vec::new();
-                    while self.is(".") || self.is("[") {
-                        if path.len() >= 12 {
-                            return Err(SqlError::new(
-                                "54000",
-                                "INSERT target nesting limit exceeded",
-                            ));
-                        }
-                        if self.eat(".") {
-                            path.push(InsertStep::Field(self.identifier()?));
-                        } else {
-                            self.expect("[")?;
-                            path.push(InsertStep::Index(Box::new(self.expr(0)?)));
-                            self.expect("]")?;
-                        }
-                    }
-                    cols.push(InsertColumn {
-                        name,
-                        position,
-                        path,
-                    });
-                    if self.eat(")") {
-                        break;
-                    }
-                    self.expect(",")?;
-                }
-                Some(cols)
+                Some(self.insert_columns()?)
             } else {
                 None
             };

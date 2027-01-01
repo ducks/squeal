@@ -125,6 +125,7 @@ impl Session {
                     && opts.like.iter().all(|item| owned(&item.source))
             }
             Drop(names, _) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
+            WriteRule(_, n, _) => !self.is_temporary(n),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
             DropIndex(_) | DropView(..) | LockTable(..) => true,
             CreateView(_, q, _, false, _) => {
@@ -331,6 +332,11 @@ impl Session {
             ColumnStorage(name, ..) | StorageOptions(name, ..) if self.is_temporary(name) => {
                 name.schema = None;
                 return Ok(true);
+            }
+            WriteRule(_, _, Some(rule))
+                if rule.insert().is_some_and(|a| self.is_temporary(&a.target)) =>
+            {
+                return Err(unsupported());
             }
             AddCheck(name, ..)
             | ChangeColumn(name, ..)

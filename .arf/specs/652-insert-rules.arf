@@ -1,0 +1,15 @@
+what = "Execute and display cross-table ON INSERT DO ALSO INSERT rules."
+why = "The upstream insert regression reverse-lists rules that assign nested fields."
+how = "Bind stored targets and NEW fields, stage writes atomically and render pg_rewrite definitions."
+backup = "Reject unsupported rule actions and chains explicitly."
+[context]
+id = "652-insert-rules"
+status = "complete"
+branch = "feat/insert-rules-652"
+depends_on = ["651-insert-paths"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/utils/adt/ruleutils.c"]
+acceptance = ["Check definitions, writes, failure atomicity and restart against PostgreSQL.","Rerun unchanged insert."]
+validation = ["python3 tests/insert_rules.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/INSERT-RULES.md"]

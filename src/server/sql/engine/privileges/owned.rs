@@ -164,6 +164,12 @@ impl Catalog {
             ChangeEnum(name, crate::sql::parser::EnumChange::Drop) => {
                 self.check_drop_range(name, actor)?;
             }
+            WriteRule(_, name, rule) => {
+                self.check_relation_owner(actor, &name.name, "table")?;
+                if let Some(action) = rule.as_ref().and_then(|r| r.insert()) {
+                    self.check_relation_owner(actor, &action.target.name, "table")?;
+                }
+            }
             AlterDefault(name, ..) => self.check_relation_owner(actor, &name.name, "table")?,
             AlterSequenceOwner(name, owner) => {
                 self.check_relation_owner(actor, &name.name, "sequence")?;
