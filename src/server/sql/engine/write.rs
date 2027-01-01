@@ -320,7 +320,19 @@ fn prepare_bound(
                 .hint("To enable inserting into the view, provide an INSTEAD OF INSERT trigger or an unconditional ON INSERT DO INSTEAD rule."));
         }
     }
-    if catalog.partitions.children.contains_key(&name.name) {
+    if catalog
+        .partitions
+        .children
+        .get(&name.name)
+        .is_some_and(|(p, ..)| {
+            let root = catalog
+                .partitions
+                .children
+                .get(p)
+                .map_or(p, |(root, ..)| root);
+            !catalog.partitions.text_keys.contains_key(root)
+        })
+    {
         return Err(SqlError::new("0A000", "partition writes are not supported"));
     }
     if catalog.partitioned(&name.name)
@@ -1182,6 +1194,7 @@ impl PreparedInsert {
                     }
                 }
                 checks::enforce(&self.check_plan, &row, &self.target.name)?;
+                catalog.check_text_leaf(&self.target.name, &row)?;
                 if let Some((key, nulls_equal, update)) = &conflict_update {
                     let target = table(catalog, &self.target)?;
                     if let Some(i) = target.rows.iter().position(|old| {

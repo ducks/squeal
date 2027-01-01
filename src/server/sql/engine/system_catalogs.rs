@@ -182,6 +182,20 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 .map_or(Value::Null, |(parent, lo, hi)| {
                     Value::Text(if catalog.partitions.roots.contains_key(parent) {
                         format!("FOR VALUES WITH (modulus {lo}, remainder {hi})")
+                    } else if catalog.partitions.defaults.contains(name) {
+                        "DEFAULT".into()
+                    } else if let Some(bounds) = catalog.partitions.text_bounds.get(name) {
+                        let values = bounds
+                            .iter()
+                            .map(|v| {
+                                v.as_ref().map_or_else(
+                                    || "NULL".into(),
+                                    |s| format!("'{}'", s.replace("'", "''")),
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("FOR VALUES IN ({values})")
                     } else if catalog.partitions.lists.contains(parent) {
                         format!("FOR VALUES IN ({lo})")
                     } else {

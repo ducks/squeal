@@ -186,6 +186,24 @@ impl Catalog {
             .map(Table::metadata_bytes)
             .sum::<usize>()
             + self.foreign.bytes()
+            + self
+                .partitions
+                .text_keys
+                .keys()
+                .map(|name| name.len() + size_of::<String>() + 1)
+                .sum::<usize>()
+            + self
+                .partitions
+                .text_bounds
+                .iter()
+                .map(|(name, bounds)| {
+                    name.len()
+                        + size_of::<String>()
+                        + std::mem::size_of_val(bounds)
+                        + bounds.len() * size_of::<Option<String>>()
+                        + bounds.iter().flatten().map(String::len).sum::<usize>()
+                })
+                .sum::<usize>()
             + self.enum_types().bytes() * 2
             + self.namespaces.bytes() * 2
             + self.spaces.bytes()

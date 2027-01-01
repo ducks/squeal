@@ -376,6 +376,8 @@ pub struct CreateOptions {
     pub default_bound: bool,
     pub list_key: bool,
     pub list_divisor: Option<i32>,
+    pub list_lower: bool,
+    pub text_bound: Option<Vec<Option<String>>>,
     pub list_bound: bool,
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
@@ -7215,18 +7217,18 @@ impl Parser<'_> {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
                 if self.eat("default") {
-                    let options = CreateOptions {
+                    let mut options = CreateOptions {
                         parents: vec![parent],
                         default_bound: true,
-                        reloptions: self.partition_storage()?,
                         ..Default::default()
                     };
+                    self.partition_tail(&mut options)?;
                     return Ok(Statement::Create(name, vec![], vec![], Box::new(options)));
                 }
                 self.expect("for")?;
                 self.expect("values")?;
                 if self.is("in") || self.is("from") {
-                    return self.integer_partition(name, parent);
+                    return self.bounded_partition(name, parent);
                 }
                 for token in ["with", "(", "modulus"] {
                     self.expect(token)?
@@ -7745,7 +7747,18 @@ impl Parser<'_> {
                 }
                 self.expect("(")?;
                 loop {
-                    if options.list_key && self.eat("(") {
+                    if options.list_key
+                        && self.is("lower")
+                        && self
+                            .tokens
+                            .get(self.cursor + 1)
+                            .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(s) if s == "("))
+                    {
+                        self.cursor += 2;
+                        options.list_lower = true;
+                        options.range_keys.push(self.identifier()?);
+                        self.expect(")")?;
+                    } else if options.list_key && self.eat("(") {
                         options.range_keys.push(self.identifier()?);
                         self.expect("%")?;
                         let divisor = self.sequence_integer()?;
@@ -7773,6 +7786,7 @@ impl Parser<'_> {
                 }
                 self.expect(")")?;
                 if temporary
+                    || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
                     || !options.parents.is_empty()
                     || !options.like.is_empty()
                     || options.primary.is_some()
@@ -8284,18 +8298,43 @@ impl Parser<'_> {
         }
     }
 
-    fn integer_partition(&mut self, name: RelationName, parent: RelationName) -> Result<Statement> {
-        let list_bound = self.eat("in");
-        let bounds = if list_bound {
+    fn bounded_partition(&mut self, name: RelationName, parent: RelationName) -> Result<Statement> {
+        let mut options = CreateOptions {
+            parents: vec![parent],
+            ..Default::default()
+        };
+        if self.eat("in") {
             self.expect("(")?;
-            let value = self.sequence_integer()?;
-            self.expect(")")?;
-            (
-                value,
-                value
-                    .checked_add(1)
-                    .ok_or_else(|| SqlError::new("22003", "list bound exceeds supported range"))?,
-            )
+            if self.is("null")
+                || matches!(
+                    self.tokens.get(self.cursor).map(|t| &t.kind),
+                    Some(TokenKind::String(_))
+                )
+            {
+                let mut values = Vec::new();
+                loop {
+                    values.push(if self.eat("null") {
+                        None
+                    } else {
+                        Some(self.string_literal()?)
+                    });
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                options.text_bound = Some(values);
+            } else {
+                options.list_bound = true;
+                let value = self.sequence_integer()?;
+                self.expect(")")?;
+                options.range_bound = Some((
+                    value,
+                    value.checked_add(1).ok_or_else(|| {
+                        SqlError::new("22003", "list bound exceeds supported range")
+                    })?,
+                ));
+            }
         } else {
             self.expect("from")?;
             self.expect("(")?;
@@ -8313,15 +8352,13 @@ impl Parser<'_> {
                 self.sequence_integer()?
             };
             self.expect(")")?;
-            (start, end)
-        };
-        let mut options = CreateOptions {
-            parents: vec![parent],
-            range_bound: Some(bounds),
-            list_bound,
-            ..Default::default()
-        };
-        if !list_bound && self.eat("partition") {
+            options.range_bound = Some((start, end));
+        }
+        self.partition_tail(&mut options)?;
+        Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
+    }
+    fn partition_tail(&mut self, options: &mut CreateOptions) -> Result<()> {
+        if !options.list_bound && self.eat("partition") {
             self.expect("by")?;
             options.list_key = self.eat("list");
             if !options.list_key {
@@ -8332,7 +8369,7 @@ impl Parser<'_> {
             self.expect(")")?;
         }
         options.reloptions = self.partition_storage()?;
-        Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
+        Ok(())
     }
     fn index_fillfactor(&mut self) -> Result<u8> {
         self.expect("(")?;

@@ -12,6 +12,11 @@ pub(super) struct Partitions {
     pub(super) lists: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) divisors: BTreeMap<String, i32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    // true applies lower(text) using the database C locale, false uses the raw column.
+    pub(super) text_keys: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) text_bounds: BTreeMap<String, BTreeSet<Option<String>>>,
     pub(super) roots: BTreeMap<String, Vec<Key>>,
     pub(super) children: BTreeMap<String, (String, i64, i64)>,
 }
@@ -21,6 +26,8 @@ impl Partitions {
         self.indexes.is_empty()
             && self.lists.is_empty()
             && self.divisors.is_empty()
+            && self.text_keys.is_empty()
+            && self.text_bounds.is_empty()
             && self.defaults.is_empty()
             && self.roots.is_empty()
             && self.children.is_empty()
@@ -119,6 +126,20 @@ impl Catalog {
             if !matches!(self.partitions.children.get(n), Some((p,0,0)) if !self.partitions.roots.contains_key(p))
             {
                 return Err(limit("invalid default partition"));
+            }
+        }
+        for name in self.partitions.text_keys.keys() {
+            if !self.partitions.lists.contains(name) || self.partitions.divisors.contains_key(name)
+            {
+                return Err(limit("invalid text list partition"));
+            }
+            self.range_key(name)?;
+        }
+        for child in self.partitions.text_bounds.keys() {
+            if self.partitions.defaults.contains(child)
+                || !matches!(self.partitions.children.get(child),Some((p,0,0)) if self.partitions.text_keys.contains_key(p))
+            {
+                return Err(limit("invalid text bound"));
             }
         }
         for (n, d) in &self.partitions.divisors {

@@ -177,6 +177,11 @@ impl Catalog {
                         .divisors
                         .get(name)
                         .map_or_else(|| keys.clone(), |d| format!("(({keys} % {d}))"));
+                    let keys = if self.partitions.text_keys.get(name) == Some(&true) {
+                        format!("lower({keys})")
+                    } else {
+                        keys
+                    };
                     Some((*self.relation_oids.get(name)?, format!("{method} ({keys})")))
                 })
                 .collect(),

@@ -2102,6 +2102,8 @@ pub(super) fn execute_from(
             let mut hash_ops = Vec::new();
             let mut list_key = false;
             let mut list_divisor = None;
+            let mut list_lower = false;
+            let mut text_bound = None;
             let mut list_bound = false;
             let mut default_bound = false;
             let mut range_bound = None;
@@ -2124,6 +2126,8 @@ pub(super) fn execute_from(
                         range_bound = options.range_bound;
                         list_key = options.list_key;
                         list_divisor = options.list_divisor;
+                        list_lower = options.list_lower;
+                        text_bound = options.text_bound;
                         list_bound = options.list_bound;
                         default_bound = options.default_bound;
                         hash_bound = options.hash_bound;
@@ -2524,14 +2528,25 @@ pub(super) fn execute_from(
                     catalog.add_hash_keys(&name, &columns, &range_keys, hash_ops)?;
                 }
                 if list_key {
-                    if range_keys.len() != 1
+                    if range_keys.len() == 1
+                        && list_divisor.is_none()
+                        && columns
+                            .iter()
+                            .any(|c| c.name == range_keys[0] && c.ty == Type::Text)
+                    {
+                        catalog
+                            .partitions
+                            .text_keys
+                            .insert(name.clone(), list_lower);
+                    } else if list_lower
+                        || range_keys.len() != 1
                         || !columns.iter().any(|c| {
                             c.name == range_keys[0] && matches!(c.ty, Type::Int2 | Type::Int4)
                         })
                     {
                         return Err(SqlError::new(
                             "0A000",
-                            "list partitions require one smallint or integer key",
+                            "list partitions require one supported integer or text key",
                         ));
                     }
                     if let Some(n) = list_divisor {
@@ -2542,7 +2557,20 @@ pub(super) fn execute_from(
                 catalog.range_keys.insert(name.clone(), range_keys);
             }
             if default_bound {
+                if catalog.partitioned(&name)
+                    && !parents
+                        .first()
+                        .is_some_and(|p| catalog.partitions.text_keys.contains_key(p))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "partitioned default requires a text list parent",
+                    ));
+                }
                 catalog.add_default_child(&name, &parents)?;
+            }
+            if let Some(bound) = &text_bound {
+                catalog.add_text_child(&name, &parents, bound)?;
             }
             if let Some(bound) = range_bound {
                 catalog.add_range_child(&name, &parents, bound, list_bound)?;
@@ -2607,7 +2635,7 @@ pub(super) fn execute_from(
                         .local = local_required.contains(&created.columns[i].name);
                 }
             }
-            if range_bound.is_some() || default_bound {
+            if range_bound.is_some() || default_bound || text_bound.is_some() {
                 catalog.inherit_partition_key(&name, context)?;
                 return Ok(Output::command(tag));
             }
