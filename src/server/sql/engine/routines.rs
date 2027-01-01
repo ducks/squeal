@@ -822,7 +822,7 @@ mod tests {
             "CREATE OR REPLACE PROCEDURE p(a int) LANGUAGE plpgsql AS $$begin raise exception 'fail'; end;$$",
             "CREATE OR REPLACE PROCEDURE p(a int) LANGUAGE plpgsql AS $$begin end; begin end;$$",
             "CREATE PROCEDURE p(a int, a int) LANGUAGE plpgsql AS $$begin end;$$",
-            "CREATE PROCEDURE p() LANGUAGE sql AS 'select 1'",
+            "CREATE PROCEDURE p() LANGUAGE sql AS 'create table bad(i int)'",
             "CREATE PROCEDURE p() LANGUAGE plpgsql AS $$begin$$",
             "SELECT p(1)",
         ] {

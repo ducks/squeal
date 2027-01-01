@@ -1,0 +1,15 @@
+what = "Execute SQL procedure bodies with input parameters and nested calls."
+why = "SQL procedures require statement effects, expression evaluation and transaction semantics."
+how = "Parse bounded SQL bodies, bind typed arguments and run supported statements atomically."
+backup = "Reject unsupported statements, signatures and recursion beyond bounded depth."
+[context]
+id = "687-sql-procedures"
+status = "complete"
+branch = "feat/sql-procedures-687"
+depends_on = ["676-procedures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/backend/executor/functions.c"]
+acceptance = ["Compare live SQL procedure invocation including rollback and restart.","Rerun unchanged create_procedure."]
+validation = ["python3 tests/sql_procedures.py","make lint"]
+evidence = ["docs/SQL-PROCEDURES.md"]
