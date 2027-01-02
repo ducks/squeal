@@ -39,7 +39,21 @@ pub enum Conversion {
 }
 
 #[derive(Clone, Debug)]
+pub enum Mapping {
+    Set {
+        tokens: Vec<String>,
+        names: Vec<RelationName>,
+        add: bool,
+    },
+    Drop {
+        tokens: Vec<String>,
+        missing: bool,
+    },
+    Replace(RelationName, RelationName),
+}
+#[derive(Clone, Debug)]
 pub enum Administration {
+    AlterMapping(RelationName, Box<Mapping>),
     Conversion(Box<Conversion>),
     AlterDictionary(RelationName, Vec<(String, String)>),
     CreateDictionary(RelationName, Vec<(String, String)>),

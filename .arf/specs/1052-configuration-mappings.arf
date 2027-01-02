@@ -1,0 +1,15 @@
+what = "Persist ordered mappings of parser token classes to text search dictionaries."
+why = "A copied configuration needs independent token mappings, dependency checks and catalog visibility."
+how = "Resolve parser token aliases and dictionary names, validate new mapping sequences, and expose the resulting ordered catalog rows."
+backup = "Reject missing tokens and unsafe dictionary drops explicitly."
+[context]
+id = "1052-configuration-mappings"
+status = "complete"
+branch = "feat/configuration-mappings-1052"
+depends_on = ["1051-thesaurus-lexemes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/commands/tsearchcmds.c"]
+acceptance = ["Compare mapping add, alter, drop and replacement, restart, duplicate token handling, copy independence and rollback.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/configuration_mappings.py","make lint"]
+evidence = ["docs/CONFIGURATION-MAPPINGS.md"]

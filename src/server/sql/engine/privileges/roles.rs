@@ -787,7 +787,11 @@ impl Catalog {
                 },
                 ref name,
                 _,
-            ) if candidate.search.dictionaries.drop_dictionary(name, path) => tag,
+            ) if candidate.search.drop_dictionary(name, path)? => tag,
+            AlterMapping(name, change) => {
+                candidate.search.alter(name, *change, path, notices)?;
+                "ALTER TEXT SEARCH CONFIGURATION"
+            }
             CopyConfig(name, source) => {
                 candidate.search.create(name, source, path)?;
                 "CREATE TEXT SEARCH CONFIGURATION"
