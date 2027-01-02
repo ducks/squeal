@@ -429,6 +429,21 @@ pub(super) struct ScopedTable {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn check_reindex_schema(&self, name: &str, actor: u32) -> Result<()> {
+        let id = self
+            .namespaces
+            .oid(name)
+            .ok_or_else(|| SqlError::new("3F000", format!("schema \"{name}\" does not exist")))?;
+        let acl = &self.namespaces.acls;
+        if actor != 10 && !acl.inherits(actor, acl.schema_owner(id)) {
+            return Err(SqlError::new(
+                "42501",
+                format!("must be owner of schema {name}"),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn schema_command(
         &mut self,
         cmd: crate::sql::parser::SchemaCommand,

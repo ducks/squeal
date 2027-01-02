@@ -1,4 +1,15 @@
 use super::*;
+use crate::sql::{parser::ReindexScope, regclass};
+
+fn system_relation(name: &crate::sql::relation::RelationName) -> bool {
+    match name.schema.as_deref() {
+        Some("pg_toast") => regclass::bootstrap::TOAST.iter().any(|(id, _)| {
+            name.name == format!("pg_toast_{id}") || name.name == format!("pg_toast_{id}_index")
+        }),
+        None | Some("pg_catalog") => regclass::catalog_oid(&name.name).is_some(),
+        _ => false,
+    }
+}
 
 impl Session {
     pub(super) async fn maintenance(
@@ -8,6 +19,9 @@ impl Session {
     ) -> Result<Output, SqlError> {
         let command = match statement {
             Statement::Vacuum(..) | Statement::Rewrite(_, None) => "VACUUM",
+            Statement::ReindexScope(ReindexScope::Schema(_), _) => "REINDEX SCHEMA",
+            Statement::ReindexScope(ReindexScope::System(_), _) => "REINDEX SYSTEM",
+            Statement::ReindexScope(ReindexScope::Database(_), _) => "REINDEX DATABASE",
             Statement::ReindexTable(_, true) | Statement::ReindexIndex(_) => "REINDEX CONCURRENTLY",
             Statement::DropIndex(_, true) => "DROP INDEX CONCURRENTLY",
             Statement::CreateIndex(_, _, _, _, true, _) => "CREATE INDEX CONCURRENTLY",
@@ -29,6 +43,52 @@ impl Session {
         }
         let context = self.command_context();
         let mut db = self.lock().await?;
+        let forbidden = || SqlError::new("0A000", "cannot reindex system catalogs concurrently");
+        match &statement {
+            Statement::ReindexTable(name, true) | Statement::ReindexIndex(name)
+                if system_relation(name) =>
+            {
+                return Err(forbidden());
+            }
+            Statement::ReindexScope(ReindexScope::System(_), true) => return Err(forbidden()),
+            Statement::ReindexScope(
+                ReindexScope::Database(Some(name)) | ReindexScope::System(Some(name)),
+                _,
+            ) if name != &db.catalog.database_name => {
+                return Err(SqlError::new(
+                    "0A000",
+                    "can only reindex the currently open database",
+                ));
+            }
+            Statement::ReindexScope(ReindexScope::Schema(name), concurrent) => {
+                db.catalog
+                    .check_reindex_schema(name, context.role_oid.unwrap_or(10))?;
+                if *concurrent && name == "pg_catalog" {
+                    drop(db);
+                    let mut warning = SqlError::new(
+                        "0A000",
+                        "cannot reindex system catalogs concurrently, skipping all",
+                    );
+                    warning.warning = true;
+                    self.notices.extend(self.settings.warning(warning));
+                    if extended {
+                        self.start_extended_command().await?;
+                        if let Ownership::Implicit(tx) = &mut self.ownership {
+                            tx.executed = true;
+                        }
+                    }
+                    return Ok(Output::command("REINDEX"));
+                }
+                return Err(SqlError::new("0A000", "schema-wide reindex is unsupported"));
+            }
+            Statement::ReindexScope(..) => {
+                return Err(SqlError::new(
+                    "0A000",
+                    "database-wide reindex is unsupported",
+                ));
+            }
+            _ => {}
+        }
         let mut working = db.catalog.clone();
         let mut notices = Vec::new();
         let output = if matches!(statement, Statement::Rewrite(_, None)) {

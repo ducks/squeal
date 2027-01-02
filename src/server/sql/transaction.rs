@@ -1853,6 +1853,7 @@ impl Session {
             statement,
             Statement::Vacuum(..)
                 | Statement::Rewrite(_, None)
+                | Statement::ReindexScope(..)
                 | Statement::ReindexTable(_, true)
                 | Statement::ReindexIndex(_)
                 | Statement::DropIndex(_, true)
@@ -2360,6 +2361,7 @@ impl Session {
                 | Statement::GinOptions(..)
                 | Statement::HashMaintenance(..)
                 | Statement::Rewrite(..)
+                | Statement::ReindexScope(..)
                 | Statement::ReindexTable(..)
                 | Statement::ReindexIndex(_)
                 | Statement::Analyze(_)

@@ -2540,6 +2540,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::GinOptions(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
+        | Statement::ReindexScope(..)
         | Statement::ReindexTable(..)
         | Statement::ReindexIndex(_)
         | Statement::Vacuum(..)

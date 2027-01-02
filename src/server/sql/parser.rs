@@ -730,7 +730,15 @@ pub enum IndexColumnAction {
     SetOptions,
 }
 #[derive(Clone, Debug)]
+pub enum ReindexScope {
+    Schema(String),
+    Database(Option<String>),
+    System(Option<String>),
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    ReindexScope(ReindexScope, bool),
     InsertCte(Box<Statement>, Vec<String>, Box<Statement>),
     Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
@@ -6395,14 +6403,44 @@ impl Parser<'_> {
             return Ok(Statement::Rewrite(name, Some(self.identifier()?)));
         }
         if self.eat("reindex") {
+            let concurrent = self.eat("(");
+            if concurrent {
+                self.expect("concurrently")?;
+                self.expect(")")?;
+            }
+            if self.eat("schema") {
+                let concurrent = self.eat("concurrently") || concurrent;
+                return Ok(Statement::ReindexScope(
+                    ReindexScope::Schema(self.identifier()?),
+                    concurrent,
+                ));
+            }
+            if self.is("system") || self.is("database") {
+                let system = self.eat("system");
+                if !system {
+                    self.expect("database")?;
+                }
+                let concurrent = self.eat("concurrently") || concurrent;
+                let name = if self.cursor == self.tokens.len() || self.is(";") {
+                    None
+                } else {
+                    Some(self.identifier()?)
+                };
+                let scope = if system {
+                    ReindexScope::System(name)
+                } else {
+                    ReindexScope::Database(name)
+                };
+                return Ok(Statement::ReindexScope(scope, concurrent));
+            }
             if self.eat("index") {
-                if self.eat("concurrently") {
+                if self.eat("concurrently") || concurrent {
                     return self.relation_name().map(Statement::ReindexIndex);
                 }
                 return Ok(Statement::HashMaintenance(self.relation_name()?, None));
             }
             self.expect("table")?;
-            let concurrent = self.eat("concurrently");
+            let concurrent = self.eat("concurrently") || concurrent;
             return Ok(Statement::ReindexTable(self.relation_name()?, concurrent));
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
@@ -10706,6 +10744,7 @@ pub(super) fn validate_enum_references(
         | Statement::GinOptions(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
+        | Statement::ReindexScope(..)
         | Statement::ReindexTable(..)
         | Statement::ReindexIndex(_)
         | Statement::LockTable(..)

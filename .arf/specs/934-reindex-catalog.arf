@@ -1,0 +1,15 @@
+what = "Guard system catalogs during concurrent REINDEX."
+why = "Catalog relations cannot be rebuilt concurrently and invalid requests need clear diagnostics."
+how = "Recognize system targets and options, checking catalog identity before rebuild."
+backup = "Reject unsupported general maintenance scopes explicitly."
+[context]
+id = "934-reindex-catalog"
+status = "complete"
+branch = "feat/reindex-catalog-934"
+depends_on = ["819-reindex-unique","883-invalid-concurrent-index"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare transaction and catalog errors and the schema warning against PostgreSQL."]
+validation = ["python3 tests/reindex_catalog.py","make lint"]
+evidence = ["docs/REINDEX-CATALOG.md"]
