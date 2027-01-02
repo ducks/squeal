@@ -1,0 +1,15 @@
+what = "Use a matching B-tree prefix for incremental sorting of ordinary DISTINCT keys."
+why = "A noncovering index can still group the initial key before sorting remaining columns."
+how = "Consider shorter ordinary indexes with sequential scans disabled and scan heap rows in index order."
+backup = "Fallback when expression keys, partial predicates or directions cannot be proved."
+[context]
+id = "761-distinct-prefix"
+status = "complete"
+branch = "feat/distinct-prefix-761"
+depends_on = ["751-parallel-distinct"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare plans and values for partial integer index order with duplicate keys."]
+validation = ["python3 tests/distinct_plan.py","make lint"]
+evidence = ["docs/DISTINCT-PREFIX.md"]
