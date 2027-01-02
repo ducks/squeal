@@ -1,0 +1,15 @@
+what = "Evaluate scalar percentile_disc and hypothetical rank."
+why = "Ordered set aggregates consume order keys and direct arguments."
+how = "Bind constant direct arguments, compare rank keys lexicographically and select discrete order statistics within group budgets."
+backup = "Support ascending nulls last order only."
+[context]
+id = "1012-ordered-set"
+status = "complete"
+branch = "feat/ordered-set-1012"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to tuplesort.out."]
+validation = ["python3 tests/ordered_set.py","make lint"]
+evidence = ["docs/ORDERED-SET.md"]

@@ -20,6 +20,8 @@ pub(super) fn builtin_name(name: &str) -> bool {
             | "min"
             | "max"
             | "array_agg"
+            | "\0rank"
+            | "\0percentile_disc"
             | "range_agg"
             | "range_intersect_agg"
             | "string_agg"

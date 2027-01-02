@@ -3515,7 +3515,37 @@ impl Parser<'_> {
     }
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
-        let result = self.call_arguments(name)?;
+        let mut result = self.call_arguments(name)?;
+        if let ExprKind::Call(name, args) = &mut result {
+            if matches!(name.as_str(), "rank" | "percentile_disc") && self.eat("within") {
+                self.expect("group")?;
+                self.expect("(")?;
+                self.expect("order")?;
+                self.expect("by")?;
+                let direct = args.len();
+                loop {
+                    args.push(self.expr(0)?);
+                    self.eat("asc");
+                    if self.eat("nulls") {
+                        self.expect("last")?;
+                    }
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                if direct == 0
+                    || direct * 2 != args.len()
+                    || (name == "percentile_disc" && direct != 1)
+                {
+                    return Err(SqlError::new(
+                        "42883",
+                        "incorrect number of arguments for ordered-set aggregate",
+                    ));
+                }
+                name.insert(0, '\0');
+            }
+        }
         if let ExprKind::Call(name, args) = &result {
             if self.is("over") || aggregate::builtin_name(name) {
                 if let Some(pos) = args.iter().find_map(Expr::set_position) {
