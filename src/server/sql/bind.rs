@@ -485,8 +485,8 @@ pub(super) fn text_concat_types(a: Type, b: Type) -> bool {
                 | Type::Scalar(super::discovery::Kind::Bpchar)
         )
     };
-    let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
-    (text(a) && (text(b) || integer(b))) || (integer(a) && text(b))
+    let printable = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Regclass);
+    (text(a) && (text(b) || printable(b))) || (printable(a) && text(b))
 }
 
 pub(super) fn text_concat(a: Bound, b: Bound) -> Result<Bound> {

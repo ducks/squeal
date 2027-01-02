@@ -1,0 +1,15 @@
+what = "Concatenate text and regclass using the visible relation name."
+why = "Project object names under the active search path in either operand order."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1324-regclass-concat"
+status = "complete"
+branch = "feat/regclass-concat-1324"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regproc.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Concatenate text and regclass using the visible relation name.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/regclass_concat.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/REGCLASS-CONCAT.md"]
