@@ -1,0 +1,15 @@
+what = "Show target aliases and qualified whole-row null tests in conflict update plans."
+why = "EXPLAIN rejects supported aliased updates and cannot show their record filters."
+how = "Use the bound conflict scope and validate the source columns before rendering a whole row."
+backup = "Keep unsupported filters and subplans explicit."
+[context]
+id = "822-conflict-alias-plan"
+status = "complete"
+branch = "feat/conflict-alias-plan-822"
+depends_on = ["791-conflict-update-plan","794-conflict-records"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare aliased target, EXCLUDED, null tests and casts against the pinned planner."]
+validation = ["python3 tests/conflict_explain.py","make lint"]
+evidence = ["docs/CONFLICT-ALIAS-PLAN.md"]
