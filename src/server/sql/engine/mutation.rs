@@ -537,7 +537,16 @@ impl Mutation {
         {
             return Err(SqlError::new("0A000", "prepared UPDATE source changed"));
         }
-        let rows = source_rows(&plan, 0, values, context)?;
+        let mut rows = source_rows(&plan, 0, values, context)?;
+        // A leading equality against a non-null literal can be checked
+        // before visiting targets. Keep the entire predicate for recheck.
+        if let Some((column, literal)) = self
+            .filter
+            .as_ref()
+            .and_then(|e| source_equality(e, self.target_len))
+        {
+            rows.retain(|row| row.get(column) == Some(literal));
+        }
         if rows.len().saturating_mul(target.rows.len()) > MAX_ROWS {
             return Err(limit("UPDATE FROM row pair limit exceeded"));
         }
@@ -916,4 +925,33 @@ fn conflict_probe_index<'a>(source: &'a Table, col: usize, catalog: &Catalog) ->
         .chain(unique)
         .chain(ordered)
         .max_by_key(|name| catalog.relation_oids.get(*name).copied())
+}
+
+fn source_equality(mut e: &Bound, target_width: usize) -> Option<(usize, &Value)> {
+    while let Kind::Binary(op, left, _) = &e.kind {
+        if op != "and" {
+            break;
+        }
+        e = left;
+    }
+    let Kind::Binary(op, a, b) = &e.kind else {
+        return None;
+    };
+    if op != "="
+        || a.ty != b.ty
+        || !matches!(
+            a.ty,
+            Type::Int2 | Type::Int4 | Type::Int8 | Type::Name | Type::Text
+        )
+    {
+        return None;
+    }
+    match (&a.kind, &b.kind) {
+        (Kind::Column(slot), Kind::Literal(value)) | (Kind::Literal(value), Kind::Column(slot))
+            if *value != Value::Null =>
+        {
+            Some((slot.checked_sub(target_width)?, value))
+        }
+        _ => None,
+    }
 }
