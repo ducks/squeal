@@ -1,0 +1,15 @@
+what = "Use a leading boolean unique key to order an integer suffix."
+why = "Boolean tests on an indexed column can imply a constant leading key."
+how = "Use the ordered unique key positions, derive exact Boolean scan bounds and keep NULL behavior explicit."
+backup = "Fall back on mixed directions and unsupported boolean expressions."
+[context]
+id = "959-boolean-prefix"
+status = "complete"
+branch = "feat/boolean-prefix-959"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Use a leading boolean unique key to order an integer suffix.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/boolean_prefix.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BOOLEAN-PREFIX.md"]

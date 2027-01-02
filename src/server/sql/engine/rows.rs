@@ -25,7 +25,7 @@ struct Data {
     integer_keys: OnceLock<IntegerKeys>,
     composite: OnceLock<(Vec<usize>, Arc<Composite>)>,
     primary: OnceLock<(usize, Vec<(i64, usize)>)>,
-    unique_positions: OnceLock<(usize, Vec<usize>)>,
+    unique_positions: OnceLock<(Vec<usize>, Vec<usize>)>,
 }
 
 #[derive(Clone)]
@@ -195,22 +195,34 @@ impl Rows {
     // As for the integer primary key, retain at most one permutation per
     // snapshot. Fixed-width strings compare without trailing padding.
     pub(super) fn unique_positions(&self, column: usize) -> std::borrow::Cow<'_, [usize]> {
+        self.unique_key_positions(&[column])
+    }
+    pub(super) fn unique_key_positions(&self, columns: &[usize]) -> std::borrow::Cow<'_, [usize]> {
         let build = || {
             let mut positions: Vec<_> = (0..self.len()).collect();
-            positions.sort_unstable_by_key(|&pos| {
-                let value = &self[pos][column];
-                let key = match value {
-                    Value::Scalar(crate::sql::discovery::Kind::Bpchar, text) => {
-                        text.trim_end_matches(' ')
-                    }
-                    _ => "",
-                };
-                (matches!(value, Value::Null), key, value, pos)
+            positions.sort_unstable_by(|&a, &b| {
+                columns
+                    .iter()
+                    .map(|&column| {
+                        let (x, y) = (&self[a][column], &self[b][column]);
+                        match (x, y) {
+                            (
+                                Value::Scalar(crate::sql::discovery::Kind::Bpchar, l),
+                                Value::Scalar(crate::sql::discovery::Kind::Bpchar, r),
+                            ) => l.trim_end_matches(' ').cmp(r.trim_end_matches(' ')),
+                            _ => crate::sql::order::compare(x, y),
+                        }
+                    })
+                    .find(|o| !o.is_eq())
+                    .unwrap_or_else(|| a.cmp(&b))
             });
             positions
         };
-        let (cached, entries) = self.0.unique_positions.get_or_init(|| (column, build()));
-        if *cached == column {
+        let (cached, entries) = self
+            .0
+            .unique_positions
+            .get_or_init(|| (columns.to_vec(), build()));
+        if cached == columns {
             std::borrow::Cow::Borrowed(entries)
         } else {
             std::borrow::Cow::Owned(build())
