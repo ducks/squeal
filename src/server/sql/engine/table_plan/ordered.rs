@@ -1,5 +1,19 @@
 use super::*;
 
+pub(in crate::sql::engine) fn integer_array(plan: &crate::sql::scalar_array::Plan) -> bool {
+    use crate::sql::array::Element;
+    !plan.all
+        && matches!(plan.left.kind, Kind::Column(_))
+        && matches!(plan.left.ty, Type::Int2 | Type::Int4 | Type::Int8)
+        && matches!(
+            plan.array.ty,
+            Type::Array(Element::Int2 | Element::Int4 | Element::Int8)
+        )
+        && (matches!(plan.array.kind, Kind::Literal(_))
+            || matches!(&plan.array.kind,Kind::Cast(arg,_) if matches!(arg.kind,Kind::Literal(_))))
+        && matches!(&plan.comparison.kind,Kind::Binary(op,_,_) if op=="=")
+}
+
 pub(super) fn membership(list: &crate::sql::in_list::Plan) -> bool {
     let [group] = list.groups.as_slice() else {
         return false;
@@ -80,6 +94,8 @@ fn priority(idx: &ordered_index::Definition, term: &Bound) -> (usize, bool) {
     let left = match &term.kind {
         Kind::Binary(_, a, _) => a,
         Kind::In(list) => &list.left,
+        Kind::ScalarArray(plan) => &plan.left,
+        Kind::Is(arg, None, _) => arg,
         Kind::RowCompare(_, pairs) => return (priority(idx, &pairs[0]).0, false),
         _ => unreachable!(),
     };
@@ -97,6 +113,11 @@ fn priority(idx: &ordered_index::Definition, term: &Bound) -> (usize, bool) {
 
 fn comparison(key: &ordered_index::Definition, term: &Bound) -> bool {
     match &term.kind {
+        Kind::ScalarArray(plan) => {
+            integer_array(plan)
+                && matches!(plan.left.kind,Kind::Column(i) if key.columns.contains(&i))
+        }
+        Kind::Is(arg, None, _) => matches!(arg.kind,Kind::Column(i) if key.columns.contains(&i)),
         Kind::In(list) => {
             membership(list) && matches!(list.left.kind,Kind::Column(i) if key.columns.contains(&i))
         }
@@ -118,7 +139,17 @@ impl Plan<'_> {
     // A predicate on a suffix does not break the ordering of the full
     // index. Walk the stored positions and recheck each key comparison.
     pub(super) fn use_ordered_key(&mut self, query: &PreparedSelect<'_>) -> bool {
-        if (query.order.len() < 2 && !self.filters.iter().any(|f| matches!(f.kind, Kind::In(_))))
+        let repeated_nulls = self.filters.len() > 1
+            && self
+                .filters
+                .iter()
+                .all(|f| matches!(f.kind, Kind::Is(_, None, _)));
+        if (query.order.len() < 2
+            && !repeated_nulls
+            && !self
+                .filters
+                .iter()
+                .any(|f| matches!(f.kind, Kind::In(_) | Kind::ScalarArray(_))))
             || self.filters.is_empty()
             || self.count_rows
             || self.window

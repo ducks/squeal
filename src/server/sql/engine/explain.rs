@@ -547,6 +547,18 @@ pub(super) fn typed_expression(
         {
             scalar_membership(list, context, render(&list.left)?)?
         }
+        Kind::ScalarArray(plan) if table_plan::ordered::integer_array(plan) => {
+            let value = match bind::evaluate(&plan.array, &[], &[], context)? {
+                Value::Array(a) => format!("'{}'", crate::sql::array::output(&a, context)),
+                Value::Null => "NULL".to_string(),
+                _ => return Err(unsupported()),
+            };
+            format!(
+                "({} = ANY ({value}::{}))",
+                render(&plan.left)?,
+                plan.array.ty.display_name()
+            )
+        }
         Kind::In(_) | Kind::ScalarArray(_) => {
             let (left, op, values) = super::tid_plan::alternatives(expr).ok_or_else(unsupported)?;
             let elements = values
