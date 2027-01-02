@@ -1808,6 +1808,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
         | Statement::ReindexTable(..)
+        | Statement::ReindexIndex(_)
         | Statement::Vacuum(..)
         | Statement::Savepoint(_)
         | Statement::Release(_)

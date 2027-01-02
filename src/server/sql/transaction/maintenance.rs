@@ -8,7 +8,7 @@ impl Session {
     ) -> Result<Output, SqlError> {
         let command = match statement {
             Statement::Vacuum(..) | Statement::Rewrite(_, None) => "VACUUM",
-            Statement::ReindexTable(_, true) => "REINDEX CONCURRENTLY",
+            Statement::ReindexTable(_, true) | Statement::ReindexIndex(_) => "REINDEX CONCURRENTLY",
             Statement::CreateIndex(_, _, _, _, true) => "CREATE INDEX CONCURRENTLY",
             _ => unreachable!(),
         };
@@ -55,9 +55,9 @@ impl Session {
         } else {
             // Rebuild off-lock. Never replace a newer catalog with our snapshot.
             let name = match &statement {
-                Statement::ReindexTable(name, _) | Statement::CreateIndex(_, name, ..) => {
-                    name.clone()
-                }
+                Statement::ReindexTable(name, _)
+                | Statement::ReindexIndex(name)
+                | Statement::CreateIndex(_, name, ..) => name.clone(),
                 _ => unreachable!(),
             };
             let retry = statement.clone();

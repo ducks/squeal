@@ -351,9 +351,19 @@ impl Session {
             | AlterSequenceOwner(_, Some((name, _)))
             | Rewrite(name, _)
             | ReindexTable(name, _)
+            | ReindexIndex(name)
             | LockTable(name, ..)
             | CopyFrom(name, ..)
                 if self.is_temporary(name) =>
+            {
+                return Err(unsupported());
+            }
+            ReindexIndex(name)
+                if name.schema.is_none()
+                    && self
+                        .local_catalog()
+                        .as_ref()
+                        .is_some_and(|c| c.relation_identity(name).is_ok()) =>
             {
                 return Err(unsupported());
             }

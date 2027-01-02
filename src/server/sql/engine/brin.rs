@@ -327,6 +327,54 @@ impl Definition {
 }
 
 impl Catalog {
+    pub(super) fn rebuild_brin_index(
+        &mut self,
+        name: &RelationName,
+        actor: Option<u32>,
+    ) -> Result<()> {
+        let identity = self.relation_identity(name)?;
+        if identity.kind != relation_identity::RelationKind::Index {
+            return Err(SqlError::new(
+                "42809",
+                format!(r#""{name}" is not an index"#),
+            ));
+        }
+        if let Some(actor) = actor {
+            self.check_relation_owner(actor, &name.name, "index")?;
+        }
+        let (owner, pos, index) = self
+            .tables
+            .iter()
+            .find_map(|(owner, table)| {
+                let pos = table
+                    .brin_indexes
+                    .iter()
+                    .position(|idx| idx.name == name.name)?;
+                let idx = &table.brin_indexes[pos];
+                Some((
+                    owner.clone(),
+                    pos,
+                    Definition::build(
+                        idx.name.clone(),
+                        &idx.columns(),
+                        table,
+                        idx.pages_per_range,
+                        idx.classes(),
+                    ),
+                ))
+            })
+            .ok_or_else(|| {
+                SqlError::new(
+                    "0A000",
+                    "concurrent single-index rebuild requires a BRIN index",
+                )
+            })?;
+        let index = index?;
+        self.replace_index_identity(&name.name)?;
+        self.tables.get_mut(&owner).unwrap().brin_indexes[pos] = index;
+        self.validate()
+    }
+
     pub(in crate::sql) fn maintain_brin(
         &mut self,
         oid: u32,

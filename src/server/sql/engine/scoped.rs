@@ -359,6 +359,7 @@ impl Scope<'_> {
             | Statement::LockTable(n, ..)
             | Statement::GrantSelect(n, ..)
             | Statement::ReindexTable(n, ..)
+            | Statement::ReindexIndex(n)
             | Statement::Vacuum(Some(n), ..)
             | Statement::Analyze(Some(n))
             | Statement::DropIndex(n) => {

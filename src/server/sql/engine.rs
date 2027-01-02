@@ -1991,6 +1991,11 @@ pub(super) fn execute_from(
             catalog.validate()?;
             Ok(Output::command(tag))
         }
+        Statement::ReindexIndex(name) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            catalog.rebuild_brin_index(&name, context.role_oid)?;
+            Ok(Output::command("REINDEX"))
+        }
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
             let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
@@ -1998,14 +2003,7 @@ pub(super) fn execute_from(
             if concurrent {
                 // The replacement indexes have new identities but retain their comments.
                 for index in table.index_names() {
-                    let old = catalog.relation_oids[index];
-                    let new = catalog.reserve_relation_oid()?;
-                    catalog.relation_estimates.remove(&old);
-                    catalog.remap_relation_oid(index, new)?;
-                    if let Some(comments) = catalog.relation_comments.remove(&old) {
-                        catalog.relation_comments.insert(new, comments);
-                        catalog.description_catalog.take();
-                    }
+                    catalog.replace_index_identity(index)?;
                 }
             }
             catalog.tables.insert(name.name, table);
