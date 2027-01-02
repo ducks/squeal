@@ -461,6 +461,34 @@ pub(super) fn volatile(expr: &Bound) -> bool {
     }
 }
 
+pub(super) fn text_concat_types(a: Type, b: Type) -> bool {
+    let text = |ty| {
+        matches!(
+            ty,
+            Type::Unknown
+                | Type::Text
+                | Type::Name
+                | Type::Varchar(_)
+                | Type::Character(_)
+                | Type::Scalar(super::discovery::Kind::Bpchar)
+        )
+    };
+    let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+    (text(a) && (text(b) || integer(b))) || (integer(a) && text(b))
+}
+
+pub(super) fn text_concat(a: Bound, b: Bound) -> Result<Bound> {
+    Ok(Bound {
+        kind: Kind::Binary(
+            "||".into(),
+            Box::new(coerce(a, Type::Text)?),
+            Box::new(coerce(b, Type::Text)?),
+        ),
+        ty: Type::Text,
+        label: "?column?".into(),
+    })
+}
+
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
     coerce_mode(expr, target, false)
 }
@@ -2173,18 +2201,6 @@ fn bind_scalar(
                 {
                     return super::geometry::spatial::bind_op(op, a, b, expr.position);
                 }
-                let text = |ty| {
-                    matches!(
-                        ty,
-                        Type::Unknown
-                            | Type::Text
-                            | Type::Name
-                            | Type::Varchar(_)
-                            | Type::Character(_)
-                            | Type::Scalar(super::discovery::Kind::Bpchar)
-                    )
-                };
-                let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
                 if op == "||" && (a.ty.is_bits() || b.ty.is_bits()) {
                     return super::bits::bind(op, vec![a, b], expr.position, context);
                 }
@@ -2230,19 +2246,8 @@ fn bind_scalar(
                         label: "?column?".into(),
                     });
                 }
-                if op == "||"
-                    && ((text(a.ty) && (text(b.ty) || integer(b.ty)))
-                        || (integer(a.ty) && text(b.ty)))
-                {
-                    return Ok(Bound {
-                        kind: Kind::Binary(
-                            op.clone(),
-                            Box::new(coerce(a, Type::Text)?),
-                            Box::new(coerce(b, Type::Text)?),
-                        ),
-                        ty: Type::Text,
-                        label: "?column?".into(),
-                    });
+                if op == "||" && text_concat_types(a.ty, b.ty) {
+                    return text_concat(a, b);
                 }
                 if op == "||"
                     && matches!(
