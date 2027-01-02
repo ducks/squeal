@@ -216,7 +216,7 @@ impl Catalog {
             .keys()
             .map(|name| entry_bytes(name))
             .sum::<usize>()
-            + self.relation_estimates.len() * 64
+            + (self.relation_estimates.len() + self.index_nodes.len()) * 64
     }
 
     pub(in super::super) fn relation_identity(
@@ -428,10 +428,47 @@ impl Catalog {
         Ok(oid as u32)
     }
 
+    pub(super) fn validate_index_nodes(&self) -> Result<()> {
+        if self.index_nodes.is_empty() {
+            return Ok(());
+        }
+        let physical: BTreeSet<_> = self
+            .tables
+            .iter()
+            .filter(|(name, _)| !self.partitioned(name))
+            .flat_map(|(_, t)| t.index_names())
+            .filter_map(|n| self.relation_oids.get(n).copied())
+            .collect();
+        let occupied: BTreeSet<_> = self.relation_oids.values().copied().collect();
+        let mut seen = BTreeSet::new();
+        for (&id, &node) in &self.index_nodes {
+            if !physical.contains(&id)
+                || !seen.insert(node)
+                || occupied.contains(&node)
+                || !(FIRST_USER_OID..self.next_relation_oid.unwrap_or_default())
+                    .contains(&u64::from(node))
+            {
+                return Err(limit("invalid index storage identity"));
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn rewrite_index_node(&mut self, index: &str) -> Result<()> {
+        let id = self
+            .relation_oids
+            .get(index)
+            .copied()
+            .ok_or_else(|| limit("missing index identity"))?;
+        let node = self.reserve_relation_oid()?;
+        self.index_nodes.insert(id, node);
+        self.class_catalog.take();
+        Ok(())
+    }
     pub(super) fn replace_index_identity(&mut self, index: &str) -> Result<()> {
         let old = self.relation_oids[index];
         let new = self.reserve_relation_oid()?;
         self.relation_estimates.remove(&old);
+        self.index_nodes.remove(&old);
         self.remap_relation_oid(index, new)?;
         if let Some(comments) = self.relation_comments.remove(&old) {
             self.relation_comments.insert(new, comments);

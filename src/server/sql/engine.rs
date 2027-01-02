@@ -201,6 +201,8 @@ pub struct Catalog {
     range_keys: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    index_nodes: BTreeMap<u32, u32>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -267,6 +269,7 @@ impl Default for Catalog {
             materializations: BTreeMap::new(),
             unpopulated: BTreeSet::new(),
             relation_estimates: Default::default(),
+            index_nodes: Default::default(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
@@ -327,6 +330,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             events: login::Events,
             #[serde(default)]
             relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
+            #[serde(default)]
+            index_nodes: BTreeMap<u32, u32>,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -391,6 +396,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             materializations: stored.materializations,
             unpopulated: stored.unpopulated,
             relation_estimates: stored.relation_estimates,
+            index_nodes: stored.index_nodes,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
@@ -1291,6 +1297,7 @@ impl Catalog {
         foreign_key::validate_metadata(self)?;
         self.validate_relation_state()?;
         self.validate_estimates()?;
+        self.validate_index_nodes()?;
         let _ = self.default_ids()?;
         if bytes > MAX_CATALOG_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -2058,6 +2065,10 @@ pub(super) fn execute_from(
                         continue;
                     }
                     catalog.replace_index_identity(index)?;
+                }
+            } else if !catalog.partitioned(&name.name) {
+                for index in table.index_names() {
+                    catalog.rewrite_index_node(index)?;
                 }
             }
             catalog.tables.insert(name.name, table);
