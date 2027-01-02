@@ -352,6 +352,7 @@ impl TriggerWhen {
 
 #[derive(Clone, Debug)]
 pub enum InsertReturn {
+    Integer(i32),
     Target(String),
     All,
     Column(String),
@@ -5105,6 +5106,16 @@ impl Parser<'_> {
         self.returning_columns(|parser| {
             if parser.eat("*") {
                 return Ok(InsertReturn::All);
+            }
+            if matches!(
+                parser.tokens.get(parser.cursor).map(|t| &t.kind),
+                Some(TokenKind::Number(_))
+            ) || parser.is("-")
+                || parser.is("+")
+            {
+                let value = i32::try_from(parser.sequence_integer()?)
+                    .map_err(|_| SqlError::new("0A000", "RETURNING constants must fit int4"))?;
+                return Ok(InsertReturn::Integer(value));
             }
             let column = parser.identifier()?;
             let position = parser.tokens[parser.cursor - 1].position;

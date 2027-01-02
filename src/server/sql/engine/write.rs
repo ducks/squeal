@@ -31,6 +31,7 @@ struct InsertState {
 
 #[derive(Clone, PartialEq)]
 enum Returned {
+    Integer(i32),
     Whole(String),
     Ctid,
     Column(usize),
@@ -1100,6 +1101,7 @@ impl PreparedInsert {
         use crate::sql::parser::InsertReturn;
         for name in names {
             match name {
+                InsertReturn::Integer(value) => self.returning.push(Returned::Integer(*value)),
                 InsertReturn::All => self
                     .returning
                     .extend((0..self.schema.len()).map(Returned::Column)),
@@ -1132,6 +1134,7 @@ impl PreparedInsert {
             .iter()
             .map(|field| {
                 let (name, ty) = match *field {
+                    Returned::Integer(_) => ("?column?".to_owned(), Type::Int4),
                     Returned::Whole(ref name) => (name.clone(), Type::Record),
                     Returned::Column(i) => self.schema[i].clone(),
                     Returned::Ctid => return heap::system_column(None),
@@ -1635,6 +1638,7 @@ impl PreparedInsert {
                 let mut projected = Vec::with_capacity(self.returning.len());
                 for field in &self.returning {
                     let value = match *field {
+                        Returned::Integer(value) => Value::Integer(value.into()),
                         Returned::Whole(_) => crate::sql::record::build(
                             self.schema
                                 .iter()
@@ -1665,14 +1669,23 @@ impl PreparedInsert {
                 std::mem::take(&mut staged),
                 context,
                 !self.returning.is_empty(),
+                self.returning
+                    .iter()
+                    .any(|field| matches!(field, Returned::Whole(_) | Returned::Column(_))),
             )?;
-            for (row, oid) in output.rows.iter_mut().zip(oids) {
+            let mut destinations = oids.into_iter();
+            output.rows.retain_mut(|row| {
+                let oid = destinations.next().expect("routed row location");
+                if oid == 0 {
+                    return false;
+                }
                 for (value, field) in row.iter_mut().zip(&self.returning) {
                     if let Returned::TableOid(ty) = *field {
                         *value = returned_oid(ty, oid);
                     }
                 }
-            }
+                true
+            });
             count
         } else {
             staged.len()
