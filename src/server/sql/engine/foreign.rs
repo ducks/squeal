@@ -113,6 +113,26 @@ impl Registry {
     }
 }
 
+fn cascade_notice(dropped: Vec<String>, notices: &mut Vec<crate::sql::Notice>) {
+    if dropped.is_empty() {
+        return;
+    }
+    let detail = dropped
+        .iter()
+        .map(|item| format!("drop cascades to {item}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    notices.push(if dropped.len() == 1 {
+        SqlError::new("00000", detail)
+    } else {
+        SqlError::new(
+            "00000",
+            format!("drop cascades to {} other objects", dropped.len()),
+        )
+        .detail(detail)
+    });
+}
+
 fn dependent(object: String, edges: Vec<String>) -> Result<()> {
     if edges.is_empty() {
         return Ok(());
@@ -144,10 +164,38 @@ impl Catalog {
     pub(in crate::sql) fn is_foreign_table(&self, name: &str) -> bool {
         self.foreign.tables.contains_key(name)
     }
+    fn cascade_server(
+        &mut self,
+        server: &str,
+        context: EvaluationContext,
+        dropped: &mut Vec<String>,
+    ) -> Result<()> {
+        if self.foreign.servers.remove(server).is_none() {
+            return Err(SqlError::new(
+                "42704",
+                format!("server \"{server}\" does not exist"),
+            ));
+        }
+        let tables = self
+            .foreign
+            .tables
+            .iter()
+            .filter(|(_, def)| def.server == server)
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        for name in tables {
+            dropped.push(format!("foreign table {name}"));
+            let table = RelationName::new(Some("public".into()), name);
+            self.foreign_command(Foreign::DropTable(table), context, &mut vec![])?;
+        }
+        Ok(())
+    }
+
     pub(super) fn foreign_command(
         &mut self,
         cmd: Foreign,
         context: EvaluationContext,
+        notices: &mut Vec<crate::sql::Notice>,
     ) -> Result<&'static str> {
         use Foreign::*;
         let path = context.search_path;
@@ -310,7 +358,13 @@ impl Catalog {
                 self.description_catalog.take();
                 Ok("DROP FOREIGN TABLE")
             }
-            DropServer(s) => {
+            DropServer(s, true) => {
+                let mut dropped = vec![];
+                self.cascade_server(&s, context, &mut dropped)?;
+                cascade_notice(dropped, notices);
+                Ok("DROP SERVER")
+            }
+            DropServer(s, false) => {
                 dependent(format!("server {s}"), table_edges(&s))?;
                 self.foreign
                     .servers
@@ -318,7 +372,26 @@ impl Catalog {
                     .ok_or_else(|| missing_server(&s))?;
                 Ok("DROP SERVER")
             }
-            DropWrapper(w) => {
+            DropWrapper(w, true) => {
+                if !self.foreign.wrappers.remove(&w) {
+                    return Err(missing_wrapper(&w));
+                }
+                let servers = self
+                    .foreign
+                    .servers
+                    .iter()
+                    .filter(|(_, wrapper)| **wrapper == w)
+                    .map(|(s, _)| s.clone())
+                    .collect::<Vec<_>>();
+                let mut dropped = vec![];
+                for s in servers {
+                    dropped.push(format!("server {s}"));
+                    self.cascade_server(&s, context, &mut dropped)?;
+                }
+                cascade_notice(dropped, notices);
+                Ok("DROP FOREIGN DATA WRAPPER")
+            }
+            DropWrapper(w, false) => {
                 let mut edges = Vec::new();
                 for (s, wrapper) in &self.foreign.servers {
                     if wrapper == &w {

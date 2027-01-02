@@ -868,6 +868,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/like_constraint_comments.py
 	python3 tests/like_statistics.py
 	python3 tests/foreign_like.py
+	python3 tests/cascade_wrapper.py
 	python3 tests/check_varchar.py
 	python3 tests/foreign_options.py
 	python3 tests/text_statistics.py
