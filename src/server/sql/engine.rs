@@ -2084,7 +2084,7 @@ pub(super) fn execute_from(
                 if order.predicate.is_some() {
                     return Err(SqlError::new("0A000", "cannot cluster on partial index"));
                 }
-                order.rebuild_with_context(&table, context)?;
+                order.cluster_positions(&table, context)?;
                 table.options.get_or_insert_with(Default::default).clustered = Some(index.into());
                 table.rows = rows::Rows::from(
                     order
