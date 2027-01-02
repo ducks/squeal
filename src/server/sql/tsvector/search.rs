@@ -93,6 +93,35 @@ pub(in crate::sql) fn evaluate(
             None => Value::Null,
         });
     }
+    if let (Function::ToTsVector, Value::Text(config), Value::Text(text), Some(resolver)) =
+        (function, &left, &right, context.resolver)
+        && let Some(map) = resolver.mappings(config, context.search_path)
+    {
+        let positions = map_tokens(text, |ids, words| resolver.recognize(ids, words), map)?;
+        let mut entries = BTreeMap::<String, Vec<(u16, u8)>>::new();
+        for (i, position) in positions.into_iter().enumerate() {
+            let pos = (i + 1).min(16383) as u16;
+            for word in position.forms.into_iter().flatten() {
+                let refs = entries.entry(word).or_default();
+                if refs.len() < MAX_POSITIONS - 1 && refs.last() != Some(&(pos, 0)) {
+                    refs.push((pos, 0));
+                }
+                if entries.len() > MAX_LEXEMES {
+                    return Err(capacity());
+                }
+            }
+        }
+        return finish(entries).map(Value::TsVector);
+    }
+    if let (Function::ToTsQuery, Value::Text(config), Some(resolver)) =
+        (function, &left, context.resolver)
+        && resolver.mappings(config, context.search_path).is_some()
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "mapped text search queries are unsupported",
+        ));
+    }
     let left = match (left, context.resolver) {
         (Value::Text(config), Some(resolver)) => {
             Value::Text(resolver.configuration(config, context.search_path))
@@ -150,12 +179,12 @@ pub(super) fn tokens(
     }
     Ok(super::words::scan(text)?
         .into_iter()
-        .map(move |(token, alphabetic)| {
+        .map(move |(token, class)| {
             if token.len() > 2047 {
                 return Err(capacity());
             }
             let mut word = token.to_ascii_lowercase();
-            if english && alphabetic {
+            if english && matches!(class, 1 | 2 | 10 | 11 | 16 | 17) {
                 if ENGLISH_STOPS.contains(word.as_str()) {
                     return Ok(None);
                 }
@@ -238,4 +267,52 @@ pub(in crate::sql) fn simple_lexemes(word: &str, stop: bool, stem: bool) -> Vec<
     } else {
         text
     }]
+}
+
+#[derive(Default)]
+pub(in crate::sql) struct Position {
+    pub forms: Vec<Vec<String>>,
+}
+impl Position {
+    pub(in crate::sql) fn single(words: Vec<String>) -> Self {
+        Self {
+            forms: words.into_iter().map(|w| vec![w]).collect(),
+        }
+    }
+}
+
+fn map_tokens(
+    text: &str,
+    recognize: impl Fn(&[i64], &[&str]) -> Result<(usize, Vec<Position>)>,
+    map: &BTreeMap<i64, Vec<i64>>,
+) -> Result<Vec<Position>> {
+    if text.len() > MAX_INPUT {
+        return Err(capacity());
+    }
+    let tokens = super::words::scan(text)?;
+    if tokens.iter().any(|(w, _)| w.len() > 2047) {
+        return Err(capacity());
+    }
+    let words = tokens.iter().map(|(w, _)| *w).collect::<Vec<_>>();
+    let mut positions = Vec::new();
+    let mut i = 0;
+    let mut count = 0;
+    while i < words.len() {
+        let Some(ids) = map.get(&tokens[i].1) else {
+            i += 1;
+            continue;
+        };
+        let (used, output) = recognize(ids, &words[i..])?;
+        count += output
+            .iter()
+            .flat_map(|p| p.forms.iter().flatten())
+            .map(|word| word.len() + 1)
+            .sum::<usize>();
+        if count > MAX_INPUT * 8 {
+            return Err(capacity());
+        }
+        positions.extend(output);
+        i += used;
+    }
+    Ok(positions)
 }

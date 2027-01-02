@@ -26,7 +26,7 @@ fn number_len(s: &str) -> usize {
     s.len() - tail.len()
 }
 
-pub(super) fn scan(mut text: &str) -> Result<Vec<(&str, bool)>> {
+pub(super) fn scan(mut text: &str) -> Result<Vec<(&str, i64)>> {
     let unsupported = || {
         SqlError::new(
             "0A000",
@@ -46,7 +46,7 @@ pub(super) fn scan(mut text: &str) -> Result<Vec<(&str, bool)>> {
         }
         if first.is_ascii_alphanumeric() {
             if let Some(n) = super::address::address(text) {
-                words.push((&text[..n], false));
+                words.push((&text[..n], if text[..n].contains('@') { 4 } else { 6 }));
                 text = &text[n..];
                 continue;
             }
@@ -54,7 +54,13 @@ pub(super) fn scan(mut text: &str) -> Result<Vec<(&str, bool)>> {
         let mut len = text.find(|c| !word(c)).unwrap_or(text.len());
         if signed || digits(&text[..len]) {
             len = number_len(text);
-            words.push((&text[..len], false));
+            let class = match text[..len].matches('.').count() {
+                0 if signed => 21,
+                0 => 22,
+                1 => 20,
+                _ => 8,
+            };
+            words.push((&text[..len], class));
         } else {
             while let Some(rest) = text[len..].strip_prefix('-') {
                 let n = rest.find(|c| !word(c)).unwrap_or(rest.len());
@@ -64,11 +70,22 @@ pub(super) fn scan(mut text: &str) -> Result<Vec<(&str, bool)>> {
                 len += 1 + n;
             }
             let token = &text[..len];
-            let mut add = |s| words.push((s, alphabetic(s)));
-            add(token);
+            let classify =
+                |s: &str, part: bool| match (alphabetic(s), s.is_ascii(), part, s.contains('-')) {
+                    (false, _, true, _) => 9,
+                    (true, false, true, _) => 10,
+                    (true, true, true, _) => 11,
+                    (false, _, _, true) => 15,
+                    (true, true, _, true) => 16,
+                    (true, false, _, true) => 17,
+                    (false, _, _, _) => 3,
+                    (true, true, _, _) => 1,
+                    (true, false, _, _) => 2,
+                };
+            words.push((token, classify(token, false)));
             if token.contains('-') {
                 for part in token.split('-') {
-                    add(part);
+                    words.push((part, classify(part, true)));
                 }
             }
         }
