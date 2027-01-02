@@ -157,6 +157,7 @@ impl Database {
     fn execute_working(
         &mut self,
         working: &mut Catalog,
+        temporary: Option<&Catalog>,
         statement: Statement,
         notices: &mut Vec<crate::sql::Notice>,
         context: super::EvaluationContext,
@@ -167,7 +168,7 @@ impl Database {
                 statement,
                 working,
                 context.search_path,
-                |step, staged| self.execute_working(staged, step, notices, context),
+                |step, staged| self.execute_working(staged, temporary, step, notices, context),
             );
         }
         let partition_index = matches!(&statement,Statement::CreateIndex(_,table,_,parser::IndexKind::Ordinary{only:false,..},..) if working.partitioned(&table.name));
@@ -271,7 +272,14 @@ impl Database {
         if reserve_ids {
             working.merge_relation_allocator(&self.catalog);
         }
-        let output = engine::execute_with_notices(statement, working, context, notices)?;
+        // Keep shared writes and ownership checks on the staged catalog.
+        // Only the SELECT source sees the additional session catalog rows.
+        let source = if matches!(statement, Statement::CreateAs(..)) {
+            temporary.map(|local| working.with_temporary_classes(local))
+        } else {
+            None
+        };
+        let output = engine::execute_using(statement, working, context, notices, source.as_ref())?;
         if let Some(oid) = existing_enum {
             working.mark_enum_additions(oid, &self.catalog);
         }
@@ -2541,6 +2549,7 @@ impl Session {
                 )?;
                 let result = tx.committed.execute_working(
                     &mut tx.working,
+                    tx.temporary.as_deref(),
                     statement,
                     &mut notices,
                     super::EvaluationContext {
@@ -2608,6 +2617,7 @@ impl Session {
                     let mut identity = super::txid::Transaction::for_session(&self.random);
                     let output = catalog.execute_working(
                         &mut working,
+                        self.temporary.as_deref(),
                         statement,
                         &mut notices,
                         super::EvaluationContext {
