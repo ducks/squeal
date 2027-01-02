@@ -337,6 +337,12 @@ impl Catalog {
                                 crate::sql::parser::NumericKey::Constant(n) => {
                                     format!("({n})").into()
                                 }
+                                crate::sql::parser::NumericKey::Divide(n) => format!(
+                                    "(({} / {}))",
+                                    integer_literal(i64::from(*n)),
+                                    column(c)
+                                )
+                                .into(),
                                 crate::sql::parser::NumericKey::Abs => {
                                     format!("abs({})", column(c)).into()
                                 }

@@ -258,6 +258,7 @@ pub enum ConcatForm {
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NumericKey {
+    Divide(i32),
     Constant(i32),
     Abs,
     Add(i32),
@@ -7728,6 +7729,19 @@ impl Parser<'_> {
                                         ));
                                     };
                                     concat_keys.push((columns.len(), right, ConcatForm::Operator));
+                                    inner
+                                }
+                                ExprKind::Binary(op, numerator, inner) if op == "/" => {
+                                    let ExprKind::Literal(Value::Integer(n), Type::Int4) =
+                                        numerator.kind
+                                    else {
+                                        return Err(SqlError::new(
+                                            "0A000",
+                                            "expected integer numerator",
+                                        ));
+                                    };
+                                    numeric_keys
+                                        .push((columns.len(), NumericKey::Divide(n as i32)));
                                     inner
                                 }
                                 ExprKind::Binary(op, inner, offset) if op == "+" => {

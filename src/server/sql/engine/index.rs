@@ -1090,8 +1090,13 @@ impl Definition {
                 || self.concat_keys.is_some()
                 || self.numeric_keys.is_some())
                 && self.numeric_keys.as_ref().is_none_or(|keys| {
-                    keys.iter()
-                        .all(|(_, key)| matches!(key, crate::sql::parser::NumericKey::Abs))
+                    keys.iter().all(|(_, key)| {
+                        matches!(
+                            key,
+                            crate::sql::parser::NumericKey::Abs
+                                | crate::sql::parser::NumericKey::Divide(_)
+                        )
+                    })
                 })
                 && self.date_keys.is_none()
                 && self.coalesce_keys.is_none()
