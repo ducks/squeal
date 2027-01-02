@@ -1,0 +1,15 @@
+what = "Resolve named ON CONFLICT arbiters against table constraints."
+why = "Explicit constraints must suppress only their own conflicts."
+how = "Use the stored primary or unique definition and probe named GiST exclusions with their existing search operator."
+backup = "Reject missing constraints, standalone indexes and exclusion updates."
+[context]
+id = "797-constraint-conflict"
+status = "complete"
+branch = "feat/constraint-conflict-797"
+depends_on = ["796-conflict-layout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/optimizer/util/plancat.c"]
+acceptance = ["Compare unique, primary and GiST conflict outcomes, unrelated violations and restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/constraint_conflict.py","make lint"]
+evidence = ["docs/CONSTRAINT-CONFLICT.md"]

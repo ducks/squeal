@@ -403,11 +403,17 @@ pub struct ConflictKey {
 }
 
 #[derive(Clone, Debug)]
+pub enum ConflictTarget {
+    Keys(Vec<ConflictKey>),
+    Constraint(String),
+}
+
+#[derive(Clone, Debug)]
 pub enum Conflict {
     Nothing,
-    Ignore(Vec<ConflictKey>),
+    Ignore(ConflictTarget),
     Update(
-        Vec<ConflictKey>,
+        ConflictTarget,
         Vec<(String, Expr)>,
         Option<Expr>,
         Option<String>,
@@ -5198,6 +5204,29 @@ impl Parser<'_> {
             self.expect("nothing")?;
             return Ok(Some(Box::new(Conflict::Nothing)));
         }
+        let keys = if self.eat("on") {
+            self.expect("constraint")?;
+            ConflictTarget::Constraint(self.identifier()?)
+        } else {
+            ConflictTarget::Keys(self.conflict_keys()?)
+        };
+        self.expect("do")?;
+        if self.eat("nothing") {
+            return Ok(Some(Box::new(Conflict::Ignore(keys))));
+        }
+        self.expect("update")?;
+        self.expect("set")?;
+        let assignments = self.assignments()?;
+        let filter = self.mutation_filter()?;
+        Ok(Some(Box::new(Conflict::Update(
+            keys,
+            assignments,
+            filter,
+            alias.map(str::to_owned),
+        ))))
+    }
+
+    fn conflict_keys(&mut self) -> Result<Vec<ConflictKey>> {
         self.expect("(")?;
         let mut keys = Vec::new();
         loop {
@@ -5232,20 +5261,7 @@ impl Parser<'_> {
             }
         }
         self.expect(")")?;
-        self.expect("do")?;
-        if self.eat("nothing") {
-            return Ok(Some(Box::new(Conflict::Ignore(keys))));
-        }
-        self.expect("update")?;
-        self.expect("set")?;
-        let assignments = self.assignments()?;
-        let filter = self.mutation_filter()?;
-        Ok(Some(Box::new(Conflict::Update(
-            keys,
-            assignments,
-            filter,
-            alias.map(str::to_owned),
-        ))))
+        Ok(keys)
     }
 
     fn returning(&mut self, target: &str, alias: Option<&str>) -> Result<Vec<InsertReturn>> {
