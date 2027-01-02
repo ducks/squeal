@@ -827,6 +827,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/like_descriptors.py
 	python3 tests/check_length.py
 	python3 tests/inherit_compression.py
+	python3 tests/check_enforcement.py
 	python3 tests/inherited_definitions.py
 	python3 tests/column_compression.py
 	python3 tests/wide_heap_columns.py

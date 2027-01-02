@@ -74,7 +74,7 @@ pub(super) fn columns(
     catalog: &Catalog,
     local: Vec<ColumnDefinition>,
     clauses: Vec<LikeClause>,
-    checks: &mut Vec<(Option<String>, String)>,
+    checks: &mut Vec<crate::sql::parser::CheckDefinition>,
     defaults: &mut BTreeMap<String, defaults::StoredDefault>,
     policies: Policies<'_>,
     path: SearchPath,
@@ -150,12 +150,13 @@ pub(super) fn columns(
         if clause.constraints
             && let Some(table) = descriptor.table
         {
-            checks.extend(
-                table
-                    .checks
-                    .iter()
-                    .map(|(name, sql)| (Some(name.clone()), sql.clone())),
-            );
+            checks.extend(table.checks.iter().map(|(name, sql)| {
+                crate::sql::parser::CheckDefinition {
+                    name: Some(name.clone()),
+                    sql: sql.clone(),
+                    unenforced: table.constraint_oids[name].unenforced,
+                }
+            }));
         }
     }
     columns.extend(local);

@@ -16,6 +16,8 @@ pub(super) struct Identity {
     pub(super) unvalidated: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) no_inherit: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) unenforced: bool,
 }
 
 enum Constraint<'a> {
@@ -85,6 +87,7 @@ impl Catalog {
                     deferrable: false,
                     unvalidated: false,
                     no_inherit: false,
+                    unenforced: false,
                 });
             }
         }
@@ -126,7 +129,8 @@ impl Catalog {
             if t.constraint_oids.len() != t.constraints().count()
                 || t.constraints().any(|(name, k)| {
                     t.constraint_oids.get(name).is_none_or(|id| {
-                        id.unvalidated && !matches!(k, Constraint::Required(_))
+                        id.unenforced && !matches!(k, Constraint::Check(_))
+                            || id.unvalidated && !matches!(k, Constraint::Required(_))
                             || id.deferrable
                                 && !matches!(
                                     k,
@@ -249,6 +253,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 oid,
                 local,
                 no_inherit,
+                unenforced,
                 unvalidated,
                 deferrable,
             } = t
@@ -378,8 +383,8 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     C(code),
                     B(deferred || deferrable),
                     B(deferred),
-                    B(true),
-                    B(!unvalidated),
+                    B(!unenforced),
+                    B(!unvalidated && !unenforced),
                     I(relid.into()),
                     I(0),
                     I(index.into()),
@@ -535,8 +540,17 @@ fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey
 pub(super) fn definitions(catalog: &Catalog, out: &mut IndexDefinitions) {
     for t in catalog.tables.values() {
         for (label, kind) in t.constraints() {
-            if let Some(&Identity { oid, .. }) = t.constraint_oids.get(label) {
+            if let Some(&Identity {
+                oid, unenforced, ..
+            }) = t.constraint_oids.get(label)
+            {
                 let mut key = definition(catalog, t, kind);
+                if unenforced && let Ok(key) = &mut key {
+                    key.sql.push_str(" NOT ENFORCED");
+                    if let Some(pretty) = &mut key.pretty {
+                        pretty.push_str(" NOT ENFORCED");
+                    }
+                }
                 if t.deferrable(label) {
                     if let Ok(key) = &mut key {
                         key.sql.push_str(" DEFERRABLE");

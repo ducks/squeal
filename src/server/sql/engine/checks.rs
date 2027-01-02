@@ -131,6 +131,16 @@ pub(super) fn plan_bytes(plan: &[(String, Bound)]) -> usize {
         .sum()
 }
 
+pub(super) fn active(table: &Table) -> Result<Vec<(String, Bound)>> {
+    let mut plan = compile(&table.checks, &table.columns)?;
+    plan.retain(|(label, _)| {
+        !table
+            .constraint_oids
+            .get(label)
+            .is_some_and(|id| id.unenforced)
+    });
+    Ok(plan)
+}
 pub(super) fn compile(
     checks: &BTreeMap<String, String>,
     columns: &[Column],
@@ -239,7 +249,7 @@ pub(super) fn add(
         }
         let child = staged.tables.get_mut(key).unwrap();
         child.checks.insert(constraint.clone(), sql.clone());
-        let plan = compile(&child.checks, &child.columns)?;
+        let plan = active(child)?;
         for row in &child.rows {
             if let Err(error) = enforce(&plan, row, key) {
                 if error.code == "23514" {
