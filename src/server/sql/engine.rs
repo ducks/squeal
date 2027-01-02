@@ -37,6 +37,7 @@ mod heap;
 mod index_attribute;
 mod index_definition;
 mod join_using;
+mod large_order;
 mod lateral_spatial;
 mod lateral_values;
 mod mutation;
