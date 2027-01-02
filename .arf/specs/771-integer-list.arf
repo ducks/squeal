@@ -1,0 +1,15 @@
+what = "Route consecutive integer LIST bounds through shared interval metadata."
+why = "PostgreSQL tests cover several distinct list values within one unique partition."
+how = "Validate a bounded contiguous sequence and deparse all values in catalog descriptions."
+backup = "Reject gaps and out of range intervals explicitly."
+[context]
+id = "771-integer-list"
+status = "complete"
+branch = "feat/integer-list-771"
+depends_on = ["770-unique-partition"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/partitioning/partbounds.c"]
+acceptance = ["Compare routing, direct checks, default bounds, overlap and constraint descriptions.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/integer_list.py","make lint"]
+evidence = ["docs/INTEGER-LIST.md"]
