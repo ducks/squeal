@@ -1078,6 +1078,16 @@ impl Catalog {
                 return Err(limit("invalid stored table shape"));
             }
             if let Some(opts) = &table.options {
+                if opts.pglz.iter().copied().collect::<BTreeSet<_>>().len() != opts.pglz.len()
+                    || opts.pglz.iter().any(|&slot| {
+                        table
+                            .columns
+                            .get(slot)
+                            .is_none_or(|c| !toast::compressible(c.ty))
+                    })
+                {
+                    return Err(limit("invalid stored compression target"));
+                }
                 if (!opts.external.is_empty() || !opts.plain.is_empty())
                     && (opts.toast_oid.is_none()
                         || opts.external.len() + opts.plain.len() > table.columns.len()
@@ -2399,6 +2409,7 @@ pub(super) fn execute_from(
             let mut range_keys = Vec::new();
             let mut unlogged = false;
             let storage;
+            let mut compression = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut local_columns = BTreeSet::new();
@@ -2432,6 +2443,7 @@ pub(super) fn execute_from(
                         range_keys = options.range_keys;
                         unlogged = options.unlogged;
                         storage = options.reloptions;
+                        compression = options.compression;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -2879,7 +2891,16 @@ pub(super) fn execute_from(
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
-            let (oid, options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
+            let (oid, mut options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
+            for (column, method) in compression {
+                let slot = columns
+                    .iter()
+                    .position(|c| c.name == column)
+                    .ok_or_else(|| limit("unknown compression column"))?;
+                if toast::pglz(columns[slot].ty, &method)? {
+                    options.get_or_insert_with(Default::default).pglz.push(slot);
+                }
+            }
             catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
                 name.clone(),

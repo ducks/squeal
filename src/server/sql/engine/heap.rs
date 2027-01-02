@@ -70,6 +70,15 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+pub(super) fn compressed_size(v: &Value) -> Option<usize> {
+    let bytes = match v {
+        Value::Text(s) => s.as_bytes(),
+        Value::Bytes(bytes) => bytes.as_slice(),
+        _ => return None,
+    };
+    crate::sql::pglz::compressed_size(bytes)
+}
+
 fn width(
     columns: &[Column],
     row: &[Value],
@@ -118,7 +127,19 @@ fn width(
                 } else if len <= 126 {
                     n + 1 + len
                 } else if !external && len > 2000 {
-                    n + 18
+                    if let Some(size) = storage
+                        .filter(|opts| opts.pglz.contains(&i))
+                        .and_then(|_| compressed_size(v))
+                    {
+                        if size + align(n, 4) <= toast::THRESHOLD {
+                            align(n, 4) + size
+                        } else {
+                            layout.reserve_chunks(size - 4);
+                            n + 18
+                        }
+                    } else {
+                        n + 18
+                    }
                 } else {
                     align(n, 4) + 4 + len
                 }
@@ -345,7 +366,7 @@ impl Table {
     pub(super) fn tracks_storage(&self) -> bool {
         self.options
             .as_ref()
-            .is_some_and(|o| !o.external.is_empty() || !o.plain.is_empty())
+            .is_some_and(|o| !o.external.is_empty() || !o.plain.is_empty() || !o.pglz.is_empty())
     }
 
     pub(super) fn layout(&self) -> std::borrow::Cow<'_, Layout> {

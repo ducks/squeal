@@ -781,7 +781,17 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     stats
                         .and_then(|s| s.get(&i))
                         .map_or(Value::Null, |v| Value::Integer((*v).into())),
-                    C(0),
+                    C(
+                        if table.is_some_and(|t| {
+                            t.options
+                                .as_ref()
+                                .is_some_and(|opts| opts.pglz.contains(&i))
+                        }) {
+                            b'p'
+                        } else {
+                            0
+                        },
+                    ),
                     I(inherited as i64),
                     B(local),
                     C(align),

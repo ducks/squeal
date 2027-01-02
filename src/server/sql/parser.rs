@@ -678,6 +678,7 @@ pub enum OnCommit {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub compression: Vec<(String, String)>,
     pub tuple_bound: Option<TupleBound>,
     pub range_offsets: std::collections::BTreeMap<usize, PartitionExpression>,
     pub keys: Vec<TableKey>,
@@ -9247,6 +9248,11 @@ impl Parser<'_> {
                 } else {
                     ty
                 };
+                if self.eat("compression") {
+                    options
+                        .compression
+                        .push((column.clone(), self.identifier()?));
+                }
                 let mut nullability = serial.map(|_| true);
                 let mut constraint_name: Option<String> = None;
                 let mut default = None;
