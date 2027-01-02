@@ -273,6 +273,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
         "psql_crosstab" => "standalone: client pivots use only locally created tables",
+        "create_table_like" => {
+            "standalone: creates all LIKE sources, inheritance parents and foreign definitions and reads built-in catalogs"
+        }
         "compression_pglz" => {
             "standalone: binds two private functions from the pinned regression library"
         }
@@ -1358,6 +1361,8 @@ mod tests {
         assert!(standalone_audit("random").is_some());
         assert!(standalone_audit("truncate").is_some());
         assert!(standalone_audit("create_aggregate").is_some());
+        assert!(standalone_audit("create_table_like").is_some());
+        assert!(dependencies("create_table_like", &prior).1.is_empty());
         assert_eq!(dependencies("compression", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("tablesample", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
