@@ -52,6 +52,7 @@ pub(crate) struct PreparedInsert {
     conflict: Option<Box<Conflict>>,
     copy_from: Option<Box<CopyPlan>>,
     returning: Vec<Returned>,
+    conflict_order: Vec<usize>,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
     not_null_names: Option<BTreeMap<usize, String>>,
@@ -677,6 +678,7 @@ fn prepare_bound(
         conflict: None,
         copy_from: None,
         returning: Vec::new(),
+        conflict_order: Vec::new(),
         target_oid: catalog.relation_oids.get(&name.name).copied(),
         not_null: table.not_null.clone(),
         not_null_names: table.not_null_names.clone(),
@@ -1041,7 +1043,14 @@ impl PreparedInsert {
                     vec![],
                 );
                 super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
-                let update = Mutation::prepare_conflict(stmt, catalog, context.into())?;
+                let update = Mutation::prepare_conflict(
+                    stmt,
+                    catalog,
+                    BindingContext {
+                        conflict_order: &self.conflict_order,
+                        ..context.into()
+                    },
+                )?;
                 Some(update)
             }
             _ => None,
@@ -1775,16 +1784,22 @@ impl PreparedInsert {
                             context.into(),
                         )?
                         .with_conflict(Some(conflict));
+                        // A routed conflict still exposes the logical target and
+                        // EXCLUDED records in target order. Their bound column
+                        // references point into the physical leaf row.
+                        plan.conflict_order = self
+                            .schema
+                            .iter()
+                            .map(|(name, _)| {
+                                leaf.columns
+                                    .iter()
+                                    .position(|col| col.name == *name)
+                                    .ok_or_else(|| limit("missing partition conflict column"))
+                            })
+                            .collect::<Result<Vec<_>>>()?;
                         for field in &self.returning {
                             plan.returning.push(match field {
-                                Returned::Column(i) => Returned::Column(
-                                    leaf.columns
-                                        .iter()
-                                        .position(|col| col.name == self.schema[*i].0)
-                                        .ok_or_else(|| {
-                                            limit("missing partition RETURNING column")
-                                        })?,
-                                ),
+                                Returned::Column(i) => Returned::Column(plan.conflict_order[*i]),
                                 Returned::Whole(_) => {
                                     return Err(SqlError::new(
                                         "0A000",

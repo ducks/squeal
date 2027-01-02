@@ -166,6 +166,7 @@ impl<'a> EvaluationContext<'a> {
 pub struct BindingContext<'a> {
     pub(super) view_descriptors: bool,
     pub(super) ambiguous_excluded: bool,
+    pub(super) conflict_order: &'a [usize],
     pub database: Option<&'a str>,
     pub date_order: super::date::Order,
     pub date_style: super::date::Style,
@@ -197,6 +198,7 @@ impl<'a> BindingContext<'a> {
             working_columns: self.working_columns,
             view_descriptors: self.view_descriptors,
             ambiguous_excluded: self.ambiguous_excluded,
+            conflict_order: self.conflict_order,
             membership_types: self.membership_types,
             enums: Some(enums),
             search_path: self.search_path,
@@ -228,6 +230,7 @@ impl<'a> BindingContext<'a> {
             working_columns: &[],
             view_descriptors: false,
             ambiguous_excluded: false,
+            conflict_order: &[],
             membership_types: &[],
             enums: None,
         }
@@ -259,6 +262,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             working_columns: &[],
             view_descriptors: false,
             ambiguous_excluded: false,
+            conflict_order: &[],
             membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,
