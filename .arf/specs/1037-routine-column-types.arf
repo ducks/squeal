@@ -1,0 +1,15 @@
+what = "Resolve table column %TYPE references in public function declarations."
+why = "The SQL signature must capture the column type at declaration time and emit conversion notices."
+how = "Use a transient parser snapshot of column types when percent syntax is present and apply the session notice threshold."
+backup = "Reject unsupported references rather than guessing a type."
+[context]
+id = "1037-routine-column-types"
+status = "complete"
+branch = "feat/routine-column-types-1037"
+depends_on = ["1036-row-returning-sql"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/parser/parse_type.c"]
+acceptance = ["Check resolution, missing columns, notice filtering, persisted signatures and calls.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/routine_column_types.py","make lint"]
+evidence = ["docs/ROUTINE-COLUMN-TYPES.md"]

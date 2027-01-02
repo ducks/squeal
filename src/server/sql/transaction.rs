@@ -683,7 +683,7 @@ impl Session {
     ) -> Result<(Statement, Vec<SqlError>), SqlError> {
         let path = self.evaluation_context().search_path;
         if self.evaluation_context().role_oid.is_some() && sql.contains('.') {
-            let registry = self.enum_registry().await?;
+            let registry = self.parser_registry(sql.contains('%')).await?;
             return parser::parse_with_warnings(sql, Some(&registry), path, legacy);
         }
         if let Ok(statement) = parser::parse_with_warnings(sql, None, path, legacy) {
@@ -697,31 +697,30 @@ impl Session {
                 return Ok(statement);
             }
         }
-        let mut registry = self.enum_registry().await?;
-        if sql.contains('%') && self.evaluation_context().role_oid.is_none_or(|id| id == 10) {
-            match &self.ownership {
-                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
-                    tx.working.result_columns(&mut registry)
-                }
-                Ownership::Idle => self.lock().await?.catalog.result_columns(&mut registry),
-                Ownership::FailedExplicit => return Err(Self::aborted()),
-            }
-            if let Some(local) = self.local_catalog() {
-                local.result_columns(&mut registry);
-            }
-        }
+        let registry = self.parser_registry(sql.contains('%')).await?;
+
         parser::parse_with_warnings(sql, Some(&registry), path, legacy)
     }
     pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {
+        self.parser_registry(false).await
+    }
+    async fn parser_registry(&mut self, columns: bool) -> Result<super::enums::Registry, SqlError> {
         let role = self.evaluation_context().role_oid;
-        match &self.ownership {
+        let mut registry = match &self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                tx.working.parser_types(role)
+                tx.working.parser_types(role, columns)?
             }
-            Ownership::FailedExplicit => Ok(Default::default()),
-            Ownership::Idle => self.lock().await?.catalog.parser_types(role),
+            Ownership::FailedExplicit => return Ok(Default::default()),
+            Ownership::Idle => self.lock().await?.catalog.parser_types(role, columns)?,
+        };
+        if columns
+            && role.is_none_or(|id| id == 10)
+            && let Some(local) = self.local_catalog()
+        {
+            local.result_columns(&mut registry);
         }
+        Ok(registry)
     }
     pub async fn relation_names(&mut self) -> Result<super::regclass::RelationNames, SqlError> {
         match &self.ownership {

@@ -649,7 +649,7 @@ impl Catalog {
 
     pub(super) fn result_columns(&self, registry: &mut super::enums::Registry) {
         for (name, table) in &self.tables {
-            registry.result_columns.insert(
+            registry.row_columns.insert(
                 name.clone(),
                 table
                     .columns
