@@ -3298,7 +3298,9 @@ impl Parser<'_> {
                 if locale == super::collation::Locale::C
                     && matches!(
                         left.kind,
-                        ExprKind::Column(..) | ExprKind::Cast(_, Type::Text, ..)
+                        ExprKind::Column(..)
+                            | ExprKind::Case(..)
+                            | ExprKind::Cast(_, Type::Text, ..)
                     )
                 {
                     left = Expr {

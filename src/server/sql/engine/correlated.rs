@@ -302,6 +302,11 @@ pub(super) fn scalar_slot(item: &Item, slot: usize) -> bool {
     let Item::Expr(expr, _) = item else {
         return false;
     };
+    // C collation preserves scalar dependencies of the conditional.
+    let expr = match &expr.kind {
+        ExprKind::Call(name, args) if name == "\0collate_c" && args.len() == 1 => &args[0],
+        _ => expr,
+    };
     let direct = |e: &Expr| matches!(e.kind,ExprKind::ScalarSelect(i) if i==slot);
     match &expr.kind {
         ExprKind::Case(branches, fallback, _) => {
