@@ -348,6 +348,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
     }
+    if name == "plancache" {
+        return (
+            "requires test_setup: reads int8_tbl and tenk1 for temporary relations",
+            vec!["test_setup".into()],
+        );
+    }
     if name == "create_procedure" {
         return (
             "requires test_setup: uses the int8_tbl row type for an INOUT parameter",
@@ -1153,6 +1159,19 @@ mod tests {
         let mut report = test_report(&[("create_procedure", &[])]);
         report.tests[0].prerequisite_tests = required;
         apply_results("ok 1 - create_procedure 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
+    fn plancache_inputs_requires_successful_setup() {
+        let prior = vec!["test_setup".to_owned(), "create_index".to_owned()];
+        let required = dependencies("plancache", &prior).1;
+        assert_eq!(required, ["test_setup"]);
+        let mut report = test_report(&[("plancache", &[])]);
+        report.tests[0].prerequisite_tests = required;
+        apply_results("ok 1 - plancache 1 ms", &mut report).unwrap();
         qualify_results(&mut report);
         assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
         assert_eq!(report.squeal_upstream_passes, 0);
