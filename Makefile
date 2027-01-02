@@ -1058,6 +1058,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/drop_temp_commit.py
 	python3 tests/bit_length.py
 	python3 tests/temp_foreign_keys.py
+	python3 tests/temp_partitions.py
 	python3 tests/gist_series.py
 	python3 tests/gist_distance_order.py
 	python3 tests/gist_regions.py

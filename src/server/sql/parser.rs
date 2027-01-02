@@ -9255,7 +9255,7 @@ impl Parser<'_> {
             if !temporary && !unlogged && self.eat("of") {
                 return self.typed_table(name, if_not_exists);
             }
-            if !temporary && self.eat("partition") {
+            if self.eat("partition") {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
                 let mut keys = Vec::new();
@@ -9296,6 +9296,7 @@ impl Parser<'_> {
                         ..Default::default()
                     };
                     self.partition_tail(&mut options)?;
+                    options.on_commit = self.on_commit(&name)?;
                     return Ok(Statement::Create(name, vec![], vec![], Box::new(options)));
                 }
                 self.expect("for")?;
@@ -9821,7 +9822,6 @@ impl Parser<'_> {
             } else if self.eat("without") {
                 self.expect("oids")?;
             }
-            options.on_commit = self.on_commit(&name)?;
             if self.eat("partition") {
                 self.expect("by")?;
                 let hash = self.eat("hash");
@@ -9890,8 +9890,7 @@ impl Parser<'_> {
                         r#"cannot use "list" partition strategy with more than one column"#,
                     ));
                 }
-                if temporary
-                    || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
+                if options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
                     || options.primary.is_some() && options.deferred_primary
                 {
                     return Err(SqlError::new(
@@ -9900,6 +9899,7 @@ impl Parser<'_> {
                     ));
                 }
             }
+            options.on_commit = self.on_commit(&name)?;
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)
             } else {
@@ -10326,6 +10326,7 @@ impl Parser<'_> {
             PartitionBound::Tuple(bounds) => options.tuple_bound = Some(bounds),
         }
         self.partition_tail(&mut options)?;
+        options.on_commit = self.on_commit(&name)?;
         Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
     }
     fn partition_bound(&mut self) -> Result<PartitionBound> {

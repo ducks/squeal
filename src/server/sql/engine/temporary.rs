@@ -295,6 +295,7 @@ impl Catalog {
             }
         }
         if !drop.is_empty() {
+            drop_tables::expand_inheritance(self, &mut drop, &mut Vec::new());
             drop_tables::execute(self, &drop, crate::sql::SearchPath::Public)?;
             let state = self.temporary.as_mut().expect("session catalog");
             state.names.clone_from(&self.relation_oids);
