@@ -36,7 +36,7 @@ pub(in crate::sql) fn bind_unary(
             super::Property::Circle(function),
             Box::new(bind::coerce(input, circle).map_err(|error| error.at(position))?),
         ),
-        ty: if function == Function::Center {
+        ty: if matches!(function, Function::Center | Function::CircleCenter) {
             Type::Scalar(Kind::Point)
         } else {
             Type::Float8
@@ -63,7 +63,7 @@ pub(in crate::sql) fn property(function: Function, input: Value) -> Result<Value
     };
     let (center, radius) = reader(&text, "circle").circle()?;
     Ok(match function {
-        Function::Center => Value::Scalar(Kind::Point, point(center)),
+        Function::Center | Function::CircleCenter => Value::Scalar(Kind::Point, point(center)),
         Function::Radius => Value::Float8(radius),
         Function::Diameter => Value::Float8(Float8::new(multiply(radius.get(), 2.0)?)),
         Function::CircleArea => Value::Float8(Float8::new(area(radius)?)),

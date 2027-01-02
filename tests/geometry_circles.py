@@ -30,6 +30,9 @@ def observe(port):
         check("SELECT NULL::circle <-> '1,2,3', '1,2,3'::circle = NULL")
         check("SELECT area('1,2,3')", '42725')
         check("SELECT center('1,2,3')", '42725')
+        check("SELECT circle_center('(-2,4),3'), pg_catalog.circle_center(NULL::circle)")
+        check("SELECT 'circle_center'::regproc::oid, 1472::regproc")
+        check("SELECT circle_center('((1,2),(3,4))'::box)", '42883')
         check("SELECT radius(42)", '42883')
         check("SELECT 1468::regproc, 1543::regproc, 'radius'::regproc::oid, 'diameter'::regproc::oid")
         check("SELECT 'center'::regproc", '42725')
@@ -52,6 +55,7 @@ def observe(port):
                                       ['eq', 'ne', 'lt', 'le', 'gt', 'ge', 'distance']))
         check("CREATE TABLE rings (id int, c circle)")
         check("INSERT INTO rings VALUES (1,'0,0,1'), (2,'3,4,2'), (3,'9,10,4'), (4,NULL)")
+        check("SELECT circle_center(c), round(radius(c)) FROM rings ORDER BY c <-> '(1,0)'::point LIMIT 3")
         check("SELECT a.id,b.id,a.c <-> b.c AS gap FROM rings a,rings b "
               "WHERE a.c < b.c AND a.c <-> b.c > 0 ORDER BY gap,area(a.c),area(b.c)")
         for sql in ["SELECT radius($1), diameter($1)", "SELECT $1 <-> '1,2,3'::circle"]:
