@@ -7033,23 +7033,36 @@ impl Parser<'_> {
         }
         if self.eat("explain") {
             let start = self.cursor;
-            if self.eat("(") && self.eat("analyze") {
+            if self.eat("(")
+                && self.tokens[self.cursor..]
+                    .iter()
+                    .take_while(|t| !matches!(&t.kind,TokenKind::Symbol(s) if s==")"))
+                    .any(|t| matches!(&t.kind,TokenKind::Word(s) if s=="analyze"))
+            {
                 let mut options = std::collections::BTreeSet::new();
-                while self.eat(",") {
+                let mut analyze = false;
+                loop {
                     let key = self.identifier()?;
-                    if options.is_empty() && key == "format" && self.eat("json") {
+                    if key == "analyze" && !analyze {
+                        analyze = true;
+                        if !self.eat("on") {
+                            self.eat("true");
+                        }
+                    } else if analyze && options.is_empty() && key == "format" && self.eat("json") {
                         self.expect(")")?;
                         self.expect("select")?;
                         let query = self.project(Some(&mut None))?;
                         return self
                             .select_tail(query)
                             .map(|q| Statement::Explain(q, false, ExplainMode::AnalyzeJson));
-                    }
-                    if !matches!(key.as_str(), "costs" | "timing" | "summary" | "buffers")
+                    } else if !matches!(key.as_str(), "costs" | "timing" | "summary" | "buffers")
                         || !options.insert(key)
                         || !(self.eat("off") || self.eat("false"))
                     {
                         return Err(SqlError::new("0A000", "unsupported EXPLAIN ANALYZE option"));
+                    }
+                    if !self.eat(",") {
+                        break;
                     }
                 }
                 self.expect(")")?;

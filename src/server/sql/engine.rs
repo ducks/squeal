@@ -3052,7 +3052,7 @@ pub(super) fn execute_from(
             if mode == ExplainMode::Analyze {
                 return table_plan::Plan::build(&query, context.scans)
                     .ok_or_else(explain::unsupported)?
-                    .analyze_brin(&query, context);
+                    .analyze_text(&query, context);
             }
             let costs = mode == ExplainMode::Costs;
             if !verbose && let Some(scan) = brin::HeapAggregate::build(&query, context.scans) {

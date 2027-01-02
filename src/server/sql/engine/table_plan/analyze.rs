@@ -1,7 +1,91 @@
 use super::*;
 
 impl Plan<'_> {
-    pub(in crate::sql::engine) fn analyze_brin(
+    pub(in crate::sql::engine) fn analyze_text(
+        &self,
+        query: &PreparedSelect<'_>,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        if self.brin.is_some() {
+            return self.analyze_brin(query, context);
+        }
+        let Some(index) = &self.index else {
+            return Err(explain::unsupported());
+        };
+        if !matches!(index.access, Access::Ordinary(_))
+            || self.bitmap
+            || self.covering
+            || self.conditions.is_empty()
+            || !query.order.is_empty()
+            || query.count.is_some()
+            || query.offset.is_some()
+            || self.count_rows
+            || self.window
+            || self.distinct_limit
+            || query.distinct
+            || query
+                .projections
+                .iter()
+                .any(|expr| !matches!(expr.kind, Kind::Column(_)))
+        {
+            return Err(explain::unsupported());
+        }
+        let context = context.with_relations(&query.relations);
+        let mut matched = 0usize;
+        let mut removed = 0usize;
+        // One forward index search without rescans or a LIMIT.
+        self.positions(index, |pos, _| {
+            context.check_timeout()?;
+            let row = &self.table.rows[pos];
+            for filter in &self.filters {
+                if bind::evaluate(filter, row, &[], context)? != Value::Bool(true) {
+                    removed += 1;
+                    return Ok(true);
+                }
+            }
+            matched += 1;
+            Ok(true)
+        })?;
+        let mut lines = Vec::new();
+        explain::node(
+            &mut lines,
+            0,
+            &format!(
+                "Index Scan using {} on {} (actual rows={matched}.00 loops=1)",
+                quote(index.name),
+                self.target_name(query)
+            ),
+        );
+        for (name, terms) in [("Index Cond", &self.conditions), ("Filter", &self.filters)] {
+            explain::clauses_with_context(&mut lines, 0, name, terms, &query.plans, context)?;
+        }
+        if removed > 0 {
+            explain::detail(
+                &mut lines,
+                0,
+                "Rows Removed by Filter",
+                &removed.to_string(),
+            );
+        }
+        explain::detail(&mut lines, 0, "Index Searches", "1");
+        Ok(explain::output(lines))
+    }
+
+    fn target_name(&self, query: &PreparedSelect<'_>) -> String {
+        let mut target = quote(self.name);
+        if let Some(alias) = query.plans[0]
+            .columns
+            .first()
+            .and_then(|c| c.qualifier.as_deref())
+            .filter(|n| *n != self.name)
+        {
+            target.push(' ');
+            target.push_str(&quote(alias));
+        }
+        target
+    }
+
+    fn analyze_brin(
         &self,
         query: &PreparedSelect<'_>,
         context: EvaluationContext,
@@ -40,16 +124,7 @@ impl Plan<'_> {
             Ok(true)
         })?;
         let mut lines = Vec::new();
-        let mut target = quote(self.name);
-        if let Some(alias) = query.plans[0]
-            .columns
-            .first()
-            .and_then(|c| c.qualifier.as_deref())
-            .filter(|n| *n != self.name)
-        {
-            target.push(' ');
-            target.push_str(&quote(alias));
-        }
+        let target = self.target_name(query);
         explain::node(
             &mut lines,
             0,
