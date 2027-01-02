@@ -195,7 +195,16 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
             .and_then(|d| d.as_ref()?.preference)
             .map_or((b'U', false), |p| (p.category, p.preferred)),
     };
-    row.extend([Value::Byte(category), Value::Bool(preferred), Value::Null]);
+    let mut expression = Value::Null;
+    if let Some(domain) = registry.definitions.get(&oid)
+        && let Some(default) = &domain.row_default
+        && let Some(Type::Composite(id)) = domain.scalar_domain
+        && let Some(base) = registry.definitions.get(&id)
+    {
+        expression = Value::Text(default.expression(&base.name));
+        *row.last_mut().unwrap() = expression.clone();
+    }
+    row.extend([Value::Byte(category), Value::Bool(preferred), expression]);
 }
 
 fn support_functions(def: &base::Definition) -> [u32; 7] {

@@ -1,0 +1,15 @@
+what = "Store and validate direct defaults for composite domains."
+why = "A domain default can reference a row descriptor through a constant or a row constructor."
+how = "Bind typed literals and integer row constructors, store their source data and evaluate them for omitted values."
+backup = "Exclude nested domains, non-constant expressions and array defaults."
+[context]
+id = "1365-domain-row-default"
+status = "complete"
+branch = "feat/domain-row-default-1365"
+depends_on = ["1364-domain-null"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/domain_row_default.py","make lint"]
+evidence = ["docs/DOMAIN-ROW-DEFAULT.md"]

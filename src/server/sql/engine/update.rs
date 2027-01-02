@@ -32,7 +32,7 @@ pub(super) fn bind(
                 Some(stored) => stored.bound(column.ty)?,
                 None => Bound {
                     kind: Kind::Literal(match binding.enums {
-                        Some(types) => types.base.default_value(column.ty)?,
+                        Some(types) => types.default_value(column.ty)?,
                         None => Value::Null,
                     }),
                     ty: column.ty,
