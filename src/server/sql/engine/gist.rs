@@ -44,6 +44,8 @@ pub(super) struct Definition {
     tree: OnceLock<Arc<Tree>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) partitioned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) kd_points: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) fillfactor: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -240,7 +242,7 @@ impl Definition {
         name: String,
         columns: &[usize],
         table: &Table,
-        partitioned: bool,
+        (partitioned, kd_points): (bool, bool),
         range_offset: Option<i32>,
         fillfactor: Option<u8>,
         (keys, options, lengths): (usize, Vec<(String, String)>, Vec<Option<u16>>),
@@ -267,6 +269,7 @@ impl Definition {
             overlap: None,
             tree: OnceLock::new(),
             partitioned,
+            kd_points,
             fillfactor,
             space: OnceLock::new(),
             text: OnceLock::new(),
@@ -279,6 +282,16 @@ impl Definition {
     }
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
+        if self.kd_points
+            && (!self.partitioned
+                || self.range_offset.is_some()
+                || table.columns.get(self.column).map(|c| c.ty) != Some(POINT))
+        {
+            return Err(SqlError::new(
+                "42804",
+                "operator class \"kd_point_ops\" does not accept data type of index column",
+            ));
+        }
         if let Some(r) = self.circle_radius
             && (!r.get().is_finite()
                 || r.get() < 0.

@@ -356,7 +356,7 @@ pub(super) fn create_one(
     } else {
         None
     };
-    let range_key = if let IndexKind::SpGist(_, Some(expression)) = &kind {
+    let range_key = if let IndexKind::SpGist(_, Some(expression), _) = &kind {
         let key = bind::bind_with_context(expression, &target.columns, context.into())?;
         Some(gist::range::expression(&key).ok_or_else(|| {
             SqlError::new(
@@ -454,9 +454,12 @@ pub(super) fn create_one(
                 name,
                 &columns,
                 target,
-                matches!(kind, IndexKind::SpGist(..)),
+                (
+                    matches!(kind, IndexKind::SpGist(..)),
+                    matches!(kind, IndexKind::SpGist(_, _, true)),
+                ),
                 range_key.map(|(_, offset)| offset),
-                if let IndexKind::SpGist(f, _) = kind {
+                if let IndexKind::SpGist(f, ..) = kind {
                     f
                 } else {
                     None

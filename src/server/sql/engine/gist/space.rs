@@ -131,7 +131,13 @@ impl Definition {
                 entries.push((bounds, slot));
             }
         }
-        divide(&mut entries, 0, self.leaf_capacity());
+        // Point envelopes repeat the two coordinates. Starting at the
+        // vertical axis alternates Y and X for kd_point_ops.
+        divide(
+            &mut entries,
+            usize::from(self.kd_points),
+            self.leaf_capacity(),
+        );
         Ok(self
             .space
             .get_or_init(|| Arc::new(Partition { entries, payload })))
@@ -200,7 +206,7 @@ impl Probe<'_> {
 
             walk(
                 &p.entries,
-                0,
+                usize::from(self.index.kd_points),
                 self.index.leaf_capacity(),
                 &range,
                 &mut |&(key, slot)| {

@@ -418,7 +418,7 @@ pub enum IndexKind {
     ),
     Rtree,
     InetGist,
-    SpGist(Option<u8>, Option<Box<Expr>>),
+    SpGist(Option<u8>, Option<Box<Expr>>, bool),
     Gin(Vec<(String, String)>),
     Hash {
         class: Option<IndexClass>,
@@ -8091,6 +8091,7 @@ impl Parser<'_> {
                 let mut brin_classes = Vec::new();
                 let mut circle_expression = None;
                 let mut range_expression = None;
+                let mut kd_points = false;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
                 self.expect("(")?;
@@ -8312,6 +8313,9 @@ impl Parser<'_> {
                             ));
                         }
                         inet_ops = true;
+                    }
+                    if method == "spgist" && self.eat("kd_point_ops") {
+                        kd_points = true;
                     }
                     if method == "brin"
                         && self.at_identifier()
@@ -8609,7 +8613,7 @@ impl Parser<'_> {
                             Vec::new()
                         })
                     } else if method == "spgist" {
-                        IndexKind::SpGist(fillfactor, range_expression)
+                        IndexKind::SpGist(fillfactor, range_expression, kd_points)
                     } else if obsolete {
                         IndexKind::Rtree
                     } else if method == "gist" {
