@@ -5,6 +5,7 @@ use crate::sql::discovery::Kind::{Box as BoxType, Circle, Point, Polygon};
 use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
+mod distance_queue;
 mod exclusion;
 mod nearest;
 mod network;
@@ -150,7 +151,9 @@ impl Tree {
                 .then(a[0][1].total_cmp(&b[0][1]))
                 .then(x.cmp(y))
         };
-        if buffered {
+        if table.columns[column].ty == POINT && !buffered {
+            entries.sort_by_cached_key(|(r, slot)| (distance_queue::morton(r[0]), *slot));
+        } else if buffered {
             // Presort batches of leaf entries and merge the ordered runs.
             for batch in entries.chunks_mut(fanout * fanout) {
                 batch.sort_unstable_by(compare);

@@ -1,0 +1,15 @@
+what = "Order GiST point entries by Z-order and nearest tuples with a pairing heap."
+why = "Equal-distance point neighbors are visited in index traversal order, which differs from a sequential sort."
+how = "Interleave the sortable float coordinate bits into a Morton key. Use a two-pass pairing heap for pending pages and tuples."
+backup = "Keep ordinary geometry sorts independent of the index queue."
+[context]
+id = "785-gist-distance-order"
+status = "complete"
+branch = "feat/gist-distance-order-785"
+depends_on = ["784-spatial-null","803-gist-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/gist/gistproc.c","src/backend/access/gist/gistscan.c","src/backend/lib/pairingheap.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare point distance ties and null or nonfinite inputs.","Check queue order and index-only reconstruction following recovery."]
+validation = ["python3 tests/gist_distance_order.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/GIST-DISTANCE-ORDER.md"]

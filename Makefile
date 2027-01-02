@@ -799,6 +799,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/gist_include.py
 	python3 tests/drop_indexes.py
 	python3 tests/gist_series.py
+	python3 tests/gist_distance_order.py
 	python3 tests/gist_nearest.py
 	python3 tests/gist_options.py
 	python3 tests/spatial_null.py
