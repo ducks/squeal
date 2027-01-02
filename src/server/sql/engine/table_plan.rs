@@ -752,6 +752,16 @@ impl<'a> Plan<'a> {
                     true
                 }
             });
+            // A count must consume every candidate. When a hash bucket has
+            // multiple hits, group heap visits and preserve collision checks.
+            if count_rows
+                && scans.bitmapscan
+                && let Access::Hash(hash) = index.access
+                && let Scalar::Hash(value) = plan.bounds.0.0
+                && hash.matches(value).nth(1).is_some()
+            {
+                plan.bitmap = true;
+            }
             plan.covering = !plan.bitmap
                 && scans.indexonlyscan
                 && (matches!(index.access, Access::Primary)
