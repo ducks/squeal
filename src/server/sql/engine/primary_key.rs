@@ -611,7 +611,7 @@ impl Keys {
             }
             return Err(SqlError::new("23505", "duplicate primary key"));
         }
-        if self.values.len() >= MAX_ROWS {
+        if self.values.len() >= MAX_TABLE_ROWS {
             return Err(limit("primary key row limit exceeded"));
         }
         self.values.insert(key);
@@ -683,16 +683,16 @@ fn key_columns_and_retained_work_are_bounded() {
     assert_eq!(Keys::new(vec![0, 0], 1).err().unwrap().code, "42701");
     assert_eq!(Keys::new(vec![1], 1).err().unwrap().code, "42703");
     let mut keys = Keys::new(vec![0], 1).unwrap();
-    for value in 0..MAX_ROWS {
+    for value in 0..MAX_TABLE_ROWS {
         keys.insert(&[Value::Integer(value as i64)]).unwrap();
     }
     assert_eq!(
-        keys.insert(&[Value::Integer(MAX_ROWS as i64)])
+        keys.insert(&[Value::Integer(MAX_TABLE_ROWS as i64)])
             .unwrap_err()
             .code,
         "54000"
     );
-    assert_eq!(keys.values.len(), MAX_ROWS);
+    assert_eq!(keys.values.len(), MAX_TABLE_ROWS);
 }
 
 #[test]

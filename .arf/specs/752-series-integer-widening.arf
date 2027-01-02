@@ -1,0 +1,15 @@
+what = "Stream widening integer assignments in full-width INSERT SELECT over generate_series."
+why = "Larger B-tree deletion workloads populate bigint columns from integer series and integer constants."
+how = "Extend the bounded projected-row path to lossless integer promotions with shared integer values."
+backup = "Keep narrowing casts on ordinary assignment and enforce statement, table and catalog budgets."
+[context]
+id = "752-series-integer-widening"
+status = "complete"
+branch = "feat/series-integer-widening-752"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeModifyTable.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare a table over the normal result row cap with promoted integer columns.","Exercise primary key build, deletion, vacuum, reinsertion, overflow and recovery."]
+validation = ["python3 tests/series_widening.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/SERIES-WIDENING.md"]

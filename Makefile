@@ -100,6 +100,7 @@ test-unique-indexes:
 	python3 tests/insert_subquery.py
 	python3 tests/insert_paths.py
 	python3 tests/insert_series.py
+	python3 tests/series_widening.py
 	python3 tests/lower_unique.py
 	python3 tests/lower_ordinary.py
 	python3 tests/md5_unique.py

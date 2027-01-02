@@ -90,6 +90,45 @@ pub(in super::super) fn prepare_insert(
     )
 }
 
+// A column alias list on generate_series produces a derived identity
+// projection. Only descend through a pure one-column passthrough.
+fn projected_series<'a>(plan: &'a PreparedSelect<'_>) -> Option<&'a [Bound]> {
+    if plan.union.is_some()
+        || !plan.memberships.is_empty()
+        || plan.distinct
+        || plan.distinct_on.is_some()
+        || plan.window.is_some()
+        || plan.xip.is_some()
+        || plan.filter.is_some()
+        || !plan.order.is_empty()
+        || !plan.group_by.is_empty()
+        || plan.having.is_some()
+        || !plan.aggregates.is_empty()
+        || plan.offset.is_some()
+        || plan.count.is_some()
+    {
+        return None;
+    }
+    let [source] = plan.plans.as_slice() else {
+        return None;
+    };
+    match &source.kind {
+        SourceKind::Series(args) => Some(args),
+        SourceKind::Derived(inner, _)
+            if matches!(
+                inner.projections.as_slice(),
+                [Bound {
+                    kind: Kind::Column(0),
+                    ..
+                }]
+            ) =>
+        {
+            projected_series(inner)
+        }
+        _ => None,
+    }
+}
+
 pub(in super::super) fn prepare_insert_select(
     name: RelationName,
     columns: Option<Vec<InsertColumn>>,
@@ -174,28 +213,12 @@ pub(in super::super) fn prepare_insert_select(
         })?;
         return Ok(empty);
     }
-    // For a type-identical, full-width series projection retain just the
+    // For a representation-compatible, full-width series projection retain the
     // produced values. Binding a new expression tree per cell would exceed
     // the statement budget even when all the rows fit easily in the table.
-    if let [
-        SourcePlan {
-            kind: SourceKind::Series(args),
-            ..
-        },
-    ] = plan.plans.as_slice()
-    {
+    if let Some(args) = projected_series(&plan) {
         if columns.is_none()
             && conflict.is_none()
-            && plan.union.is_none()
-            && plan.memberships.is_empty()
-            && !plan.distinct
-            && plan.filter.is_none()
-            && plan.order.is_empty()
-            && plan.group_by.is_empty()
-            && plan.having.is_none()
-            && plan.aggregates.is_empty()
-            && plan.offset.is_none()
-            && plan.count.is_none()
             && empty.schema.len() == plan.projections.len()
             && empty
                 .schema
@@ -205,7 +228,13 @@ pub(in super::super) fn prepare_insert_select(
                     matches!(
                         ty,
                         Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool | Type::Text
-                    ) && (*ty == expr.ty || (*ty == Type::Text && expr.ty == Type::Unknown))
+                    ) && (*ty == expr.ty
+                        || matches!(
+                            (expr.ty, *ty),
+                            (Type::Unknown, Type::Text)
+                                | (Type::Int2, Type::Int4 | Type::Int8)
+                                | (Type::Int4, Type::Int8)
+                        ))
                 })
         {
             let context = context.with_relations(&plan.relations);
