@@ -1,0 +1,15 @@
+what = "Allow role-scoped writable WITH using constant projections and visible error columns."
+why = "PostgreSQL reports written columns on partition failures even for an INSERT-only role."
+how = "Constrain role-scoped producers and consumers, authorize both targets, and filter row descriptions using target privileges."
+backup = "Reject row projections outside the supported role scope."
+[context]
+id = "743-insert-visibility"
+status = "complete"
+branch = "feat/insert-visibility-743"
+depends_on = ["742-writable-insert"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/execMain.c"]
+acceptance = ["Compare INSERT-only roles, trigger errors, hidden default columns and both target checks.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/insert_visibility.py","make lint"]
+evidence = ["docs/INSERT-VISIBILITY.md"]

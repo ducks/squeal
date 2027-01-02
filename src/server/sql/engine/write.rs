@@ -60,6 +60,7 @@ pub(crate) struct PreparedInsert {
     check_plan: Vec<(String, Bound)>,
     defaults: BTreeMap<usize, defaults::StoredDefault>,
     indexes: Vec<usize>,
+    written: usize,
     assignments: Vec<Assignment>,
     evaluation_order: Vec<usize>,
     rows: Vec<Vec<Bound>>,
@@ -646,6 +647,7 @@ fn prepare_bound(
             .map(|c| (c.name.clone(), c.ty))
             .collect(),
         indexes,
+        written: width,
         assignments,
         evaluation_order,
         projected: Vec::new(),
@@ -1452,21 +1454,35 @@ impl PreparedInsert {
                     }
                 }
                 generation.project(&mut row, false)?;
+                let describe_failure = |mut error: SqlError| {
+                    if matches!(error.code, "23502" | "23514") {
+                        error.detail = catalog.insert_detail(
+                            &self.target.name,
+                            context.role_oid,
+                            &self.indexes[..self.written],
+                            &row,
+                        );
+                    }
+                    error
+                };
                 for index in &not_null {
                     if row[*index] == Value::Null {
-                        return Err(SqlError::new(
-                        "23502",
-                        format!(
-                            "null value in column \"{}\" of relation \"{}\" violates not-null constraint",
-                            self.schema[*index].0, self.target.name
-                        ),
-                    ).detail(checks::failing_row(&row)));
+                        return Err(describe_failure(SqlError::new(
+                            "23502",
+                            format!(
+                                r#"null value in column "{}" of relation "{}" violates not-null constraint"#,
+                                self.schema[*index].0, self.target.name
+                            ),
+                        )));
                     }
                 }
                 if !catalog.partitioned(&self.target.name) {
-                    checks::enforce(&self.check_plan, &row, &self.target.name)?;
+                    checks::enforce(&self.check_plan, &row, &self.target.name)
+                        .map_err(describe_failure)?;
                 }
-                catalog.check_partition_leaf(&self.target.name, &row)?;
+                catalog
+                    .check_partition_leaf(&self.target.name, &row)
+                    .map_err(describe_failure)?;
                 if let Some((key, nulls_equal)) = &arbiter {
                     let target = table(catalog, &self.target)?;
                     if let Some(i) = target.rows.iter().position(|old| {
@@ -1595,7 +1611,7 @@ impl PreparedInsert {
         }
         let count = if !staged.is_empty() && catalog.partitioned(&self.target.name) {
             let (count, oids) = catalog.route_rows(
-                &self.target.name,
+                (&self.target.name, &self.indexes[..self.written]),
                 &self.target.name,
                 std::mem::take(&mut staged),
                 context,

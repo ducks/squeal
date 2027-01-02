@@ -2032,6 +2032,9 @@ impl Session {
                                 "temporary INSERT WITH is unsupported",
                             ));
                         }
+                        if let Some(actor) = context.role_oid {
+                            snapshot.check_insert_role(&name.name, actor)?;
+                        }
                         let prepare = |rows: &[Vec<super::Value>]| {
                             engine::prepare_insert_select(
                                 name.clone(),
