@@ -139,6 +139,36 @@ fn rewrite(
         .ok_or_else(|| SqlError::new("42809", "expected a table"))?;
     catalog.require_no_view_dependents(key)?;
     if let Some((_, id)) = catalog.enum_types().base.row_types.get(key) {
+        for definition in catalog.routines.definitions.values() {
+            let Some(sig) = &definition.sql else { continue };
+            if sig
+                .args
+                .iter()
+                .rev()
+                .take(sig.literals.len())
+                .any(|(_, ty)| *ty == Type::Composite(*id))
+            {
+                let context = EvaluationContext {
+                    enums: Some(catalog.enum_types()),
+                    ..Default::default()
+                };
+                let types = sig
+                    .args
+                    .iter()
+                    .map(|(_, ty)| {
+                        crate::sql::column_functions::format_type(ty.oid() as u32, None, context)
+                    })
+                    .collect::<Result<Vec<_>>>()?
+                    .join(", ");
+                return Err(SqlError::new(
+                    "0A000",
+                    format!(
+                        r#"cannot alter table "{key}" because function {}({types}) uses its row type"#,
+                        crate::sql::regclass::quote(&definition.name)
+                    ),
+                ));
+            }
+        }
         for (dependent, relation) in &catalog.tables {
             if let Some(field) = relation
                 .columns

@@ -55,6 +55,12 @@ impl Definition {
                     if let Some(index) = input.checked_sub(s.args.len() - s.defaults.len()) {
                         arg.push_str(&format!(" DEFAULT {}", s.defaults[index]));
                     }
+                    if let Some(index) = input.checked_sub(s.args.len() - s.literals.len()) {
+                        arg.push_str(&format!(
+                            " DEFAULT '{}'::{ty}",
+                            s.literals[index].replace('\'', "''")
+                        ));
+                    }
                     input += 1;
                 }
                 args.push(arg);

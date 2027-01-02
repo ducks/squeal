@@ -1,0 +1,15 @@
+what = "Bind trailing text and composite literal defaults on SQL functions."
+why = "Defaults depend on the row type used to parse their values."
+how = "Validate constants during creation and recovery and expand calls after overload resolution."
+backup = "Limit defaults to scalar SQL functions without output parameters."
+[context]
+id = "1359-function-arg-defaults"
+status = "complete"
+branch = "feat/function-arg-defaults-1359"
+depends_on = ["1358-rowtype-alter"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/function_arg_defaults.py","make lint"]
+evidence = ["docs/FUNCTION-ARG-DEFAULTS.md"]

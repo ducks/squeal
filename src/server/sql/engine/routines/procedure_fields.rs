@@ -113,9 +113,17 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
         Value::Integer(if oid == 6212 {
             2
         } else {
-            sig.map_or(0, |s| s.defaults.len() as i64)
+            sig.map_or(0, |s| (s.defaults.len() + s.literals.len()) as i64)
         }),
-        if let Some(sig) = sig.filter(|s| !s.defaults.is_empty()) {
+        if let Some(sig) = sig.filter(|s| !s.literals.is_empty()) {
+            Value::Text(
+                sig.literals
+                    .iter()
+                    .map(|s| format!("'{}'", s.replace('\'', "''")))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
+        } else if let Some(sig) = sig.filter(|s| !s.defaults.is_empty()) {
             Value::Text(
                 sig.defaults
                     .iter()

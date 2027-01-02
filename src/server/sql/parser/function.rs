@@ -74,7 +74,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn function_arguments(&mut self) -> Result<Vec<(Option<String>, Type)>> {
-        self.parse_arguments(None, &mut false, None)
+        self.parse_arguments(None, &mut false, None, None)
     }
 
     // Defer allocating a table row type until the staged CREATE. Existing
@@ -180,6 +180,7 @@ impl Parser<'_> {
         mut outputs: Option<&mut Vec<Output>>,
         variadic: &mut bool,
         mut defaults: Option<&mut Vec<i32>>,
+        mut literals: Option<&mut Vec<String>>,
     ) -> Result<Vec<(Option<String>, Type)>> {
         let named = outputs.is_some();
         self.expect("(")?;
@@ -270,6 +271,25 @@ impl Parser<'_> {
                         self.routine_modifier(ty, start)?
                     },
                 ));
+                if let Some(values) = literals.as_deref_mut() {
+                    if self.eat("default") || self.eat("=") {
+                        let Some(TokenKind::String(text)) =
+                            self.tokens.get(self.cursor).map(|t| &t.kind)
+                        else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "expected a string literal default",
+                            ));
+                        };
+                        values.push(text.clone());
+                        self.cursor += 1;
+                    } else if !values.is_empty() {
+                        return Err(SqlError::new(
+                            "42P13",
+                            "input parameters after one with a default value must also have defaults",
+                        ));
+                    }
+                }
                 if let Some(values) = defaults.as_deref_mut() {
                     if self.eat("default") || self.eat("=") {
                         if *variadic || args.last().unwrap().1 != Type::Int4 {
@@ -314,10 +334,12 @@ impl Parser<'_> {
         let mut outputs = Vec::new();
         let mut variadic = false;
         let mut defaults = Vec::new();
+        let mut literals = Vec::new();
         let args = self.parse_arguments(
             Some(&mut outputs),
             &mut variadic,
             procedure.then_some(&mut defaults),
+            (!procedure).then_some(&mut literals),
         )?;
         let explicit = self.eat("returns");
         if procedure && explicit {
@@ -597,10 +619,14 @@ impl Parser<'_> {
                 "unsupported set-returning function signature",
             ));
         }
+        if !literals.is_empty() && (language.as_deref() != Some("sql") || result.is_none()) {
+            return Err(SqlError::new("0A000", "unsupported function defaults"));
+        }
         let sql = match (language.as_deref(), result) {
             (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
                 atomic_targets,
                 defaults,
+                literals,
                 procedure,
                 variadic,
                 output_name: None,
