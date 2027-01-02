@@ -497,6 +497,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/whole_row_functions.py
 	python3 tests/nested_row_functions.py
 	python3 tests/relation_row_casts.py
+	python3 tests/scalar_filter_functions.py
 	python3 tests/raw_text.py
 	python3 tests/wide_characters.py
 	python3 tests/scalar_blocks.py

@@ -127,3 +127,60 @@ pub(in crate::sql) fn compile(
         operand,
     })
 }
+
+impl Definition {
+    pub(in crate::sql) fn scalar_lookup(&self) -> Result<Option<parser::Select>> {
+        let Some(sig) = &self.sql else {
+            return Ok(None);
+        };
+        if sig.setof
+            || sig.module.is_some()
+            || sig.internal
+            || sig.plpgsql
+            || sig.procedure
+            || sig.return_body
+            || !sig.outputs.is_empty()
+            || sig.result != Type::Text
+            || sig.types() != [Type::Text]
+        {
+            return Ok(None);
+        }
+        let Ok(Statement::Select(mut query)) =
+            parser::parse_with_path(&self.body, None, crate::sql::SearchPath::Public)
+        else {
+            return Ok(None);
+        };
+        let [Source::Table(table, _)] = query.sources.as_mut_slice() else {
+            return Ok(None);
+        };
+        let Some(ExprKind::Binary(op, l, r)) = query.filter.as_ref().map(|e| &e.kind) else {
+            return Ok(None);
+        };
+        if !matches!(
+            query.items.as_slice(),
+            [Item::Expr(
+                parser::Expr {
+                    kind: ExprKind::Column(..),
+                    ..
+                },
+                _
+            )]
+        ) || query.distinct
+            || !query.unions.is_empty()
+            || !query.memberships.is_empty()
+            || query.having.is_some()
+            || !query.group_by.is_empty()
+            || !query.order.is_empty()
+            || query.limit.is_some()
+            || query.offset.is_some()
+            || op != "="
+            || !matches!(l.kind, ExprKind::Column(..))
+            || !matches!(r.kind, ExprKind::Parameter(1, _))
+        {
+            return Ok(None);
+        }
+        table.require_public_write()?;
+        table.schema = Some("public".into());
+        Ok(Some(query))
+    }
+}

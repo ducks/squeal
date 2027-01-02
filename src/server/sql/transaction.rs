@@ -2743,7 +2743,8 @@ fn table_call(
             .sql
             .as_ref()
             .is_some_and(|sig| sig.args.len() == args.len())
-            && (routine.ddl_block()?.is_some()
+            && (routine.scalar_lookup()?.is_some()
+                || routine.ddl_block()?.is_some()
                 || parser::function::index_ddl(routine)?.is_some()
                 || parser::local_sql::compile(routine)?.is_some()
                 || parser::local_sql::Formatted::parse(routine)?.is_some())
@@ -2764,6 +2765,33 @@ fn table_call(
             return Ok(None);
         };
         let definition = &registry.definitions[&call.oid];
+        if let Some(mut query) = definition.scalar_lookup()? {
+            let [arg] = values.as_slice() else {
+                unreachable!()
+            };
+            if !super::routines::scalar(arg) {
+                return Err(SqlError::new("0A000", "unsupported SQL lookup argument"));
+            }
+            let input = bind::evaluate(arg, &[], &[], context)?;
+            let Some(parser::ExprKind::Binary(_, _, right)) =
+                query.filter.as_mut().map(|e| &mut e.kind)
+            else {
+                unreachable!()
+            };
+            right.kind = parser::ExprKind::Literal(input, super::Type::Text);
+            query.limit = Some(parser::Expr {
+                position: 1,
+                kind: parser::ExprKind::Literal(super::Value::Integer(1), super::Type::Int4),
+            });
+            return Ok(Some(TableCall {
+                commands: vec![Statement::Select(query)],
+                label: alias.clone().unwrap_or(bound.label),
+                ty: bound.ty,
+                value: super::Value::Null,
+                ddl: None,
+                notice_loop: None,
+            }));
+        }
         if let Some(format) = parser::local_sql::Formatted::parse(definition)? {
             let mut inputs = Vec::new();
             for value in values {

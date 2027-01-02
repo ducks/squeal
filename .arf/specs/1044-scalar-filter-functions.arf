@@ -1,0 +1,15 @@
+what = "Execute standalone text lookup SQL functions with a positional parameter."
+why = "Scalar SQL functions return the first matching value or NULL when no row qualifies."
+how = "Recognize bounded one-table text projections, evaluate the argument once and execute the predicate against the current statement snapshot."
+backup = "Reject unsupported body shapes and calls outside the standalone path."
+[context]
+id = "1044-scalar-filter-functions"
+status = "complete"
+branch = "feat/scalar-filter-functions-1044"
+depends_on = ["1043-relation-row-casts"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/executor/functions.c"]
+acceptance = ["Check multiple matches, no match, null argument, transaction visibility, recovery and parameters.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/scalar_filter_functions.py","make lint"]
+evidence = ["docs/SCALAR-FILTER-FUNCTIONS.md"]
