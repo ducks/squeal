@@ -125,7 +125,11 @@ impl Catalog {
     }
     pub(in crate::sql) fn release_view_inputs(&mut self, names: Vec<String>) {
         for name in names {
-            self.tables.remove(&name);
+            if let Some(table) = self.tables.remove(&name) {
+                for index in table.index_names() {
+                    self.relation_oids.remove(index);
+                }
+            }
             self.relation_oids.remove(&name);
             self.column_catalogs = Default::default();
             self.class_catalog.take();
@@ -137,6 +141,16 @@ impl Catalog {
         name: &RelationName,
     ) -> Result<()> {
         let source = table(public, name)?;
+        if source
+            .index_names()
+            .any(|index| self.relation_oids.contains_key(index))
+        {
+            return Err(limit("conflicting temporary index name"));
+        }
+        for index in source.index_names() {
+            self.relation_oids
+                .insert(index.to_owned(), public.relation_oids[index]);
+        }
         self.tables.insert(name.name.clone(), source.clone());
         self.relation_oids
             .insert(name.name.clone(), public.relation_oids[&name.name]);

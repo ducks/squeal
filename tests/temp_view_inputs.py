@@ -23,6 +23,8 @@ def observe(port):
 
         check("CREATE TABLE readings(sensor int)")
         check("INSERT INTO readings VALUES (2),(6),(8)")
+        check("CREATE INDEX readings_sensor ON readings(sensor)")
+        check("CREATE UNIQUE INDEX unique_sensor ON readings(sensor)")
         check("CREATE TEMP VIEW latest AS SELECT 9 AS n")
         check("SELECT * FROM latest")
         check("CREATE OR REPLACE TEMP VIEW latest AS SELECT 4+(SELECT max(sensor) FROM readings) AS n")
@@ -39,6 +41,8 @@ def observe(port):
         check("DROP TABLE readings","2BP01")
         check("DROP VIEW latest")
         check("SELECT sensor FROM readings ORDER BY sensor")
+        check("CREATE TEMP TABLE readings_sensor(k int)")
+        check("DROP TABLE readings_sensor")
         check("DROP TABLE readings")
     return results
 
