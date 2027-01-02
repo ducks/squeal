@@ -24,6 +24,8 @@ def observe(port, recovery=False):
                        for e in events if e['tag'] == 'T' for c in e['columns']]
             results.append((sql, columns, rows(events)))
 
+        check("CREATE TABLE custom_start (n int GENERATED ALWAYS AS IDENTITY (START WITH 5))")
+        check("INSERT INTO custom_start DEFAULT VALUES RETURNING *")
         check("CREATE TABLE ids (a bigint GENERATED ALWAYS AS IDENTITY, b text)")
         check("INSERT INTO ids (b) VALUES ('one'),('two') RETURNING *")
         check("INSERT INTO ids VALUES (1,'bad')", "428C9")
@@ -94,7 +96,6 @@ AFTER = ["SELECT * FROM replica ORDER BY a", "SELECT * FROM plain", "SELECT * FR
 def unsupported(port):
     with closing(Client(port)) as client:
         for sql, code in [
-            ('CREATE TABLE invalid (n int GENERATED ALWAYS AS IDENTITY (START WITH 5))', '0A000'),
             ('CREATE TABLE invalid (n int GENERATED ALWAYS AS (random()) STORED)', '0A000'),
             ('CREATE TABLE invalid (n int GENERATED ALWAYS AS (n+2) STORED)', '42P17'),
             ('ALTER TABLE mirror ALTER COLUMN id DROP DEFAULT', '0A000'),
