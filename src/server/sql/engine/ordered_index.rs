@@ -609,6 +609,8 @@ impl Definition {
                         | Type::Text
                         | Type::Collated(crate::sql::collation::Locale::C)
                         | Type::Name
+                        | Type::Oid
+                        | Type::Scalar(crate::sql::discovery::Kind::OidVector)
                         | Type::Varchar(_)
                         | INTERVAL
                         | Type::Date

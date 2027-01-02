@@ -474,6 +474,31 @@ pub(super) fn typed_expression(
                 format!("({base})[{}]", render(b)?)
             }
         }
+        Kind::RowCompare(op, pairs) => {
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            for pair in pairs {
+                let Kind::Binary(_, a, b) = &pair.kind else {
+                    return Err(unsupported());
+                };
+                left.push(render(a)?);
+                right.push(match &b.kind {
+                    Kind::Literal(Value::Null) => format!("NULL::{}", b.ty.display_name()),
+                    Kind::Cast(arg, _)
+                        if b.ty == Type::Oid
+                            && matches!(arg.kind, Kind::Literal(Value::Integer(_))) =>
+                    {
+                        let Value::Integer(n) = bind::evaluate(b, &[], &[], context)? else {
+                            return Err(unsupported());
+                        };
+                        format!("'{n}'::oid")
+                    }
+                    Kind::Literal(Value::Integer(n)) if b.ty == Type::Oid => format!("'{n}'::oid"),
+                    _ => render(b)?,
+                });
+            }
+            format!("(ROW({}) {op} ROW({}))", left.join(", "), right.join(", "))
+        }
         Kind::Binary(op, a, b) => {
             let op = match op.as_str() {
                 "!=" => "<>",

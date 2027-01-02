@@ -1005,13 +1005,13 @@ impl Catalog {
                 })
                 .collect(),
         );
-        // Build the leading name key with each generated pg_proc snapshot.
-        // The argument and namespace suffixes are not used for ordering.
+        // The pinned pg_proc catalog index orders overloaded functions by
+        // argument vector and then namespace after their name.
         let key = ordered_index::Build {
             dedup: None,
             name: "pg_proc_proname_args_nsp_index".into(),
-            columns: vec![1],
-            order: vec![Default::default()],
+            columns: vec![1, 13, 2],
+            order: vec![Default::default(); 3],
             expressions: vec![],
             predicate: None,
             fillfactor: None,

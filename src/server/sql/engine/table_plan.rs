@@ -2,6 +2,7 @@ use super::*;
 mod analyze;
 mod bitmap;
 mod covering;
+mod ordered;
 mod regex;
 use crate::sql::{order::Key, regclass::quote};
 
@@ -57,6 +58,7 @@ pub(super) struct Plan<'a> {
     brin: Option<brin::Probe<'a>>,
     pair: Option<bitmap::Pair<'a>>,
     composite: Option<covering::Scan<'a>>,
+    ordered_key: Option<&'a ordered_index::Definition>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
     conditions: Vec<&'a Bound>,
@@ -429,11 +431,15 @@ impl<'a> Plan<'a> {
             brin: None,
             pair: None,
             composite: None,
+            ordered_key: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
             conditions: Vec::new(),
             filters: terms,
         };
+        if scans.indexscan && scans.indexonlyscan && plan.use_ordered_key(query) {
+            return Some(plan);
+        }
         if query.order.is_empty() && query.window.is_none() && !count_rows {
             plan.composite =
                 covering::Scan::resolve(table, &plan.filters, scans, query.count.is_some());
@@ -784,7 +790,8 @@ impl<'a> Plan<'a> {
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
-        let recheck = self.spatial.is_some()
+        let recheck = self.ordered_key.is_some()
+            || self.spatial.is_some()
             || self.range.is_some()
             || self.bitmap
             || self
@@ -805,6 +812,19 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(key) = self.ordered_key {
+            let mut positions = key.positions.iter();
+            while let Some(&pos) = if self.direction == Some(true) {
+                positions.next_back()
+            } else {
+                positions.next()
+            } {
+                if !emit(&rows[pos])? {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         if let Some(probe) = &self.brin {
             return probe.scan(self.table, context, &mut emit);
         }
