@@ -20,6 +20,7 @@ fn interval_bytes(v: &Value) -> usize {
 }
 
 pub(super) struct Build {
+    pub(super) dedup: Option<Box<crate::sql::parser::BtreeDedup>>,
     pub(super) name: String,
     pub(super) columns: Vec<usize>,
     pub(super) order: Vec<IndexOrder>,
@@ -31,6 +32,8 @@ pub(super) struct Build {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) dedup: Option<Box<crate::sql::parser::BtreeDedup>>,
     pub(super) name: Box<str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) fillfactor: Option<u8>,
@@ -215,12 +218,16 @@ impl Definition {
                     .collect();
                 return Arc::new(Directory::Intervals(keys));
             }
+            let grouped = self
+                .dedup
+                .as_ref()
+                .is_none_or(|d| d.enabled().unwrap_or(false));
             let mut key = None;
             for (slot, &pos) in self.positions.iter().enumerate() {
                 let Value::Integer(n) = rows[pos][column] else {
                     return Arc::new(Directory::Integers(Vec::new()));
                 };
-                if key != Some(n) {
+                if !grouped || key != Some(n) {
                     groups.push((n, slot));
                     key = Some(n);
                 }
@@ -296,6 +303,7 @@ impl Definition {
 
     pub(super) fn build(spec: Build, table: &Table, context: EvaluationContext) -> Result<Self> {
         let Build {
+            dedup,
             name,
             mut columns,
             order,
@@ -319,6 +327,7 @@ impl Definition {
             })
         });
         let mut index = Self {
+            dedup,
             name: name.into(),
             fillfactor,
             include,
@@ -484,6 +493,10 @@ impl Definition {
             + std::mem::size_of_val(&self.order)
             + std::mem::size_of_val(&self.predicate)
             + std::mem::size_of_val(&self.positions)
+            + self
+                .dedup
+                .as_deref()
+                .map_or(0, |d| std::mem::size_of_val(d) + d.value.len())
             + self.fillfactor.map_or(0, |_| std::mem::size_of::<usize>())
             + self.statistics.as_ref().map_or(0, |s| 64 + s.len() * 32)
             + self
@@ -517,6 +530,9 @@ impl Definition {
     }
 
     fn check_columns(&self, table: &Table) -> Result<()> {
+        if let Some(config) = &self.dedup {
+            config.enabled()?;
+        }
         if self.fillfactor.is_some_and(|f| !(10..=100).contains(&f)) {
             return Err(limit("invalid btree fillfactor"));
         }
@@ -1311,4 +1327,29 @@ fn expression_keys_bind_before_rows_and_fail_before_publication() {
     .unwrap();
     assert_eq!(error.code, "22P02");
     assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+}
+
+#[test]
+fn grouping_option_retains_search_positions() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE entries(a integer)", &mut catalog).unwrap();
+    run("INSERT INTO entries VALUES(2),(1),(2),(3)", &mut catalog).unwrap();
+    run(
+        "CREATE INDEX grouped ON entries(a) WITH (deduplicate_items=on)",
+        &mut catalog,
+    )
+    .unwrap();
+    run(
+        "CREATE INDEX separate ON entries(a) WITH (deduplicate_items=off)",
+        &mut catalog,
+    )
+    .unwrap();
+    let indexes = &catalog.tables["entries"].ordered_indexes;
+    assert_eq!(indexes[0].positions, indexes[1].positions);
+    assert_eq!(indexes[0].groups().unwrap(), &[(1, 0), (2, 1), (3, 3)]);
+    assert_eq!(
+        indexes[1].groups().unwrap(),
+        &[(1, 0), (2, 1), (2, 2), (3, 3)]
+    );
 }

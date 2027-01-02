@@ -1008,6 +1008,7 @@ impl Catalog {
         // Build the leading name key with each generated pg_proc snapshot.
         // The argument and namespace suffixes are not used for ordering.
         let key = ordered_index::Build {
+            dedup: None,
             name: "pg_proc_proname_args_nsp_index".into(),
             columns: vec![1],
             order: vec![Default::default()],

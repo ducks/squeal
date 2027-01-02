@@ -257,6 +257,27 @@ pub struct BrinClass {
     pub options: Vec<(String, String)>,
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BtreeDedup {
+    pub value: String,
+    pub first: bool,
+}
+
+impl BtreeDedup {
+    pub fn enabled(&self) -> Result<bool> {
+        super::types::boolean(&self.value).map_err(|_| {
+            SqlError::new(
+                "22023",
+                format!(
+                    r#"invalid value for boolean option "deduplicate_items": {}"#,
+                    self.value
+                ),
+            )
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin(Option<u32>, Vec<BrinClass>, Option<String>),
@@ -271,6 +292,7 @@ pub enum IndexKind {
         fillfactor: Option<u8>,
     },
     Ordinary {
+        dedup: Option<Box<BtreeDedup>>,
         fillfactor: Option<u8>,
         only: bool,
         classes: Vec<IndexClass>,
@@ -279,6 +301,7 @@ pub enum IndexKind {
         expressions: Vec<(usize, String)>,
     },
     Unique {
+        dedup: Option<Box<BtreeDedup>>,
         include: usize,
         classes: Vec<IndexClass>,
         nulls_not_distinct: bool,
@@ -7503,10 +7526,26 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let fillfactor = if method == "btree" && !unique && self.eat("with") {
+                let mut dedup = None;
+                let fillfactor = if method == "btree" && self.eat("with") {
                     let mut factor = None;
                     for (key, val) in self.storage_options(false)? {
-                        if key != "fillfactor" {
+                        if key == "deduplicate_items" {
+                            if dedup.is_some() {
+                                return Err(SqlError::new(
+                                    "22023",
+                                    r#"parameter "deduplicate_items" specified more than once"#,
+                                ));
+                            }
+                            let setting = Box::new(BtreeDedup {
+                                value: val,
+                                first: factor.is_none(),
+                            });
+                            setting.enabled()?;
+                            dedup = Some(setting);
+                            continue;
+                        }
+                        if unique || key != "fillfactor" {
                             return Err(SqlError::new(
                                 "22023",
                                 format!("unrecognized parameter \"{key}\""),
@@ -7620,6 +7659,7 @@ impl Parser<'_> {
                         IndexKind::Brin(pages, brin_classes, expressions.pop().map(|(_, sql)| sql))
                     } else if unique {
                         IndexKind::Unique {
+                            dedup,
                             include,
                             classes,
                             c_collation,
@@ -7633,6 +7673,7 @@ impl Parser<'_> {
                         }
                     } else {
                         IndexKind::Ordinary {
+                            dedup,
                             fillfactor,
                             only,
                             classes,
