@@ -1,0 +1,15 @@
+what = "Attach registered table access methods to stored relations."
+why = "Heap aliases require real dependency checks and persistent relam identities."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1308-heap-aliases"
+status = "complete"
+branch = "feat/heap-aliases-1308"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Attach registered table access methods to stored relations.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/heap_aliases.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/HEAP-ALIASES.md"]

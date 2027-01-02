@@ -1183,6 +1183,7 @@ impl Catalog {
             }
             if let Some(method) = table.options.as_ref().and_then(|o| o.method)
                 && method != 2
+                && !self.methods.values().any(|m| m.oid == method && m.heap())
             {
                 return Err(limit("invalid stored table access method"));
             }
@@ -3204,8 +3205,16 @@ pub(super) fn execute_from(
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
             let (oid, mut options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
-            if let Some(method) = method {
-                let id = catalog.table_method(&method)?;
+            let explicit_method = method
+                .as_deref()
+                .map(|m| catalog.table_method(m))
+                .transpose()?;
+            let parent_method = catalog
+                .partitions
+                .children
+                .get(&name)
+                .and_then(|(parent, ..)| catalog.tables.get(parent)?.options.as_ref()?.method);
+            if let Some(id) = explicit_method.or(parent_method) {
                 options.get_or_insert_with(Default::default).method = Some(id);
             }
             for (column, strategy) in copied_storage {

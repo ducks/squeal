@@ -8,7 +8,71 @@ pub(super) struct Method {
     pub(super) handler: u32,
 }
 
+impl Method {
+    pub(super) fn heap(&self) -> bool {
+        ACCESS_METHODS
+            .iter()
+            .any(|entry| entry.2 == self.handler && entry.3 == b't')
+    }
+}
+
 impl Catalog {
+    pub(super) fn drop_method(&mut self, name: &str) -> Result<&'static str> {
+        let method = self.methods[name].oid;
+        let mut dependents = self
+            .tables
+            .iter()
+            .filter(|(_, t)| t.options.as_ref().and_then(|o| o.method) == Some(method))
+            // A partition already reached by automatic deletion through its
+            // parent does not add another RESTRICT diagnostic.
+            .filter(|(key, _)| {
+                let mut child = *key;
+                while let Some((parent, ..)) = self.partitions.children.get(child) {
+                    if self
+                        .tables
+                        .get(parent)
+                        .and_then(|t| t.options.as_ref()?.method)
+                        == Some(method)
+                    {
+                        return false;
+                    }
+                    child = parent;
+                }
+                true
+            })
+            .map(|(key, _)| {
+                let kind = if self.materialized(key) {
+                    "materialized view"
+                } else {
+                    "table"
+                };
+                (
+                    self.relation_oids[key],
+                    format!(
+                        "{kind} {} depends on access method {name}",
+                        crate::sql::relation::unqualified(key)
+                    ),
+                )
+            })
+            .collect::<Vec<_>>();
+        if !dependents.is_empty() {
+            dependents.sort_by_key(|(oid, _)| *oid);
+            let detail = dependents
+                .into_iter()
+                .map(|(_, line)| line)
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop access method {name} because other objects depend on it"),
+            )
+            .detail(detail)
+            .hint("Use DROP ... CASCADE to drop the dependent objects too."));
+        }
+        self.methods.remove(name);
+        Ok("DROP ACCESS METHOD")
+    }
+
     pub(super) fn create_method(
         &mut self,
         name: String,

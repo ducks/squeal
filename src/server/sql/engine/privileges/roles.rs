@@ -295,10 +295,7 @@ impl Catalog {
                 crate::sql::parser::administration::CatalogObject::AccessMethod,
                 name,
                 _,
-            ) if candidate.methods.contains_key(&name.name) => {
-                candidate.methods.remove(&name.name);
-                "DROP ACCESS METHOD"
-            }
+            ) if candidate.methods.contains_key(&name.name) => candidate.drop_method(&name.name)?,
             Foreign(command) => candidate.foreign_command(*command, context, notices)?,
             DefaultInsert(name, grant) => {
                 let roles = &mut candidate.namespaces.acls.roles;
