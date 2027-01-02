@@ -49,6 +49,18 @@ def observe(port, restart=False):
         check("SELECT a AS val,b FROM pairs ORDER BY val NULLS FIRST,b DESC LIMIT 3")
         check("SELECT a,b FROM pairs ORDER BY 1 DESC NULLS LAST,2 NULLS LAST")
         check("SELECT a,b FROM pairs ORDER BY 1 ASC NULLS LAST,2 DESC NULLS FIRST")
+        if not restart:
+            check("CREATE TABLE sparse_keys(id int, k int)")
+            check("INSERT INTO sparse_keys VALUES (5,NULL),(1,3),(6,NULL),(2,-1),(7,NULL)")
+            check("CREATE UNIQUE INDEX by_k ON sparse_keys(k)")
+        check("SET enable_seqscan = OFF")
+        check("SET enable_bitmapscan = OFF")
+        for direction in ["ASC", "DESC"]:
+            statement = "SELECT id,k FROM sparse_keys ORDER BY k "+direction
+            check("EXPLAIN (COSTS OFF) "+statement)
+            check(statement)
+            check(statement+" LIMIT 2")
+        check("SELECT id,k FROM sparse_keys WHERE k >= -1 ORDER BY k DESC")
     return results
 
 

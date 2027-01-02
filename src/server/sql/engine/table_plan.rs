@@ -220,7 +220,10 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         let &[column] = idx.columns.as_slice() else {
             return None;
         };
-        (matches!(table.columns[column].ty, Type::Enum(_) | Type::Character(_))
+        (matches!(
+            table.columns[column].ty,
+            Type::Enum(_) | Type::Character(_) | Type::Int2 | Type::Int4 | Type::Int8
+        ) && idx.order.is_none()
             && !idx.invalid
             && idx.predicate.is_none()
             && idx.attributes() == [column + 1])
@@ -814,6 +817,15 @@ impl<'a> Plan<'a> {
                 guard.implied_by(query.filter.as_ref()).then_some(index)
             }))
         {
+            if matches!(index.access, Access::Unique)
+                && matches!(
+                    table.columns[index.column].ty,
+                    Type::Int2 | Type::Int4 | Type::Int8
+                )
+                && (!scans.indexscan || !order.is_some_and(|(slot, _)| slot == index.column))
+            {
+                continue;
+            }
             let mut score = 0;
             for term in &plan.filters {
                 if let Some((lo, hi)) = range(term, &index) {
