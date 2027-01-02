@@ -1,0 +1,15 @@
+what = "Initialize a pending temporary schema for current_schema()."
+why = "Reading a pending creation namespace can make the transaction unpreparable."
+how = "Reserve a session namespace before evaluating a current schema projection and report its physical name."
+backup = "Preserve ordinary search order and reject unsupported lists."
+[context]
+id = "1463-local-schema"
+status = "complete"
+branch = "feat/local-schema-1463"
+depends_on = ["1460-temp-locks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare schema placement and rollback after failed preparation."]
+validation = ["python3 tests/local_schema.py","make lint"]
+evidence = ["docs/LOCAL-SCHEMA.md"]

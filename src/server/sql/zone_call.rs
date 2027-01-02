@@ -173,6 +173,13 @@ pub(super) fn evaluate(
             .ok_or_else(|| SqlError::new("0A000", "current user requires a session"));
     }
     if matches!(op, Operation::CurrentSchema) {
+        if ctx.temp_namespace != 0
+            && ctx
+                .path_text
+                .is_some_and(|p| p.split(',').next() == Some("pg_temp"))
+        {
+            return Ok(Value::Text(format!("pg_temp_{}", ctx.temp_namespace)));
+        }
         return Ok(super::functions::explicit_schemas(ctx)
             .first()
             .map_or(Value::Null, |s| Value::Text((*s).into())));

@@ -149,6 +149,7 @@ pub(super) mod serial;
 mod system_catalogs;
 mod tablespaces;
 mod temporary;
+pub(super) use temporary::resolves_schema;
 #[cfg(test)]
 mod timestamptz_tests;
 pub(super) mod triggers;

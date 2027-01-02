@@ -1085,6 +1085,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/temp_partitions.py
 	python3 tests/prepare_temp.py
 	python3 tests/temp_path_order.py
+	python3 tests/local_schema.py
 	python3 tests/temp_routines.py
 	python3 tests/gist_series.py
 	python3 tests/gist_distance_order.py
