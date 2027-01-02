@@ -735,6 +735,7 @@ pub enum Statement {
         String,
         Option<(Type, Option<Box<Expr>>)>,
         bool,
+        Option<Box<(String, Type)>>,
     ),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
@@ -6388,7 +6389,14 @@ impl Parser<'_> {
                 if self.eat("column") || !self.is("constraint") {
                     let column = self.identifier()?;
                     self.eat("restrict");
-                    return Ok(Statement::ChangeColumn(name, column, None, only));
+                    let addition = if self.eat(",") {
+                        self.expect("add")?;
+                        self.eat("column");
+                        Some(Box::new((self.identifier()?, self.datatype()?)))
+                    } else {
+                        None
+                    };
+                    return Ok(Statement::ChangeColumn(name, column, None, only, addition));
                 }
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
@@ -6484,6 +6492,7 @@ impl Parser<'_> {
                     column,
                     Some((ty, using)),
                     only,
+                    None,
                 ));
             }
             let set = self.eat("set");
