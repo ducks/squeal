@@ -327,6 +327,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "random" => {
             "standalone: defines local statistical test functions and generates samples without fixture tables"
         }
+        "tsdicts" => {
+            "standalone: builds its own dictionaries and configurations using installed resources"
+        }
         "tstypes" => "standalone: text search expressions use builtins and literal inputs",
         "sanity_check" => "standalone: checks catalog invariants with no prerequisite user objects",
         "copyselect" => "standalone: creates the tables, view and data used by COPY queries",
@@ -1186,6 +1189,22 @@ mod tests {
         apply_results("ok 1 - plancache 1 ms", &mut report).unwrap();
         qualify_results(&mut report);
         assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
+    fn tsdicts_uses_installed_resources_and_script_local_objects() {
+        let (_, required) =
+            dependencies("tsdicts", &["tsearch".to_owned(), "test_setup".to_owned()]);
+        assert!(required.is_empty());
+        let mut report = test_report(&[("tsearch", &[]), ("tsdicts", &[])]);
+        apply_results("not ok 1 - tsearch 1 ms\nok 2 - tsdicts 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.squeal_upstream_passes, 1);
+        assert!(report.tests[1].qualified_pass);
+        let mut report = test_report(&[("tsdicts", &[])]);
+        apply_results("not ok 1 - tsdicts 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
         assert_eq!(report.squeal_upstream_passes, 0);
     }
 
