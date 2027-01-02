@@ -4558,7 +4558,25 @@ fn prepare_select_arm<'a>(
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
         ..binding
     };
+    if plans.is_empty()
+        && select.filter.is_none()
+        && select
+            .items
+            .iter()
+            .any(|i| matches!(i,Item::Expr(e,_) if project_set::nested(e)))
+    {
+        let lower = project_set::bind_targets(
+            true,
+            &mut select.items,
+            &mut [],
+            &mut columns,
+            &aliases,
+            binding,
+        )?;
+        plans.push(table_function::targets(lower, None)?);
+    }
     let expansions = project_set::bind_targets(
+        false,
         &mut select.items,
         &mut select.order,
         &mut columns,
