@@ -370,6 +370,12 @@ pub(super) fn bind_targets(
             | ExprKind::Cast(arg, ..)
             | ExprKind::UnaryPlus(arg)
             | ExprKind::UnaryMinus(arg) => visit(arg, depth + 1, bind),
+            ExprKind::Call(name, args) if bind::int4_operator(name).is_some() => {
+                for arg in args {
+                    visit(arg, depth + 1, bind)?;
+                }
+                Ok(())
+            }
             _ => bind(e),
         }
     }
