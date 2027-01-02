@@ -1792,6 +1792,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateView(..)
         | Statement::Materialized(..)
         | Statement::DropView(..)
+        | Statement::CommentIndex(..)
         | Statement::CommentView(..)
         | Statement::Administration(..)
         | Statement::LoginEvent(..)

@@ -40,6 +40,12 @@ impl Catalog {
                 view_query::StoredQuery::decode(view.as_bytes())?
                     .columns()
                     .len()
+            } else if self
+                .tables
+                .values()
+                .any(|t| t.index_names().any(|i| i == name))
+            {
+                0
             } else {
                 return Err(limit("stored comment references unsupported relation kind"));
             };
@@ -121,6 +127,15 @@ impl Catalog {
                 })?,
         };
         let oid = self.relation_identity(&name)?.oid;
+        self.set_comment(oid, attribute, comment)
+    }
+
+    pub(super) fn set_comment(
+        &mut self,
+        oid: u32,
+        attribute: u32,
+        comment: Option<String>,
+    ) -> Result<()> {
         let comment = comment.filter(|text| !text.is_empty());
         let mut candidate = self.clone();
         if let Some(comment) = comment {

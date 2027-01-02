@@ -2160,6 +2160,7 @@ impl Session {
                 | Statement::CreateView(..)
                 | Statement::Materialized(..)
                 | Statement::DropView(..)
+                | Statement::CommentIndex(..)
                 | Statement::CommentView(..)
                 | Statement::Administration(..)
                 | Statement::CreateSchema(..)

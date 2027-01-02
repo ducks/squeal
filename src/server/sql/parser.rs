@@ -639,6 +639,7 @@ pub enum Statement {
     DropView(RelationName, bool),
     Materialized(RelationName, Materialize),
     CommentView(RelationName, Option<String>),
+    CommentIndex(RelationName, Option<String>),
     CreateExtension(String, Option<String>, bool),
     CommentExtension(String, Option<String>),
     CommentRelation(RelationName, Option<String>, Option<String>),
@@ -6716,9 +6717,10 @@ impl Parser<'_> {
             }
             let extension = self.eat("extension");
             let view = !extension && self.eat("view");
+            let index = !extension && !view && self.eat("index");
             let target = if extension {
                 None
-            } else if view || self.eat("table") {
+            } else if view || index || self.eat("table") {
                 Some((self.relation_name()?, None))
             } else if self.eat("column") {
                 let first = self.identifier()?;
@@ -6735,7 +6737,7 @@ impl Parser<'_> {
             } else {
                 return Err(SqlError::new(
                     "0A000",
-                    "only extension, table, view and column comments are supported",
+                    "only extension, table, index, view and column comments are supported",
                 ));
             };
             let name = if extension {
@@ -6759,6 +6761,7 @@ impl Parser<'_> {
                 Some(text)
             };
             return Ok(match target {
+                Some((name, _)) if index => Statement::CommentIndex(name, comment),
                 Some((name, _)) if view => Statement::CommentView(name, comment),
                 Some((name, column)) => Statement::CommentRelation(name, column, comment),
                 None => Statement::CommentExtension(name.expect("extension name"), comment),
@@ -9898,6 +9901,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropTrigger(..)
         | Statement::Materialized(..)
         | Statement::DropView(..)
+        | Statement::CommentIndex(..)
         | Statement::CommentView(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)

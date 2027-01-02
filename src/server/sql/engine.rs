@@ -1734,6 +1734,18 @@ pub(super) fn execute_from(
             catalog.comment_relation(name, column, comment, context.search_path, false)?;
             Ok(Output::command("COMMENT"))
         }
+        Statement::CommentIndex(name, comment) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            let identity = catalog.relation_identity(&name)?;
+            if identity.kind != relation_identity::RelationKind::Index {
+                return Err(SqlError::new(
+                    "42809",
+                    format!("\"{}\" is not an index", name.name),
+                ));
+            }
+            catalog.set_comment(identity.oid, 0, comment)?;
+            Ok(Output::command("COMMENT"))
+        }
         Statement::CommentView(name, comment) => {
             catalog.comment_relation(name, None, comment, context.search_path, true)?;
             Ok(Output::command("COMMENT"))
