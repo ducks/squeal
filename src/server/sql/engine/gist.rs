@@ -622,6 +622,12 @@ impl<'a> Probe<'a> {
             ..condition.clone()
         })
     }
+    pub(super) fn point_bitmap(&self, table: &Table) -> bool {
+        table.columns[self.index.column].ty == POINT
+            && self.op == "<@"
+            && matches!(self.key, Value::Scalar(BoxType, _))
+    }
+
     pub(super) fn name(&self) -> &str {
         &self.index.name
     }
@@ -661,6 +667,25 @@ impl<'a> Probe<'a> {
             _ => return Err(limit("invalid GiST scan key")),
         };
         let tree = self.index.tree(table)?;
+        if bitmap && self.point_bitmap(table) {
+            // Leaf envelopes can yield false positives. The executor checks
+            // containment against the original heap row before sorting.
+            let mut candidates = vec![0u64; table.rows.len().div_ceil(64)];
+            tree.walk(tree.levels.len() - 1, 0, &query, &mut |slot| {
+                candidates[slot / 64] |= 1u64 << (slot % 64);
+                Ok(true)
+            })?;
+            for (word, mut bits) in candidates.into_iter().enumerate() {
+                while bits != 0 {
+                    let slot = word * 64 + bits.trailing_zeros() as usize;
+                    if !emit(&table.rows[slot])? {
+                        return Ok(());
+                    }
+                    bits &= bits - 1;
+                }
+            }
+            return Ok(());
+        }
         tree.walk(tree.levels.len() - 1, 0, &query, &mut |pos| {
             if self.covers(table) {
                 let row =

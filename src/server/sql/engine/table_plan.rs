@@ -557,7 +557,7 @@ impl<'a> Plan<'a> {
                     if scans.seqscan && probe.single_region_leaf(table) {
                         return Some(plan);
                     }
-                    if !scans.indexscan && !probe.partitioned() {
+                    if !scans.indexscan && !probe.partitioned() && !probe.point_bitmap(table) {
                         return Some(plan);
                     }
                     if let Some(column) = probe.network_column() {

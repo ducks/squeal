@@ -30,6 +30,12 @@ def observe(port, restart=False):
         check("SELECT id FROM coords ORDER BY p <-> point '0,0' LIMIT 6")
         check("SELECT p FROM coords WHERE p <@ box '(-7,-7),(7,7)' ORDER BY p <-> point '0,0'")
         check("SELECT p FROM coords ORDER BY p <-> point '1,1'")
+        check("SET enable_bitmapscan=on")
+        check("SET enable_indexscan=off")
+        for target in ["p", "id,p"]:
+            sql = f"SELECT {target} FROM coords WHERE p <@ box '(-7,-7),(7,7)' ORDER BY p <-> point '0,0'"
+            check("EXPLAIN (COSTS OFF) " + sql)
+            check(sql)
     return results
 
 

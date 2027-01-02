@@ -1,0 +1,15 @@
+what = "Collect point GiST bitmap candidates for box containment and sort independently by distance."
+why = "A disabled ordered scan can still prune distant leaves before a heap recheck."
+how = "Walk the box envelope into a heap slot bitset, emit candidates in heap order and reuse ordinary distance sorting."
+backup = "Do not claim bitmap scans for unsupported predicate classes."
+[context]
+id = "871-gist-bitmap-distance"
+status = "complete"
+branch = "feat/gist-bitmap-distance-871"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/gist/gistget.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare bitmap plans and sorted heap rows with PostgreSQL.","Verify projection of heap-only data and tied distances."]
+validation = ["python3 tests/gist_distance_order.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/GIST-BITMAP-DISTANCE.md"]
