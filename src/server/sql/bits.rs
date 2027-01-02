@@ -218,7 +218,7 @@ pub(super) fn bind(
         ("<<", 2) => (Op::Left, &[BIT, INT], BIT),
         (">>", 2) => (Op::Right, &[BIT, INT], BIT),
         ("||", 2) => (Op::Concat, &[BIT, BIT], Type::Varbit(None)),
-        ("length", 1) => (Op::Length, &[BIT], INT),
+        ("length" | "bit_length", 1) => (Op::Length, &[BIT], INT),
         ("bit_count", 1) => (Op::Count, &[BIT], Type::Int8),
         ("position", 2) => (Op::Position, &[BIT, BIT], INT),
         ("get_bit", 2) => (Op::Get, &[BIT, INT], INT),

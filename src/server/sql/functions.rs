@@ -56,6 +56,7 @@ pub enum Function {
     StrPos = 868,
     SplitPart = 2088,
     OctetLength = 1374,
+    BitLength = 1811,
     CharLength = 1381,
     Length = 1317,
     ParseIdent = 1268,
@@ -329,6 +330,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("split_part", Function::SplitPart),
     ("char_length", Function::CharLength),
     ("octet_length", Function::OctetLength),
+    ("bit_length", Function::BitLength),
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
     ("array_to_string", Function::ArrayToString),
@@ -662,6 +664,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        1810 | 1812 => return Some("bit_length"),
         2331 => return Some("unnest"),
         6339..=6341 => return Some("random"),
         6331 => return Some("to_bin"),
@@ -1018,7 +1021,10 @@ mod tests {
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
                 Function::Upper => format!("SELECT {name}('azé雪')"),
                 Function::Lower => format!("SELECT {name}('AZÉ雪')"),
-                Function::Length | Function::CharLength | Function::OctetLength => {
+                Function::Length
+                | Function::CharLength
+                | Function::OctetLength
+                | Function::BitLength => {
                     format!("SELECT {name}('aé雪')")
                 }
                 Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
@@ -1060,6 +1066,7 @@ mod tests {
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Upper => vec![Value::Text("AZé雪".into())],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
+                Function::BitLength => vec![Value::Integer(48)],
                 Function::OctetLength => vec![Value::Integer(6)],
                 Function::Length | Function::CharLength => vec![Value::Integer(3)],
                 Function::TextLeft => vec![Value::Text("aé".into())],
