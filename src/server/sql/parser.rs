@@ -332,7 +332,12 @@ impl BtreeDedup {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin(Option<u32>, Vec<BrinClass>, Option<String>),
-    Gist(usize, Vec<(String, String)>, Option<Box<Expr>>),
+    Gist(
+        usize,
+        Vec<(String, String)>,
+        Option<Box<Expr>>,
+        Vec<Option<u16>>,
+    ),
     Rtree,
     InetGist,
     SpGist(Option<u8>, Option<Box<Expr>>),
@@ -7798,6 +7803,7 @@ impl Parser<'_> {
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
                 let mut inet_ops = false;
+                let mut vector_ops = Vec::new();
                 let mut brin_classes = Vec::new();
                 let mut circle_expression = None;
                 let mut range_expression = None;
@@ -7989,7 +7995,32 @@ impl Parser<'_> {
                             columns.push(name);
                         }
                     }
-                    if method == "gist" && self.eat("inet_ops") {
+                    if method == "gist" && self.eat("tsvector_ops") {
+                        vector_ops.resize(columns.len(), None);
+                        if self.is("(") {
+                            let options = self.storage_options(false)?;
+                            let [(name, value)] = options.as_slice() else {
+                                return Err(SqlError::new(
+                                    "22023",
+                                    "invalid tsvector_ops parameters",
+                                ));
+                            };
+                            if name != "siglen" {
+                                return Err(SqlError::new(
+                                    "22023",
+                                    format!(r#"unrecognized parameter "{name}""#),
+                                ));
+                            }
+                            let length = value
+                                .parse::<u16>()
+                                .ok()
+                                .filter(|n| (1..=2024).contains(n))
+                                .ok_or_else(|| {
+                                    SqlError::new("22023", "invalid signature length")
+                                })?;
+                            vector_ops[columns.len() - 1] = Some(length);
+                        }
+                    } else if method == "gist" && self.eat("inet_ops") {
                         if columns.len() != 1 {
                             return Err(SqlError::new(
                                 "0A000",
@@ -8298,6 +8329,14 @@ impl Parser<'_> {
                     } else if obsolete {
                         IndexKind::Rtree
                     } else if method == "gist" {
+                        if !vector_ops.is_empty()
+                            && (inet_ops || circle_expression.is_some() || include != 0)
+                        {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "unsupported text search GiST keys",
+                            ));
+                        }
                         if inet_ops {
                             IndexKind::InetGist
                         } else {
@@ -8309,6 +8348,7 @@ impl Parser<'_> {
                                     Vec::new()
                                 },
                                 circle_expression,
+                                vector_ops,
                             )
                         }
                     } else if method == "brin" {

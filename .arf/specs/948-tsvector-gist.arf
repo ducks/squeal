@@ -1,0 +1,15 @@
+what = "Support per-column text search GiST signatures."
+why = "Index rebuilds must preserve opclass settings."
+how = "Validate and persist siglen and construct per-document bit signatures."
+backup = "Reject incompatible opclasses."
+[context]
+id = "948-tsvector-gist"
+status = "complete"
+branch = "feat/tsvector-gist-948"
+depends_on = ["809-gist-audit"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare index definitions before and after concurrent rebuild and restart."]
+validation = ["python3 tests/tsvector_gist.py","make lint"]
+evidence = ["docs/TSVECTOR-GIST.md"]

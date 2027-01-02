@@ -15,6 +15,7 @@ mod options;
 mod radix;
 pub(super) mod range;
 pub(super) use exclusion::exclude;
+mod signatures;
 mod space;
 const FANOUT: usize = 16;
 type Rect = [[f64; 2]; 2];
@@ -55,6 +56,10 @@ pub(super) struct Definition {
     network: OnceLock<Arc<network::Network>>,
     #[serde(skip)]
     numeric: OnceLock<Arc<range::Numeric>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lengths: Vec<Option<u16>>,
+    #[serde(skip)]
+    signatures: OnceLock<Arc<Vec<u8>>>,
 }
 
 enum Payload {
@@ -238,12 +243,14 @@ impl Definition {
         partitioned: bool,
         range_offset: Option<i32>,
         fillfactor: Option<u8>,
-        (keys, options): (usize, Vec<(String, String)>),
+        (keys, options, lengths): (usize, Vec<(String, String)>, Vec<Option<u16>>),
     ) -> Result<Self> {
         let (&column, include) = columns
             .split_first()
             .ok_or_else(|| limit("missing spatial key"))?;
         let mut index = Self {
+            lengths,
+            signatures: OnceLock::new(),
             buffering: None,
             other: OnceLock::new(),
             additional: if keys > 1 { include.to_vec() } else { vec![] },
@@ -297,6 +304,14 @@ impl Definition {
             return Err(limit("invalid spatial index options"));
         }
         self.validate_exclusion(table)?;
+        if !self.lengths.is_empty()
+            || table
+                .columns
+                .get(self.column)
+                .is_some_and(|c| c.ty == Type::TsVector)
+        {
+            return self.validate_signatures(table);
+        }
         self.validate_extra(table)?;
         if !self.partitioned
             && table
@@ -396,9 +411,17 @@ impl Definition {
         self.text.take();
         self.network.take();
         self.numeric.take();
+        self.signatures.take();
     }
 
     pub(super) fn bytes(&self, rows: usize) -> usize {
+        if let Some(keys) = self.signatures.get() {
+            return size_of::<Self>()
+                + self.name.len()
+                + keys.len()
+                + self.additional.len() * size_of::<usize>()
+                + self.lengths.len() * size_of::<Option<u16>>();
+        }
         if let Some(keys) = self.numeric.get() {
             return std::mem::size_of::<Self>() + self.name.len() + keys.bytes;
         }

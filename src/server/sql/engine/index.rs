@@ -341,7 +341,7 @@ pub(super) fn create_one(
     let target = table(catalog, &relation)?;
     target.reject_virtual()?;
     let mut columns = columns;
-    let circle = if let IndexKind::Gist(n, _, Some(expr)) = &kind {
+    let circle = if let IndexKind::Gist(n, _, Some(expr), _) = &kind {
         if *n != 2 {
             return Err(SqlError::new(
                 "0A000",
@@ -461,12 +461,12 @@ pub(super) fn create_one(
                 } else {
                     None
                 },
-                if let IndexKind::Gist(keys, options, _) = kind {
-                    (keys - usize::from(circle.is_some()), options)
+                if let IndexKind::Gist(keys, options, _, lengths) = kind {
+                    (keys - usize::from(circle.is_some()), options, lengths)
                 } else if matches!(kind, IndexKind::InetGist) {
-                    (columns.len(), vec![])
+                    (columns.len(), vec![], Vec::new())
                 } else {
-                    (1, Vec::new())
+                    (1, Vec::new(), Vec::new())
                 },
             )?;
             idx.circle_radius = circle.map(|(_, r)| r);

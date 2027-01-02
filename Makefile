@@ -920,6 +920,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/gist_regions.py
 	python3 tests/gist_nearest.py
 	python3 tests/gist_options.py
+	python3 tests/tsvector_gist.py
 	python3 tests/spatial_null.py
 	python3 tests/lateral_spatial.py
 	python3 tests/gist_multi.py

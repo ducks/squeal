@@ -527,7 +527,7 @@ impl Catalog {
                 add(&idx.name, "btree", false, keys, columns, suffix);
             }
             for idx in &table.gist_indexes {
-                let mut key = column(idx.column);
+                let mut key = idx.signature_key(0, column(idx.column));
                 if !idx.partitioned && table.columns[idx.column].ty == Type::Inet {
                     key.push_str(" inet_ops");
                 }
@@ -536,7 +536,7 @@ impl Catalog {
                     let pretty = Some(format!("int4range({key}, {key} + {offset})"));
                     (sql.clone(), IndexKey { sql, pretty })
                 } else {
-                    (column(idx.column), key.into())
+                    (idx.signature_key(0, column(idx.column)), key.into())
                 };
                 let mut columns = vec![description];
                 let mut keys = vec![first];
@@ -549,9 +549,10 @@ impl Catalog {
                     keys.insert(0, sql.clone());
                     columns.insert(0, sql.into());
                 }
-                for &j in &idx.additional {
-                    keys.push(column(j));
-                    columns.push(column(j).into());
+                for (position, &j) in idx.additional.iter().enumerate() {
+                    let key = idx.signature_key(position + 1, column(j));
+                    keys.push(key.clone());
+                    columns.push(key.into());
                 }
                 if let Some(j) = idx.overlap {
                     keys.push(column(j));
