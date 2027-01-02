@@ -39,7 +39,23 @@ impl Probe<'_> {
         emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
         let tree = self.index.tree(table)?;
+        let envelope = if table.columns[self.index.column].ty == POINT
+            && matches!(self.key, Value::Scalar(Polygon | Circle, _))
+        {
+            Some(crate::sql::geometry::polygon::bounds(self.key)?)
+        } else {
+            None
+        };
         let mut visit = |pos: usize| {
+            // Internal boxes can cover nonfinite points. Check each leaf
+            // envelope before rechecking membership in the full region.
+            if let Some(query) = envelope {
+                let point = tree.keys[pos][0];
+                let eps = crate::sql::geometry::EPSILON;
+                if !(0..2).all(|i| point[i] + eps >= query[0][i] && point[i] - eps <= query[1][i]) {
+                    return Ok(true);
+                }
+            }
             if !cover {
                 return emit(&table.rows[pos]);
             }

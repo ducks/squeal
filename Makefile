@@ -581,6 +581,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/md5_function.py
 	python3 tests/oid_input.py
 	python3 tests/geometry_lines.py
+	python3 tests/point_regions.py
 	python3 tests/path.py
 	python3 tests/euc_kr.py
 	python3 tests/bytea_position.py

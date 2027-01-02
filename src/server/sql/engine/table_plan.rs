@@ -1173,6 +1173,14 @@ impl<'a> Plan<'a> {
             pair.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
+        let commuted = self
+            .spatial
+            .as_ref()
+            .and_then(|p| p.commuted(self.conditions.first()?));
+        let normalized = commuted.as_ref().map(|c| [c]);
+        let conditions = normalized
+            .as_ref()
+            .map_or(self.conditions.as_slice(), |a| a.as_slice());
         if let Some(name) = self
             .index
             .as_ref()
@@ -1188,7 +1196,7 @@ impl<'a> Plan<'a> {
                 &mut lines,
                 depth,
                 "Recheck Cond",
-                &self.conditions,
+                conditions,
                 &query.plans,
                 context,
             )?;
@@ -1209,7 +1217,7 @@ impl<'a> Plan<'a> {
                 &mut lines,
                 depth + 1,
                 "Index Cond",
-                &self.conditions,
+                conditions,
                 &query.plans,
                 context,
             )?;
@@ -1267,7 +1275,7 @@ impl<'a> Plan<'a> {
             &mut lines,
             depth,
             "Index Cond",
-            &self.conditions,
+            conditions,
             &query.plans,
             context,
         )?;

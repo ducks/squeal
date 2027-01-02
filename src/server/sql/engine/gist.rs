@@ -407,6 +407,22 @@ impl<'a> Probe<'a> {
         if op == "=" && left.ty == Type::Text {
             return Self::text_probe(table, left, right);
         }
+        if op == "@>"
+            && right.ty == POINT
+            && let (Kind::Literal(key @ Value::Scalar(BoxType, _)), Kind::Column(column)) =
+                (&left.kind, &right.kind)
+        {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == *column)?;
+            return Some(Self {
+                index,
+                key,
+                op: "<@",
+                distance: None,
+            });
+        }
         let (Kind::Column(column), Kind::Literal(key)) = (&left.kind, &right.kind) else {
             return None;
         };
@@ -443,6 +459,18 @@ impl<'a> Probe<'a> {
             let index = table.gist_indexes.iter().find(|i| {
                 (i.partitioned || matches!(op.as_str(), "<@" | "&&" | "@>")) && i.column == *column
             })?;
+            return Some(Self {
+                index,
+                key,
+                op,
+                distance: None,
+            });
+        }
+        if left.ty == POINT && op == "<@" && matches!(key, Value::Scalar(Circle | Polygon, _)) {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == *column)?;
             return Some(Self {
                 index,
                 key,
@@ -511,6 +539,18 @@ impl<'a> Probe<'a> {
             && table.rows.len() <= FANOUT
             && matches!(self.key, Value::Scalar(Polygon | Circle, _))
     }
+    pub(super) fn commuted(&self, condition: &Bound) -> Option<Bound> {
+        let Kind::Binary(op, left, right) = &condition.kind else {
+            return None;
+        };
+        if self.op != "<@" || op != "@>" || right.ty != POINT {
+            return None;
+        }
+        Some(Bound {
+            kind: Kind::Binary(self.op.to_owned(), right.clone(), left.clone()),
+            ..condition.clone()
+        })
+    }
     pub(super) fn name(&self) -> &str {
         &self.index.name
     }
@@ -526,6 +566,11 @@ impl<'a> Probe<'a> {
                 return self.text_scan(table, key, bitmap, emit);
             }
             return self.space_scan(table, bitmap, emit);
+        }
+        if table.columns[self.index.column].ty == POINT
+            && matches!(self.key, Value::Scalar(Polygon | Circle, _))
+        {
+            return self.key_scan(table, false, emit);
         }
         let query = match self.key {
             Value::Scalar(Point, s) => {
