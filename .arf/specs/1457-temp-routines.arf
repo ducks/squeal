@@ -1,0 +1,15 @@
+what = "Store SQL functions declared in pg_temp in the session catalog."
+why = "Explicit calls must not shadow public function lookup."
+how = "Resolve qualified direct calls against the private routine registry and use its namespace identity."
+backup = "Reject mixed persistent and temporary operations."
+[context]
+id = "1457-temp-routines"
+status = "complete"
+branch = "feat/temp-routines-1457"
+depends_on = ["1456-temp-path-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare shadowing, invocation and rollback."]
+validation = ["python3 tests/temp_routines.py","make lint"]
+evidence = ["docs/TEMP-ROUTINES.md"]

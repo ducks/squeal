@@ -281,6 +281,39 @@ impl Session {
         use Statement::*;
         let mut sources = Sources::default();
         match statement {
+            CreateFunction(name, body, _) if name.schema.as_deref() == Some("pg_temp") => {
+                if !body
+                    .sql
+                    .as_ref()
+                    .is_some_and(|sig| !sig.procedure && !sig.plpgsql)
+                {
+                    return Err(unsupported());
+                }
+                return Ok(true);
+            }
+            DropRoutine(_, targets)
+                if targets
+                    .iter()
+                    .any(|t| t.name.schema.as_deref() == Some("pg_temp")) =>
+            {
+                if targets
+                    .iter()
+                    .any(|t| t.name.schema.as_deref() != Some("pg_temp"))
+                {
+                    return Err(unsupported());
+                }
+                return Ok(true);
+            }
+            Select(query)
+                if query.sources.is_empty()
+                    && query.memberships.is_empty()
+                    && query.unions.is_empty()
+                    && matches!(query.items.as_slice(), [parser::Item::Expr(parser::Expr {
+                    kind: parser::ExprKind::RoutineCall(name, _), ..
+                }, _)] if name.schema.as_deref() == Some("pg_temp")) =>
+            {
+                return Ok(true);
+            }
             Create(name, _, _, options) => {
                 let temporary = name.schema.as_deref() == Some("pg_temp");
                 for clause in &mut options.like {
@@ -657,6 +690,7 @@ impl Session {
         let allocating = matches!(
             statement,
             Statement::Create(..)
+                | Statement::CreateFunction(..)
                 | Statement::CreateSequence(..)
                 | Statement::ReindexTable(..)
                 | Statement::ReindexScope(..)
