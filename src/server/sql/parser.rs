@@ -8737,7 +8737,11 @@ impl Parser<'_> {
             let lower = self.range_endpoint()?;
             self.expect("to")?;
             let upper = self.range_endpoint()?;
-            if lower.len() == 1 && upper.len() == 1 {
+            if lower.len() == 1
+                && upper.len() == 1
+                && !matches!(lower[0], RangeDatum::Text(_))
+                && !matches!(upper[0], RangeDatum::Text(_))
+            {
                 let start = match lower[0] {
                     RangeDatum::Min => i64::MIN,
                     RangeDatum::Integer(v) => v,

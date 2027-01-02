@@ -1,0 +1,15 @@
+what = "Route one-column text RANGE partitions."
+why = "The nested insert.sql tree uses text ranges with LIST subpartitions."
+how = "Reuse typed tuple bounds for a single text column, including default, open and finite bounds."
+backup = "Reject incompatible bounds and invalid stored layouts."
+[context]
+id = "706-text-range"
+status = "complete"
+branch = "feat/text-range-706"
+depends_on = ["705-partition-alter"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/partitioning/partbounds.c"]
+acceptance = ["Compare open and finite bounds, reordered attachment, default validation and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/text_range.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/TEXT-RANGE.md"]

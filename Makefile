@@ -480,6 +480,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/character_list.py
 	python3 tests/returning_tableoid.py
 	python3 tests/partition_alter.py
+	python3 tests/text_range.py
 	python3 tests/polygon_operators.py
 	python3 tests/reg_aliases.py
 	python3 tests/role_attributes.py
