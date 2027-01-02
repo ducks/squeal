@@ -97,6 +97,7 @@ pub enum Kind {
     Cash(super::functions::Function, Vec<Bound>),
     NumericInput(Vec<Bound>),
     VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
+    ArraySlice(Vec<Bound>),
     ArrayInput(Vec<Bound>),
     ArrayRows(super::array::Element, Vec<Bound>),
     ArrayConstructor(super::array::Element, Vec<Bound>, bool),
@@ -281,6 +282,7 @@ pub(super) fn validate_enum_references(
         | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
+        | Kind::ArraySlice(args)
         | Kind::ArrayInput(args)
         | Kind::MultiRange(_, args)
         | Kind::NumericCall(_, args)
@@ -425,6 +427,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
+        | Kind::ArraySlice(args)
         | Kind::ArrayInput(args)
         | Kind::MultiRange(_, args)
         | Kind::NumericCall(_, args)
@@ -2812,6 +2815,14 @@ fn bind_scalar(
                         context,
                     )
                     .map_err(|e| e.at(expr.position));
+            }
+            if let ("\0array_slice", [input, start, end]) = (name.as_str(), args.as_slice()) {
+                let array = child(input)?;
+                return array_slice(
+                    array,
+                    [(child(start)?, start), (child(end)?, end)],
+                    expr.position,
+                );
             }
             if let ("array_append", [array, item]) = (name.as_str(), args.as_slice()) {
                 let array = child(array)?;
@@ -5201,6 +5212,41 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid range input arguments"));
             }
         }
+        Kind::ArraySlice(args) => {
+            let mut array = evaluate(&args[0], row, parameters, context)?;
+            let start = evaluate(&args[1], row, parameters, context)?;
+            let end = evaluate(&args[2], row, parameters, context)?;
+            if array == Value::Null || start == Value::Null || end == Value::Null {
+                return Ok(Value::Null);
+            }
+            let (Value::Array(a), Value::Integer(lo), Value::Integer(hi)) =
+                (&mut array, start, end)
+            else {
+                return Err(SqlError::new("XX000", "invalid array slice"));
+            };
+            match a.dimensions.as_mut_slice() {
+                [] => (),
+                [dim] => {
+                    let lower = i64::from(dim.lower);
+                    let start = (lo - lower).clamp(0, dim.length as i64) as usize;
+                    let end = (hi - lower + 1).clamp(start as i64, dim.length as i64) as usize;
+                    a.values.truncate(end);
+                    a.values.drain(..start);
+                    dim.lower = 1;
+                    dim.length = end - start;
+                    if start == end {
+                        a.dimensions.clear()
+                    }
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "multidimensional array slices are unsupported",
+                    ));
+                }
+            }
+            array
+        }
         Kind::ArrayInput(args) => {
             let values = args
                 .iter()
@@ -5790,5 +5836,30 @@ pub(super) fn int4_operator(name: &str) -> Option<&'static str> {
         "int4div" => "/",
         "int4mod" => "%",
         _ => return None,
+    })
+}
+
+pub(super) fn array_slice(
+    array: Bound,
+    indices: [(Bound, &Expr); 2],
+    position: usize,
+) -> Result<Bound> {
+    let ty = array.ty.domain_base();
+    if !matches!(ty, Type::Array(_)) {
+        return Err(SqlError::new("42804", "cannot slice a non-array type").at(position));
+    }
+    let mut values = vec![array];
+    for (arg, idx) in indices {
+        if !matches!(arg.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown) {
+            return Err(
+                SqlError::new("42804", "array subscript must have type integer").at(idx.position),
+            );
+        }
+        values.push(coerce(arg, Type::Int4)?);
+    }
+    Ok(Bound {
+        ty,
+        label: values[0].label.clone(),
+        kind: Kind::ArraySlice(values),
     })
 }

@@ -383,6 +383,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
+        | Kind::ArraySlice(args)
         | Kind::ArrayInput(args)
         | Kind::MultiRange(_, args)
         | Kind::NumericCall(_, args)

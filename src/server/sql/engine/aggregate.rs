@@ -194,6 +194,17 @@ pub(super) fn bind_aggregate(
             }
         })
     };
+    if let ("\0array_slice", [input, start, end]) = (name.as_str(), args.as_slice()) {
+        let Some(array) = bind_aggregate(input, columns, aliases, context, plans)? else {
+            return Ok(None);
+        };
+        return bind::array_slice(
+            array,
+            [(bind_arg(start)?, start), (bind_arg(end)?, end)],
+            expr.position,
+        )
+        .map(Some);
+    }
     let (name, args, filter) = if let Some(aggregate) = name.strip_prefix("\0filtered.") {
         let Some((predicate, args)) = args.split_last() else {
             return Err(SqlError::new("42601", "missing FILTER predicate"));

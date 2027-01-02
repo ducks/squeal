@@ -1,0 +1,15 @@
+what = "Slice one-dimensional arrays and ordered array aggregates."
+why = "Ordinal slices retain a bounded interval rather than one element."
+how = "Bind integer endpoints, clamp against stored lower and upper bounds and reset the returned lower bound to one."
+backup = "Reject multidimensional and omitted endpoint syntax."
+[context]
+id = "1011-array-slice"
+status = "complete"
+branch = "feat/array-slice-1011"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to tuplesort.out."]
+validation = ["python3 tests/array_slice.py","make lint"]
+evidence = ["docs/ARRAY-SLICE.md"]
