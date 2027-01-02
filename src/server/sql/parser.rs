@@ -10563,19 +10563,9 @@ impl Parser<'_> {
             }
         } else {
             self.expect("from")?;
-            if let Some(o) = options.as_deref_mut()
-                && let Some(t) = self.tokens.get(self.cursor + 1)
-            {
-                o.bound_positions.push(t.position);
-            }
-            let lower = self.range_endpoint()?;
+            let lower = self.range_endpoint(options.as_deref_mut())?;
             self.expect("to")?;
-            if let Some(o) = options
-                && let Some(t) = self.tokens.get(self.cursor + 1)
-            {
-                o.bound_positions.push(t.position);
-            }
-            let upper = self.range_endpoint()?;
+            let upper = self.range_endpoint(options)?;
             if lower.len() == 1
                 && upper.len() == 1
                 && !matches!(lower[0], RangeDatum::Text(_))
@@ -10608,10 +10598,18 @@ impl Parser<'_> {
         }
     }
 
-    fn range_endpoint(&mut self) -> Result<Vec<RangeDatum>> {
+    fn range_endpoint(
+        &mut self,
+        mut options: Option<&mut CreateOptions>,
+    ) -> Result<Vec<RangeDatum>> {
         self.expect("(")?;
         let mut values = Vec::new();
         loop {
+            if let Some(o) = options.as_deref_mut()
+                && let Some(t) = self.tokens.get(self.cursor)
+            {
+                o.bound_positions.push(t.position);
+            }
             if values.len() >= 32 {
                 return Err(SqlError::new("54000", "too many range values"));
             }

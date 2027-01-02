@@ -97,7 +97,7 @@ impl Catalog {
                 Some(op) => Some(self.hash_support(&op, ty).ok_or_else(|| {
                     SqlError::new("42704", "missing extended hash support procedure")
                 })?),
-                None if matches!(ty, Type::Text | Type::Int4) => None,
+                None if matches!(ty, Type::Text | Type::Varchar(_) | Type::Int4) => None,
                 None => {
                     return Err(SqlError::new(
                         "0A000",
@@ -220,7 +220,7 @@ impl Catalog {
                     !t.columns.iter().any(|c| c.name == *name && c.ty == *ty)
                         || match f {
                             Some(oid) => !self.has_hash_support(*oid, *ty),
-                            None => !matches!(ty, Type::Int4 | Type::Text),
+                            None => !matches!(ty, Type::Int4 | Type::Text | Type::Varchar(_)),
                         }
                 })
             {
