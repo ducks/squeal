@@ -1,0 +1,15 @@
+what = "Scan a composite integer key for OR alternatives under a prefix equality."
+why = "Repeated equality alternatives on one key can share the common prefix scan bounds."
+how = "Use disjoint searches for sorted unique arguments and keep SQL argument order in EXPLAIN."
+backup = "Other types and mixed operators use existing planning paths."
+[context]
+id = "895-composite-or"
+status = "complete"
+branch = "feat/composite-or-895"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Scan a composite integer key for OR alternatives under a prefix equality.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/composite_or.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/COMPOSITE-OR.md"]
