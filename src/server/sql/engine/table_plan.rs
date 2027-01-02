@@ -447,6 +447,27 @@ impl<'a> Plan<'a> {
         {
             return Some(plan);
         }
+        if query.window.is_none()
+            && let [term] = plan.filters.as_slice()
+        {
+            let bitmap = scans.bitmapscan && (!scans.indexscan || query.order.is_empty());
+            if let Some(probe) = regex::Probe::like(table, term, bitmap) {
+                plan.bitmap = bitmap;
+                plan.disabled = false;
+                if !bitmap {
+                    plan.direction = order
+                        .filter(|&(i, desc)| i == probe.column() && !desc)
+                        .map(|_| false);
+                    plan.covering = scans.indexonlyscan
+                        && query
+                            .projections
+                            .iter()
+                            .all(|p| matches!(p.kind,Kind::Column(i) if i==probe.column()));
+                }
+                plan.regex = Some(probe);
+                return Some(plan);
+            }
+        }
         if scans.indexscan && query.window.is_none() {
             if let [term] = plan.filters.as_slice() {
                 if let Some(probe) = regex::Probe::build(table, term) {
@@ -789,7 +810,7 @@ impl<'a> Plan<'a> {
             return probe.scan(self.table, context, &mut emit);
         }
         if let Some(probe) = &self.regex {
-            return probe.scan(self.table, &mut emit);
+            return probe.scan(self.table, self.bitmap, &mut emit);
         }
         if let Some(scan) = &self.composite {
             return scan.run(self.table, context, &mut emit);
@@ -1086,6 +1107,7 @@ impl<'a> Plan<'a> {
             .map(|i| i.name)
             .or_else(|| self.brin.as_ref().map(|p| p.index.name.as_str()))
             .or_else(|| self.range.as_ref().map(|s| s.name()))
+            .or_else(|| self.regex.as_ref().map(|s| s.name()))
             .or_else(|| self.spatial.as_ref().map(|s| s.name()))
             .filter(|_| self.bitmap)
         {
@@ -1119,10 +1141,23 @@ impl<'a> Plan<'a> {
                 &query.plans,
                 context,
             )?;
+            if let Some(probe) = &self.regex {
+                explain::detail(
+                    &mut lines,
+                    depth + 1,
+                    "Index Cond",
+                    &probe.condition(self.table),
+                );
+            }
             return Ok(explain::output(lines));
         }
         let scan = if let Some(probe) = &self.regex {
-            format!("Index Scan using {} on {target}", quote(probe.name()))
+            let kind = if self.covering {
+                "Index Only Scan"
+            } else {
+                "Index Scan"
+            };
+            format!("{kind} using {} on {target}", quote(probe.name()))
         } else if let Some(scan) = &self.range {
             let kind = if scan.covering {
                 "Index Only Scan"
@@ -1164,7 +1199,9 @@ impl<'a> Plan<'a> {
             &query.plans,
             context,
         )?;
-        if let Some(probe) = &self.regex {
+        if let Some(probe) = &self.regex
+            && probe.bounded()
+        {
             explain::detail(
                 &mut lines,
                 depth,
