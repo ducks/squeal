@@ -670,12 +670,18 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
         };
         let kind = extras.get(&oid).map(|(kind, _)| *kind);
         let stats = if table.is_none() && kind.is_none() {
-            catalog
-                .tables
-                .values()
-                .flat_map(|t| &t.ordered_indexes)
-                .find(|i| i.name.as_ref() == name)
-                .and_then(|idx| idx.statistics.as_ref())
+            catalog.tables.values().find_map(|t| {
+                t.ordered_indexes
+                    .iter()
+                    .find(|idx| idx.name.as_ref() == name)
+                    .and_then(|idx| idx.statistics.as_ref())
+                    .or_else(|| {
+                        t.unique_indexes
+                            .iter()
+                            .find(|idx| idx.name == name)
+                            .and_then(|idx| idx.statistics.as_ref())
+                    })
+            })
         } else {
             None
         };

@@ -594,6 +594,7 @@ pub(super) fn create_one(
                 concat_keys: (!concat_keys.is_empty()).then(|| concat_keys.into_boxed_slice()),
                 coalesce_keys: (!coalesce_keys.is_empty())
                     .then(|| coalesce_keys.into_boxed_slice()),
+                statistics: None,
                 numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
                 date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
@@ -832,6 +833,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) date_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) statistics: Option<std::collections::BTreeMap<usize, i16>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) numeric_keys: Option<Box<[(usize, crate::sql::parser::NumericKey)]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) concat_keys: Option<Box<[(usize, usize, crate::sql::parser::ConcatForm)]>>,
@@ -940,6 +943,7 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         self.name.len()
+            + self.statistics.as_ref().map_or(0, |s| 64 + s.len() * 32)
             + self
                 .dedup
                 .as_deref()
@@ -1074,6 +1078,16 @@ impl Definition {
         }
         if let Some(positions) = &self.md5_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Md5)?;
+        }
+        if let Some(stats) = &self.statistics {
+            let attrs = self.attributes();
+            if stats.is_empty()
+                || stats.iter().any(|(&k, v)| {
+                    k >= self.columns.len() || attrs[k] != 0 || !(0..=10000).contains(v)
+                })
+            {
+                return Err(limit("invalid unique index statistics target"));
+            }
         }
         for column in &self.columns {
             if *column == width {
@@ -1320,6 +1334,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             upper_keys: None,
             md5_keys: None,
             numeric_keys: None,
+            statistics: None,
             date_keys: None,
             concat_keys: None,
             coalesce_keys: None,
@@ -1413,6 +1428,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 upper_keys: None,
                 md5_keys: None,
                 numeric_keys: None,
+                statistics: None,
                 date_keys: None,
                 concat_keys: None,
                 coalesce_keys: None,
