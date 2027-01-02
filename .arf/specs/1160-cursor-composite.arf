@@ -1,0 +1,15 @@
+what = "Expose appended fields when fetching stored composite cursor rows."
+why = "A held cursor retains its original payload across changes to the named tuple type."
+how = "Pad the fetched copy of a direct composite from the descriptor visible to FETCH and preserve the stored snapshot on rollback."
+backup = "Support appended fields only. Attribute type changes and mismatch warnings remain separate."
+[context]
+id = "1160-cursor-composite"
+status = "complete"
+branch = "feat/cursor-composite-1160"
+depends_on = ["1158-composite-append"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/attribute_version.sql","src/test/regress/expected/attribute_version.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to attribute_version.out."]
+validation = ["python3 tests/cursor_composite.py","make lint"]
+evidence = ["docs/CURSOR-COMPOSITE.md"]
