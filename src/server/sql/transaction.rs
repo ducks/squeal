@@ -169,13 +169,18 @@ impl Database {
                 |step, staged| self.execute_working(staged, step, notices, context),
             );
         }
-        let partition_index = matches!(&statement,Statement::CreateIndex(_,table,_,parser::IndexKind::Ordinary{only:false,..},_) if working.partitioned(&table.name));
+        let partition_index = matches!(&statement,Statement::CreateIndex(_,table,_,parser::IndexKind::Ordinary{only:false,..},..) if working.partitioned(&table.name));
         let new_relation = match &statement {
             Statement::CreateView(name, ..) if !working.has_view(&name.name) => {
                 Some((name.name.clone(), false))
             }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
-            Statement::CreateIndex(name, table, columns, kind, _) if !partition_index => Some((
+            Statement::CreateIndex(Some(name), _, _, _, _, true)
+                if working.relation_name_in_use(name) =>
+            {
+                None
+            }
+            Statement::CreateIndex(name, table, columns, kind, ..) if !partition_index => Some((
                 working.index_name(table, name.as_deref(), columns, kind)?,
                 false,
             )),
@@ -1776,7 +1781,7 @@ impl Session {
                 | Statement::Rewrite(_, None)
                 | Statement::ReindexTable(_, true)
                 | Statement::ReindexIndex(_)
-                | Statement::CreateIndex(_, _, _, _, true)
+                | Statement::CreateIndex(_, _, _, _, true, _)
         ) {
             return self
                 .maintenance(statement, in_block)
