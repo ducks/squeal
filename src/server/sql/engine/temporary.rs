@@ -12,7 +12,7 @@ pub(super) struct Temporary {
 }
 
 impl Catalog {
-    // Make range types visible to temporary table operations for the
+    // Make range and completed base types visible to temporary table operations for the
     // duration of one statement. Never retain the public definitions in
     // session state after rollback or DROP TYPE.
     pub(in crate::sql) fn with_public_ranges<T>(
@@ -23,10 +23,27 @@ impl Catalog {
         let mut added = Vec::new();
         let local = self.enums.as_mut().expect("initialized type registry");
         for (&oid, definition) in &public.enum_types().definitions {
-            if definition.range.is_some()
+            let base = public
+                .enum_types()
+                .base
+                .types
+                .get(&oid)
+                .and_then(Option::as_ref);
+            if (definition.range.is_some() || base.is_some())
                 && !local.definitions.contains_key(&oid)
                 && local.resolve(None, &definition.name).is_none()
             {
+                if let Some(base) = base {
+                    for routine in [base.input, base.output] {
+                        let function = public
+                            .routines
+                            .definitions
+                            .get(&routine)
+                            .ok_or_else(|| limit("missing base codec"))?;
+                        self.routines.definitions.insert(routine, function.clone());
+                    }
+                    local.base.types.insert(oid, Some(base.clone()));
+                }
                 local.definitions.insert(oid, definition.clone());
                 added.push(oid);
             }
@@ -36,6 +53,10 @@ impl Catalog {
             let local = self.enums.as_mut().expect("initialized type registry");
             for oid in added {
                 local.definitions.remove(&oid);
+                if let Some(Some(base)) = local.base.types.remove(&oid) {
+                    self.routines.definitions.remove(&base.input);
+                    self.routines.definitions.remove(&base.output);
+                }
             }
             self.range_catalog.take();
             self.enum_type_catalog.take();

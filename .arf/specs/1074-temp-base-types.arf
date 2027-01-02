@@ -1,0 +1,15 @@
+what = "Use public base codecs during temporary column operations."
+why = "Temporary tables need their public scalar descriptors and modifiers."
+how = "Borrow compatible scalar metadata for statement duration and guard dependent drops."
+backup = "Reject cascades requiring a temporary schema rewrite."
+[context]
+id = "1074-temp-base-types"
+status = "complete"
+branch = "feat/temp-base-types-1074"
+depends_on = ["1072-base-typmods"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare temporary base input, output and metadata."]
+validation = ["python3 tests/temp_base_types.py","make lint"]
+evidence = ["docs/TEMP-BASE-TYPES.md"]

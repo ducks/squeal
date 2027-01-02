@@ -591,7 +591,9 @@ pub(super) fn dropped(catalog: &Catalog, t: &Table, i: usize) -> Result<change_c
 impl Catalog {
     pub(in crate::sql) fn include_temporary_attributes(&mut self, local: &Catalog) -> Result<()> {
         let mut public = attributes(self)?;
-        let temporary = attributes(local)?;
+        let temporary = local
+            .clone()
+            .with_public_ranges(self, |local| attributes(local))?;
         let mut rows = public.rows.to_vec();
         let mut bytes = rows.iter().flatten().map(Value::bytes).sum();
         for row in temporary.rows.iter() {
