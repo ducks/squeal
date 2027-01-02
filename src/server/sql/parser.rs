@@ -939,6 +939,7 @@ pub enum Statement {
         Vec<(Type, Value)>,
     ),
     NullConstraint(RelationName, String, Option<String>),
+    SetPersistence(RelationName, bool),
     ClusterMark(RelationName, Option<String>),
     ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
@@ -7140,8 +7141,16 @@ impl Parser<'_> {
                 return Ok(Statement::ClusterMark(name, Some(self.identifier()?)));
             }
             let before = self.cursor;
-            if self.eat("set") && self.eat("without") && self.eat("cluster") {
-                return Ok(Statement::ClusterMark(name, None));
+            if self.eat("set") {
+                if self.eat("logged") {
+                    return Ok(Statement::SetPersistence(name, false));
+                }
+                if self.eat("unlogged") {
+                    return Ok(Statement::SetPersistence(name, true));
+                }
+                if self.eat("without") && self.eat("cluster") {
+                    return Ok(Statement::ClusterMark(name, None));
+                }
             }
             self.cursor = before;
             if self.eat("replica") {
@@ -9562,6 +9571,12 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(")")?;
+                if unlogged {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "partitioned tables cannot be unlogged",
+                    ));
+                }
                 if !options.range_offsets.is_empty()
                     && (options.primary.is_some() || !options.keys.is_empty())
                 {
@@ -11183,6 +11198,7 @@ pub(super) fn validate_enum_references(
         | Statement::Rollback
         | Statement::Empty
         | Statement::NullConstraint(..)
+        | Statement::SetPersistence(..)
         | Statement::ClusterMark(..)
         | Statement::ReplicaIdentity(..)
         | Statement::AlterNotNull(..)

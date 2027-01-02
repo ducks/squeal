@@ -1747,6 +1747,7 @@ pub(super) fn execute_from(
             | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
             | Statement::NullConstraint(..)
+            | Statement::SetPersistence(..)
             | Statement::ClusterMark(..)
             | Statement::ReplicaIdentity(..)
             | Statement::ColumnStorage(..)
@@ -2321,6 +2322,29 @@ pub(super) fn execute_from(
         }
         Statement::NullConstraint(name, label, column) => {
             alter_not_null::validate(catalog, name, label, column, context.search_path)
+        }
+        Statement::SetPersistence(name, unlogged) => {
+            require_writable_with_path(&name, context.search_path, "table")?;
+            table_with_path(catalog, &name, context.search_path)?;
+            if catalog.partitioned(&name.name) {
+                let action = if unlogged {
+                    "SET UNLOGGED"
+                } else {
+                    "SET LOGGED"
+                };
+                return Err(SqlError::new(
+                    "42809",
+                    format!(
+                        "ALTER action {action} cannot be performed on relation \"{}\"",
+                        name.name
+                    ),
+                )
+                .detail("This operation is not supported for partitioned tables."));
+            }
+            Err(SqlError::new(
+                "0A000",
+                "changing heap persistence is not supported",
+            ))
         }
         Statement::ClusterMark(name, index) => cluster::alter(catalog, name, index),
         Statement::ReplicaIdentity(name, identity) => replica::alter(catalog, name, identity),
