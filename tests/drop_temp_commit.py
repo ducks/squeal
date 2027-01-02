@@ -43,6 +43,23 @@ def observe(port, restart=False):
         check("CREATE INDEX CONCURRENTLY abandoned_idx ON abandoned(v)", "25001")
         check("COMMIT")
         check("SELECT * FROM abandoned", "42P01")
+        check("CREATE TABLE invalid_action ON COMMIT DROP AS SELECT 8 AS n", "42P16")
+        check("BEGIN")
+        check("CREATE TEMP TABLE brief(n) ON COMMIT DELETE ROWS AS SELECT 37")
+        check("CREATE TEMP TABLE gone ON COMMIT DROP AS SELECT 13 AS n")
+        check("SELECT * FROM brief")
+        check("SELECT * FROM gone")
+        check("CREATE TEMP TABLE IF NOT EXISTS brief ON COMMIT DROP AS SELECT 99 AS n")
+        check("COMMIT")
+        check("SELECT * FROM brief")
+        check("SELECT * FROM gone", "42P01")
+        check("BEGIN")
+        check("CREATE TEMP TABLE gone(n) ON COMMIT DROP AS SELECT 1 WITH NO DATA")
+        check("SELECT * FROM gone")
+        check("ROLLBACK")
+        check("SELECT * FROM gone", "42P01")
+        check("CREATE TEMP TABLE gone ON COMMIT PRESERVE ROWS AS SELECT 22 AS n")
+        check("SELECT * FROM gone")
     return results
 
 
