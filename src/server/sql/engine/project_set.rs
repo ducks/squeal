@@ -138,6 +138,9 @@ pub(super) fn explain(
 ) -> Result<Option<Output>> {
     use crate::sql::regclass::quote;
     use explain::{detail, node, unsupported};
+    if let Some(out) = explain_empty(query, context)? {
+        return Ok(Some(out));
+    }
     let Some(SourcePlan {
         kind: SourceKind::TableFunction(function),
         ..
@@ -505,4 +508,73 @@ pub(super) fn grouping_slots(group_by: &[Bound], columns: usize, width: usize) -
         view_projection::columns_outside(key, &[], &mut slots);
     }
     slots.range(columns - width..columns).count()
+}
+
+fn empty_targets<'a>(q: &'a PreparedSelect<'_>) -> Option<&'a table_function::Plan> {
+    if !q.aggregates.is_empty() || !q.group_by.is_empty() || q.having.is_some() || q.union.is_some()
+    {
+        return None;
+    }
+    let SourceKind::TableFunction(f) = &q.plans.last()?.kind else {
+        return None;
+    };
+    (!f.target_widths.is_empty()
+        && matches!(
+            f.input_filter.as_ref().map(|e| &e.kind),
+            Some(Kind::Literal(Value::Bool(false)))
+        ))
+    .then_some(f)
+}
+
+fn explain_empty(query: &PreparedSelect<'_>, context: EvaluationContext) -> Result<Option<Output>> {
+    use explain::{detail, node, typed_expression, unsupported};
+    if query.distinct
+        || query.count.is_some()
+        || !query.order.is_empty()
+        || !query.aggregates.is_empty()
+        || !query.group_by.is_empty()
+        || query.having.is_some()
+        || query.window.is_some()
+    {
+        return Ok(None);
+    }
+    let mut lines = Vec::new();
+    let depth=if let Some(f)=empty_targets(query) {
+        let width:usize=query.plans.iter().map(|p|p.columns.len()).sum::<usize>()-f.target_widths.len();
+        let mut targets=Vec::new();
+        let mut start=0;
+        for &size in &f.target_widths {
+            let args=&f.args[start..start+size];
+            let target=if let [arg]=args {
+                match &arg.kind {
+                    Kind::ArrayConstructor(_,elements,_) if elements.iter().all(|e|matches!(e.kind,Kind::Literal(_)))=>(),
+                    Kind::Literal(Value::Array(_))=>(),
+                    _=>return Err(unsupported()),
+                }
+                let Value::Array(value)=bind::evaluate(arg,&[],&[],context)? else{return Err(unsupported());};
+                let text=crate::sql::array::output(&value,context).replace("'","''");
+                format!("unnest('{text}'::{})",arg.ty.display_name())
+            }else{
+                let rendered=args.iter().map(|e| typed_expression(e,&query.plans,true,context)).collect::<Result<Vec<_>>>()?;
+                format!("generate_series({})",rendered.join(", "))
+            };
+            targets.push(target);
+            start+=size;
+        }
+        let output=query.projections.iter().map(|e| match e.kind {
+            Kind::Column(i) if i>=width=>targets.get(i-width).cloned().ok_or_else(unsupported),
+            _=>Err(unsupported())
+        }).collect::<Result<Vec<_>>>()?;
+        node(&mut lines,0,"ProjectSet");
+        detail(&mut lines,0,"Output",&output.join(", "));
+        node(&mut lines,1,"Result");
+        1
+    }else if query.plans.len()>1 && query.plans.iter().any(|p| matches!(&p.kind,SourceKind::Derived(inner,false) if empty_targets(inner).is_some())) {
+        let output=query.projections.iter().map(|e| typed_expression(e,&query.plans,true,context)).collect::<Result<Vec<_>>>()?;
+        node(&mut lines,0,"Result");
+        detail(&mut lines,0,"Output",&output.join(", "));
+        0
+    }else{return Ok(None)};
+    detail(&mut lines, depth, "One-Time Filter", "false");
+    Ok(Some(explain::output(lines)))
 }
