@@ -346,6 +346,9 @@ pub(super) fn create_one(
                     return Ok(target.columns.len() + slot);
                 }
             }
+            if inheritance::system_column(name) {
+                index_predicate::check_system_key(&kind, position, name)?;
+            }
             target
                 .columns
                 .iter()
