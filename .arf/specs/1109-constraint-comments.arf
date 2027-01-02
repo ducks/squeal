@@ -1,0 +1,15 @@
+what = "Persist constraint descriptions keyed to their constraint identities."
+why = "COMMENT ON CONSTRAINT metadata should survive restart and clear on DROP."
+how = "Keep optional descriptions with each constraint and expose them in pg_description."
+backup = "Reject comments on absent constraints."
+[context]
+id = "1109-constraint-comments"
+status = "complete"
+branch = "feat/constraint-comments-1109"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/comment.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Persist constraint descriptions keyed to their constraint identities.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/constraint_comments.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CONSTRAINT-COMMENTS.md"]

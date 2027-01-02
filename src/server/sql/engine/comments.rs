@@ -4,16 +4,29 @@ const MAX_COMMENT_BYTES: usize = 64 * 1024;
 const MAX_COMMENTS: usize = 4096;
 
 impl Catalog {
+    pub(super) fn constraint_comments(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.tables
+            .values()
+            .flat_map(|t| t.constraint_oids.values())
+            .filter_map(|id| id.comment.as_deref().map(|text| (id.oid, text)))
+    }
+
     pub(super) fn comment_bytes(&self) -> usize {
         // Charge the builtin rows once when the static catalog cannot be shared.
         // The extension registry reserves them if it already needs a copy.
-        let builtin =
-            if !self.relation_comments.is_empty() && !self.enum_types().has_extension_catalog() {
-                builtin_description_cache_bytes()
-            } else {
-                0
-            };
+        let builtin = if (!self.relation_comments.is_empty()
+            || self.constraint_comments().next().is_some())
+            && !self.enum_types().has_extension_catalog()
+        {
+            builtin_description_cache_bytes()
+        } else {
+            0
+        };
         builtin
+            + self
+                .constraint_comments()
+                .map(|(_, text)| (512 + text.len()) * 4)
+                .sum::<usize>()
             + self
                 .relation_comments
                 .values()
@@ -28,6 +41,16 @@ impl Catalog {
 
     pub(super) fn validate_comments(&self) -> Result<()> {
         let mut count = 0;
+        for (_, text) in self.constraint_comments() {
+            count += 1;
+            if count > MAX_COMMENTS
+                || text.is_empty()
+                || text.len() > MAX_COMMENT_BYTES
+                || text.contains('\0')
+            {
+                return Err(limit("invalid stored constraint comment"));
+            }
+        }
         for (oid, comments) in &self.relation_comments {
             let types = self.enum_types();
             let name = self
@@ -195,6 +218,18 @@ impl Catalog {
 
     pub(super) fn descriptions(&self) -> Table {
         let mut result = system_catalogs::descriptions(self.enum_types());
+        result.rows.extend(
+            self.constraint_comments()
+                .map(|(oid, text)| {
+                    vec![
+                        Value::Integer(oid.into()),
+                        Value::Integer(2606),
+                        Value::Integer(0),
+                        Value::Text(text.into()),
+                    ]
+                })
+                .collect(),
+        );
         result.rows.extend(
             self.relation_comments
                 .iter()
