@@ -924,6 +924,7 @@ test-topic-queries:
 .PHONY: test-browser-queries
 test-browser-queries: test-wire
 	python3 tests/insert_returning.py
+	python3 tests/function_call.py
 	python3 tests/union.py
 	python3 tests/lower_text.py
 
