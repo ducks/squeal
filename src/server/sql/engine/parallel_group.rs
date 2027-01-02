@@ -49,6 +49,13 @@ pub(super) fn workers(plan: &PreparedSelect<'_>, scans: ScanSettings) -> Option<
     {
         return None;
     }
+    worker_count(table, scans)
+}
+
+pub(super) fn worker_count(table: &Table, scans: ScanSettings) -> Option<usize> {
+    if scans.gather_workers == 0 || !(2..=MAX_ROWS).contains(&table.rows.len()) {
+        return None;
+    }
     let blocks = table.rows.bytes().div_ceil(8192);
     if blocks < scans.min_table_blocks as usize {
         return None;

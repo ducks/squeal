@@ -1,0 +1,15 @@
+what = "Deduplicate integer keys with worker-local hashing and a sorted merge."
+why = "Ordinary DISTINCT can avoid gathering every row of a large table."
+how = "Reuse the worker cost gate for eligible scans, hash and sort each partition, then merge equal integer and null keys."
+backup = "Fall back to existing serial execution when worker startup is costly or query shape is unsupported."
+[context]
+id = "751-parallel-distinct"
+status = "complete"
+branch = "feat/parallel-distinct-751"
+depends_on = ["738-distinct-plan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Check plan and values against PostgreSQL including duplicates spanning workers and NULL."]
+validation = ["python3 tests/parallel_distinct.py","make lint"]
+evidence = ["docs/PARALLEL-DISTINCT.md"]
