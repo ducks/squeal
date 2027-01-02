@@ -1,0 +1,15 @@
+what = "Feed materialized INSERT RETURNING rows to another INSERT in a single WITH command."
+why = "PostgreSQL allows a consuming INSERT and must roll back both writes if either fails."
+how = "Bind both write targets and the working source before modifying the transaction snapshot."
+backup = "Reject temporary or conflicting consumers and non-direct working sources."
+[context]
+id = "742-writable-insert"
+status = "complete"
+branch = "feat/writable-insert-742"
+depends_on = ["741-returning-constant"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare default assignments, reordered inputs, failure atomicity, rollback and restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/writable_insert.py","make lint"]
+evidence = ["docs/WRITABLE-INSERT.md"]
