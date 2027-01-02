@@ -35,6 +35,57 @@ impl Tuples {
     }
 }
 
+// A held portal keeps its original tuples, including across rollback. Expand only
+// the fetched copy against the current descriptor when attributes were appended.
+fn expand_composites(
+    rows: &mut [Vec<Value>],
+    output: &Output,
+    catalog: &Catalog,
+    context: EvaluationContext,
+) -> Result<(), SqlError> {
+    use crate::sql::types::Type;
+    let mut extra_bytes = 0usize;
+    for (index, col) in output.columns.iter().enumerate() {
+        let Type::Composite(oid) = col.ty else {
+            continue;
+        };
+        let Some(desc) = catalog.enum_types().base.composites.get(&oid) else {
+            continue;
+        };
+        for row in rows.iter_mut() {
+            let Some(value) = row.get_mut(index) else {
+                continue;
+            };
+            let Value::Record(record) = value else {
+                continue;
+            };
+            if record.len() >= desc.len() {
+                continue;
+            }
+            let previous = record.bytes();
+            let Value::Record(old) = std::mem::replace(value, Value::Null) else {
+                unreachable!()
+            };
+            let mut fields = old.into_fields();
+            fields.extend(
+                desc[fields.len()..]
+                    .iter()
+                    .map(|(_, ty)| (*ty, Value::Null)),
+            );
+            let expanded = crate::sql::record::build(fields.into_iter().map(Ok), context)?;
+            extra_bytes = extra_bytes.saturating_add(expanded.bytes().saturating_sub(previous));
+            if extra_bytes > 32 * 1024 * 1024 {
+                return Err(SqlError::new(
+                    "54000",
+                    "expanded composite cursor limit exceeded",
+                ));
+            }
+            *value = expanded;
+        }
+    }
+    Ok(())
+}
+
 struct Cursor {
     hold: bool,
     committed: bool,
@@ -190,6 +241,7 @@ impl Cursors {
                 if let Some((oid, tid, fields)) = &cursor.headers {
                     catalog.refresh_cids(*oid, *tid, fields, &mut rows)
                 }
+                expand_composites(&mut rows, output, catalog, context)?;
                 if backward {
                     rows.reverse();
                 }
