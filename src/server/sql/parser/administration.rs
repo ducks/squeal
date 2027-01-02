@@ -7,8 +7,8 @@ pub enum Foreign {
     Server(String, String),
     Table(RelationName, Vec<(String, Type)>, String),
     Like(RelationName, Box<LikeClause>, String),
-    DropWrapper(String),
-    DropServer(String),
+    DropWrapper(String, bool),
+    DropServer(String, bool),
     DropTable(RelationName),
 }
 
@@ -114,6 +114,9 @@ impl Administration {
 }
 
 impl Parser<'_> {
+    fn drop_cascade(&mut self) -> bool {
+        !self.eat("restrict") && self.eat("cascade")
+    }
     pub(super) fn foreign_command(
         &mut self,
         create: bool,
@@ -130,7 +133,7 @@ impl Parser<'_> {
                 self.expect("wrapper")?;
                 Foreign::Server(name, self.identifier()?)
             } else {
-                Foreign::DropServer(name)
+                Foreign::DropServer(name, self.drop_cascade())
             }
         } else {
             self.expect("foreign")?;
@@ -140,7 +143,7 @@ impl Parser<'_> {
                     Foreign::Wrapper(self.identifier()?)
                 } else {
                     self.drop_condition(conditional, "DROP FOREIGN DATA WRAPPER")?;
-                    Foreign::DropWrapper(self.identifier()?)
+                    Foreign::DropWrapper(self.identifier()?, self.drop_cascade())
                 }
             } else {
                 self.expect("table")?;

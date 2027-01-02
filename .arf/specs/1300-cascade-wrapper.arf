@@ -1,0 +1,15 @@
+what = "Cascade wrapper drops to dependent servers and foreign tables."
+why = "Preserve dependency cleanup and corresponding notices."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1300-cascade-wrapper"
+status = "complete"
+branch = "feat/cascade-wrapper-1300"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/dependency.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Cascade wrapper drops to dependent servers and foreign tables.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/cascade_wrapper.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CASCADE-WRAPPER.md"]
