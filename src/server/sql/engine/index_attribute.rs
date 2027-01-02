@@ -406,17 +406,18 @@ pub(super) fn statistics(
             format!("relation \"{key}\" does not exist"),
         ));
     };
-    let Some(idx) = t
+    let (keys, attrs, targets) = if let Some(idx) = t
         .ordered_indexes
         .iter_mut()
         .find(|i| i.name.as_ref() == key)
-    else {
-        return Err(SqlError::new(
-            "0A000",
-            "statistics require ordinary btree indexes",
-        ));
+    {
+        let (keys, attrs) = idx.attributes(t.columns.len());
+        (keys, attrs, &mut idx.statistics)
+    } else if let Some(idx) = t.unique_indexes.iter_mut().find(|i| &i.name == key) {
+        (idx.columns.len(), idx.attributes(), &mut idx.statistics)
+    } else {
+        return Err(SqlError::new("0A000", "statistics require btree indexes"));
     };
-    let (keys, attrs) = idx.attributes(t.columns.len());
     if pos < 1 || pos > attrs.len() as i64 {
         return Err(SqlError::new(
             "42703",
@@ -443,14 +444,14 @@ pub(super) fn statistics(
     if !(-1..=10000).contains(&target) {
         return Err(SqlError::new("22023", "statistics target out of range"));
     }
-    let stats = idx.statistics.get_or_insert_with(Default::default);
+    let stats = targets.get_or_insert_with(Default::default);
     if target < 0 {
         stats.remove(&k);
     } else {
         stats.insert(k, target as i16);
     }
     if stats.is_empty() {
-        idx.statistics = None;
+        *targets = None;
     }
     staged.column_catalogs = Default::default();
     staged.validate()?;

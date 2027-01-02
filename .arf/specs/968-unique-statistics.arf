@@ -1,0 +1,15 @@
+what = "Persist per-column statistics targets on unique expression indexes."
+why = "Rebuilds retain settings applied by ALTER INDEX."
+how = "Validate against key attributes and surface persisted values through pg_attribute."
+backup = "Retain the existing exclusions for INCLUDE and plain keys."
+[context]
+id = "968-unique-statistics"
+status = "complete"
+branch = "feat/unique-statistics-968"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Persist per-column statistics targets on unique expression indexes.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/unique_statistics.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/UNIQUE-STATISTICS.md"]
