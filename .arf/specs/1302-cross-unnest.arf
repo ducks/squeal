@@ -1,0 +1,15 @@
+what = "Bind correlated table functions on the right of CROSS JOIN."
+why = "Enumerate vector positions relative to each preceding catalog row."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1302-cross-unnest"
+status = "complete"
+branch = "feat/cross-unnest-1302"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeFunctionscan.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Bind correlated table functions on the right of CROSS JOIN.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/cross_unnest.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CROSS-UNNEST.md"]

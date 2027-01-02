@@ -3870,15 +3870,32 @@ fn bind_join_columns<'a>(
         depth + 1,
         context,
     )?;
-    let (mut right, mut right_visible) = bind_source_columns(
-        *right,
-        catalog,
-        qualifiers,
-        aliases,
-        originals,
-        depth + 1,
-        context,
-    )?;
+    let (mut right, mut right_visible) = if matches!(join_type, super::parser::JoinType::Cross)
+        && let Source::TableFunction(function, args, alias, labels) = *right
+    {
+        add_qualifier(qualifiers, &alias)?;
+        let plan = table_function::plan(
+            function,
+            args,
+            alias,
+            labels,
+            &left.columns,
+            context,
+            catalog,
+        )?;
+        let visible = (0..plan.columns.len()).collect();
+        (plan, visible)
+    } else {
+        bind_source_columns(
+            *right,
+            catalog,
+            qualifiers,
+            aliases,
+            originals,
+            depth + 1,
+            context,
+        )?
+    };
     if depth == 0
         && catalog.temporary.is_none()
         && on
@@ -4432,6 +4449,13 @@ fn source_rows(
             let null_columns =
                 matches!(join_type, super::parser::JoinType::Left).then_some(right.columns.len());
             let left = source_rows(left, depth + 1, parameters, context)?;
+            if matches!(join_type, super::parser::JoinType::Cross)
+                && let SourceKind::TableFunction(
+                    function @ table_function::Plan { lateral: true, .. },
+                ) = &right.kind
+            {
+                return function.expand(left, parameters, context);
+            }
             let right = source_rows(right, depth + 1, parameters, context)?;
             // Keep the smaller input in the inner loop for a Cartesian product.
             // Restore SQL column order after swapping the physical inputs.
