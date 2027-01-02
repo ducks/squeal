@@ -476,6 +476,7 @@ impl Session {
             | ClusterMark(name, _)
             | ChangeColumn(name, _, None, _, None)
             | ColumnStorage(name, ..)
+            | SetAccessMethod(name, ..)
             | StorageOptions(name, ..)
                 if self.is_temporary(name) =>
             {
@@ -667,6 +668,7 @@ impl Session {
                 | Statement::CreateIndex(..)
                 | Statement::CreateAs(..)
                 | Statement::ColumnStorage(..)
+                | Statement::SetAccessMethod(..)
                 | Statement::StorageOptions(..)
         );
         let on_commit = match &statement {

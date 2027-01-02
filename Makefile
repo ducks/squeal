@@ -884,6 +884,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/foreign_like.py
 	python3 tests/cascade_wrapper.py
 	python3 tests/catalog_shadow.py
+	python3 tests/alter_method.py
 	python3 tests/materialized_method.py
 	python3 tests/heap_using.py
 	python3 tests/check_varchar.py

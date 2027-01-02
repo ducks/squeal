@@ -2645,6 +2645,7 @@ impl Session {
                 | Statement::DatabaseAcl(..)
                 | Statement::CatalogOptions(..)
                 | Statement::ColumnStorage(..)
+                | Statement::SetAccessMethod(..)
                 | Statement::StorageOptions(..)
                 | Statement::ChangeColumn(..)
                 | Statement::DropConstraint(..)

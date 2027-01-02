@@ -1009,6 +1009,7 @@ pub enum Statement {
     CatalogOptions(Box<(Expr, Expr)>),
     DatabaseAcl(Box<(Expr, Expr)>),
     ColumnStorage(RelationName, String, StorageStrategy),
+    SetAccessMethod(RelationName, Vec<Option<String>>, bool),
     StorageOptions(RelationName, Vec<(String, String)>, bool),
     ChangeColumn(
         RelationName,
@@ -7107,6 +7108,9 @@ impl Parser<'_> {
             if self.eat("materialized") {
                 self.expect("view")?;
                 let name = self.relation_name()?;
+                if self.eat("set") {
+                    return self.set_method(name, true);
+                }
                 self.expect("alter")?;
                 self.eat("column");
                 let column = self.identifier()?;
@@ -7402,6 +7406,9 @@ impl Parser<'_> {
             }
             let before = self.cursor;
             if self.eat("set") {
+                if self.is("access") {
+                    return self.set_method(name, false);
+                }
                 if self.eat("logged") {
                     return Ok(Statement::SetPersistence(name, false));
                 }
@@ -10506,6 +10513,23 @@ impl Parser<'_> {
             self.expect(",")?;
         }
     }
+    fn set_method(&mut self, name: RelationName, view: bool) -> Result<Statement> {
+        let mut methods = Vec::new();
+        loop {
+            self.expect("access")?;
+            self.expect("method")?;
+            methods.push(if self.eat("default") {
+                None
+            } else {
+                Some(self.identifier()?)
+            });
+            if !self.eat(",") {
+                break;
+            }
+            self.expect("set")?;
+        }
+        Ok(Statement::SetAccessMethod(name, methods, view))
+    }
     fn table_method(&mut self) -> Result<Option<Box<str>>> {
         if self.eat("using") {
             Ok(Some(self.identifier()?.into_boxed_str()))
@@ -11670,6 +11694,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
         | Statement::ColumnStorage(..)
+        | Statement::SetAccessMethod(..)
         | Statement::StorageOptions(..)
         | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)

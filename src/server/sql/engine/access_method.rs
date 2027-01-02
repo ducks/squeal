@@ -93,3 +93,66 @@ impl Catalog {
         table
     }
 }
+
+impl Catalog {
+    pub(super) fn alter_method(
+        &mut self,
+        name: RelationName,
+        methods: Vec<Option<String>>,
+        view: bool,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        require_writable_with_path(&name, context.search_path, "relation")?;
+        let mut table = table_with_path(self, &name, context.search_path)?.clone();
+        if self.materialized(&name.name) != view {
+            return Err(SqlError::new(
+                "42809",
+                "wrong relation kind for access method change",
+            ));
+        }
+        if let Some(role) = context.role_oid
+            && role != 10
+        {
+            self.check_relation_owner(role, &name.name, "table")?;
+        }
+        let root = self.partitioned(&name.name);
+        let old = table
+            .options
+            .as_ref()
+            .and_then(|o| o.method)
+            .or((!root).then_some(2));
+        let mut method = old;
+        for requested in methods {
+            if method != old {
+                return Err(SqlError::new(
+                    "0A000",
+                    "cannot have multiple SET ACCESS METHOD subcommands",
+                ));
+            }
+            method = match requested {
+                Some(name) => Some(self.table_method(&name)?),
+                None if root => None,
+                None => Some(2),
+            };
+        }
+        if old != method {
+            table.options.get_or_insert_with(Default::default).method = method;
+            if !root {
+                table.rows = rows::Rows::from(table.rows.to_vec());
+                table.heap = None;
+                table.rebuild_with_context(context.maintenance())?;
+            }
+            let mut staged = self.clone();
+            staged.tables.insert(name.name, table);
+            staged.column_catalogs = Default::default();
+            staged.class_catalog.take();
+            staged.validate()?;
+            *self = staged;
+        }
+        Ok(Output::command(if view {
+            "ALTER MATERIALIZED VIEW"
+        } else {
+            "ALTER TABLE"
+        }))
+    }
+}

@@ -2448,6 +2448,9 @@ pub(super) fn execute_from(
             *catalog = staged;
             Ok(Output::command("ALTER TABLE"))
         }
+        Statement::SetAccessMethod(name, method, view) => {
+            catalog.alter_method(name, method, view, context)
+        }
         Statement::StorageOptions(name, settings, reset) => {
             require_writable_with_path(&name, context.search_path, "table")?;
             table_with_path(catalog, &name, context.search_path)?;
