@@ -1,0 +1,15 @@
+what = "Audit standalone dependencies for create_table_like."
+why = "Count exact runs only after verifying prerequisite closure."
+how = "Check the pinned SQL and expected output and run the harness on both engines without setup."
+backup = "Retain conservative qualification for missing prerequisites or skipped checks."
+[context]
+id = "1305-like-audit"
+status = "complete"
+branch = "feat/like-audit-1305"
+depends_on = ["1300-cascade-wrapper","1301-scoped-statistics","1302-cross-unnest","1303-catalog-shadow","1304-ordered-names"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table_like.sql","src/test/regress/expected/create_table_like.out"]
+acceptance = ["Verify isolated exact output on both engines and all substantive commands executed."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/LIKE-AUDIT.md"]
