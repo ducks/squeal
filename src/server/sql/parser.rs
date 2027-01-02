@@ -248,6 +248,12 @@ pub struct IndexClass {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum ConcatForm {
+    Operator,
+    Function,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NumericKey {
     Constant(i32),
     Abs,
@@ -317,6 +323,7 @@ pub enum IndexKind {
         md5_keys: Vec<usize>,
         numeric_keys: Vec<(usize, NumericKey)>,
         date_keys: Vec<usize>,
+        concat_keys: Vec<(usize, String, ConcatForm)>,
         coalesce_keys: Vec<(usize, i32)>,
         predicate: Option<String>,
     },
@@ -7482,6 +7489,7 @@ impl Parser<'_> {
                 let mut md5_keys = Vec::new();
                 let mut numeric_keys = Vec::new();
                 let mut date_keys = Vec::new();
+                let mut concat_keys = Vec::new();
                 let mut coalesce_keys = Vec::new();
                 loop {
                     if ordinary && self.eat("(") {
@@ -7522,6 +7530,16 @@ impl Parser<'_> {
                                     date_keys.push(columns.len());
                                     inner
                                 }
+                                ExprKind::Binary(op, inner, rhs) if op == "||" => {
+                                    let ExprKind::Column(None, right) = rhs.kind else {
+                                        return Err(SqlError::new(
+                                            "0A000",
+                                            "expected a text column in concatenation index",
+                                        ));
+                                    };
+                                    concat_keys.push((columns.len(), right, ConcatForm::Operator));
+                                    inner
+                                }
                                 ExprKind::Binary(op, inner, offset) if op == "+" => {
                                     let ExprKind::Literal(Value::Integer(n), Type::Int4) =
                                         offset.kind
@@ -7559,6 +7577,13 @@ impl Parser<'_> {
                             let (column, fallback) = self.coalesce_index_key()?;
                             coalesce_keys.push((columns.len(), fallback));
                             columns.push(column);
+                        } else if unique && name == "textcat" && self.eat("(") {
+                            let left = self.identifier()?;
+                            self.expect(",")?;
+                            let right = self.identifier()?;
+                            self.expect(")")?;
+                            concat_keys.push((columns.len(), right, ConcatForm::Function));
+                            columns.push(left);
                         } else if unique && name == "abs" && self.eat("(") {
                             numeric_keys.push((columns.len(), NumericKey::Abs));
                             columns.push(self.identifier()?);
@@ -7973,6 +7998,7 @@ impl Parser<'_> {
                             md5_keys,
                             numeric_keys,
                             date_keys,
+                            concat_keys,
                             coalesce_keys,
                             nulls_not_distinct,
                             predicate,

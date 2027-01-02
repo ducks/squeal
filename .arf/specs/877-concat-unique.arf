@@ -1,0 +1,15 @@
+what = "Enforce unique indexes on two text columns joined by textcat or concatenation."
+why = "A concatenated pair can collide even when neither component repeats."
+how = "Resolve both column positions at creation and retain the expression form through catalog storage, validation, key construction and index descriptions."
+backup = "Reject unsupported argument types and do not infer these indexes from bare-column conflicts."
+[context]
+id = "877-concat-unique"
+status = "complete"
+branch = "feat/concat-unique-877"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/backend/catalog/index.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Check textcat and operator collisions with PostgreSQL including write and build errors.","Verify null propagation, index descriptions, updates and recovery."]
+validation = ["python3 tests/concat_unique.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CONCAT-UNIQUE.md"]

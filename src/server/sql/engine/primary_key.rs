@@ -332,6 +332,7 @@ pub(super) enum Expression {
     Md5,
     Date,
     Numeric(NumericKey),
+    Concat(usize, crate::sql::parser::ConcatForm),
     Coalesce(i32),
 }
 
@@ -362,6 +363,9 @@ impl Keys {
             .columns
             .iter()
             .map(|(i, expression)| match expression {
+                Expression::Concat(right, form) => {
+                    index_definition::concat_call(*form, table, *i, *right)
+                }
                 Expression::Upper => index_definition::text_call("upper", &table.columns[*i]).sql,
                 Expression::Lower => index_definition::text_call("lower", &table.columns[*i]).sql,
                 _ => table.columns[*i].name.clone(),
@@ -453,6 +457,8 @@ impl Keys {
                         "numeric expression requires abs(float8) or int4 plus a constant",
                     ));
                 }
+                (Expression::Concat(right, _), Type::Text)
+                    if schema.get(right).is_some_and(|col| col.ty == Type::Text) => {}
                 (Expression::Coalesce(_), Type::Int4 | Type::Int8) => (),
                 (Expression::Coalesce(_), _) => {
                     return Err(SqlError::new(
@@ -542,6 +548,14 @@ impl Keys {
                 | (Expression::Lower | Expression::Upper, Value::Text(_)) => value.bytes(),
                 // PostgreSQL md5(text) returns 32 lowercase hexadecimal bytes.
                 (Expression::Md5, Value::Text(text)) => value.bytes() - text.len() + 32,
+                (Expression::Concat(right, _), Value::Text(_)) => match row.get(*right) {
+                    Some(Value::Text(text)) => value.bytes() + text.len(),
+                    Some(Value::Null) => {
+                        has_null = true;
+                        Value::Null.bytes()
+                    }
+                    _ => return Err(limit("invalid concatenation input")),
+                },
                 _ => return Err(limit("invalid stored index expression input")),
             };
             bytes = bytes
@@ -570,6 +584,13 @@ impl Keys {
                     }
                     (Expression::Date, Value::Timestamp(t)) => {
                         Value::Date(crate::sql::date::from_timestamp(*t))
+                    }
+                    (Expression::Concat(right, _), Value::Text(text)) => {
+                        if let Value::Text(other) = &row[*right] {
+                            Value::Text(format!("{text}{other}"))
+                        } else {
+                            Value::Null
+                        }
                     }
                     (Expression::Upper, Value::Text(text)) => {
                         Value::Text(text.to_ascii_uppercase())

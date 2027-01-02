@@ -3,6 +3,20 @@ use super::super::regclass::{IndexDefinition, IndexDefinitions, IndexKey, quote}
 use super::*;
 use std::sync::Arc;
 
+pub(super) fn concat_call(
+    form: crate::sql::parser::ConcatForm,
+    table: &Table,
+    left: usize,
+    right: usize,
+) -> String {
+    let left = quote(&table.columns[left].name);
+    let right = quote(&table.columns[right].name);
+    match form {
+        crate::sql::parser::ConcatForm::Function => format!("textcat({left}, {right})"),
+        crate::sql::parser::ConcatForm::Operator => format!("({left} || {right})"),
+    }
+}
+
 pub(super) fn text_call(function: &str, column: &Column) -> IndexKey {
     let name = quote(&column.name);
     if matches!(column.ty, Type::Varchar(_)) {
@@ -312,6 +326,22 @@ impl Catalog {
                                 }
                                 crate::sql::parser::NumericKey::Add(n) => {
                                     format!("(({} + {n}))", column(c)).into()
+                                }
+                            }
+                        } else if let Some((_, right, form)) = idx
+                            .concat_keys
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .find(|(pos, _, _)| *pos == i)
+                        {
+                            let expr = concat_call(*form, table, c, *right);
+                            if *form == crate::sql::parser::ConcatForm::Function {
+                                expr.into()
+                            } else {
+                                IndexKey {
+                                    sql: format!("({expr})"),
+                                    pretty: Some(expr),
                                 }
                             }
                         } else if has(&idx.upper_keys) {

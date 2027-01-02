@@ -101,6 +101,17 @@ impl Catalog {
                 {
                     "expr"
                 }
+                IndexKind::Unique { concat_keys, .. }
+                    if concat_keys.iter().any(|(key, _, _)| *key == position) =>
+                {
+                    if concat_keys.iter().any(|(key, _, form)| {
+                        *key == position && *form == crate::sql::parser::ConcatForm::Function
+                    }) {
+                        "textcat"
+                    } else {
+                        "expr"
+                    }
+                }
                 IndexKind::Unique { coalesce_keys, .. }
                     if coalesce_keys.iter().any(|(key, _)| *key == position) =>
                 {
@@ -459,16 +470,31 @@ fn create_one(
             md5_keys,
             numeric_keys,
             date_keys,
+            concat_keys,
             coalesce_keys,
             nulls_not_distinct,
             predicate,
         } => {
+            let concat_keys = concat_keys
+                .into_iter()
+                .map(|(position, right, form)| {
+                    let slot = target
+                        .columns
+                        .iter()
+                        .position(|col| col.name == right)
+                        .ok_or_else(|| {
+                            SqlError::new("42703", format!("column \"{right}\" does not exist"))
+                        })?;
+                    Ok((position, slot, form))
+                })
+                .collect::<Result<Vec<_>>>()?;
             let mut pattern_keys = Vec::new();
             for class in classes {
                 let position = class.position;
                 let ty = if columns[position] == target.columns.len() {
                     Type::Int4
                 } else if lower_keys.contains(&position)
+                    || concat_keys.iter().any(|(i, _, _)| *i == position)
                     || upper_keys.contains(&position)
                     || md5_keys.contains(&position)
                 {
@@ -504,6 +530,7 @@ fn create_one(
                 include: payload,
                 constraint: None,
                 nulls_not_distinct,
+                concat_keys: (!concat_keys.is_empty()).then(|| concat_keys.into_boxed_slice()),
                 coalesce_keys: (!coalesce_keys.is_empty())
                     .then(|| coalesce_keys.into_boxed_slice()),
                 numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
@@ -719,6 +746,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) numeric_keys: Option<Box<[(usize, crate::sql::parser::NumericKey)]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) concat_keys: Option<Box<[(usize, usize, crate::sql::parser::ConcatForm)]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) coalesce_keys: Option<Box<[(usize, i32)]>>,
 }
 
@@ -779,6 +808,11 @@ impl Definition {
                 attributes[position] = 0;
             }
         }
+        if let Some(keys) = &self.concat_keys {
+            for &(position, _, _) in keys.iter() {
+                attributes[position] = 0;
+            }
+        }
         if let Some(keys) = &self.coalesce_keys {
             for &(position, _) in keys.iter() {
                 attributes[position] = 0;
@@ -810,6 +844,7 @@ impl Definition {
             && self.md5_keys.is_none()
             && self.date_keys.is_none()
             && self.numeric_keys.is_none()
+            && self.concat_keys.is_none()
             && self.coalesce_keys.is_none()
     }
 
@@ -834,6 +869,10 @@ impl Definition {
             .flatten()
             .map(|keys| std::mem::size_of_val(keys) + 16)
             .sum::<usize>()
+            + self
+                .concat_keys
+                .as_deref()
+                .map_or(0, |keys| std::mem::size_of_val(keys) + 16)
             + self
                 .coalesce_keys
                 .as_deref()
@@ -910,6 +949,18 @@ impl Definition {
                 )?;
             }
         }
+        if let Some(entries) = &self.concat_keys {
+            if entries.is_empty() || entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+                return Err(limit("invalid concatenation key positions"));
+            }
+            for &(position, right, form) in entries.iter() {
+                keys.set_expression(
+                    &[position],
+                    &table.columns,
+                    primary_key::Expression::Concat(right, form),
+                )?;
+            }
+        }
         if let Some(entries) = &self.coalesce_keys {
             if entries.is_empty() || entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
                 return Err(limit("invalid COALESCE key positions"));
@@ -938,7 +989,9 @@ impl Definition {
             }
         }
         if self.matches_key(&self.columns)
-            || ((self.lower_keys.is_some() || self.upper_keys.is_some())
+            || ((self.lower_keys.is_some()
+                || self.upper_keys.is_some()
+                || self.concat_keys.is_some())
                 && self.numeric_keys.is_none()
                 && self.date_keys.is_none()
                 && self.coalesce_keys.is_none()
@@ -1155,6 +1208,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             md5_keys: None,
             numeric_keys: None,
             date_keys: None,
+            concat_keys: None,
             coalesce_keys: None,
             predicate: None,
         });
@@ -1245,6 +1299,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 md5_keys: None,
                 numeric_keys: None,
                 date_keys: None,
+                concat_keys: None,
                 coalesce_keys: None,
                 predicate: None,
             });
