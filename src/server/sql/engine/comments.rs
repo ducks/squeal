@@ -35,7 +35,7 @@ impl Catalog {
                 .find_map(|(name, id)| (*id == *oid).then_some(name))
                 .ok_or_else(|| limit("stored comment references missing relation identity"))?;
             let width = if let Some(table) = self.tables.get(name) {
-                table.columns.len()
+                table.attribute_count()
             } else if let Some(view) = self.views.get(name) {
                 view_query::StoredQuery::decode(view.as_bytes())?
                     .columns()
@@ -48,6 +48,12 @@ impl Catalog {
                 || count > MAX_COMMENTS
                 || comments.iter().any(|(attribute, text)| {
                     *attribute as usize > width
+                        || self.tables.get(name).is_some_and(|table| {
+                            table
+                                .dropped_slots
+                                .iter()
+                                .any(|slot| slot.slot + 1 == *attribute as usize)
+                        })
                         || text.is_empty()
                         || text.len() > MAX_COMMENT_BYTES
                         || text.contains('\0')
@@ -98,7 +104,12 @@ impl Catalog {
             Some(column) => columns
                 .iter()
                 .position(|c| c.name == column)
-                .map(|index| index as u32 + 1)
+                .map(|index| {
+                    self.tables
+                        .get(&name.name)
+                        .map_or(index, |t| t.physical_slot(index)) as u32
+                        + 1
+                })
                 .ok_or_else(|| {
                     SqlError::new(
                         "42703",

@@ -56,11 +56,77 @@ pub(super) fn execute(
     name: RelationName,
     column: String,
     target: Option<(Type, Option<Box<Expr>>)>,
-    path: crate::sql::SearchPath,
+    only: bool,
+    context: EvaluationContext,
 ) -> Result<Output> {
-    require_writable_with_path(&name, path, "relation")?;
-    let table = table_with_path(catalog, &name, path)?;
-    let key = &name.name;
+    require_writable_with_path(&name, context.search_path, "relation")?;
+    table_with_path(catalog, &name, context.search_path)?;
+    if target.is_none() && catalog.partitions.children.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "42P16",
+            format!(r#"cannot drop inherited column "{column}""#),
+        ));
+    }
+    let tree = target.is_none() && catalog.partitioned(&name.name);
+    if tree && only && catalog.has_children(&name.name) {
+        return Err(SqlError::new(
+            "42P16",
+            "cannot drop column from only the partitioned table when partitions exist",
+        )
+        .hint("Do not specify the ONLY keyword."));
+    }
+    let mut staged = catalog.clone();
+    let children = if tree {
+        catalog.descendants(&name.name)
+    } else {
+        Vec::new()
+    };
+    for key in std::iter::once(name.name.as_str()).chain(children) {
+        if let Some(actor) = context.role_oid {
+            catalog.check_relation_owner(actor, key, "table")?;
+        }
+        if tree
+            && catalog
+                .range_keys
+                .get(key)
+                .is_some_and(|keys| keys.contains(&column))
+        {
+            return Err(SqlError::new(
+                "42P16",
+                format!(
+                    r#"cannot drop column "{column}" because it is part of the partition key of relation "{key}""#
+                ),
+            ));
+        }
+        if tree && key != name.name && !catalog.partitions.children.contains_key(key) {
+            return Err(SqlError::new(
+                "0A000",
+                "mixed inheritance column rewrites are unsupported",
+            ));
+        }
+        rewrite(catalog, &mut staged, key, &column, target.clone(), tree)?;
+        if key != name.name {
+            staged.refresh_inherited_slots(key)?;
+        }
+    }
+    staged.description_catalog.take();
+    staged.validate()?;
+    *catalog = staged;
+    Ok(Output::command("ALTER TABLE"))
+}
+
+fn rewrite(
+    catalog: &Catalog,
+    staged: &mut Catalog,
+    key: &str,
+    column: &str,
+    target: Option<(Type, Option<Box<Expr>>)>,
+    tree: bool,
+) -> Result<()> {
+    let table = catalog
+        .tables
+        .get(key)
+        .ok_or_else(|| SqlError::new("42809", "expected a table"))?;
     catalog.require_no_view_dependents(key)?;
     let i = table
         .columns
@@ -93,17 +159,17 @@ pub(super) fn execute(
             .iter()
             .any(|idx| !idx.matches_key(&idx.columns))
         || !table.defaults.is_empty()
-        || !table.parents.is_empty()
+        || (!tree && !table.parents.is_empty())
         || !table.triggers.is_empty()
         || table.index_names().count() != table.gist_indexes.len() + table.unique_indexes.len()
-        || catalog.partitioned(key)
-        || catalog.has_children(key)
+        || (!tree && (catalog.partitioned(key) || catalog.has_children(key)))
+        || tree && (table.index_names().next().is_some() || !table.rules.is_empty())
         || catalog.materialized(key)
         || catalog.relation_comments.contains_key(&oid)
         || catalog
             .sequence_owners
             .values()
-            .any(|owner| owner.table == *key)
+            .any(|owner| owner.table == key)
         || catalog
             .tables
             .values()
@@ -114,7 +180,6 @@ pub(super) fn execute(
             "cannot rewrite columns with these dependencies",
         ));
     }
-    let mut staged = catalog.clone();
     let t = staged.tables.get_mut(key).unwrap();
     if let Some((ty, ref using)) = target {
         let source = t.columns[i].ty;
@@ -246,8 +311,5 @@ pub(super) fn execute(
     t.rebuild_indexes()?;
     staged.ensure_toast(key)?;
     staged.refresh_constraints(key)?;
-    staged.description_catalog.take();
-    staged.validate()?;
-    *catalog = staged;
-    Ok(Output::command("ALTER TABLE"))
+    Ok(())
 }

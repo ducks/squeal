@@ -1,0 +1,15 @@
+what = "Apply multiple ADD COLUMN actions and recursive DROP COLUMN to partitions."
+why = "PostgreSQL insert.sql drops last and non-final columns across reordered nested partition trees."
+how = "Stage changes atomically, preserve attribute numbers, remap child slots by name and prohibit key removal."
+backup = "Reject unsupported dependencies, dropping partition keys and direct leaf schema changes."
+[context]
+id = "705-partition-alter"
+status = "complete"
+branch = "feat/partition-alter-705"
+depends_on = ["694-returning-tableoid"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare hierarchy changes, routed inserts, rollback and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/partition_alter.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/PARTITION-ALTER.md"]

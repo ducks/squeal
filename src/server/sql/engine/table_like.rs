@@ -151,7 +151,15 @@ pub(super) fn extras(
             let oid = catalog.relation_oids[&clause.source.name];
             if let Some(comments) = catalog.relation_comments.get(&oid) {
                 for (&number, text) in comments.range(1..) {
-                    let column = table.columns[number as usize - 1].name.clone();
+                    let column = table
+                        .columns
+                        .iter()
+                        .enumerate()
+                        .find(|(i, _)| table.physical_slot(*i) + 1 == number as usize)
+                        .ok_or_else(|| limit("missing commented column"))?
+                        .1
+                        .name
+                        .clone();
                     steps.push(Statement::CommentRelation(
                         target.clone(),
                         Some(column),

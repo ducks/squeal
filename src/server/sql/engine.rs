@@ -2043,8 +2043,8 @@ pub(super) fn execute_from(
             action,
             context.search_path,
         ),
-        Statement::ChangeColumn(name, column, ty) => {
-            change_column::execute(catalog, name, column, ty, context.search_path)
+        Statement::ChangeColumn(name, column, ty, only) => {
+            change_column::execute(catalog, name, column, ty, only, context)
         }
         Statement::DropConstraint(name, constraint) => {
             if catalog
