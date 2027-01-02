@@ -426,6 +426,7 @@ test-numeric-ranges:
 	python3 tests/ordered_sum.py
 	python3 tests/explain_ordered_sum.py
 	python3 tests/series_expressions.py
+	python3 tests/explain_series_expressions.py
 	python3 tests/btree_analyze.py
 	python3 tests/scan_filter_order.py
 	python3 tests/values_subqueries.py
