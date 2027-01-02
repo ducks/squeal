@@ -433,6 +433,7 @@ test-numeric-ranges:
 	python3 tests/window_set_output.py
 	python3 tests/unordered_windows.py
 	python3 tests/unnest_operators.py
+	python3 tests/unnest_catalog.py
 	python3 tests/constant_set_order.py
 	python3 tests/distinct_set_output.py
 	python3 tests/distinct_set_keys.py
