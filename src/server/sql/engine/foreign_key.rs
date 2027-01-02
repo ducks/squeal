@@ -3,6 +3,7 @@ use super::*;
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Key<'a> {
     Integer(i64),
+    Text(&'a str),
     Enum(&'a crate::sql::enums::EnumValue),
 }
 
@@ -10,6 +11,7 @@ impl std::fmt::Display for Key<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Integer(n) => write!(f, "{n}"),
+            Self::Text(s) => f.write_str(s),
             Self::Enum(e) => f.write_str(&e.label),
         }
     }
@@ -19,6 +21,7 @@ pub(super) fn key(value: &Value) -> Result<Option<Key<'_>>> {
     match value {
         Value::Null => Ok(None),
         Value::Integer(n) => Ok(Some(Key::Integer(*n))),
+        Value::Text(s) => Ok(Some(Key::Text(s))),
         Value::Enum(e) => Ok(Some(Key::Enum(e))),
         _ => Err(limit("invalid foreign key value")),
     }
@@ -252,7 +255,7 @@ pub(super) fn validate_metadata(catalog: &Catalog) -> Result<()> {
                 .ok_or_else(|| limit("invalid referenced column"))?;
             let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
             if !(integer(source.ty) && integer(referenced.ty)
-                || matches!(source.ty, Type::Enum(_)) && source.ty == referenced.ty)
+                || matches!(source.ty, Type::Enum(_) | Type::Text) && source.ty == referenced.ty)
             {
                 let name = |ty: Type| match ty {
                     Type::Enum(oid) => catalog
