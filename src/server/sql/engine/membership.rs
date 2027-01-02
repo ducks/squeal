@@ -596,6 +596,77 @@ impl<'a> Inputs<'a> {
         Ok(Value::Bool(values.contains(key)))
     }
 
+    fn row_test(
+        &self,
+        slot: usize,
+        fields: Vec<(Type, Value)>,
+        negate: bool,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        let key = fields.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
+        // A slot belongs to one predicate. Materialize tuple keys in the
+        // same bounded store as EXISTS, retaining nulls for unknown results.
+        let values = self
+            .exists
+            .get(slot)
+            .ok_or_else(|| SqlError::new("XX000", "invalid row membership slot"))?
+            .get_or_init(|| {
+                let mut rows = BTreeSet::new();
+                let mut count = 0;
+                self.plans[slot].visit_rows(parameters, context, &mut |row| {
+                    count += 1;
+                    if count > MAX_ROWS {
+                        return Err(limit("membership input row limit exceeded"));
+                    }
+                    if row.len() != key.len() {
+                        return Err(SqlError::new("XX000", "invalid membership row"));
+                    }
+                    if !rows.contains(row) {
+                        let bytes = 64
+                            + row
+                                .iter()
+                                .map(|v| v.bytes() + std::mem::size_of::<Value>())
+                                .sum::<usize>();
+                        if self
+                            .bytes
+                            .as_ref()
+                            .unwrap()
+                            .fetch_add(bytes, Ordering::Relaxed)
+                            + bytes
+                            > MAX_BYTES
+                        {
+                            return Err(limit("membership memory limit exceeded"));
+                        }
+                        rows.insert(row.to_vec());
+                    }
+                    Ok(true)
+                })?;
+                Ok(rows)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if !key.contains(&Value::Null) && values.contains(&key) {
+            return Ok(Value::Bool(!negate));
+        }
+        // With no exact match, a row containing no definitely unequal
+        // pair makes the result unknown for both IN and NOT IN.
+        for row in values {
+            context.check_timeout()?;
+            if self.scalar_pairs.fetch_add(1, Ordering::Relaxed) >= MAX_TABLE_ROWS {
+                return Err(limit("row membership comparison limit exceeded"));
+            }
+            if row
+                .iter()
+                .zip(&key)
+                .all(|(a, b)| *a == Value::Null || *b == Value::Null || a == b)
+            {
+                return Ok(Value::Null);
+            }
+        }
+        Ok(Value::Bool(negate))
+    }
+
     pub(in super::super) fn test(
         &self,
         slot: usize,
@@ -604,6 +675,9 @@ impl<'a> Inputs<'a> {
         parameters: &[Value],
         context: EvaluationContext,
     ) -> Result<Value> {
+        if let Value::Record(record) = value {
+            return self.row_test(slot, record.into_fields(), negate, parameters, context);
+        }
         let cell = self
             .sets
             .get(slot)

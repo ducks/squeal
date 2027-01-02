@@ -2750,7 +2750,12 @@ impl Parser<'_> {
         }
     }
     fn in_subquery(&mut self, left: Expr, operator_position: usize, negated: bool) -> Result<Expr> {
-        let query = self.nested_select()?;
+        let query = if self.eat("values") {
+            self.values_query(false)?
+        } else {
+            self.expect("select")?;
+            self.nested_select()?
+        };
         self.expect(")")?;
         let plans = self
             .memberships
@@ -2940,7 +2945,7 @@ impl Parser<'_> {
                 }
                 self.expect("in")?;
                 self.expect("(")?;
-                if self.eat("select") {
+                if self.is("select") || self.is("values") {
                     left = self.in_subquery(left, operator_position, negated)?;
                     continue;
                 }
