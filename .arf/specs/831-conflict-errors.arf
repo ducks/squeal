@@ -1,0 +1,15 @@
+what = "Reject missing UPDATE arbiters and invalid SET and RETURNING qualifications precisely."
+why = "PostgreSQL reports the inaccessible excluded row separately from absent relations."
+how = "Use action type, visible target and source positions when reporting invalid conflict syntax or scope."
+backup = "Keep unsupported targets explicit."
+[context]
+id = "831-conflict-errors"
+status = "complete"
+branch = "feat/conflict-errors-831"
+depends_on = ["798-conflict-binding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/analyze.c"]
+acceptance = ["Compare SQLSTATE, detail, hint and cursor with the pin."]
+validation = ["python3 tests/conflict_binding.py","make lint"]
+evidence = ["docs/CONFLICT-ERRORS.md"]

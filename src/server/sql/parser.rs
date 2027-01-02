@@ -5170,7 +5170,7 @@ impl Parser<'_> {
         })
     }
 
-    fn assignments(&mut self) -> Result<Assignments> {
+    fn assignments(&mut self, target: &str, alias: Option<&str>) -> Result<Assignments> {
         let mut assignments = Vec::new();
         loop {
             if assignments.len() == 128 {
@@ -5229,6 +5229,14 @@ impl Parser<'_> {
                 }
             } else {
                 let column = self.identifier()?;
+                if self.is(".") && column == alias.unwrap_or(target) {
+                    return Err(SqlError::new(
+                        "42703",
+                        format!(r#"column "{column}" of relation "{target}" does not exist"#),
+                    )
+                    .hint("SET target columns cannot be qualified with the relation name.")
+                    .at(self.tokens[self.cursor - 1].position));
+                }
                 self.expect("=")?;
                 let value = self.expr(0)?;
                 value.require_scalar("UPDATE")?;
@@ -5246,12 +5254,21 @@ impl Parser<'_> {
         self.eat("where").then(|| self.expr(0)).transpose()
     }
 
-    fn conflict(&mut self, alias: Option<&str>) -> Result<Option<Box<Conflict>>> {
+    fn conflict(&mut self, target: &str, alias: Option<&str>) -> Result<Option<Box<Conflict>>> {
         if !self.eat("on") {
             return Ok(None);
         }
+        let position = self.tokens[self.cursor - 1].position;
         self.expect("conflict")?;
         if self.eat("do") {
+            if self.is("update") {
+                return Err(SqlError::new(
+                    "42601",
+                    "ON CONFLICT DO UPDATE requires inference specification or constraint name",
+                )
+                .hint("For example, ON CONFLICT (column_name).")
+                .at(position));
+            }
             self.expect("nothing")?;
             return Ok(Some(Box::new(Conflict::Nothing(alias.map(str::to_owned)))));
         }
@@ -5274,7 +5291,7 @@ impl Parser<'_> {
         }
         self.expect("update")?;
         self.expect("set")?;
-        let assignments = self.assignments()?;
+        let assignments = self.assignments(target, alias)?;
         let filter = self.mutation_filter()?;
         Ok(Some(Box::new(Conflict::Update(
             keys,
@@ -5327,7 +5344,12 @@ impl Parser<'_> {
         Ok(keys)
     }
 
-    fn returning(&mut self, target: &str, alias: Option<&str>) -> Result<Vec<InsertReturn>> {
+    fn returning(
+        &mut self,
+        target: &str,
+        alias: Option<&str>,
+        conflict: Option<&Conflict>,
+    ) -> Result<Vec<InsertReturn>> {
         self.returning_columns(|parser| {
             if parser.eat("*") {
                 return Ok(InsertReturn::All);
@@ -5354,7 +5376,10 @@ impl Parser<'_> {
             let qualified = parser.eat(".");
             let field = if qualified {
                 if column != alias.unwrap_or(target) {
-                    let error = if column == target {
+                    let error = if column == "excluded" && matches!(conflict,Some(Conflict::Update(..))) {
+                        SqlError::new("42P01",r#"invalid reference to FROM-clause entry for table "excluded""#)
+                        .detail(r#"There is an entry for table "excluded", but it cannot be referenced from this part of the query."#)
+                    } else if column == target {
                         SqlError::new(
                             "42P01",
                             format!(
@@ -5703,7 +5728,7 @@ impl Parser<'_> {
         };
         self.expect("set")?;
         self.memberships = Some(Vec::new());
-        let assignments = self.assignments()?;
+        let assignments = self.assignments(&name.name, alias.as_deref())?;
         let from = self
             .eat("from")
             .then(|| self.joined_source(0))
@@ -8961,7 +8986,7 @@ impl Parser<'_> {
                     name,
                     columns,
                     vec![vec![]],
-                    self.returning(&target, alias.as_deref())?,
+                    self.returning(&target, alias.as_deref(), None)?,
                     None,
                     Vec::new(),
                 ));
@@ -8978,7 +9003,7 @@ impl Parser<'_> {
                     self.select()?
                 };
                 let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
-                let conflict = self.conflict(alias.as_deref())?;
+                let conflict = self.conflict(&target, alias.as_deref())?;
                 if !select.sources.is_empty()
                     || select.filter.is_some()
                     || !select.unions.is_empty()
@@ -9003,7 +9028,7 @@ impl Parser<'_> {
                         name,
                         columns,
                         Box::new(select),
-                        self.returning(&target, alias.as_deref())?,
+                        self.returning(&target, alias.as_deref(), conflict.as_deref())?,
                         conflict,
                     ));
                 }
@@ -9018,7 +9043,7 @@ impl Parser<'_> {
                     name,
                     columns,
                     vec![row],
-                    self.returning(&target, alias.as_deref())?,
+                    self.returning(&target, alias.as_deref(), conflict.as_deref())?,
                     conflict,
                     queries,
                 ));
@@ -9069,7 +9094,7 @@ impl Parser<'_> {
                 return Err(self.syntax());
             }
             let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
-            let conflict = self.conflict(alias.as_deref())?;
+            let conflict = self.conflict(&target, alias.as_deref())?;
             if let Some(func) = rows.iter().flatten().find(|expr| expr.returns_set()) {
                 if rows.len() != 1 {
                     func.require_scalar("VALUES")?;
@@ -9085,7 +9110,7 @@ impl Parser<'_> {
                     name,
                     columns,
                     Box::new(select),
-                    self.returning(&target, alias.as_deref())?,
+                    self.returning(&target, alias.as_deref(), conflict.as_deref())?,
                     conflict,
                 ));
             }
@@ -9093,7 +9118,7 @@ impl Parser<'_> {
                 name,
                 columns,
                 rows,
-                self.returning(&target, alias.as_deref())?,
+                self.returning(&target, alias.as_deref(), conflict.as_deref())?,
                 conflict,
                 queries,
             ));
