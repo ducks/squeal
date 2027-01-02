@@ -319,6 +319,7 @@ test-sql:
 
 test-transactions:
 	cargo build --bin squeal
+	python3 tests/transaction_isolation.py
 	python3 tests/transactions.py
 
 .PHONY: test-legacy-halfvec

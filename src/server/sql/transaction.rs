@@ -356,6 +356,7 @@ struct Savepoint {
 
 type ReadLocks = std::collections::BTreeSet<(u32, Option<(u32, u16)>)>;
 struct Transaction {
+    isolation: parser::Isolation,
     reads: Option<ReadLocks>,
     identity: super::txid::Transaction,
     held: advisory::Held,
@@ -626,7 +627,7 @@ impl Session {
         if (named || sql.contains('.'))
             && !matches!(
                 statement,
-                Statement::Begin
+                Statement::Begin(..)
                     | Statement::Commit
                     | Statement::Rollback
                     | Statement::RollbackTo(_)
@@ -696,6 +697,9 @@ impl Session {
 
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         let mut context = self.settings.evaluation_context();
+        if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &self.ownership {
+            context.isolation = tx.isolation;
+        }
         context.backend_pid = self.endpoint.id;
         context.statement_deadline = self.statement_deadline;
         context.statement_timestamp = self.message_time.map(super::clock::MessageTime::micros);
@@ -1174,6 +1178,7 @@ impl Session {
         let working = committed.catalog.clone();
         self.settings.begin();
         self.ownership = Ownership::Implicit(Transaction {
+            isolation: parser::Isolation::default(),
             reads: None,
             identity: super::txid::Transaction::for_session(&self.random),
             held: Default::default(),
@@ -2130,10 +2135,10 @@ impl Session {
                 return Ok((output, None));
             }
         }
-        if matches!(statement, Statement::Begin | Statement::Serializable) {
+        if let Statement::Begin(mode, tag) = statement {
             if matches!(self.ownership, Ownership::Explicit(_)) {
                 return Ok((
-                    Output::command("BEGIN"),
+                    Output::command(tag),
                     self.settings.warning(SqlError::new(
                         "25001",
                         "there is already a transaction in progress",
@@ -2148,11 +2153,15 @@ impl Session {
             else {
                 unreachable!()
             };
-            if matches!(statement, Statement::Serializable) {
+            // The transaction owns the database lock until it ends. No other
+            // session can publish a newer committed snapshot during the block.
+            // Only serializable transactions need predicate read tracking.
+            tx.isolation = mode;
+            if mode == parser::Isolation::Serializable {
                 tx.reads = Some(Default::default())
             }
             self.ownership = Ownership::Explicit(tx);
-            return Ok((Output::command("BEGIN"), None));
+            return Ok((Output::command(tag), None));
         }
         if let Statement::Drop(names, _) | Statement::Truncate(names, _) = &statement {
             let command = if matches!(statement, Statement::Drop(..)) {
@@ -2197,7 +2206,19 @@ impl Session {
                 }
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             }
-            let result = if self.role_setting(&command).await? {
+            let result = if let super::settings::SettingsCommand::Show { name } = &command
+                && name == "transaction_isolation"
+            {
+                let mut output = command_result(
+                    name.clone(),
+                    super::Type::Text,
+                    Some(super::Value::Text(
+                        self.evaluation_context().isolation.name().into(),
+                    )),
+                );
+                output.tag = "SHOW".into();
+                (output, None)
+            } else if self.role_setting(&command).await? {
                 (
                     Output::command(
                         if matches!(command, super::settings::SettingsCommand::Reset { .. }) {

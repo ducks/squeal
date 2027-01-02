@@ -108,8 +108,7 @@ impl Session {
                 | crate::sql::parser::Administration::RenameRole(..),
                 _,
             ) => true,
-            Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
-            | Analyze(_) => true,
+            Setting(_) | Begin(..) | Savepoint(_) | Release(_) | RollbackTo(_) | Analyze(_) => true,
             Call(name, args, _) => {
                 name.public_visible()
                     && args
