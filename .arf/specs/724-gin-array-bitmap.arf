@@ -1,0 +1,15 @@
+what = "Plan and execute array containment and overlap through GIN posting bitmaps."
+why = "Selective array predicates and forced bitmap access require actual index candidates, correct rechecks and truthful EXPLAIN."
+how = "Build tuple bitmaps by intersecting or unioning per-column posting sets, then recheck SQL conditions on original heap values."
+backup = "Use sequential scans for unsupported operators or expression keys."
+[context]
+id = "724-gin-array-bitmap"
+status = "complete"
+branch = "feat/gin-array-bitmap-724"
+depends_on = ["720-gin-array-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql","src/backend/access/gin/ginarrayproc.c"]
+acceptance = ["Compare GIN array scans, EXPLAIN, NULLs and empty arrays to PostgreSQL.","Rerun gin unchanged."]
+validation = ["python3 tests/gin_array_bitmap.py","make lint"]
+evidence = ["docs/GIN-ARRAY-BITMAP.md"]

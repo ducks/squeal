@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::{Arc, OnceLock, Weak};
 mod hash;
+mod scan;
 use crate::sql::array::Element;
 pub(super) use hash::{maintain, resolve};
 
