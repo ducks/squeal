@@ -75,7 +75,7 @@ impl Probe<'_> {
                     break;
                 }
             }
-        } else if let Some(Value::Scalar(Point, t)) = self.distance {
+        } else if let Some(point @ Value::Scalar(Point, t)) = self.distance {
             let p = spatial::coordinates(t)?;
             let region = if table.columns[self.index.column].ty == POINT
                 && self.op == "<@"
@@ -85,7 +85,34 @@ impl Probe<'_> {
             } else {
                 None
             };
-            tree.nearest(p, region, self.op == "<->", &mut visit)?;
+
+            let exact = |pos: usize| -> Result<Option<Float8>> {
+                // Rectangles conservatively bound the page distance. For
+                // lossy keys re-evaluate the actual shape before enqueueing.
+                if !matches!(
+                    table.columns[self.index.column].ty,
+                    Type::Scalar(Circle | Polygon)
+                ) {
+                    return Ok(None);
+                }
+                let value = &table.rows[pos][self.index.column];
+                let distance = match value {
+                    Value::Scalar(Circle, _) => {
+                        crate::sql::geometry::circle::spatial("<->", value.clone(), point.clone())?
+                    }
+                    Value::Scalar(Polygon, _) => crate::sql::geometry::polygon::evaluate(
+                        "<->",
+                        value.clone(),
+                        point.clone(),
+                    )?,
+                    _ => return Ok(None),
+                };
+                let Value::Float8(distance) = distance else {
+                    return Err(limit("invalid geometric distance"));
+                };
+                Ok(Some(distance))
+            };
+            tree.nearest(p, region, self.op == "<->", exact, &mut visit)?;
         } else if self.op == "IS NOT NULL" {
             for &pos in &tree.slots {
                 if !visit(pos, false)? {
@@ -117,6 +144,7 @@ impl Tree {
         p: [f64; 2],
         region: Option<Rect>,
         include_nulls: bool,
+        exact: impl Fn(usize) -> Result<Option<Float8>>,
         emit: &mut dyn FnMut(usize, bool) -> Result<bool>,
     ) -> Result<bool> {
         let distance = |[lo, hi]: Rect| {
@@ -144,6 +172,10 @@ impl Tree {
                 }
             } else if level == 1 {
                 for &pos in self.slots.iter().skip(i * self.fanout).take(self.fanout) {
+                    if let Some(d) = exact(pos)? {
+                        queue.push(Some(d), 0, pos);
+                        continue;
+                    }
                     let rect = self.keys[pos];
                     if region.is_none_or(|bounds| {
                         crate::sql::geometry::polygon::relation("<@", rect, bounds)

@@ -269,7 +269,11 @@ fn simple(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
         Kind::GeometryProperty(
-            crate::sql::geometry::Property::Circle(crate::sql::functions::Function::CircleArea)
+            crate::sql::geometry::Property::Circle(
+                crate::sql::functions::Function::CircleArea
+                | crate::sql::functions::Function::CircleCenter
+                | crate::sql::functions::Function::Radius,
+            )
             | crate::sql::geometry::Property::Center,
             arg,
         ) => simple(arg),
@@ -283,6 +287,7 @@ fn simple(expr: &Bound) -> bool {
             simple(a) && simple(b)
         }
         Kind::Is(arg, None, _) => simple(arg),
+        Kind::FloatMath(crate::sql::float_math::Op::Round, args) => args.iter().all(simple),
         Kind::Similar(args) if expr.ty == Type::Bool => args.iter().all(simple),
         // Zone conversion can be evaluated as a row filter. Only a bare
         // column comparison qualifies as an ordinary index bound below.

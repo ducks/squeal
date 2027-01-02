@@ -550,7 +550,12 @@ impl<'a> Probe<'a> {
             return None;
         }
         let index = table.gist_indexes.iter().find(|i| {
-            i.column == *column && (i.partitioned || matches!(left.ty, POINT | spatial::BOX))
+            i.column == *column
+                && (i.partitioned
+                    || matches!(
+                        left.ty,
+                        POINT | spatial::BOX | Type::Scalar(Circle | Polygon)
+                    ))
         })?;
         let mut probe = if let Some(condition) = condition {
             let p = Self::resolve(table, condition)?;
