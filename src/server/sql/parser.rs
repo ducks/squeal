@@ -689,6 +689,7 @@ pub struct CheckDefinition {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub method: Option<Box<str>>,
     pub base_modifiers: Vec<(String, i32)>,
     pub compression: Vec<(String, String)>,
     pub local_not_null: Vec<String>,
@@ -761,6 +762,7 @@ pub enum Materialize {
 }
 #[derive(Clone, Debug)]
 pub struct Ctas {
+    pub method: Option<Box<str>>,
     pub on_commit: Option<OnCommit>,
     pub reloptions: Vec<(String, String)>,
     pub data: bool,
@@ -771,6 +773,7 @@ impl Ctas {
     pub fn new(data: bool, if_not_exists: bool) -> Self {
         Self {
             data,
+            method: None,
             on_commit: None,
             if_not_exists,
             reloptions: Vec::new(),
@@ -9335,7 +9338,13 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
-            if !aliases.is_empty() || self.is("as") || self.is("with") || self.is("on") {
+            if !aliases.is_empty()
+                || self.is("as")
+                || self.is("with")
+                || self.is("on")
+                || self.is("using")
+            {
+                let method = self.table_method()?;
                 let reloptions = if self.eat("with") {
                     self.relation_options(false, true)?
                 } else {
@@ -9359,6 +9368,7 @@ impl Parser<'_> {
                             name,
                             aliases,
                             Ctas {
+                                method,
                                 reloptions,
                                 on_commit,
                                 ..Ctas::new(data, if_not_exists)
@@ -9386,6 +9396,7 @@ impl Parser<'_> {
                     aliases,
                     Box::new(query),
                     Ctas {
+                        method,
                         reloptions,
                         on_commit,
                         ..Ctas::new(with_data, if_not_exists)
@@ -9830,6 +9841,9 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
+            if !self.is("partition") {
+                options.method = self.table_method()?;
+            }
             if self.eat("with") {
                 options.reloptions = self.relation_options(false, true)?;
             } else if self.eat("without") {
@@ -9911,6 +9925,9 @@ impl Parser<'_> {
                         "unsupported partitioned table options",
                     ));
                 }
+            }
+            if !options.range_keys.is_empty() {
+                options.method = self.table_method()?;
             }
             options.on_commit = self.on_commit(&name)?;
             options.space = if self.eat("tablespace") {
@@ -10471,6 +10488,13 @@ impl Parser<'_> {
             self.expect(",")?;
         }
     }
+    fn table_method(&mut self) -> Result<Option<Box<str>>> {
+        if self.eat("using") {
+            Ok(Some(self.identifier()?.into_boxed_str()))
+        } else {
+            Ok(None)
+        }
+    }
     fn partition_tail(&mut self, options: &mut CreateOptions) -> Result<()> {
         if self.eat("partition") {
             self.expect("by")?;
@@ -10485,6 +10509,7 @@ impl Parser<'_> {
             options.range_keys.push(self.identifier()?);
             self.expect(")")?;
         }
+        options.method = self.table_method()?;
         options.reloptions = self.partition_storage()?;
         Ok(())
     }
