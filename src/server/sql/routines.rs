@@ -890,6 +890,7 @@ impl Signature {
                 parser::function::ScalarBody {
                     value: expr,
                     execute_into: false,
+                    discard: None,
                     notice: None,
                 },
                 Some(fold),
@@ -910,6 +911,7 @@ impl Signature {
                 columns,
                 parser::function::ScalarBody {
                     execute_into: false,
+                    discard: None,
                     value: parser::Expr {
                         position: 1,
                         kind: parser::ExprKind::Row(fields),
@@ -926,6 +928,7 @@ impl Signature {
             columns,
             parser::function::ScalarBody {
                 execute_into: false,
+                discard: None,
                 value: expr,
                 notice: None,
             },
@@ -953,6 +956,7 @@ impl Signature {
                     block: Some(block),
                     value,
                     execute_into: false,
+                    discard: None,
                     notice: None,
                 });
             }
@@ -963,6 +967,7 @@ impl Signature {
                     fold: None,
                     block: None,
                     execute_into: false,
+                    discard: None,
                     notice: None,
                     value: Bound {
                         ty: Type::Void,
@@ -999,6 +1004,7 @@ impl Signature {
                 fold: None,
                 block: None,
                 execute_into: false,
+                discard: None,
                 notice: None,
                 value: Bound {
                     ty: Type::Void,
@@ -1084,6 +1090,10 @@ impl Signature {
             fold,
             block: None,
             execute_into: body.execute_into,
+            discard: body
+                .discard
+                .map(|expr| bind::bind(&expr, &[]).map(Box::new))
+                .transpose()?,
             value: bind::coerce(bound, self.result)?,
             notice,
         })
@@ -1095,6 +1105,7 @@ struct ScalarProgram {
     fold: Option<Box<subscript_fold::Plan>>,
     block: Option<parser::scalar_block::Block>,
     execute_into: bool,
+    discard: Option<Box<Bound>>,
     notice: Option<(String, Bound)>,
     value: Bound,
 }
@@ -1622,6 +1633,10 @@ impl Call {
             if let Some(tx) = context.txid {
                 tx.notice(&template.replacen('%', text, 1))?;
             }
+        }
+        if let Some(discard) = &program.discard {
+            context.check_timeout()?;
+            bind::evaluate(discard, &[], &[], context)?;
         }
         if !program.execute_into {
             return bind::evaluate(&program.value, values, values, context);

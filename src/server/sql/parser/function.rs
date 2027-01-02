@@ -543,6 +543,7 @@ impl Parser<'_> {
 // the local assignment to its declared cast and return that value once.
 pub(in crate::sql) struct ScalarBody {
     pub execute_into: bool,
+    pub discard: Option<Expr>,
     pub value: Expr,
     pub notice: Option<(String, Expr)>,
 }
@@ -657,7 +658,18 @@ pub(in crate::sql) fn scalar_body(
     } else {
         None
     };
-    if parser.eat("execute") {
+    let discard = if local.is_none() && notice.is_none() && parser.eat("execute") {
+        let command = parser.string_literal()?;
+        parser.expect(";")?;
+        Some(discard_select(
+            &command,
+            crate::sql::SearchPath::Public,
+            true,
+        )?)
+    } else {
+        None
+    };
+    if discard.is_none() && parser.eat("execute") {
         let Some((name, Type::Text)) = local else {
             return Err(unsupported());
         };
@@ -695,6 +707,7 @@ pub(in crate::sql) fn scalar_body(
             value,
             notice: None,
             execute_into: true,
+            discard: None,
         });
     }
     let result = if let Some((name, ty)) = local {
@@ -750,6 +763,7 @@ pub(in crate::sql) fn scalar_body(
     }
     Ok(ScalarBody {
         execute_into: false,
+        discard,
         value: result,
         notice,
     })
@@ -878,6 +892,10 @@ pub(in crate::sql) fn perform_handler(
 
 /// Parse a source-free scalar SELECT, never a command or a statement batch.
 pub(in crate::sql) fn dynamic_select(source: &str, path: crate::sql::SearchPath) -> Result<Expr> {
+    discard_select(source, path, false)
+}
+
+fn discard_select(source: &str, path: crate::sql::SearchPath, discard: bool) -> Result<Expr> {
     let unsupported = || SqlError::new("0A000", "EXECUTE requires one supported scalar SELECT");
     if source.len() > 16384 {
         return Err(SqlError::new("54000", "dynamic expression limit exceeded"));
@@ -929,6 +947,15 @@ pub(in crate::sql) fn dynamic_select(source: &str, path: crate::sql::SearchPath)
             }
             _ => false,
         }
+    }
+    // A discarded transaction ID still assigns the caller's transaction.
+    // Only permit the direct zero-argument built-in behind this guard.
+    if discard
+        && matches!(&expr.kind, ExprKind::Call(name, args)
+        if args.is_empty() && matches!(crate::sql::txid::Function::named(name),
+            Some(crate::sql::txid::Function::Current | crate::sql::txid::Function::Assigned)))
+    {
+        return Ok(expr);
     }
     if !allowed(&expr, 0) {
         return Err(unsupported());
