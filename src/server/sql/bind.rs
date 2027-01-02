@@ -1305,11 +1305,16 @@ pub(super) fn comparison(
             ));
         }
     };
-    // PostgreSQL has cross-width comparison operators. All integer
-    // widths already share Value::Integer, so keep explicit casts visible.
-    let integer_pair = [a.ty, b.ty]
-        .into_iter()
-        .all(|ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8));
+    // Preserve typed integer constants for cross-width comparisons.
+    // Two variable expressions still need a common join key type.
+    let constant = |e: &Bound| {
+        matches!(e.kind, Kind::Literal(Value::Integer(_)))
+            || matches!(&e.kind,Kind::Cast(inner,_) if matches!(inner.kind,Kind::Literal(Value::Integer(_))))
+    };
+    let integer_pair = (constant(&a) || constant(&b))
+        && [a.ty, b.ty]
+            .into_iter()
+            .all(|ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8));
     if !mixed_datetime(a.ty, b.ty) && !integer_pair {
         a = coerce_with_context(a, target, context)?;
         b = coerce_with_context(b, target, context)?;

@@ -18,10 +18,13 @@ def observe(port, restart=False):
             results.append((sql, rows(events)))
 
         if not restart:
+            check("CREATE TABLE wider (n bigint)")
+            check("INSERT INTO wider SELECT i FROM generate_series(1,150) t(i)")
             check("CREATE TABLE probes (bucket int, n int, payload text)")
             check("INSERT INTO probes SELECT i%1000,i,repeat('a',64) FROM generate_series(1,10000) t(i)")
             check("CREATE INDEX probe_idx ON probes(bucket,n)")
             check("VACUUM ANALYZE probes")
+        check("SELECT count(*) FROM probes p JOIN wider w ON p.n=w.n AND p.n>42")
         for condition in ("bucket = 14 AND (n = 1 OR n = 14 OR n = 5 OR n IS NULL)",
                           "bucket = 14 AND (n = 3::int2 OR n = 14::int8 OR n = 2::int8)",
                           "bucket = 14 AND (n = 3::int2 OR n::int2 = 14::int8 OR n = 2::int8)",
