@@ -1712,6 +1712,19 @@ fn bind_scalar(
                             kind: Kind::Column(index),
                         })
                         .collect();
+                    let fields = if !fields.is_empty() && !context.conflict_order.is_empty() {
+                        context
+                            .conflict_order
+                            .iter()
+                            .map(|&slot| {
+                                fields.get(slot).cloned().ok_or_else(|| {
+                                    SqlError::new("XX000", "invalid routed conflict record layout")
+                                })
+                            })
+                            .collect::<Result<Vec<_>>>()?
+                    } else {
+                        fields
+                    };
                     if let ExprKind::ExpandedField(_, index, width) = expr.kind {
                         if fields.len() != width {
                             return Err(SqlError::new(

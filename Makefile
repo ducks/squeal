@@ -512,6 +512,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/trigger_query_loop.py
 	python3 tests/unique_only.py
 	python3 tests/replace_column.py
+	python3 tests/conflict_layout.py
 	python3 tests/unique_attach.py
 	python3 tests/integer_list.py
 	python3 tests/unique_partition.py
