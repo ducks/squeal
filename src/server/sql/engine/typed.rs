@@ -139,7 +139,8 @@ impl Catalog {
         }
         for (oid, fields) in &registry.base.composites {
             if !registry.definitions.contains_key(oid) && !rows.contains(oid)
-                || !(1..=128).contains(&fields.len())
+                || fields.len() > 128
+                || (fields.is_empty() && rows.contains(oid))
                 || fields
                     .iter()
                     .map(|(name, _)| name)
