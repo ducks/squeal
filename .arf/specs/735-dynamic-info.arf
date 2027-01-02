@@ -1,0 +1,15 @@
+what = "Preserve RAISE INFO severity after dynamic SQL in anonymous blocks."
+why = "The expanded dynamic SELECT path rejected INFO in the create_operator regression."
+how = "Represent message severity explicitly and propagate INFO, NOTICE and WARNING on the wire."
+backup = "Reject unsupported severities and formats."
+[context]
+id = "735-dynamic-info"
+status = "complete"
+branch = "feat/dynamic-info-735"
+depends_on = ["682-dynamic-select"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_operator.sql","src/pl/plpgsql/src/pl_exec.c"]
+acceptance = ["Compare protocol severity for dynamic scalar results.", "Rerun unchanged create_operator."]
+validation = ["python3 tests/dynamic_select.py","make lint"]
+evidence = ["docs/DYNAMIC-INFO.md"]

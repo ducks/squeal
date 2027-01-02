@@ -15,9 +15,12 @@ def observe(port, restart=False):
         def check(sql, code=None):
             events = query(client, sql)
             assert error_code(events) == code, (sql, events)
-            details = [(e['fields']['M'], e['fields'].get('D')) for e in events if e['tag'] in ('N','E')]
+            details = [(e['fields']['S'], e['fields']['C'], e['fields']['M'], e['fields'].get('D')) for e in events if e['tag'] in ('N','E')]
             results.append((sql, rows(events), details))
 
+        check("DO $$ DECLARE good boolean; BEGIN EXECUTE 'SELECT 2 <> 1' INTO good; "
+              "RAISE INFO 'computed %',good; RAISE WARNING 'warning %',good; "
+              "RAISE NOTICE 'done'; END $$")
         if not restart:
             check("CREATE TABLE history (a int)")
             check("INSERT INTO history VALUES (2),(1),(4)")
