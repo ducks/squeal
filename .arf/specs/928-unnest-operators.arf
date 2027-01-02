@@ -1,0 +1,15 @@
+what = "Persist polymorphic prefix operators implemented by array unnest."
+why = "Set-returning operators participate in projection expansion and must resolve through the catalog."
+how = "Register the known anyarray signature and bind visible unary operators to an array expansion with a column label."
+backup = "Decline unknown and non-array arguments."
+[context]
+id = "928-unnest-operators"
+status = "complete"
+branch = "feat/unnest-operators-928"
+depends_on = ["927-constant-set-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/parser/parse_oper.c"]
+acceptance = ["Compare DDL, array expansion, aliases, repeated use, drop and recovery.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/unnest_operators.py","make lint"]
+evidence = ["docs/UNNEST-OPERATORS.md"]

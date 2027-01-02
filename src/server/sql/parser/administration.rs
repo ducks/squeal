@@ -457,6 +457,9 @@ impl Parser<'_> {
                 .is_some();
         if !bigint
             && (!create && !domain_equality
+                || left == Type::Unknown
+                    && right == Type::AnyArray
+                    && function.as_ref().is_some_and(|f| f.name == "unnest")
                 || (matches!(symbol.as_str(), "=" | "<>")
                     && matches!(left, Type::Base(_))
                     && left == right)
