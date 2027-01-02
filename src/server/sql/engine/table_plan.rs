@@ -372,10 +372,12 @@ fn simple(expr: &Bound) -> bool {
         Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
         Kind::In(list) => ordered::membership(list),
         Kind::Cast(arg, _)
-            if (expr.ty.is_numeric() && arg.ty.is_numeric())
-                || (expr.ty.base_type() == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
-                    && (arg.ty.base_type() == expr.ty.base_type()
-                        || arg.ty.string_cast_type() == Type::Text)) =>
+            if ([expr.ty, arg.ty].into_iter().all(|ty| {
+                ty.is_numeric() || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8)
+            })) || (expr.ty.base_type()
+                == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
+                && (arg.ty.base_type() == expr.ty.base_type()
+                    || arg.ty.string_cast_type() == Type::Text)) =>
         {
             simple(arg)
         }
@@ -901,7 +903,14 @@ impl<'a> Plan<'a> {
                 return Some(plan);
             }
             plan.disabled = false;
-            plan.bitmap = !scans.indexscan || unordered_range && scans.bitmapscan;
+            let residual_or = order.is_none()
+                && best == 4
+                && matches!(index.access,Access::Ordinary(def) if def.columns.len()>1)
+                && plan
+                    .filters
+                    .iter()
+                    .any(|term| matches!(&term.kind,Kind::Binary(op,_,_) if op=="or"));
+            plan.bitmap = !scans.indexscan || (unordered_range || residual_or) && scans.bitmapscan;
             plan.direction = order
                 .filter(|_| !plan.bitmap && !matches!(index.access, Access::Hash(_)))
                 .filter(|(slot, _)| *slot == index.column)

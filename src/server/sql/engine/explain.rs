@@ -417,6 +417,23 @@ pub(super) fn typed_expression(
                 text
             }
         }
+        Kind::Literal(Value::Numeric(n)) => format!("'{}'::numeric", n.output()),
+        Kind::Cast(inner, _)
+            if matches!(inner.kind, Kind::Literal(Value::Integer(_)))
+                && matches!(
+                    expr.ty,
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric
+                ) =>
+        {
+            match bind::evaluate(expr, &[], &[], context)? {
+                Value::Integer(n) => partition_constraint::integer(n, expr.ty),
+                Value::Numeric(n) => format!("'{}'::numeric", n.output()),
+                _ => return Err(unsupported()),
+            }
+        }
+        Kind::Literal(Value::Integer(n)) if matches!(expr.ty, Type::Int2 | Type::Int8) => {
+            partition_constraint::integer(*n, expr.ty)
+        }
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
             let name = &context
