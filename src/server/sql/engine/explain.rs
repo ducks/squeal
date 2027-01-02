@@ -138,6 +138,9 @@ pub(super) fn plan(
     verbose: bool,
 ) -> Result<Output> {
     if verbose {
+        if let Some(plan) = project_set::explain(query, context)? {
+            return Ok(plan);
+        }
         if let Some(count) = distinct_count::Plan::build(query, context.scans.hashagg) {
             return Ok(count.explain());
         }
@@ -285,6 +288,7 @@ pub(super) fn typed_expression(
 ) -> Result<String> {
     let render = |e| typed_expression(e, sources, qualify, context);
     Ok(match &expr.kind {
+        Kind::Random => "random()".into(),
         Kind::Column(i) => {
             let col = sources
                 .iter()

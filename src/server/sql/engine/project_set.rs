@@ -130,3 +130,139 @@ impl<'a> Ordered<'a> {
         Ok(())
     }
 }
+
+pub(super) fn explain(
+    query: &PreparedSelect<'_>,
+    context: EvaluationContext,
+) -> Result<Option<Output>> {
+    use crate::sql::regclass::quote;
+    use explain::{detail, node, unsupported};
+    let Some(SourcePlan {
+        kind: SourceKind::TableFunction(function),
+        ..
+    }) = query.plans.last()
+    else {
+        return Ok(None);
+    };
+    if function.target_widths.is_empty()
+        || function.target_widths.contains(&1)
+        || function.input_filter.is_some()
+        || query.distinct
+        || query.filter.is_some()
+    {
+        return Ok(None);
+    }
+    let ordered = Ordered::build(query, context.scans);
+    if ordered.is_none() && query.plans.len() != 1 {
+        return Ok(None);
+    }
+    let width = ordered.as_ref().map_or(0, |plan| plan.table.columns.len());
+    let mut targets = Vec::new();
+    let mut start = 0;
+    for &size in &function.target_widths {
+        let args = function.args[start..start + size]
+            .iter()
+            .map(|arg| explain::typed_expression(arg, &query.plans, false, context))
+            .collect::<Result<Vec<_>>>()?;
+        targets.push(format!("generate_series({})", args.join(", ")));
+        start += size;
+    }
+    let mut input = Vec::new();
+    let mut outputs = Vec::new();
+    let mut wrapped = Vec::new();
+    for expr in &query.projections {
+        let Kind::Column(slot) = expr.kind else {
+            return Err(unsupported());
+        };
+        if slot < width {
+            let column = quote(&query.plans[0].columns[slot].name);
+            if !input.contains(&column) {
+                input.push(column.clone());
+            }
+            outputs.push(column.clone());
+            wrapped.push(column);
+        } else {
+            let target = targets.get(slot - width).ok_or_else(unsupported)?;
+            outputs.push(target.clone());
+            wrapped.push(format!("({target})"));
+        }
+    }
+    if let Some(plan) = &ordered {
+        let column = quote(&plan.table.columns[plan.column].name);
+        if !input.contains(&column) {
+            input.push(column.clone());
+            outputs.push(column.clone());
+            wrapped.push(column);
+        }
+    }
+    let mut lines = Vec::new();
+    let mut depth = 0;
+    if query.count.is_some() || query.offset.is_some() {
+        node(&mut lines, depth, "Limit");
+        detail(&mut lines, depth, "Output", &wrapped.join(", "));
+        depth += 1;
+    }
+    if ordered.is_none() && !query.order.is_empty() {
+        let mut keys = Vec::new();
+        for (key, desc) in &query.order {
+            let Key::Output(i) = key else {
+                return Err(unsupported());
+            };
+            keys.push(format!(
+                "{}{}",
+                wrapped[*i],
+                if *desc { " DESC" } else { "" }
+            ));
+        }
+        node(&mut lines, depth, "Sort");
+        detail(&mut lines, depth, "Output", &wrapped.join(", "));
+        detail(&mut lines, depth, "Sort Key", &keys.join(", "));
+        depth += 1;
+    }
+    node(&mut lines, depth, "ProjectSet");
+    detail(&mut lines, depth, "Output", &outputs.join(", "));
+    depth += 1;
+    if let Some(plan) = ordered {
+        let SourceKind::Table(_, name) = &query.plans[0].kind else {
+            unreachable!()
+        };
+        let table = quote(name);
+        if let Some(index) = plan.index {
+            let direction = if plan.descending { " Backward" } else { "" };
+            node(
+                &mut lines,
+                depth,
+                &format!(
+                    "Index Scan{direction} using {} on public.{table}",
+                    quote(&index.name)
+                ),
+            );
+            let columns = plan
+                .table
+                .columns
+                .iter()
+                .map(|c| quote(&c.name))
+                .collect::<Vec<_>>();
+            detail(&mut lines, depth, "Output", &columns.join(", "));
+        } else {
+            node(&mut lines, depth, "Sort");
+            detail(&mut lines, depth, "Output", &input.join(", "));
+            let column = quote(&plan.table.columns[plan.column].name);
+            detail(
+                &mut lines,
+                depth,
+                "Sort Key",
+                &format!(
+                    "{table}.{column}{}",
+                    if plan.descending { " DESC" } else { "" }
+                ),
+            );
+            depth += 1;
+            node(&mut lines, depth, &format!("Seq Scan on public.{table}"));
+            detail(&mut lines, depth, "Output", &input.join(", "));
+        }
+    } else {
+        node(&mut lines, depth, "Result");
+    }
+    Ok(Some(explain::output(lines)))
+}
