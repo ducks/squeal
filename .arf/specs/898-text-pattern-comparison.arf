@@ -1,0 +1,15 @@
+what = "Compare text values with bytewise pattern operators."
+why = "Pattern B-tree bounds must compare text without blank padding or locale rules."
+how = "Bind unknown strings to text and evaluate strict comparisons on stored bytes."
+backup = "Reject incompatible operand types and preserve bpchar semantics."
+[context]
+id = "898-text-pattern-comparison"
+status = "complete"
+branch = "feat/text-pattern-comparison-898"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare text values with bytewise pattern operators.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/text_pattern_comparison.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/TEXT-PATTERN-COMPARISON.md"]

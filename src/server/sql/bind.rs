@@ -2097,6 +2097,16 @@ fn bind_scalar(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
+            } else if matches!(op.as_str(), "~<~" | "~>~" | "~<=~" | "~>=~")
+                && [a.ty, b.ty].into_iter().all(|ty| {
+                    matches!(
+                        ty,
+                        Type::Text | Type::Unknown | Type::Varchar(_) | Type::Collated(_)
+                    )
+                })
+            {
+                a = coerce_with_context(a, Type::Text, context)?;
+                b = coerce_with_context(b, Type::Text, context)?;
             } else if op == "~~"
                 && [a.ty, b.ty].contains(&Type::Bytea)
                 && [a.ty, b.ty]
