@@ -10,6 +10,7 @@ pub(super) struct Plan {
     pub(super) args: Vec<Bound>,
     pub(super) input_filter: Option<Bound>,
     width: usize,
+    pub(super) target_widths: Vec<usize>,
     setof: bool,
     pub(super) lateral: bool,
 }
@@ -239,6 +240,7 @@ pub(super) fn plan<'a>(
             dynamic,
             values,
             input_filter: None,
+            target_widths: Vec::new(),
             width,
             setof,
             args,
@@ -267,14 +269,28 @@ pub(super) fn element(ty: Type) -> Result<Type> {
 
 // Target-list functions run together after WHERE. Their output slots are
 // private to the projection, so they cannot leak into star expansion.
-pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Result<SourcePlan<'a>> {
+pub(super) fn targets<'a>(
+    targets: Vec<Vec<Bound>>,
+    input_filter: Option<Bound>,
+) -> Result<SourcePlan<'a>> {
     let mut columns = Vec::new();
-    for arg in &args {
+    let mut args = Vec::new();
+    let mut target_widths = Vec::new();
+    for target in targets {
+        // A single argument is an unnest input. Typed series always
+        // have two to four arguments, with the result type of the first.
+        let (name, ty) = if let [arg] = target.as_slice() {
+            ("unnest", element(arg.ty)?)
+        } else {
+            ("generate_series", target[0].ty)
+        };
         columns.push(Column {
             qualifier: None,
-            name: "unnest".into(),
-            ty: element(arg.ty)?,
+            name: name.into(),
+            ty,
         });
+        target_widths.push(target.len());
+        args.extend(target);
     }
     Ok(SourcePlan {
         columns,
@@ -282,7 +298,8 @@ pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Resu
             function: TableFunction::Unnest,
             dynamic: None,
             values: None,
-            width: args.len(),
+            width: target_widths.len(),
+            target_widths,
             args,
             lateral: true,
             setof: false,
@@ -291,8 +308,9 @@ pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Resu
     })
 }
 
-fn expand_arrays(
+fn expand_targets(
     args: &[Bound],
+    widths: &[usize],
     ordinality: bool,
     input: &[Value],
     parameters: &[Value],
@@ -300,45 +318,63 @@ fn expand_arrays(
 ) -> Result<Vec<Vec<Value>>> {
     let mut rows: Vec<Vec<Value>> = Vec::new();
     let mut bytes = 0;
-    for (i, arg) in args.iter().enumerate() {
-        let values = match bind::evaluate(arg, input, parameters, context)? {
-            Value::Null => Vec::new(),
-            Value::Array(array) => array.values,
-            Value::TsVector(v) => crate::sql::tsvector::edit::rows(v)
-                .into_iter()
-                .map(|row| {
-                    crate::sql::record::build(
-                        [
-                            Type::Text,
-                            Type::Array(crate::sql::array::Element::Int2),
-                            Type::Array(crate::sql::array::Element::Text),
-                        ]
-                        .into_iter()
-                        .zip(row)
-                        .map(Ok),
-                        context,
-                    )
-                })
-                .collect::<Result<_>>()?,
-            Value::Scalar(kind, text)
-                if crate::sql::discovery::vector_element(Type::Scalar(kind)).is_some() =>
-            {
-                crate::sql::discovery::vector_values(&text)?
+    let width = if widths.is_empty() {
+        args.len()
+    } else {
+        widths.len()
+    };
+    let mut start = 0;
+    for i in 0..width {
+        let size = widths.get(i).copied().unwrap_or(1);
+        let target = &args[start..start + size];
+        start += size;
+        let values = if let [arg] = target {
+            match bind::evaluate(arg, input, parameters, context)? {
+                Value::Null => Vec::new(),
+                Value::Array(array) => array.values,
+                Value::TsVector(v) => crate::sql::tsvector::edit::rows(v)
+                    .into_iter()
+                    .map(|row| {
+                        crate::sql::record::build(
+                            [
+                                Type::Text,
+                                Type::Array(crate::sql::array::Element::Int2),
+                                Type::Array(crate::sql::array::Element::Text),
+                            ]
+                            .into_iter()
+                            .zip(row)
+                            .map(Ok),
+                            context,
+                        )
+                    })
+                    .collect::<Result<_>>()?,
+                Value::Scalar(kind, text)
+                    if crate::sql::discovery::vector_element(Type::Scalar(kind)).is_some() =>
+                {
+                    crate::sql::discovery::vector_values(&text)?
+                }
+                value @ (Value::MultiRange(_) | Value::Int4MultiRange(_)) => {
+                    crate::sql::ranges::multirange::components(value)?
+                }
+                _ => return Err(SqlError::new("XX000", "invalid unnest input")),
             }
-            value @ (Value::MultiRange(_) | Value::Int4MultiRange(_)) => {
-                crate::sql::ranges::multirange::components(value)?
-            }
-            _ => return Err(SqlError::new("XX000", "invalid unnest input")),
+        } else {
+            let mut values = Vec::new();
+            series::visit(target, input, parameters, context, MAX_ROWS, |value| {
+                values.push(value);
+                Ok(())
+            })?;
+            values
         };
         if values.len() > MAX_ROWS {
             return Err(limit("unnest row limit exceeded"));
         }
         while rows.len() < values.len() {
-            let width = args.len() + usize::from(ordinality);
-            bytes = write::budget(bytes, width * std::mem::size_of::<Value>())?;
-            let mut row = vec![Value::Null; width];
+            let row_width = width + usize::from(ordinality);
+            bytes = write::budget(bytes, row_width * std::mem::size_of::<Value>())?;
+            let mut row = vec![Value::Null; row_width];
             if ordinality {
-                row[args.len()] = Value::Integer(rows.len() as i64 + 1);
+                row[width] = Value::Integer(rows.len() as i64 + 1);
             }
             rows.push(row);
         }
@@ -507,8 +543,9 @@ impl Plan {
                     _ => Err(SqlError::new("XX000", "invalid tsvector unnest input")),
                 };
             }
-            return expand_arrays(
+            return expand_targets(
                 args,
+                &self.target_widths,
                 matches!(self.function, TableFunction::UnnestOrdinality),
                 input,
                 parameters,

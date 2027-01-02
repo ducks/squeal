@@ -416,6 +416,7 @@ test-numeric-ranges:
 	python3 tests/fetch_view.py
 	python3 tests/correlated_page.py
 	python3 tests/indexed_ties.py
+	python3 tests/series_targets.py
 	python3 tests/btree_analyze.py
 	python3 tests/scan_filter_order.py
 	python3 tests/values_subqueries.py
