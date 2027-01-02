@@ -529,10 +529,15 @@ impl<'a> Probe<'a> {
         };
         if matches!(
             op.as_str(),
-            "=" | "<" | ">" | "<=" | ">=" | "~<~" | "~>~" | "~<=~" | "~>=~" | "^@"
+            "=" | "<" | ">" | "<=" | ">=" | "~<~" | "~>~" | "~<=~" | "~>=~" | "^@" | "starts_with"
         ) && left.ty == Type::Text
         {
-            return Self::text_probe(table, left, right, op);
+            return Self::text_probe(
+                table,
+                left,
+                right,
+                if op == "starts_with" { "^@" } else { op },
+            );
         }
         if op == "@>"
             && right.ty == POINT

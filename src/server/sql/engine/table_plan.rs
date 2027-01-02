@@ -509,6 +509,7 @@ fn simple(expr: &Bound) -> bool {
                     | "~"
                     | "~="
                     | "^@"
+                    | "starts_with"
                     | "~<~"
                     | "~>~"
                     | "~<=~"
@@ -847,7 +848,9 @@ impl<'a> Plan<'a> {
                             || count_rows && probe.is_text());
                     plan.spatial = Some(probe);
                     plan.disabled = false;
-                    plan.conditions = std::mem::take(&mut plan.filters);
+                    if !matches!(&term.kind,Kind::Binary(op,..) if op=="starts_with") {
+                        plan.conditions = std::mem::take(&mut plan.filters);
+                    }
                     return Some(plan);
                 }
             }
@@ -1750,7 +1753,21 @@ impl<'a> Plan<'a> {
             .spatial
             .as_ref()
             .and_then(|p| p.commuted(self.conditions.first()?));
-        let normalized = commuted.as_ref().map(|c| [c]);
+        // The support condition narrows the radix probe. Keep the function
+        // in the filter so both bitmap and plain scans evaluate it.
+        let prefix = if self.spatial.as_ref().is_some_and(gist::Probe::is_text)
+            && let [expr] = self.filters.as_slice()
+            && let Kind::Binary(op, a, b) = &expr.kind
+            && op == "starts_with"
+        {
+            Some(Bound {
+                kind: Kind::Binary("^@".into(), a.clone(), b.clone()),
+                ..(**expr).clone()
+            })
+        } else {
+            None
+        };
+        let normalized = commuted.as_ref().or(prefix.as_ref()).map(|c| [c]);
         let conditions = normalized
             .as_ref()
             .map_or(self.conditions.as_slice(), |a| a.as_slice());
@@ -1771,6 +1788,7 @@ impl<'a> Plan<'a> {
                 "Recheck Cond",
                 &conditions
                     .iter()
+                    .filter(|_| prefix.is_none())
                     .chain(&self.rechecks)
                     .copied()
                     .collect::<Vec<_>>(),
