@@ -122,6 +122,20 @@ impl Definition {
         Ok(())
     }
 
+    pub(in crate::sql::engine) fn conflicts(
+        &self,
+        table: &Table,
+        row: &[Value],
+        context: EvaluationContext,
+    ) -> Result<bool> {
+        let tree = self.tree_with_context(table, context)?;
+        match self.check_row(table, tree, row, 0..table.rows.len(), context) {
+            Ok(()) => Ok(false),
+            Err(e) if e.code == "23P01" => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
     // UPDATE visits the original heap in order. Later tuples are still live
     // when this replacement is written, even if they will also be updated.
     // The rebuilt tree checks earlier replacements against the final rows.

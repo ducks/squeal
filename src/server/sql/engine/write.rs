@@ -1,5 +1,5 @@
 use super::super::discovery::Kind as Scalar;
-use super::super::parser::{Conflict, ExprKind, InsertColumn, MutationScope};
+use super::super::parser::{Conflict, ConflictTarget, ExprKind, InsertColumn, MutationScope};
 use super::super::{inference, parameters};
 use super::*;
 mod effects;
@@ -840,11 +840,15 @@ pub(in crate::sql) fn validate_assignment(
 
 use crate::sql::parser::ConflictExpression;
 
-struct Arbiter {
+enum Arbiter {
+    Gist(usize),
+    Unique(UniqueArbiter),
+}
+struct UniqueArbiter {
     keys: Vec<(usize, ConflictExpression)>,
     nulls_equal: bool,
 }
-impl Arbiter {
+impl UniqueArbiter {
     fn matches(&self, old: &[Value], row: &[Value]) -> bool {
         self.keys.iter().all(|&(i, expression)| {
             let (a, b) = (&old[i], &row[i]);
@@ -894,7 +898,67 @@ impl PreparedInsert {
         mut record: impl FnMut(&str),
     ) -> Result<Option<Arbiter>> {
         Ok(match self.conflict.as_deref() {
-            Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
+            Some(
+                Conflict::Update(ConflictTarget::Constraint(name), ..)
+                | Conflict::Ignore(ConflictTarget::Constraint(name)),
+            ) => {
+                record(name);
+                let unique = |columns: &[usize], nulls_equal| {
+                    Some(Arbiter::Unique(UniqueArbiter {
+                        keys: columns
+                            .iter()
+                            .map(|&i| (i, ConflictExpression::Column))
+                            .collect(),
+                        nulls_equal,
+                    }))
+                };
+                let exclusion = matches!(self.conflict.as_deref(), Some(Conflict::Update(..)))
+                    && (target
+                        .gist_indexes
+                        .iter()
+                        .any(|i| i.exclusion && &i.name == name)
+                        || target.unique_indexes.iter().any(|i| {
+                            i.constraint == Some(table_key::Kind::Exclusion) && &i.name == name
+                        }));
+                if exclusion {
+                    return Err(SqlError::new(
+                        "42809",
+                        "ON CONFLICT DO UPDATE not supported with exclusion constraints",
+                    ));
+                }
+                if let Some(pk) = target.primary_key.as_ref().filter(|pk| &pk.name == name) {
+                    unique(&pk.columns, false)
+                } else if let Some(index) = target
+                    .unique_indexes
+                    .iter()
+                    .find(|i| i.constraint.is_some() && &i.name == name)
+                {
+                    unique(&index.columns, index.nulls_not_distinct)
+                } else if let Some(i) = target
+                    .gist_indexes
+                    .iter()
+                    .position(|i| i.exclusion && &i.name == name)
+                {
+                    Some(Arbiter::Gist(i))
+                } else if target.constraint_oids.contains_key(name) {
+                    return Err(SqlError::new(
+                        "42809",
+                        "constraint in ON CONFLICT clause has no associated index",
+                    ));
+                } else {
+                    return Err(SqlError::new(
+                        "42704",
+                        format!(
+                            r#"constraint "{name}" for table "{}" does not exist"#,
+                            self.target.name
+                        ),
+                    ));
+                }
+            }
+            Some(
+                Conflict::Update(ConflictTarget::Keys(names), ..)
+                | Conflict::Ignore(ConflictTarget::Keys(names)),
+            ) => {
                 let mut key = Vec::new();
                 let mut requirements = Vec::new();
                 for term in names {
@@ -996,10 +1060,10 @@ impl PreparedInsert {
                         "there is no unique or exclusion constraint matching the ON CONFLICT specification",
                     ));
                 }
-                Some(Arbiter {
+                Some(Arbiter::Unique(UniqueArbiter {
                     keys: key,
                     nulls_equal,
-                })
+                }))
             }
             _ => None,
         })
@@ -1751,6 +1815,16 @@ impl PreparedInsert {
                     .map_err(describe_failure)?;
                 if catalog.partitioned(&self.target.name) {
                     if let Some(conflict) = &self.conflict {
+                        if matches!(
+                            conflict.as_ref(),
+                            Conflict::Ignore(ConflictTarget::Constraint(_))
+                                | Conflict::Update(ConflictTarget::Constraint(_), ..)
+                        ) {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "named conflict constraints on partitioned tables are unsupported",
+                            ));
+                        }
                         // The parent determines whether the requested arbiter is legal.
                         // Probe and modify only the selected leaf, preserving the target
                         // qualifier and logical RETURNING order across layout changes.
@@ -1816,11 +1890,19 @@ impl PreparedInsert {
                 }
                 if let Some(arbiter) = &arbiter {
                     let target = table(catalog, &self.target)?;
-                    if let Some(i) = target
-                        .rows
-                        .iter()
-                        .position(|old| arbiter.matches(old, &row))
-                    {
+                    let existing = match arbiter {
+                        Arbiter::Unique(index) => {
+                            target.rows.iter().position(|old| index.matches(old, &row))
+                        }
+                        Arbiter::Gist(i) => {
+                            if target.gist_indexes[*i].conflicts(target, &row, exclusion_context)? {
+                                bytes = before_row;
+                                continue;
+                            }
+                            None
+                        }
+                    };
+                    if let Some(i) = existing {
                         let Some(update) = &conflict_update else {
                             bytes = before_row;
                             continue;
