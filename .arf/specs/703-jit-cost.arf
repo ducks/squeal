@@ -1,0 +1,15 @@
+what = "Store and restore the PostgreSQL JIT cost threshold on the interpreter-only server."
+why = "select_distinct sets and resets this parameter on PostgreSQL without a compiler provider."
+how = "Validate bounded finite costs, expose the current value, and preserve the setting across transaction scopes."
+backup = "Leave provider loading and compilation unsupported."
+[context]
+id = "703-jit-cost"
+status = "complete"
+branch = "feat/jit-cost-703"
+depends_on = ["103-explain-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/utils/misc/guc_tables.c"]
+acceptance = ["Compare SHOW, SET, invalid values, local scope, rollback and reset with PostgreSQL."]
+validation = ["python3 tests/jit_cost.py","make lint"]
+evidence = ["docs/JIT-COST.md"]
