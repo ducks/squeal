@@ -630,11 +630,13 @@ impl Session {
 
     async fn parse_statement(&mut self, sql: &str, legacy: bool) -> Result<Statement, SqlError> {
         let (mut statement, warnings) = self.parse_unscoped(sql, legacy).await?;
-        self.notices.extend(
-            warnings
-                .into_iter()
-                .filter_map(|w| self.settings.warning(w)),
-        );
+        self.notices.extend(warnings.into_iter().filter_map(|w| {
+            if w.code == "00000" {
+                self.settings.allows_notice().then_some(w)
+            } else {
+                self.settings.warning(w)
+            }
+        }));
         let path = self.settings.search_path();
         if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
             if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
@@ -696,7 +698,19 @@ impl Session {
                 return Ok(statement);
             }
         }
-        let registry = self.enum_registry().await?;
+        let mut registry = self.enum_registry().await?;
+        if sql.contains('%') && self.evaluation_context().role_oid.is_none_or(|id| id == 10) {
+            match &self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    tx.working.result_columns(&mut registry)
+                }
+                Ownership::Idle => self.lock().await?.catalog.result_columns(&mut registry),
+                Ownership::FailedExplicit => return Err(Self::aborted()),
+            }
+            if let Some(local) = self.local_catalog() {
+                local.result_columns(&mut registry);
+            }
+        }
         parser::parse_with_warnings(sql, Some(&registry), path, legacy)
     }
     pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {

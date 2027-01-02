@@ -290,6 +290,43 @@ impl Parser<'_> {
             })
         } else if !explicit || table {
             derived
+        } else if matches!(self.tokens.get(self.cursor+3).map(|t|&t.kind),Some(TokenKind::Symbol(s)) if s=="%")
+        {
+            let table = self.identifier()?;
+            self.expect(".")?;
+            let column = self.identifier()?;
+            self.expect("%")?;
+            self.expect("type")?;
+            let fields = self
+                .enums
+                .and_then(|r| r.result_columns.get(&table))
+                .ok_or_else(|| {
+                    SqlError::new("42P01", format!(r#"relation "{table}" does not exist"#))
+                })?;
+            let ty = fields
+                .iter()
+                .find(|(name, _)| *name == column)
+                .map(|(_, ty)| *ty)
+                .ok_or_else(|| {
+                    SqlError::new(
+                        "42703",
+                        format!(r#"column "{column}" of relation "{table}" does not exist"#),
+                    )
+                })?;
+            if !matches!(ty, Type::Int4 | Type::Int8 | Type::Text | Type::Bool) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported function result column type",
+                ));
+            }
+            self.warnings.push(SqlError::new(
+                "00000",
+                format!(
+                    "type reference {table}.{column}%TYPE converted to {}",
+                    ty.display_name()
+                ),
+            ));
+            Some(ty)
         } else if self.eat("record") {
             Some(Type::Record)
         } else if self.eat("void") {

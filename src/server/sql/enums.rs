@@ -12,6 +12,8 @@ const MAX_NAME: usize = 63;
 #[serde(deny_unknown_fields)]
 pub struct Registry {
     #[serde(skip)]
+    pub(super) result_columns: BTreeMap<String, Vec<(String, Type)>>,
+    #[serde(skip)]
     pub(super) row_candidates: BTreeMap<String, u32>,
     #[serde(skip)]
     pub(super) denied_schemas: BTreeSet<String>,
