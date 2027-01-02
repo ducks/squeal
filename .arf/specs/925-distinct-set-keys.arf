@@ -1,0 +1,15 @@
+what = "Support DISTINCT ON keys over generated values."
+why = "Set values used by sort or distinct keys must participate in row selection."
+how = "Allow key-dependent expansions before sorting and use the partition sort for duplicate generated rows."
+backup = "Defer unreferenced expansion to a later slice."
+[context]
+id = "925-distinct-set-keys"
+status = "complete"
+branch = "feat/distinct-set-keys-925"
+depends_on = ["924-quantified-membership"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare implicit keys, explicit generated sort keys and duplicate group selection.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/distinct_set_keys.py","make lint"]
+evidence = ["docs/DISTINCT-SET-KEYS.md"]
