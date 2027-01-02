@@ -87,7 +87,6 @@ pub(super) fn plain_order(query: &PreparedSelect<'_>, scans: ScanSettings) -> Ve
         || !query.aggregates.is_empty()
         || !query.group_by.is_empty()
         || query.union.is_some()
-        || query.count.is_some()
         || query.offset.is_some()
         || query.projections.len() < 2
         || !query
@@ -193,6 +192,7 @@ pub(super) struct Plan<'a> {
     presorted: usize,
     limit: bool,
     resort: bool,
+    workers: usize,
 }
 
 impl<'a> Plan<'a> {
@@ -211,8 +211,44 @@ impl<'a> Plan<'a> {
             width: plain.len(),
             requested: query.order.len(),
         };
-        let plan = Self::build(query, keys, scans, plain);
+        let mut plan = Self::build(query, keys, scans, plain);
         let source = plan.source.as_ref()?;
+        if query.count.is_some() {
+            // Workers and the leader read adjacent ranges. Require the
+            // whole index key to be projected so local equality is exact.
+            if !source.covering
+                || source.alias.is_some()
+                || plan.resort
+                || plan.presorted != keys.width
+                || source.index?.columns.len() != keys.width
+                || scans.gather_workers == 0
+                || scans.min_index_blocks != 0
+                || scans.min_table_blocks != 0
+                || f64::from_bits(scans.setup_cost) != 0.0
+                || f64::from_bits(scans.tuple_cost) != 0.0
+                || !(2..=MAX_ROWS).contains(&source.table.rows.len())
+            {
+                return None;
+            }
+            // Estimate packed B-tree leaf space using six-byte row
+            // pointers and one aligned header and key per posting list.
+            let index = source.index?;
+            let values = source.table.rows.integer_keys(index);
+            let groups = values
+                .chunks_exact(keys.width)
+                .zip(values.chunks_exact(keys.width).skip(1))
+                .filter(|(a, b)| a != b)
+                .count()
+                + 1;
+            let bytes = index.positions.len() * 6 + groups * (16 + keys.width * 8);
+            let leaves = bytes.div_ceil(8192 * 9 / 10);
+            let pages = leaves + 1 + usize::from(leaves > 1);
+            plan.workers = (1 + pages.ilog(3) as usize)
+                .min(usize::from(scans.gather_workers))
+                .min(8)
+                .min(index.positions.len() - 1);
+            return Some(plan);
+        }
         let heap_prefix = !scans.seqscan
             && source.alias.is_none()
             && source.index.is_some()
@@ -330,6 +366,7 @@ impl<'a> Plan<'a> {
             presorted,
             limit,
             resort,
+            workers: 0,
         }
     }
 
@@ -353,12 +390,61 @@ impl<'a> Plan<'a> {
             if *covering {
                 let keys = table.rows.integer_keys(index);
                 let mut row = vec![Value::Null; table.columns.len()];
-                for values in keys.chunks_exact(index.columns.len()) {
+                let width = index.columns.len();
+                let mut emit = |values: &[Option<i64>]| {
                     for (&column, &value) in index.columns.iter().zip(values) {
                         row[column] = value.map_or(Value::Null, Value::Integer);
                     }
-                    if !visit(&row)? {
-                        break;
+                    visit(&row)
+                };
+                if self.workers > 0 {
+                    let chunk = (keys.len() / width).div_ceil(self.workers + 1) * width;
+                    let partial = |part: &[Option<i64>]| -> Result<Vec<usize>> {
+                        let mut keep = Vec::new();
+                        let mut previous = None;
+                        for (i, key) in part.chunks_exact(width).enumerate() {
+                            context.check_timeout()?;
+                            if previous != Some(key) {
+                                keep.push(i * width);
+                                previous = Some(key);
+                            }
+                        }
+                        Ok(keep)
+                    };
+                    let groups = std::thread::scope(|scope| -> Result<_> {
+                        let (head, tail) = keys.split_at(chunk);
+                        let mut workers = Vec::new();
+                        for part in tail.chunks(chunk) {
+                            workers.push(
+                                std::thread::Builder::new()
+                                    .spawn_scoped(scope, move || partial(part))
+                                    .map_err(|_| limit("could not start parallel worker"))?,
+                            );
+                        }
+                        let mut groups = vec![partial(head)?];
+                        for worker in workers {
+                            groups.push(
+                                worker
+                                    .join()
+                                    .map_err(|_| limit("parallel worker failed"))??,
+                            );
+                        }
+                        Ok(groups)
+                    })?;
+                    // Contiguous ranges are already globally ordered. The
+                    // final Unique step also handles a tie at the boundary.
+                    for (part, positions) in keys.chunks(chunk).zip(groups) {
+                        for i in positions {
+                            if !emit(&part[i..i + width])? {
+                                return Ok(());
+                            }
+                        }
+                    }
+                } else {
+                    for values in keys.chunks_exact(width) {
+                        if !emit(values)? {
+                            break;
+                        }
                     }
                 }
             } else {
@@ -409,11 +495,23 @@ impl<'a> Plan<'a> {
     pub(super) fn explain(&self) -> Result<Output> {
         use explain::{detail, node, unsupported};
         let src = self.source.as_ref().ok_or_else(unsupported)?;
-        if self.query.count.is_some() || self.query.offset.is_some() {
+        if (self.query.count.is_some() && self.workers == 0) || self.query.offset.is_some() {
             return Err(unsupported());
         }
         let mut lines = vec![];
         let mut depth = 0;
+        if self.workers > 0 {
+            node(&mut lines, depth, "Limit");
+            node(&mut lines, depth + 1, "Unique");
+            node(&mut lines, depth + 2, "Gather Merge");
+            detail(
+                &mut lines,
+                depth + 2,
+                "Workers Planned",
+                &self.workers.to_string(),
+            );
+            depth += 3;
+        }
         let keys = |ids: &[usize]| -> Result<String> {
             ids.iter()
                 .map(|&i| {
@@ -493,7 +591,9 @@ impl<'a> Plan<'a> {
             }
         }
         let access = if let Some(index) = src.index {
-            let kind = if src.covering {
+            let kind = if self.workers > 0 {
+                "Parallel Index Only Scan"
+            } else if src.covering {
                 "Index Only Scan"
             } else {
                 "Index Scan"
