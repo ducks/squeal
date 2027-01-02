@@ -3,7 +3,7 @@ use crate::sql::operator::{Action, Command, Options};
 
 #[derive(Clone, Debug)]
 pub enum Foreign {
-    Wrapper(String),
+    Wrapper(String, bool),
     Server(String, String),
     Table(RelationName, Vec<(String, Type)>, String),
     Like(RelationName, Box<LikeClause>, String),
@@ -141,7 +141,23 @@ impl Parser<'_> {
             if self.eat("data") {
                 self.expect("wrapper")?;
                 if create {
-                    Foreign::Wrapper(self.identifier()?)
+                    let name = self.identifier()?;
+                    let validated = self.eat("validator");
+                    if validated {
+                        let function = self.relation_name()?;
+                        if function.name != "postgresql_fdw_validator"
+                            || function
+                                .schema
+                                .as_deref()
+                                .is_some_and(|s| s != "pg_catalog")
+                        {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "unsupported foreign wrapper validator",
+                            ));
+                        }
+                    }
+                    Foreign::Wrapper(name, validated)
                 } else {
                     self.drop_condition(conditional, "DROP FOREIGN DATA WRAPPER")?;
                     Foreign::DropWrapper(self.identifier()?, self.drop_cascade())
@@ -165,27 +181,29 @@ impl Parser<'_> {
                         Foreign::Like(name, Box::new(clause), self.identifier()?)
                     } else {
                         let mut cols = Vec::new();
-                        loop {
-                            let col = self.identifier()?;
-                            let ty = self.datatype()?;
-                            if !matches!(
-                                ty,
-                                Type::Int2
-                                    | Type::Int4
-                                    | Type::Int8
-                                    | Type::Bool
-                                    | Type::Text
-                                    | Type::Uuid
-                                    | Type::Date
-                            ) {
-                                return Err(SqlError::new(
-                                    "0A000",
-                                    "unsupported foreign column type",
-                                ));
-                            }
-                            cols.push((col, ty));
-                            if !self.eat(",") {
-                                break;
+                        if !self.is(")") {
+                            loop {
+                                let col = self.identifier()?;
+                                let ty = self.datatype()?;
+                                if !matches!(
+                                    ty,
+                                    Type::Int2
+                                        | Type::Int4
+                                        | Type::Int8
+                                        | Type::Bool
+                                        | Type::Text
+                                        | Type::Uuid
+                                        | Type::Date
+                                ) {
+                                    return Err(SqlError::new(
+                                        "0A000",
+                                        "unsupported foreign column type",
+                                    ));
+                                }
+                                cols.push((col, ty));
+                                if !self.eat(",") {
+                                    break;
+                                }
                             }
                         }
                         self.expect(")")?;

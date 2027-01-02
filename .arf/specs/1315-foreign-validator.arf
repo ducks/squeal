@@ -1,0 +1,15 @@
+what = "Preserve the built-in PostgreSQL foreign wrapper validator."
+why = "Allow validated wrappers and empty foreign tables without accepting unknown options."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1315-foreign-validator"
+status = "complete"
+branch = "feat/foreign-validator-1315"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/foreign/foreign.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Preserve the built-in PostgreSQL foreign wrapper validator.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/foreign_validator.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/FOREIGN-VALIDATOR.md"]
