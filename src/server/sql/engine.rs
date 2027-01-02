@@ -575,7 +575,7 @@ pub(super) fn collect_query_sources<'a>(
 
 impl Catalog {
     pub(super) fn tables_empty(&self) -> bool {
-        self.tables.is_empty()
+        self.tables.is_empty() && self.sequences.is_empty()
     }
     pub(super) fn copy_estimates(&mut self, source: &Self, target: Option<&RelationName>) {
         for (name, table) in &mut self.tables {

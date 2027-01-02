@@ -291,6 +291,20 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
+            CreateSequence(name, _) if name.schema.as_deref() == Some("pg_temp") => {
+                name.schema = None;
+                return Ok(true);
+            }
+            DropSequence(name)
+                if name.schema.as_deref() == Some("pg_temp")
+                    || name.schema.is_none()
+                        && self
+                            .local_catalog()
+                            .is_some_and(|c| c.has_temp_relation(&name.name)) =>
+            {
+                name.schema = None;
+                return Ok(true);
+            }
             Drop(names, _) | Truncate(names, _) => {
                 for name in names {
                     sources.table(self, name);
@@ -562,6 +576,7 @@ impl Session {
         let allocating = matches!(
             statement,
             Statement::Create(..)
+                | Statement::CreateSequence(..)
                 | Statement::CreateView(..)
                 | Statement::AddKey(..)
                 | Statement::AddPrimaryKey(..)
