@@ -2890,7 +2890,11 @@ pub(super) fn execute_from(
                     ));
                 }
             }
-            drop_tables::execute(catalog, &names, context.search_path)?;
+            if cascade && catalog.temporary.is_some() {
+                drop_tables::temporary_cascade(catalog, &names, context.search_path, notices)?;
+            } else {
+                drop_tables::execute(catalog, &names, context.search_path)?;
+            }
             Ok(Output::command("DROP TABLE"))
         }
         Statement::CreateSequence(name, options) => {

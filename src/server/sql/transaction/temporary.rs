@@ -619,8 +619,9 @@ impl Session {
             Statement::LockRows(_) => Some(None),
             _ => None,
         };
+        let mut messages = Vec::new();
         let result = working.with_public_ranges(public, |catalog| {
-            engine::execute_from(statement, catalog, context, &mut Vec::new(), source)
+            engine::execute_from(statement, catalog, context, &mut messages, source)
         });
         working.release_view_inputs(borrowed);
         let output = match result {
@@ -652,6 +653,9 @@ impl Session {
             db.publish(reserved)?;
         }
         *slot = (!working.tables_empty()).then_some(working);
+        if self.settings.allows_notice() {
+            self.notices.extend(messages)
+        }
         Ok(output)
     }
 
