@@ -2739,6 +2739,7 @@ fn table_call(
             .as_ref()
             .is_some_and(|sig| sig.args.len() == args.len())
             && (routine.ddl_block()?.is_some()
+                || parser::function::index_ddl(routine)?.is_some()
                 || parser::local_sql::compile(routine)?.is_some()
                 || parser::local_sql::Formatted::parse(routine)?.is_some())
         {
@@ -2800,6 +2801,25 @@ fn table_call(
                 ty: sig.result,
                 value: super::Value::Null,
                 ddl: None,
+            }));
+        }
+        if let Some(block) = parser::function::index_ddl(definition)? {
+            let block = block.resolve_index(registry, context.search_path)?;
+            let value = if let Some(arg) = values.first() {
+                if !super::routines::scalar(arg) {
+                    return Err(SqlError::new("0A000", "unsupported DDL function argument"));
+                }
+                bind::evaluate(arg, &[], &[], context)?
+            } else {
+                super::Value::Text(String::new())
+            };
+            return Ok(Some(TableCall {
+                notice_loop: None,
+                commands: vec![block.statement()?],
+                label: alias.clone().unwrap_or(bound.label),
+                ty: bound.ty,
+                value,
+                ddl: Some(block),
             }));
         }
         let Some(block) = definition.ddl_block()? else {

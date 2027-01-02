@@ -1,0 +1,15 @@
+what = "Invoke DROP INDEX functions from PL/pgSQL PERFORM wrappers."
+why = "A scalar PL/pgSQL wrapper may invoke a volatile zero-argument function before returning its input."
+how = "Parse a bounded write block, resolve its callee at invocation and stage standalone calls through the normal command executor."
+backup = "Leave index-maintenance execution to 1005 and reject use in read-only expressions."
+[context]
+id = "1004-index-ddl"
+status = "complete"
+branch = "feat/index-ddl-1004"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/index_ddl.py","make lint"]
+evidence = ["docs/INDEX-DDL.md"]

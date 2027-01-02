@@ -501,6 +501,7 @@ impl Registry {
                         || parser::local_sql::Formatted::parse(definition)?.is_some()
                         || definition.return_from()?.is_some()
                         || definition.ddl_block()?.is_some()
+                        || parser::function::index_ddl(definition)?.is_some()
                     {
                         continue;
                     }
@@ -1637,7 +1638,9 @@ impl Call {
                 "0A000",
                 "a relation-reading RETURN requires a standalone function call",
             ));
-        } else if definition.ddl_block()?.is_some() {
+        } else if definition.ddl_block()?.is_some()
+            || parser::function::index_ddl(definition)?.is_some()
+        {
             return Err(SqlError::new(
                 "0A000",
                 "DDL function requires a standalone SELECT or a writable domain check",

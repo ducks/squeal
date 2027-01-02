@@ -1033,6 +1033,8 @@ pub(in crate::sql) fn insert_block(
 }
 
 pub(in crate::sql) enum DdlAction {
+    DropIndex { conditional: bool },
+    Perform,
     AlterColumnType,
     DropDomain { cascade: bool },
 }
@@ -1052,6 +1054,15 @@ impl DdlBlock {
                 Ok(Administration::DropDomain(self.target.clone(), cascade).statement())
             }
             DdlAction::AlterColumnType => parse(&self.statement),
+            DdlAction::DropIndex { conditional } => {
+                let stmt = Statement::DropIndex(vec![self.target.clone()], false);
+                Ok(if conditional {
+                    Statement::ConditionalDrop(Box::new(stmt), "DROP INDEX")
+                } else {
+                    stmt
+                })
+            }
+            DdlAction::Perform => Err(SqlError::new("0A000", "PERFORM requires resolution")),
         }
     }
 
@@ -1133,6 +1144,132 @@ pub(in crate::sql) fn ddl_block(
         statement,
         context,
     }))
+}
+
+pub(in crate::sql) fn index_ddl(
+    def: &crate::sql::routines::Definition,
+) -> Result<Option<DdlBlock>> {
+    let Some(sig) = &def.sql else { return Ok(None) };
+    if !sig.plpgsql
+        || sig.procedure
+        || sig.setof
+        || sig.variadic
+        || !sig.outputs.is_empty()
+        || sig.strict
+    {
+        return Ok(None);
+    }
+    let drop = sig.result == Type::Void && sig.args.is_empty() && sig.volatility == b'v';
+    let wrapper = sig.result == Type::Int4 && sig.types() == [Type::Int4] && sig.volatility == b'i';
+    if !drop && !wrapper {
+        return Ok(None);
+    }
+    let mut p = statement_parser(&def.body, None, crate::sql::SearchPath::Public)?;
+    if !p.eat("begin") || !(drop && p.is("drop") || wrapper && p.is("perform")) {
+        return Ok(None);
+    }
+    let start = p.tokens[p.cursor].position - 1;
+    let line = 1 + p.source[..start].iter().filter(|&&c| c == '\n').count();
+    let (action, target, label, types, statement) = if drop {
+        p.expect("drop")?;
+        if !p.eat("index") {
+            return Ok(None);
+        }
+        let conditional = p.eat("if");
+        if conditional {
+            p.expect("exists")?
+        }
+        let name = p.relation_name()?;
+        let sql = p.source[start..p.tokens[p.cursor - 1].end]
+            .iter()
+            .collect::<String>();
+        (
+            DdlAction::DropIndex { conditional },
+            name,
+            "SQL statement",
+            "",
+            sql,
+        )
+    } else {
+        p.expect("perform")?;
+        let start = p.tokens.get(p.cursor).ok_or_else(|| p.syntax())?.position - 1;
+        let name = p.relation_name()?;
+        p.expect("(")?;
+        p.expect(")")?;
+        let call = p.source[start..p.tokens[p.cursor - 1].end]
+            .iter()
+            .collect::<String>();
+        p.expect(";")?;
+        p.expect("return")?;
+        if !matches!(p.expr(0)?.kind, ExprKind::Parameter(1, _)) {
+            return Err(SqlError::new(
+                "0A000",
+                "PERFORM wrapper must return its input",
+            ));
+        }
+        (
+            DdlAction::Perform,
+            name,
+            "PERFORM",
+            "integer",
+            format!("SELECT {call}"),
+        )
+    };
+    p.expect(";")?;
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.syntax());
+    }
+    let mut name = crate::sql::regclass::quote(&def.name);
+    if def.schema != "public" {
+        name = format!("{}.{}", crate::sql::regclass::quote(&def.schema), name)
+    }
+    let context = format!(
+        "SQL statement \"{statement}\"\nPL/pgSQL function {name}({types}) line {line} at {label}"
+    );
+    Ok(Some(DdlBlock {
+        target,
+        action,
+        result: false,
+        statement,
+        context,
+    }))
+}
+
+impl DdlBlock {
+    pub(in crate::sql) fn resolve_index(
+        self,
+        registry: &crate::sql::routines::Registry,
+        path: crate::sql::SearchPath,
+    ) -> Result<Self> {
+        if !matches!(self.action, DdlAction::Perform) {
+            return Ok(self);
+        }
+        let target = &self.target;
+        let missing = || {
+            self.with_context(SqlError::new(
+                "42883",
+                format!("function {target}() does not exist"),
+            ))
+        };
+        if target.schema.is_none() && !path.public_visible(None) {
+            return Err(missing());
+        }
+        let id = registry
+            .resolve_signature(
+                target.schema.as_deref().unwrap_or("public"),
+                &target.name,
+                &[],
+            )
+            .ok_or_else(missing)?;
+        let mut inner = index_ddl(&registry.definitions[&id])?
+            .filter(|block| matches!(block.action, DdlAction::DropIndex { .. }))
+            .ok_or_else(|| SqlError::new("0A000", "PERFORM requires a DROP INDEX function"))?;
+        inner.context.push('\n');
+        inner.context.push_str(&self.context);
+        Ok(inner)
+    }
 }
 
 pub(in crate::sql) struct Dynamic {
