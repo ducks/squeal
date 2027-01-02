@@ -37,9 +37,17 @@ def observe(port, restart, declaration):
             check("INSERT INTO inttest VALUES ('23'), ('2147483648')", '22003')
             check("INSERT INTO inttest VALUES ('foo')", '22P02')
             check("CREATE TABLE copied AS SELECT a FROM inttest")
+            check("CREATE TABLE type_default (n int, v myint)")
+            check("INSERT INTO type_default DEFAULT VALUES")
+            check("INSERT INTO type_default (n) VALUES (1)")
+            check("INSERT INTO type_default VALUES (2, NULL), (3, DEFAULT), (4, '0')")
+            check("UPDATE type_default SET v = DEFAULT WHERE n=4")
             check("BEGIN")
             check("INSERT INTO inttest VALUES (123::myint)")
             check("ROLLBACK")
+        check("SELECT typdefault FROM pg_type WHERE typname='myint'")
+        check("INSERT INTO type_default (n) VALUES (5)")
+        check("SELECT * FROM type_default ORDER BY n")
         identity = rows(check("SELECT oid FROM pg_type WHERE typname='myint'"))
         observed.pop()  # Each server assigns its own type OID.
         for table in ['inttest', 'copied']:
@@ -63,6 +71,7 @@ def observe(port, restart, declaration):
               "AND refclassid='pg_type'::regclass")
         check("DROP TYPE myint", "2BP01")
         if restart:
+            check("DROP TABLE type_default")
             check("DROP TABLE copied")
             check("DROP TABLE inttest")
             check("DROP TYPE myint CASCADE")
@@ -116,3 +125,5 @@ if __name__ == '__main__':
     compare("like")
     compare("internallength=4, alignment=int4, passedbyvalue")
     compare("passedbyvalue, internallength=4")
+    compare("internallength=4, default=42, passedbyvalue")
+    compare("like=int4, default='-100'")

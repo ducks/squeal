@@ -594,7 +594,7 @@ fn prepare_bound(
                         error.position = columns.as_ref().and_then(|c| c[slot].position);
                         return Err(error);
                     }
-                    default_bound(table, *index, &mut default_bytes)
+                    default_bound(catalog, table, *index, &mut default_bytes)
                 } else {
                     table.check_assignment(*index, false)?;
                     bind::bind_with_context(expr, &[], binding)
@@ -687,7 +687,12 @@ fn prepare_bound(
             );
         }
         for assignment in &assignments[row.len()..] {
-            row.push(default_bound(table, assignment.index, &mut default_bytes)?);
+            row.push(default_bound(
+                catalog,
+                table,
+                assignment.index,
+                &mut default_bytes,
+            )?);
         }
         rows.push(row);
     }
@@ -734,7 +739,12 @@ fn prepare_bound(
     })
 }
 
-fn default_bound(table: &Table, index: usize, bytes: &mut usize) -> Result<Bound> {
+fn default_bound(
+    catalog: &Catalog,
+    table: &Table,
+    index: usize,
+    bytes: &mut usize,
+) -> Result<Bound> {
     if let Some(default) = table.defaults.get(&index) {
         *bytes = bytes
             .checked_add(default.bytes())
@@ -762,7 +772,16 @@ fn default_bound(table: &Table, index: usize, bytes: &mut usize) -> Result<Bound
                 {
                     Kind::TransactionTimestamp(Some(2))
                 } else {
-                    Kind::Literal(Value::Null)
+                    let value = catalog.enum_types().base.default_value(ty)?;
+                    if value != Value::Null {
+                        *bytes = bytes
+                            .checked_add(value.bytes())
+                            .filter(|n| *n <= MAX_BYTES)
+                            .ok_or_else(|| {
+                                limit("prepared INSERT default memory limit exceeded")
+                            })?;
+                    }
+                    Kind::Literal(value)
                 },
                 ty: table.columns[index].ty,
                 label: "?column?".into(),
@@ -1455,7 +1474,13 @@ impl PreparedInsert {
             for (column, field) in row.into_iter().enumerate() {
                 let i = self.indexes[column];
                 let kind = if markers.next_if_eq(&(n, column)).is_some() {
-                    if !self.defaults.contains_key(&i) {
+                    if !self.defaults.contains_key(&i)
+                        && catalog
+                            .enum_types()
+                            .base
+                            .default_literal(self.schema[i].1)
+                            .is_none()
+                    {
                         return Err(SqlError::new(
                             "22P04",
                             "unexpected default marker in COPY data",

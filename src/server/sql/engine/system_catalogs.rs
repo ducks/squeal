@@ -1130,7 +1130,12 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
         if registry.base.composites.contains_key(&oid) {
             add(oid, &definition.name, 2290, b'c');
         } else if let Some(def) = registry.base.types.get(&oid) {
-            add(oid, &definition.name, def.map_or(2398, |d| d.input), b'b')
+            add(
+                oid,
+                &definition.name,
+                def.as_ref().map_or(2398, |d| d.input),
+                b'b',
+            )
         } else if definition.scalar_domain.is_some()
             || definition.varchar_domain
             || definition.text_domain

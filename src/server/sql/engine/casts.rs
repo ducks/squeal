@@ -169,7 +169,7 @@ impl Catalog {
                 staged.create_function(name, body, false, context)?;
                 "CREATE FUNCTION"
             }
-            Ddl::Complete(name, input, output, layout) => {
+            Ddl::Complete(name, input, output, layout, default) => {
                 name.require_public_write()?;
                 let id = self
                     .enum_types()
@@ -179,6 +179,7 @@ impl Catalog {
                     input: self.cast_function(&input, Type::Cstring)?,
                     output: self.cast_function(&output, Type::Base(id))?,
                     layout,
+                    default,
                 };
                 let entry = staged
                     .enums

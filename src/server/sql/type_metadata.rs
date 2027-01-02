@@ -63,7 +63,7 @@ pub(super) fn row_type(relation: u32) -> u32 {
 #[derive(Clone, Copy)]
 struct Layout(bool, u8, u8, [u32; 7]);
 
-pub(super) const FIELDS: [(&str, Type); 11] = [
+pub(super) const FIELDS: [(&str, Type); 12] = [
     ("typisdefined", Type::Bool),
     ("typbyval", Type::Bool),
     ("typalign", Type::Char),
@@ -75,6 +75,7 @@ pub(super) const FIELDS: [(&str, Type); 11] = [
     ("typmodin", Type::Regproc),
     ("typmodout", Type::Regproc),
     ("typanalyze", Type::Regproc),
+    ("typdefault", Type::Text),
 ];
 
 fn builtin(oid: u32) -> Layout {
@@ -93,6 +94,7 @@ impl Layout {
             Value::Byte(self.2),
         ]);
         row.extend(self.3.map(Value::Procedure));
+        row.push(Value::Null);
     }
 }
 
@@ -172,6 +174,9 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
         },
     };
     layout.append(row, true);
+    if let Some(text) = registry.base.default_literal(Type::Base(oid)) {
+        *row.last_mut().unwrap() = Value::Text(text.to_owned());
+    }
 }
 
 // OID, name, result, implementation, volatility, strict, parallel, leakproof, arguments.
