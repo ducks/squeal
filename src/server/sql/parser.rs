@@ -10549,7 +10549,7 @@ impl Parser<'_> {
             } else if self.eat("null") {
                 return Err(SqlError::new("42P17", "cannot specify NULL in range bound"));
             } else {
-                RangeDatum::Integer(self.sequence_integer()?)
+                RangeDatum::Integer(self.partition_integer()?)
             });
             if self.eat(")") {
                 return Ok(values);

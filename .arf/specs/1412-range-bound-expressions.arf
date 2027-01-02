@@ -1,0 +1,15 @@
+what = "Evaluate bounded arithmetic and validate expression shapes in RANGE bounds."
+why = "PostgreSQL classifies expression failures and endpoint arity before converting bound values."
+how = "Reuse the integer arithmetic parser and clause checks for RANGE bounds. Validate arity against the parent key list before installing a typed range."
+backup = "Keep incompatible types and unsupported function bodies explicit."
+[context]
+id = "1412-range-bound-expressions"
+status = "complete"
+branch = "feat/range-bound-expressions-1412"
+depends_on = ["1411-typed-list-bounds"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/parser/parse_utilcmd.c"]
+acceptance = ["Compare expression diagnostics, arity, mixed bounds and routing after restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/range_bound_expressions.py"]
+evidence = ["docs/RANGE-BOUND-EXPRESSIONS.md"]
