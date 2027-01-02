@@ -472,6 +472,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/ddl_loop.py
 	python3 tests/temp_cascade.py
 	python3 tests/execute_plan.py
 	python3 tests/prepared_path.py

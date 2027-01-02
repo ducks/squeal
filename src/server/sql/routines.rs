@@ -494,6 +494,7 @@ impl Registry {
                         continue;
                     }
                     if parser::local_sql::compile(definition)?.is_some()
+                        || parser::local_sql::notice_loop(definition)?.is_some()
                         || definition.return_from()?.is_some()
                         || definition.ddl_block()?.is_some()
                     {
@@ -1624,6 +1625,7 @@ impl Call {
         {
             program
         } else if parser::local_sql::compile(definition)?.is_some()
+            || parser::local_sql::notice_loop(definition)?.is_some()
             || definition.return_from()?.is_some()
         {
             return Err(SqlError::new(
