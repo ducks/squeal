@@ -677,6 +677,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/schema_roles.py
 	python3 tests/schema_elements.py
 	python3 tests/inline_foreign_keys.py
+	python3 tests/text_foreign_keys.py
 	python3 tests/enum_functions.py
 	python3 tests/enum_domains.py
 	python3 tests/range_domains.py
