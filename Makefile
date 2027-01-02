@@ -644,6 +644,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/base_int_storage.py
 	python3 tests/base_dependencies.py
 	python3 tests/implicit_shell.py
+	python3 tests/fixed_io.py
 	python3 tests/boolean_io.py
 	python3 tests/enum_lifecycle.py
 	python3 tests/schema_roles.py

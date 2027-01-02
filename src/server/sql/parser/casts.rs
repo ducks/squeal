@@ -9,6 +9,9 @@ impl Parser<'_> {
         let mut input = None;
         let mut output = None;
         let mut layout = None;
+        let mut double = false;
+        let mut typmod_in = false;
+        let mut typmod_out = false;
         let mut alignment = false;
         let mut default = None;
         let mut fixed = false;
@@ -32,6 +35,19 @@ impl Parser<'_> {
                     fixed = true;
                     layout = Some(Layout::Int4);
                 }
+                "internallength"
+                    if layout.is_none()
+                        && matches!(self.tokens.get(self.cursor).map(|t| &t.kind),Some(TokenKind::Number(n)) if n=="24") =>
+                {
+                    self.cursor += 1;
+                    layout = Some(Layout::Widget);
+                }
+                "alignment" if !alignment && self.eat("double") => {
+                    alignment = true;
+                    double = true;
+                }
+                "typmod_in" if !typmod_in && self.eat("numerictypmodin") => typmod_in = true,
+                "typmod_out" if !typmod_out && self.eat("numerictypmodout") => typmod_out = true,
                 "default" if default.is_none() => {
                     let Some(TokenKind::String(text) | TokenKind::Number(text)) =
                         self.tokens.get(self.cursor).map(|t| &t.kind)
@@ -68,6 +84,17 @@ impl Parser<'_> {
                 break;
             }
             self.expect(",")?;
+        }
+        let widget = layout == Some(Layout::Widget);
+        if double != widget
+            || typmod_in != widget
+            || typmod_out != widget
+            || widget && default.is_some()
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported base type layout or type modifiers",
+            ));
         }
         if fixed != by_value {
             return Err(SqlError::new(

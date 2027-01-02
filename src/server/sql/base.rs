@@ -1,4 +1,5 @@
 mod binary_casts;
+mod widget;
 pub(super) use binary_casts::BINARY_CASTS;
 
 use super::{
@@ -38,6 +39,7 @@ pub enum MethodSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
+    Widget,
     VariableBool,
     Text,
     Int4,
@@ -99,6 +101,7 @@ impl Layout {
             Self::Text | Self::VariableBool => -1,
             Self::Int4 => 4,
             Self::Int8 => 8,
+            Self::Widget => 24,
         }
     }
 }
@@ -221,12 +224,22 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         || sig.setof
         || !sig.outputs.is_empty()
         || sig.volatility != b'i'
-        || sig.module.is_some()
         || sig.plpgsql
         || sig.return_body
         || sig.leakproof
     {
         return Err(invalid());
+    }
+    if sig.module.is_some() {
+        return match (body, sig.types().as_slice(), sig.result) {
+            ("widget_in", [Type::Cstring], Type::Base(oid)) => {
+                Ok((oid, Layout::Widget, Internal::Input))
+            }
+            ("widget_out", [Type::Base(oid)], Type::Cstring) => {
+                Ok((*oid, Layout::Widget, Internal::Output))
+            }
+            _ => Err(invalid()),
+        };
     }
     match (body, sig.types().as_slice(), sig.result) {
         ("boolin", [Type::Cstring], Type::Base(oid)) => {
@@ -248,6 +261,7 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
 
 fn input(layout: Layout, text: String) -> Result<Value> {
     Ok(match layout {
+        Layout::Widget => Value::Text(widget::parse(&text)?),
         Layout::VariableBool => Value::Bool(boolean(&text)?),
         Layout::Text => Value::Text(text),
         Layout::Int8 => Value::Integer(super::integer::input(&text, Type::Int8)?),

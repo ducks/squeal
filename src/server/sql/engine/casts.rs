@@ -118,7 +118,9 @@ impl Catalog {
                 ] {
                     let f = self.routines.definitions.get(&oid).ok_or_else(invalid)?;
                     let sig = f.sql.as_ref().ok_or_else(invalid)?;
-                    if !sig.internal || base::internal(&f.body, sig)? != (id, def.layout, input) {
+                    if (!sig.internal && sig.module.is_none())
+                        || base::internal(&f.body, sig)? != (id, def.layout, input)
+                    {
                         return Err(invalid());
                     }
                 }
