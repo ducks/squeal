@@ -100,6 +100,47 @@ fn statements(
             let nested = statements(parser, depth + 1, count, records)?;
             parser.expect("end")?;
             Instruction::Block(nested)
+        } else if parser.eat("for") {
+            if depth != 0 {
+                return Err(unsupported());
+            }
+            let target = parser.identifier()?;
+            if !records.contains(&target) {
+                return Err(SqlError::new(
+                    "42601",
+                    "loop variable of loop over rows must be a record variable or list of scalar variables",
+                ));
+            }
+            parser.expect("in")?;
+            parser.expect("select")?;
+            // LOOP is a legal SQL alias. End the SELECT token stream at the
+            // procedural delimiter so it cannot be consumed as a table alias.
+            let end = (parser.cursor..parser.tokens.len())
+                .find(|&i| matches!(&parser.tokens[i].kind,TokenKind::Word(s) if s=="loop"))
+                .ok_or_else(unsupported)?;
+            let tail = parser.tokens.split_off(end);
+            let query = Box::new(parser.select()?);
+            if parser.cursor != end {
+                return Err(unsupported());
+            }
+            parser.tokens.extend(tail);
+            parser.expect("loop")?;
+            let body = statements(parser, depth + 1, count, records)?;
+            parser.expect("end")?;
+            parser.expect("loop")?;
+            if !body.iter().all(|i| {
+                matches!(
+                    i,
+                    Instruction::Message { .. } | Instruction::Null | Instruction::Raise(_)
+                )
+            }) {
+                return Err(unsupported());
+            }
+            Instruction::ForRecord {
+                query,
+                target,
+                body,
+            }
         } else if parser.is("with") || parser.is("select") {
             if depth != 0 {
                 return Err(unsupported());
