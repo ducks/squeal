@@ -131,8 +131,8 @@ pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
                 format!("({arg})::text")
             }
         }
-        ExprKind::Call(name, args) if name == "cardinality" => {
-            format!("cardinality({})", render_list(args, pretty)?)
+        ExprKind::Call(name, args) if matches!(name.as_str(), "cardinality" | "length") => {
+            format!("{name}({})", render_list(args, pretty)?)
         }
         ExprKind::Literal(Value::Integer(n), Type::Int4) => integer_literal(*n),
         ExprKind::Literal(Value::Text(text), Type::Unknown) => {

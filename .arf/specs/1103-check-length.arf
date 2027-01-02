@@ -1,0 +1,15 @@
+what = "Evaluate immutable text length checks."
+why = "Copied length constraints require consistent enforcement and deparsing."
+how = "Bind length only to supported variable length scalar arguments and count bound input size."
+backup = "Keep arbitrary functions unsupported in checks."
+[context]
+id = "1103-check-length"
+status = "complete"
+branch = "feat/check-length-1103"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Evaluate immutable text length checks.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/check_length.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CHECK-LENGTH.md"]
