@@ -953,7 +953,8 @@ mod tests {
                 }
                 Function::BitCount => format!("SELECT {name}(NULL::bytea)"),
                 Function::GetBit | Function::GetByte => format!("SELECT {name}(NULL::bytea,NULL)"),
-                Function::IndexColumnProperty | Function::SetBit | Function::SetByte => {
+                Function::IndexColumnProperty => format!("SELECT {name}(NULL::regclass,NULL,NULL)"),
+                Function::SetBit | Function::SetByte => {
                     format!("SELECT {name}(NULL::bytea,NULL,NULL)")
                 }
                 Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),

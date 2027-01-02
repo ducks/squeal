@@ -37,3 +37,4 @@ independently created indexes matched the amutils output. The probe
 bypasses upstream prerequisite scripts and carries no compatibility
 credit. The full schedule still needs the index-producing prerequisites.
 Lint passed.
+After correcting the NULL regclass signature in the inventory smoke test, 522 Rust and 26 Python tests passed with six Rust tests ignored.
