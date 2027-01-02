@@ -1,0 +1,15 @@
+what = "Attach a standalone table with a hash partition bound."
+why = "ATTACH PARTITION uses the same modulus and remainder constraints as CREATE TABLE."
+how = "Reuse hash bound validation, attachment checks and staged row validation."
+backup = "Reject nested hashes and incompatible moduli."
+[context]
+id = "988-attach-hash-bound"
+status = "complete"
+branch = "feat/attach-hash-bound-988"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Attach a standalone table with a hash partition bound.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/attach_hash_bound.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ATTACH-HASH-BOUND.md"]

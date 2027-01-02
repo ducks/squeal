@@ -652,6 +652,7 @@ pub struct TupleBound {
 
 #[derive(Clone, Debug)]
 pub enum PartitionBound {
+    Hash((i64, i64)),
     Number((i64, i64), bool),
     Text(Vec<Option<String>>),
     Tuple(TupleBound),
@@ -9069,33 +9070,11 @@ impl Parser<'_> {
                 }
                 self.expect("for")?;
                 self.expect("values")?;
-                if self.is("in") || self.is("from") {
-                    let mut create = self.bounded_partition(name, parent)?;
-                    if let Statement::Create(_, _, _, options) = &mut create {
-                        options.keys = keys;
-                    }
-                    return Ok(create);
+                let mut create = self.bounded_partition(name, parent)?;
+                if let Statement::Create(_, _, _, options) = &mut create {
+                    options.keys = keys;
                 }
-                for token in ["with", "(", "modulus"] {
-                    self.expect(token)?
-                }
-                let modulus = self.sequence_integer()?;
-                self.expect(",")?;
-                self.expect("remainder")?;
-                let remainder = self.sequence_integer()?;
-                self.expect(")")?;
-                return Ok(Statement::Create(
-                    name,
-                    Vec::new(),
-                    Vec::new(),
-                    Box::new(CreateOptions {
-                        parents: vec![parent],
-                        hash_bound: Some((modulus, remainder)),
-                        keys,
-                        reloptions: self.partition_storage()?,
-                        ..Default::default()
-                    }),
-                ));
+                return Ok(create);
             }
             // A CTAS column list gives names without data types.
             let mut aliases = Vec::new();
@@ -10134,6 +10113,7 @@ impl Parser<'_> {
                 options.range_bound = Some(bounds);
                 options.list_bound = list;
             }
+            PartitionBound::Hash(bounds) => options.hash_bound = Some(bounds),
             PartitionBound::Text(values) => options.text_bound = Some(values),
             PartitionBound::Tuple(bounds) => options.tuple_bound = Some(bounds),
         }
@@ -10141,6 +10121,16 @@ impl Parser<'_> {
         Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
     }
     fn partition_bound(&mut self) -> Result<PartitionBound> {
+        if self.eat("with") {
+            self.expect("(")?;
+            self.expect("modulus")?;
+            let modulus = self.sequence_integer()?;
+            self.expect(",")?;
+            self.expect("remainder")?;
+            let remainder = self.sequence_integer()?;
+            self.expect(")")?;
+            return Ok(PartitionBound::Hash((modulus, remainder)));
+        }
         if self.eat("in") {
             self.expect("(")?;
             if self.is("null")
