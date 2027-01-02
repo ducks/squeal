@@ -87,6 +87,7 @@ pub(crate) struct PreparedInsert {
     evaluation_order: Vec<usize>,
     rows: Vec<Vec<Bound>>,
     projected: Vec<Vec<Value>>,
+    projected_defaults: Vec<Bound>,
     parameter_types: Vec<Type>,
     regclass_targets: Vec<u32>,
 }
@@ -241,21 +242,23 @@ pub(in super::super) fn prepare_insert_select(
         })?;
         return Ok(empty);
     }
-    // For a representation-compatible, full-width series projection retain the
+    // For a representation-compatible series projection retain the
     // produced values. Binding a new expression tree per cell would exceed
     // the statement budget even when all the rows fit easily in the table.
     if let Some(args) = projected_series(&plan) {
-        if columns.is_none()
-            && conflict.is_none()
-            && empty.schema.len() == plan.projections.len()
+        if conflict.is_none()
+            && empty.indexes.len() == plan.projections.len()
+            && empty.assignments.iter().all(|a| a.path.is_empty())
             && empty
-                .schema
+                .indexes
                 .iter()
                 .zip(&plan.projections)
-                .all(|((_, ty), expr)| {
+                .all(|(&column, expr)| {
+                    let ty = &empty.schema[column].1;
                     matches!(
                         ty,
-                        Type::Int2
+                        Type::Uuid
+                            | Type::Int2
                             | Type::Int4
                             | Type::Int8
                             | Type::Bool
@@ -281,16 +284,23 @@ pub(in super::super) fn prepare_insert_select(
         {
             let context = context.with_relations(&plan.relations);
             let mut bytes = 0;
-            empty.rows.clear();
+            // Keep one bound default per omitted column. Effects such as
+            // nextval belong to execution, once for each produced row.
+            let template = empty.rows.pop().expect("prepared template");
+            empty.projected_defaults = template.into_iter().skip(empty.written).collect();
             series::visit(args, &[], &[], context, MAX_TABLE_ROWS, |value| {
                 let row = [value];
-                let mut projected = Vec::with_capacity(plan.projections.len());
+                let mut projected = vec![Value::Null; empty.schema.len()];
                 let context = context.with_row_number(empty.projected.len() as u64);
                 bytes = budget(bytes, std::mem::size_of::<Vec<Value>>())?;
-                for expr in &plan.projections {
+                bytes = budget(bytes, empty.schema.len() * std::mem::size_of::<Value>())?;
+                for (&column, expr) in empty.indexes.iter().zip(&plan.projections) {
                     let value = bind::evaluate(expr, &row, &[], context)?;
-                    bytes = budget(bytes, value.bytes().max(std::mem::size_of::<Value>()))?;
-                    projected.push(value);
+                    bytes = budget(
+                        bytes,
+                        value.bytes().saturating_sub(std::mem::size_of::<Value>()),
+                    )?;
+                    projected[column] = value;
                 }
                 empty.projected.push(projected);
                 Ok(())
@@ -734,6 +744,7 @@ fn prepare_bound(
         assignments,
         evaluation_order,
         projected: Vec::new(),
+        projected_defaults: Vec::new(),
         rows,
         parameter_types,
     })
@@ -1925,6 +1936,14 @@ impl PreparedInsert {
             for (input, mut row) in prepared.chain(projected) {
                 let before_row = bytes;
                 if input.is_empty() {
+                    for (expr, assignment) in self
+                        .projected_defaults
+                        .iter()
+                        .zip(&self.assignments[self.written..])
+                    {
+                        row[assignment.index] =
+                            effects::evaluate(expr, catalog, values, context, allocate)?;
+                    }
                     for value in &row {
                         bytes = catalog_budget(bytes, value.bytes())?;
                     }
