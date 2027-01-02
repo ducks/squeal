@@ -1,0 +1,15 @@
+what = "Track index identity on TOAST relations."
+why = "Schema rebuilds must identify overflow storage and its unique chunk index separately."
+how = "Reserve and validate durable identifiers and publish index metadata through pg_class and pg_index."
+backup = "Migrate existing TOAST metadata on startup."
+[context]
+id = "946-toast-index"
+status = "complete"
+branch = "feat/toast-index-946"
+depends_on = ["945-schema-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare TOAST index metadata, rebuilds and restart."]
+validation = ["python3 tests/toast_indexes.py","make lint"]
+evidence = ["docs/TOAST-INDEX.md"]

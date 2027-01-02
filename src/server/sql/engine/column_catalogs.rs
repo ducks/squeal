@@ -952,6 +952,39 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             .ok_or_else(|| limit("missing index or table identity"))
     };
     for (name, table) in &catalog.tables {
+        if let Some((toast, index)) = table
+            .options
+            .as_ref()
+            .and_then(|o| o.toast_oid.zip(o.toast_index))
+        {
+            // PostgreSQL's chunk key is a unique btree over chunk_id and chunk_seq.
+            use super::super::discovery::Kind::OidVector;
+            append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    I(index.into()),
+                    I(toast.into()),
+                    I(2),
+                    I(2),
+                    B(true),
+                    B(false),
+                    B(true),
+                    B(true),
+                    B(true),
+                    B(true),
+                    B(true),
+                    B(false),
+                    Value::Scalar(Int2Vector, "1 2".into()),
+                    B(false),
+                    B(false),
+                    Value::Null,
+                    Value::Scalar(OidVector, "1981 1978".into()),
+                    Value::Scalar(OidVector, "0 0".into()),
+                    index_attribute::options(None, 2),
+                ],
+            )?;
+        }
         let primary_key = table.primary_key.as_ref();
         let oid = identity(name)?;
         let mut add = |index: &str,

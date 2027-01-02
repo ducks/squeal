@@ -446,7 +446,11 @@ impl Catalog {
             .iter()
             .filter(|(key, table)| {
                 scoped::unpack(key).map_or(2200, |(id, _)| id) == oid
-                    && table.index_names().next().is_some()
+                    && (table.index_names().next().is_some()
+                        || table
+                            .options
+                            .as_ref()
+                            .is_some_and(|o| o.toast_index.is_some()))
             })
             .map(|(key, _)| RelationName::new(Some("public".to_owned()), key.clone()))
             .collect())

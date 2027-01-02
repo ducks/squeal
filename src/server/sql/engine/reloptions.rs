@@ -11,6 +11,10 @@ pub(super) struct Storage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) clustered: Option<Box<str>>,
     pub(super) toast_oid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) toast_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) toast_node: Option<u32>,
 }
 
 impl Storage {

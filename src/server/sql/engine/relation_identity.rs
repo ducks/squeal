@@ -383,9 +383,13 @@ impl Catalog {
             }
         }
         for opts in self.tables.values().filter_map(|t| t.options.as_ref()) {
-            if opts.toast_oid.is_some_and(|id| {
-                !(FIRST_USER_OID..next).contains(&u64::from(id)) || !seen.insert(id)
-            }) || opts.toast_oid.is_none() && !opts.toast.is_empty()
+            if [opts.toast_oid, opts.toast_index, opts.toast_node]
+                .into_iter()
+                .flatten()
+                .any(|id| !(FIRST_USER_OID..next).contains(&u64::from(id)) || !seen.insert(id))
+                || opts.toast_oid.is_none()
+                    && (!opts.toast.is_empty() || opts.toast_index.is_some())
+                || opts.toast_node.is_some() && opts.toast_index.is_none()
                 || opts.main.len() + opts.toast.len() > 64
                 || opts
                     .main

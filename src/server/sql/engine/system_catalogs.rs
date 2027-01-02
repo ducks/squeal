@@ -148,7 +148,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     })
                     .unwrap_or(0),
             ),
-            Value::Bool(indexed || (namespace == 11 && kind == b'r')),
+            Value::Bool(indexed || kind == b't' || (namespace == 11 && kind == b'r')),
             Value::Byte(if namespace != 11 && catalog.temporary.is_some() {
                 b't'
             } else if namespace != 11 && unlogged.contains(name) {
@@ -416,6 +416,24 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     Some(&opts.toast),
                     None,
                 ))
+            }))
+            .chain(catalog.tables.iter().filter_map(|(name, table)| {
+                let opts = table.options.as_ref()?;
+                let oid = opts.toast_index?;
+                let parent = catalog.relation_oids.get(name)?;
+                let mut values = row(
+                    &format!("pg_toast_{parent}_index"),
+                    oid,
+                    99,
+                    b'i',
+                    None,
+                    None,
+                );
+                values[24] = Value::Integer(2);
+                values[9] = Value::Integer(403);
+                values[7] = Value::Integer(opts.toast_node.unwrap_or(oid).into());
+                values[21] = Value::Integer(catalog.relation_owner(*parent).into());
+                Some(values)
             }))
             .chain(catalog.namespaces.scoped.values().map(|entry| {
                 row(

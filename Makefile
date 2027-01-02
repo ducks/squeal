@@ -882,6 +882,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/heap_options.py
 	python3 tests/plain_heap.py
 	python3 tests/toast_catalog.py
+	python3 tests/toast_indexes.py
 	python3 tests/external_storage.py
 	python3 tests/btree_options.py
 	python3 tests/catalog_options.py

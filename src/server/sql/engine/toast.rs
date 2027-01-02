@@ -70,8 +70,11 @@ impl Catalog {
         if self.partitioned(name) || !needed(columns, defaults) {
             return Ok((self.reserve_relation_oid()?, None));
         }
-        // Check both identities before publishing either one.
-        if self.next_relation_oid == Some(u64::from(u32::MAX)) {
+        // Reserve room for the heap, its TOAST relation and chunk index.
+        if self
+            .next_relation_oid
+            .is_some_and(|next| next > u64::from(u32::MAX) - 2)
+        {
             return Err(limit("relation OID space exhausted"));
         }
         if bytes.saturating_add(size_of::<reloptions::Storage>()) > MAX_CATALOG_BYTES {
@@ -80,6 +83,7 @@ impl Catalog {
         let oid = self.reserve_relation_oid()?;
         let options = reloptions::Storage {
             toast_oid: Some(self.reserve_relation_oid()?),
+            toast_index: Some(self.reserve_relation_oid()?),
             ..Default::default()
         };
         Ok((oid, Some(Box::new(options))))
@@ -99,12 +103,15 @@ impl Catalog {
             return Ok(());
         }
         let oid = self.reserve_relation_oid()?;
-        self.tables
+        let index = self.reserve_relation_oid()?;
+        let storage = self
+            .tables
             .get_mut(name)
             .unwrap()
             .options
-            .get_or_insert_with(Default::default)
-            .toast_oid = Some(oid);
+            .get_or_insert_with(Default::default);
+        storage.toast_oid = Some(oid);
+        storage.toast_index = Some(index);
         self.class_catalog.take();
         Ok(())
     }
@@ -113,6 +120,22 @@ impl Catalog {
         let before = self.next_relation_oid;
         for name in self.tables.keys().cloned().collect::<Vec<_>>() {
             self.ensure_toast(&name)?;
+            if self.tables[&name]
+                .options
+                .as_ref()
+                .is_some_and(|s| s.toast_oid.is_some() && s.toast_index.is_none())
+            {
+                let index = self.reserve_relation_oid()?;
+                self.tables
+                    .get_mut(&name)
+                    .unwrap()
+                    .options
+                    .as_mut()
+                    .unwrap()
+                    .toast_index = Some(index);
+                self.class_catalog.take();
+                self.column_catalogs = Default::default();
+            }
         }
         if before == self.next_relation_oid {
             return Ok(false);
@@ -145,7 +168,17 @@ mod tests {
             .as_mut()
             .unwrap();
         assert_ne!(storage.toast_oid.unwrap(), heap);
-        storage.toast_oid = Some(heap);
+        storage.toast_index = None;
+        assert!(catalog.migrate_toast().unwrap());
+        let storage = catalog
+            .tables
+            .get_mut("documents")
+            .unwrap()
+            .options
+            .as_mut()
+            .unwrap();
+        assert_ne!(storage.toast_index.unwrap(), storage.toast_oid.unwrap());
+        storage.toast_index = storage.toast_oid;
         assert!(catalog.validate().is_err());
     }
 
