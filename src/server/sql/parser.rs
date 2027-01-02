@@ -7146,6 +7146,18 @@ impl Parser<'_> {
                     };
                     return Ok(Statement::ChangeEnum(name, change));
                 }
+                if self.eat("alter") {
+                    self.expect("attribute")?;
+                    let field = self.identifier()?;
+                    if self.eat("set") {
+                        self.expect("data")?;
+                    }
+                    self.expect("type")?;
+                    let ty = self.column_datatype(&field)?;
+                    return Ok(Statement::CastDdl(Box::new(
+                        super::base::Ddl::AlterAttribute(name, field, ty),
+                    )));
+                }
                 if !self.eat("add") {
                     return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
                 }

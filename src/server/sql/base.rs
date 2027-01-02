@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
 pub enum Ddl {
     AddAttribute(RelationName, String, Type),
+    AlterAttribute(RelationName, String, Type),
     CommentType(RelationName, Option<String>),
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
@@ -94,6 +95,8 @@ pub struct Registry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub composites: BTreeMap<u32, Vec<(String, Type)>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attribute_changes: BTreeMap<u32, Vec<u64>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tables: BTreeMap<String, u32>,
     pub types: BTreeMap<u32, Option<Definition>>,
     pub casts: BTreeMap<u32, Cast>,
@@ -136,6 +139,7 @@ impl Registry {
             && self.casts.is_empty()
             && self.row_types.is_empty()
             && self.composites.is_empty()
+            && self.attribute_changes.is_empty()
             && self.tables.is_empty()
     }
     pub fn bytes(&self) -> usize {
@@ -148,6 +152,11 @@ impl Registry {
                 .map(String::len)
                 .sum::<usize>()
             + self.casts.len() * 256
+            + self
+                .attribute_changes
+                .values()
+                .map(|v| 128 + v.len() * 8)
+                .sum::<usize>()
             + self.row_types.len() * 160
             + self.tables.len() * 160
             + self

@@ -1,0 +1,15 @@
+what = "Track ALTER TYPE ALTER ATTRIBUTE changes for named composites."
+why = "Held cursors must report version mismatches even if a field is altered to its current type."
+how = "Version each changed attribute and compare the original width against those versions during FETCH. Reject dependent stored data."
+backup = "Limit changes to standalone composite types and supported field data types. Warning and disabled modes remain separate."
+[context]
+id = "1161-composite-change"
+status = "complete"
+branch = "feat/composite-change-1161"
+depends_on = ["1160-cursor-composite"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/attribute_version.sql","src/test/regress/expected/attribute_version.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to attribute_version.out."]
+validation = ["python3 tests/composite_change.py","make lint"]
+evidence = ["docs/COMPOSITE-CHANGE.md"]

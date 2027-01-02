@@ -121,7 +121,8 @@ impl Catalog {
             }
             if let Ddl::DropType(name, _)
             | Ddl::CommentType(name, _)
-            | Ddl::AddAttribute(name, _, _) = ddl.as_ref()
+            | Ddl::AddAttribute(name, _, _)
+            | Ddl::AlterAttribute(name, _, _) = ddl.as_ref()
             {
                 let schema = name.schema.as_deref().unwrap_or("public");
                 let acl = &self.namespaces.acls;

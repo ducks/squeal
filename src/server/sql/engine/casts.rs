@@ -177,6 +177,10 @@ impl Catalog {
                 staged.set_comment(id, 0, text)?;
                 "COMMENT"
             }
+            Ddl::AlterAttribute(name, field, ty) => {
+                staged.alter_attribute(name, &field, ty)?;
+                "ALTER TYPE"
+            }
             Ddl::AddAttribute(name, field, ty) => {
                 staged.append_attribute(name, field, ty)?;
                 "ALTER TYPE"
