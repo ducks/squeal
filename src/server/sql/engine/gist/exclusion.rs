@@ -40,7 +40,7 @@ pub(in crate::sql::engine) fn exclude(
         Some(name.clone()),
         table,
         columns,
-        crate::sql::parser::IndexKind::Gist,
+        crate::sql::parser::IndexKind::Gist(Vec::new()),
         context,
     )?;
     let owner = catalog.tables.get_mut(&key).unwrap();
@@ -105,7 +105,7 @@ impl Definition {
         start: usize,
         context: EvaluationContext,
     ) -> Result<()> {
-        let tree = Tree::build(table, self.column, &[])?;
+        let tree = Tree::build(table, self.column, &[], self.fanout(), false)?;
         self.check_exclusion(table, &tree, start, context)
     }
 

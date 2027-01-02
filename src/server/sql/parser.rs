@@ -260,7 +260,7 @@ pub struct BrinClass {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin(Option<u32>, Vec<BrinClass>, Option<String>),
-    Gist,
+    Gist(Vec<(String, String)>),
     Rtree,
     InetGist,
     SpGist(Option<u8>, Option<Box<Expr>>),
@@ -7570,7 +7570,11 @@ impl Parser<'_> {
                         if inet_ops {
                             IndexKind::InetGist
                         } else {
-                            IndexKind::Gist
+                            IndexKind::Gist(if self.eat("with") {
+                                self.storage_options(false)?
+                            } else {
+                                Vec::new()
+                            })
                         }
                     } else if method == "brin" {
                         let pages = if self.eat("with") {

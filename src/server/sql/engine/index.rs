@@ -220,7 +220,7 @@ fn create_one(
                 .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
         })
         .collect::<Result<Vec<_>>>()?;
-    if matches!(kind, IndexKind::Gist | IndexKind::InetGist) {
+    if matches!(kind, IndexKind::Gist(..) | IndexKind::InetGist) {
         let inet = columns
             .first()
             .is_some_and(|&i| target.columns[i].ty == Type::Inet);
@@ -239,7 +239,7 @@ fn create_one(
         | IndexKind::Brin(..)
         | IndexKind::Rtree
         | IndexKind::InetGist
-        | IndexKind::Gist
+        | IndexKind::Gist(..)
         | IndexKind::SpGist(..) => 0,
     };
     for column in columns.iter().take(btree_keys) {
@@ -268,7 +268,7 @@ fn create_one(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
-        IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist | IndexKind::SpGist(..) => {
+        IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist(..) | IndexKind::SpGist(..) => {
             owner.gist_indexes.push(gist::Definition::build(
                 name,
                 &columns,
@@ -279,6 +279,11 @@ fn create_one(
                     f
                 } else {
                     None
+                },
+                if let IndexKind::Gist(options) = kind {
+                    options
+                } else {
+                    Vec::new()
                 },
             )?)
         }
