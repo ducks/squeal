@@ -174,6 +174,20 @@ pub(super) fn validate(
     }
     let mut staged = catalog.clone();
     let t = staged.tables.get_mut(key).unwrap();
+    if column.is_none() && t.checks.contains_key(&label) {
+        if t.constraint_oids[&label].unenforced {
+            return Err(SqlError::new(
+                "0A000",
+                "cannot validate an unenforced constraint",
+            ));
+        }
+        checks::validate(t, &label, key)?;
+        t.constraint_oids.get_mut(&label).unwrap().unvalidated = false;
+        staged.column_catalogs = Default::default();
+        staged.validate()?;
+        *catalog = staged;
+        return Ok(Output::command("ALTER TABLE"));
+    }
     let names = t
         .not_null_names
         .as_mut()

@@ -130,7 +130,9 @@ impl Catalog {
                 || t.constraints().any(|(name, k)| {
                     t.constraint_oids.get(name).is_none_or(|id| {
                         id.unenforced && !matches!(k, Constraint::Check(_))
-                            || id.unvalidated && !matches!(k, Constraint::Required(_))
+                            || id.unvalidated
+                                && (!matches!(k, Constraint::Required(_) | Constraint::Check(_))
+                                    || id.unenforced)
                             || id.deferrable
                                 && !matches!(
                                     k,
@@ -541,14 +543,21 @@ pub(super) fn definitions(catalog: &Catalog, out: &mut IndexDefinitions) {
     for t in catalog.tables.values() {
         for (label, kind) in t.constraints() {
             if let Some(&Identity {
-                oid, unenforced, ..
+                oid,
+                unenforced,
+                unvalidated,
+                ..
             }) = t.constraint_oids.get(label)
             {
+                let skip = unvalidated && matches!(kind, Constraint::Check(_));
                 let mut key = definition(catalog, t, kind);
-                if unenforced && let Ok(key) = &mut key {
-                    key.sql.push_str(" NOT ENFORCED");
+                if (unenforced || skip)
+                    && let Ok(key) = &mut key
+                {
+                    let suffix = if skip { " NOT VALID" } else { " NOT ENFORCED" };
+                    key.sql.push_str(suffix);
                     if let Some(pretty) = &mut key.pretty {
-                        pretty.push_str(" NOT ENFORCED");
+                        pretty.push_str(suffix);
                     }
                 }
                 if t.deferrable(label) {

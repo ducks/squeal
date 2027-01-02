@@ -957,7 +957,7 @@ pub enum Statement {
     ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
-    AddCheck(RelationName, Option<String>, String),
+    AddCheck(RelationName, Option<String>, String, bool),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>, bool),
     AddKey(RelationName, Box<TableKey>),
     AddForeignKey(
@@ -7372,11 +7372,12 @@ impl Parser<'_> {
                     ));
                 }
                 if self.eat("check") {
-                    return Ok(Statement::AddCheck(
-                        name,
-                        constraint,
-                        self.check_definition()?,
-                    ));
+                    let sql = self.check_definition()?;
+                    let skip = self.eat("not");
+                    if skip {
+                        self.expect("valid")?;
+                    }
+                    return Ok(Statement::AddCheck(name, constraint, sql, skip));
                 }
                 if self.eat("foreign") {
                     return self.foreign_key(name, constraint);

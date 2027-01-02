@@ -1182,7 +1182,13 @@ impl Catalog {
             }
             table.validate_replica()?;
             let generated = generated::Plan::compile(&table.columns, &table.defaults)?;
-            let check_plan = checks::active(table)?;
+            let mut check_plan = checks::active(table)?;
+            check_plan.retain(|(label, _)| {
+                !table
+                    .constraint_oids
+                    .get(label)
+                    .is_some_and(|id| id.unvalidated)
+            });
             if table
                 .not_null_names
                 .as_ref()
@@ -2262,8 +2268,8 @@ pub(super) fn execute_from(
                 primary_key::drop(catalog, name, constraint, context)
             }
         }
-        Statement::AddCheck(name, constraint, sql) => {
-            checks::add(catalog, name, constraint, sql, context.search_path)
+        Statement::AddCheck(name, constraint, sql, skip) => {
+            checks::add(catalog, name, constraint, sql, skip, context.search_path)
         }
         Statement::DatabaseAcl(exprs) => databases::replace_acl(catalog, *exprs, context),
         Statement::CatalogOptions(exprs) => reloptions::replace(catalog, *exprs, context),
