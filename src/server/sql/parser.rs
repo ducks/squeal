@@ -6897,8 +6897,8 @@ impl Parser<'_> {
             }
             if self.is("insert") {
                 let insert = self.statement()?;
-                if matches!(&insert,Statement::Insert(_, _, _, returning, Some(c), queries)
-                    if queries.is_empty() && returning.is_empty() && !matches!(c.as_ref(),Conflict::Update(_,_,_,Some(_))))
+                if matches!(&insert,Statement::Insert(_, _, _, returning, Some(_), queries)
+                    if queries.is_empty() && returning.is_empty())
                 {
                     return Ok(Statement::ExplainInsert(Box::new(insert)));
                 }

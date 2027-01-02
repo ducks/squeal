@@ -1060,11 +1060,16 @@ impl PreparedInsert {
             names.push(quote(name))
         })?;
         let mut lines = Vec::new();
-        explain::node(
-            &mut lines,
-            0,
-            &format!("Insert on {}", quote(&self.target.name)),
-        );
+        let mut header = format!("Insert on {}", quote(&self.target.name));
+        let alias = match self.conflict.as_deref() {
+            Some(Conflict::Update(.., Some(name))) => {
+                header.push(' ');
+                header.push_str(&quote(name));
+                name.as_str()
+            }
+            _ => &self.target.name,
+        };
+        explain::node(&mut lines, 0, &header);
         let update = self.conflict_update(catalog, context)?;
         explain::detail(
             &mut lines,
@@ -1080,7 +1085,7 @@ impl PreparedInsert {
             explain::detail(&mut lines, 0, "Conflict Arbiter Indexes", &names.join(", "));
         }
         if let Some(update) = update
-            && let Some(filter) = update.conflict_filter()?
+            && let Some(filter) = update.conflict_filter(alias)?
         {
             explain::detail(&mut lines, 0, "Conflict Filter", &filter);
         }

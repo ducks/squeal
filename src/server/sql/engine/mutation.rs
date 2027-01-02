@@ -108,10 +108,26 @@ impl WriteQueries {
 }
 
 impl Mutation {
-    pub(super) fn conflict_filter(&self) -> Result<Option<String>> {
+    pub(super) fn conflict_filter(&self, alias: &str) -> Result<Option<String>> {
         let Some(filter) = &self.filter else {
             return Ok(None);
         };
+        if let Kind::Is(inner, None, negate) = &filter.kind
+            && let Kind::Row(fields) = &inner.kind
+            && fields.len() == self.target_len
+        {
+            for (name, start) in [(alias, 0), ("excluded", self.target_len)] {
+                if inner.label == name
+                    && fields
+                        .iter()
+                        .enumerate()
+                        .all(|(i, f)| matches!(f.kind,Kind::Column(slot) if slot == i+start))
+                {
+                    let op = if *negate { "IS NOT NULL" } else { "IS NULL" };
+                    return Ok(Some(format!("({}.* {op})", regclass::quote(name))));
+                }
+            }
+        }
         let Kind::Binary(op, left, right) = &filter.kind else {
             return Err(explain::unsupported());
         };
@@ -126,7 +142,7 @@ impl Mutation {
                     let (qualifier, i) = if *slot >= self.target_len {
                         ("excluded", *slot - self.target_len)
                     } else {
-                        (self.target.name.as_str(), *slot)
+                        (alias, *slot)
                     };
                     let column = self.schema.get(i).ok_or_else(explain::unsupported)?;
                     format!(
