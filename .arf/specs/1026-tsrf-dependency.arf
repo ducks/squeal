@@ -1,0 +1,15 @@
+what = "Audit tsrf against its test_setup prerequisite."
+why = "The CASE and COALESCE checks read int8_tbl created by test_setup."
+how = "Run both unchanged scripts on fresh PostgreSQL and Squeal, then require test_setup for the tsrf result."
+backup = "Keep the pass blocked whenever setup fails or an unchanged output differs."
+[context]
+id = "1026-tsrf-dependency"
+status = "complete"
+branch = "feat/tsrf-dependency-1026"
+depends_on = ["1025-partitioned-window-sum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Verify unchanged test_setup and tsrf in each engine.","Check dependency eligibility with missing setup."]
+validation = ["make lint","cargo test --bin squeal-regress"]
+evidence = ["docs/TSRF-DEPENDENCY.md"]

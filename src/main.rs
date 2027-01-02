@@ -438,6 +438,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
             vec!["test_setup".into()],
         );
     }
+    if name == "tsrf" {
+        return (
+            "requires test_setup: CASE and COALESCE expressions reference int8_tbl",
+            vec!["test_setup".into()],
+        );
+    }
     if name == "portals_p2" {
         return (
             "requires test_setup: SELECT reads only onek and onek2 from setup",
@@ -1175,6 +1181,27 @@ mod tests {
         qualify_results(&mut report);
         assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
         assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
+    fn set_targets_require_setup_but_no_later_fixture() {
+        let prior = vec![
+            "test_setup".to_owned(),
+            "int8".to_owned(),
+            "create_index".to_owned(),
+        ];
+        let required = dependencies("tsrf", &prior).1;
+        assert_eq!(required, ["test_setup"]);
+        let mut report = test_report(&[("tsrf", &[])]);
+        report.tests[0].prerequisite_tests = required;
+        apply_results("ok 1 - tsrf 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+        let mut report = test_report(&[("test_setup", &[]), ("tsrf", &["test_setup"])]);
+        apply_results("ok 1 - test_setup 1 ms\nok 2 - tsrf 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.squeal_upstream_passes, 2);
     }
 
     #[test]
