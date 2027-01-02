@@ -1,0 +1,15 @@
+what = "Publish notices from concurrent index builds."
+why = "Clients need the skipped relation notice when a conditional build finds an existing relation."
+how = "Carry worker notices with the candidate catalog and emit only the notices of the committed attempt."
+backup = "Discard stale or failed worker notices and honor client message filtering."
+[context]
+id = "881-concurrent-index-notices"
+status = "complete"
+branch = "feat/concurrent-index-notices-881"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/index.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare conditional concurrent notices and suppression with PostgreSQL.","Verify original index identity survives duplicate creation."]
+validation = ["python3 tests/index_if_absent.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CONCURRENT-INDEX-NOTICES.md"]
