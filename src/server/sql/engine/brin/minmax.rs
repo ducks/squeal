@@ -3,6 +3,9 @@ use crate::sql::{discovery::Kind as K, order::compare};
 
 // Names, operator class OIDs and input type OIDs from pg_opclass in 18.7.
 const CLASSES: &[(&str, i64, i32)] = &[
+    ("inet_inclusion_ops", 10130, 869),
+    ("box_inclusion_ops", 10163, 603),
+    ("range_inclusion_ops", 10159, 3831),
     ("bytea_minmax_ops", 10092, 17),
     ("char_minmax_ops", 10094, 18),
     ("name_minmax_ops", 10096, 19),
@@ -39,6 +42,9 @@ pub(super) struct Key {
 }
 
 impl Key {
+    pub(super) fn inclusion(&self) -> bool {
+        matches!(self.oid, 10130 | 10159 | 10163)
+    }
     pub(super) fn resolve(table: &Table, column: usize, class: Option<&BrinClass>) -> Result<Self> {
         let ty = table
             .columns
@@ -53,6 +59,7 @@ impl Key {
             ));
         }
         let input = match ty.oid() {
+            3904 | 3906 => 3831,
             1043 => 25,
             650 => 869,
             t => t,
@@ -62,7 +69,7 @@ impl Key {
             .copied()
             .find(|&(n, _, t)| {
                 if name.is_empty() {
-                    input == t && t != 869
+                    input == t
                 } else {
                     n == name
                 }
@@ -120,7 +127,9 @@ impl Key {
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Bounds {
-    has_nulls: bool,
+    pub(super) has_nulls: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) included: Option<Box<inclusion::Inclusion>>,
     values: Option<Box<(Value, Value)>>,
 }
 fn canonical(value: &Value) -> Result<std::borrow::Cow<'_, Value>> {
@@ -134,6 +143,10 @@ fn canonical(value: &Value) -> Result<std::borrow::Cow<'_, Value>> {
 impl Bounds {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            + self
+                .included
+                .as_deref()
+                .map_or(0, inclusion::Inclusion::bytes)
             + self.values.as_ref().map_or(0, |pair| {
                 std::mem::size_of::<(Value, Value)>() + pair.0.bytes() + pair.1.bytes()
             })
@@ -191,10 +204,17 @@ impl Summary {
         }
         for (key, bounds) in keys.iter().zip(&mut self.extrema) {
             let before = bounds.bytes();
-            bounds.add(
-                row.get(key.column)
-                    .ok_or_else(|| limit("invalid BRIN minmax row"))?,
-            )?;
+            let value = row
+                .get(key.column)
+                .ok_or_else(|| limit("invalid BRIN row"))?;
+            if key.inclusion() && *value != Value::Null {
+                bounds
+                    .included
+                    .get_or_insert_with(Default::default)
+                    .add(value);
+            } else {
+                bounds.add(value)?;
+            }
             *available = (*available + before)
                 .checked_sub(bounds.bytes())
                 .ok_or_else(exceeded)?;
@@ -241,7 +261,7 @@ impl<'a> Probe<'a> {
             index
                 .minmax
                 .iter()
-                .position(|k| k.column == slot)
+                .position(|k| k.column == slot && !k.inclusion())
                 .map(|pos| (index, pos))
         })?;
         let candidates = index
