@@ -29,6 +29,7 @@ enum Operation {
 pub(super) struct Plan {
     pub(super) argument: Option<Bound>,
     operation: Operation,
+    prefix: Option<usize>,
     filter: Option<Bound>,
 }
 
@@ -214,9 +215,21 @@ pub(super) fn bind_aggregate(
         })
     };
     if let ("\0array_slice", [input, start, end]) = (name.as_str(), args.as_slice()) {
+        let previous = plans.len();
         let Some(array) = bind_aggregate(input, columns, aliases, context, plans)? else {
             return Ok(None);
         };
+        // Limit only a private array aggregate. A later unsliced reference
+        // must not reuse the state of an earlier slice.
+        if let Kind::Column(i) = array.kind
+            && i >= columns.len() + previous
+            && let Some(plan) = plans.get_mut(i - columns.len())
+            && matches!(plan.operation, Operation::Collect(_, Some(_), ..))
+            && let ExprKind::Literal(Value::Integer(upper), _) = end.kind
+            && (1..=5000).contains(&upper)
+        {
+            plan.prefix = Some(upper as usize);
+        }
         return bind::array_slice(
             array,
             [(bind_arg(start)?, start), (bind_arg(end)?, end)],
@@ -605,7 +618,7 @@ pub(super) fn bind_aggregate(
         _ => name.to_owned(),
     };
     let index = if let Some(index) = plans.iter().position(|p| {
-        p.operation == operation
+        p.prefix.is_none() && p.operation == operation
             && !matches!(&operation,Operation::Rank(keys) if keys.iter().any(|(k,_)| bind::volatile(k)))
             && !matches!(&operation,Operation::Collect(_,Some(k),..) if bind::volatile(k))
             && p.filter == filter
@@ -619,6 +632,7 @@ pub(super) fn bind_aggregate(
             return Err(limit("aggregate column limit exceeded"));
         }
         plans.push(Plan {
+            prefix:None,
             filter,
             argument,
             operation,
@@ -715,7 +729,7 @@ impl State {
                     output.push_str(if output.is_empty() { "[" } else { ", " });
                     super::super::json::append(output, value)?;
                 }
-                (Operation::Collect(_, key, ..), Some(value)) => {
+                (Operation::Collect(_, key, desc, first), Some(value)) => {
                     let values = self.arrays.entry(index).or_default();
                     if values.len() >= 10000 {
                         return Err(limit("array aggregate element limit exceeded"));
@@ -730,6 +744,18 @@ impl State {
                         key.bytes() + value.bytes() + 2 * std::mem::size_of::<(Value, Value)>(),
                     )?;
                     values.push((key, value));
+                    // Compact stable runs. A row outside the first K positions of
+                    // a prefix cannot enter them when later rows are added.
+                    if let Some(k) = plan.prefix
+                        && values.len() >= (2 * k).max(256)
+                    {
+                        sort_array(values, *desc, *first);
+                        for (key, value) in values.drain(k..) {
+                            self.retained -= key.bytes()
+                                + value.bytes()
+                                + 2 * std::mem::size_of::<(Value, Value)>();
+                        }
+                    }
                 }
                 (Operation::Rank(keys), None) => {
                     let mut order = std::cmp::Ordering::Equal;
@@ -902,16 +928,10 @@ impl State {
                     };
                     if let Some(mut items) = self.arrays.remove(&i) {
                         if key.is_some() {
-                            items.sort_by(|(a, _), (b, _)| {
-                                let nulls = (*a == Value::Null).cmp(&(*b == Value::Null));
-                                if !nulls.is_eq() {
-                                    if first { nulls.reverse() } else { nulls }
-                                } else if desc {
-                                    b.cmp(a)
-                                } else {
-                                    a.cmp(b)
-                                }
-                            });
+                            sort_array(&mut items, desc, first);
+                        }
+                        if let Some(k) = plan.prefix {
+                            items.truncate(k);
                         }
                         Value::Array(Box::new(Array {
                             element,
@@ -995,4 +1015,17 @@ impl State {
         }
         Ok(())
     }
+}
+
+fn sort_array(items: &mut [(Value, Value)], desc: bool, first: bool) {
+    items.sort_by(|(a, _), (b, _)| {
+        let nulls = (*a == Value::Null).cmp(&(*b == Value::Null));
+        if !nulls.is_eq() {
+            if first { nulls.reverse() } else { nulls }
+        } else if desc {
+            b.cmp(a)
+        } else {
+            a.cmp(b)
+        }
+    });
 }

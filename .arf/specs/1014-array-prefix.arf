@@ -1,0 +1,15 @@
+what = "Compact ordered array state for bounded slices."
+why = "An array slice with a constant upper bound cannot observe the tail of a sorted run."
+how = "Retain stable prefixes in bounded runs and isolate unsliced aggregate states."
+backup = "Keep ordinary array element limits for dynamic or wide slices."
+[context]
+id = "1014-array-prefix"
+status = "complete"
+branch = "feat/array-prefix-1014"
+depends_on = ["1011-array-slice", "1013-union-stream"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to tuplesort.out."]
+validation = ["python3 tests/array_prefix.py","make lint"]
+evidence = ["docs/ARRAY-PREFIX.md"]
