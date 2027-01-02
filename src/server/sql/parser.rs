@@ -9132,7 +9132,7 @@ impl Parser<'_> {
                     ));
                     ty
                 } else {
-                    self.datatype()?
+                    self.column_datatype(&column)?
                 };
                 let ty = if ty == Type::Text && self.eat("collate") {
                     let name = self.identifier()?;
