@@ -1475,6 +1475,48 @@ impl Session {
         std::mem::take(&mut self.notices)
     }
 
+    pub(crate) async fn fast_call(
+        &mut self,
+        name: &'static str,
+        values: Vec<(super::Value, super::Type)>,
+    ) -> Result<Output, SqlError> {
+        if matches!(self.ownership, Ownership::Implicit(_)) {
+            return Err(Self::unsynchronized_query());
+        }
+        self.arm_statement();
+        self.notices.clear();
+        let args = values
+            .into_iter()
+            .map(|(v, t)| parser::Expr {
+                kind: parser::ExprKind::Literal(v, t),
+                position: 1,
+            })
+            .collect();
+        let expr = parser::Expr {
+            kind: parser::ExprKind::Call(name.into(), args),
+            position: 1,
+        };
+        let query = parser::Select {
+            distinct: false,
+            distinct_on: Default::default(),
+            unions: vec![],
+            exists_keys: None,
+            array_probe: false,
+            memberships: vec![],
+            items: vec![parser::Item::Expr(expr, None)],
+            sources: vec![],
+            filter: None,
+            group_by: vec![],
+            having: None,
+            order: vec![],
+            limit: None,
+            with_ties: false,
+            offset: None,
+        };
+        self.execute_statement(Statement::Select(query))
+            .await
+            .map(|(output, _)| output)
+    }
     pub async fn query_partial(
         &mut self,
         sql: &str,

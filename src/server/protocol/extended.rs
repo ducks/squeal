@@ -71,30 +71,77 @@ impl<'a> Reader<'a> {
 
 // FunctionCall is a standalone request. A statement error must not wait
 // for the extended protocol's Sync before reporting ReadyForQuery.
-pub(super) fn check_function_call(data: &[u8]) -> Result<()> {
+pub(super) async fn function_call(data: &[u8], session: &mut sql::Session) -> Result<Vec<u8>> {
+    use Type::{Bytea, Int4, Int8, Oid};
     let mut r = Reader(data);
-    let _oid = r.i32()?;
+    let oid = r.i32()?;
     let formats = r.formats(true)?;
     let count = r.u16()?;
     if count > MAX_PARAMETERS {
         return Err(SqlError::new("54000", "argument count limit exceeded"));
     }
-    if formats.len() > 1 && formats.len() != count {
-        return Err(malformed("wrong number of argument formats"));
-    }
+    let formats = expand_formats(&formats, count)?;
+    let mut raw = Vec::with_capacity(count);
     for _ in 0..count {
-        match r.i32()? {
-            -1 => (),
-            n if n >= 0 => {
-                r.bytes(n as usize)?;
-            }
+        raw.push(match r.i32()? {
+            -1 => None,
+            n if n >= 0 => Some(r.bytes(n as usize)?),
             _ => return Err(malformed("invalid function argument size")),
-        }
+        });
     }
-    if r.u16()? > 1 {
+    let result_format = r.u16()?;
+    if result_format > 1 {
         return Err(SqlError::new("22023", "unsupported function result format"));
     }
-    r.finish()
+    r.finish()?;
+    // Only the binary LO operations exposed by libpq are supported.
+    let (name, params): (&str, &[Type]) = match oid {
+        715 => ("lo_create", &[Oid]),
+        957 => ("lo_creat", &[Int4]),
+        952 => ("lo_open", &[Oid, Int4]),
+        953 => ("lo_close", &[Int4]),
+        954 => ("loread", &[Int4, Int4]),
+        955 => ("lowrite", &[Int4, Bytea]),
+        956 => ("lo_lseek", &[Int4, Int4, Int4]),
+        958 => ("lo_tell", &[Int4]),
+        964 => ("lo_unlink", &[Oid]),
+        1004 => ("lo_truncate", &[Int4, Int4]),
+        3170 => ("lo_lseek64", &[Int4, Int8, Int4]),
+        3171 => ("lo_tell64", &[Int4]),
+        3172 => ("lo_truncate64", &[Int4, Int8]),
+        _ => return Err(SqlError::new("0A000", "unsupported FunctionCall operation")),
+    };
+    if count != params.len() {
+        return Err(malformed("wrong number of arguments for function"));
+    }
+    if result_format != 1 || formats.iter().any(|f| *f != 1) {
+        return Err(SqlError::new(
+            "0A000",
+            "only binary FunctionCall is supported",
+        ));
+    }
+    let context = session.evaluation_context();
+    let args = raw
+        .into_iter()
+        .zip(params)
+        .map(|(raw, &ty)| {
+            Ok((
+                match raw {
+                    Some(bytes) => decode_with_relations(bytes, ty, 1, None, context)?,
+                    None => Value::Null,
+                },
+                ty,
+            ))
+        })
+        .collect::<Result<_>>()?;
+    let output = session.fast_call(name, args).await?;
+    let value = encode(&output.rows[0][0], output.columns[0].ty, 1, context)?;
+    let mut reply = Vec::new();
+    reply.extend_from_slice(&value.as_ref().map_or(-1, |v| v.len() as i32).to_be_bytes());
+    if let Some(bytes) = value {
+        reply.extend(bytes);
+    }
+    Ok(reply)
 }
 
 fn name_limit(name: &str) -> Result<()> {
