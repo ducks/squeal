@@ -2611,6 +2611,24 @@ pub(super) fn execute_from(
                             );
                         }
                         let tablespace = catalog.spaces.resolve(options.space.as_deref())?;
+                        if !default_bound
+                            && range_bound.is_none()
+                            && hash_bound.is_none()
+                            && tuple_bound.is_none()
+                            && text_bound.is_none()
+                            && let Some(parent) = options
+                                .parents
+                                .iter()
+                                .find(|p| catalog.partitioned(&p.name))
+                        {
+                            return Err(SqlError::new(
+                                "42809",
+                                format!(
+                                    r#"cannot inherit from partitioned table "{}""#,
+                                    parent.name
+                                ),
+                            ));
+                        }
                         let (definitions, parents) = inheritance::columns(
                             catalog,
                             definitions,
