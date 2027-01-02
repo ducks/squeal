@@ -2,6 +2,8 @@ use super::*;
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Storage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) method: Option<u32>,
     pub(super) main: Vec<String>,
     pub(super) toast: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -274,4 +276,25 @@ pub(super) fn replace(
     staged.validate()?;
     *catalog = staged;
     Ok(Output::command(format!("UPDATE {count}")))
+}
+
+impl Catalog {
+    pub(super) fn table_method(&self, name: &str) -> Result<u32> {
+        if let Some(&(id, _, _, kind)) = crate::sql::type_metadata::ACCESS_METHODS
+            .iter()
+            .find(|m| m.1 == name)
+        {
+            if kind == b't' {
+                return Ok(id);
+            }
+            return Err(SqlError::new(
+                "55000",
+                format!("access method \"{name}\" is not of type TABLE"),
+            ));
+        }
+        Err(SqlError::new(
+            "42704",
+            format!("access method \"{name}\" does not exist"),
+        ))
+    }
 }

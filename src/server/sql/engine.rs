@@ -1170,6 +1170,11 @@ impl Catalog {
             if table.rows.bytes() > MAX_BYTES {
                 return Err(limit("stored catalog exceeds memory budget"));
             }
+            if let Some(method) = table.options.as_ref().and_then(|o| o.method)
+                && method != 2
+            {
+                return Err(limit("invalid stored table access method"));
+            }
             table.validate_not_null_names()?;
             table.validate_dropped()?;
 
@@ -2541,6 +2546,7 @@ pub(super) fn execute_from(
             let mut key_calls = Vec::new();
             let mut unlogged = false;
             let storage;
+            let method;
             let mut base_modifiers = Vec::new();
             let mut compression = Vec::new();
             let mut copied_storage = Vec::new();
@@ -2581,6 +2587,7 @@ pub(super) fn execute_from(
                         key_classes = options.key_classes;
                         key_calls = options.key_calls;
                         unlogged = options.unlogged;
+                        method = options.method;
                         storage = options.reloptions;
                         base_modifiers = options.base_modifiers;
                         compression = options.compression;
@@ -2632,6 +2639,7 @@ pub(super) fn execute_from(
                     }
                     Statement::CreateAs(name, aliases, select, options, parameters) => {
                         let data = options.data;
+                        method = options.method;
                         storage = options.reloptions;
                         if name.schema.is_none() && catalog.relation_oids.contains_key(&name.name) {
                             if options.if_not_exists {
@@ -3107,6 +3115,10 @@ pub(super) fn execute_from(
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
             let (oid, mut options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
+            if let Some(method) = method {
+                let id = catalog.table_method(&method)?;
+                options.get_or_insert_with(Default::default).method = Some(id);
+            }
             for (column, strategy) in copied_storage {
                 use super::parser::StorageStrategy;
                 let slot = columns

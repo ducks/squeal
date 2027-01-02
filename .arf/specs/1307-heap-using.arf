@@ -1,0 +1,15 @@
+what = "Honor explicit heap access methods for tables and partitions."
+why = "Partitioned roots distinguish implicit and explicit heap access."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1307-heap-using"
+status = "complete"
+branch = "feat/heap-using-1307"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Honor explicit heap access methods for tables and partitions.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/heap_using.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/HEAP-USING.md"]

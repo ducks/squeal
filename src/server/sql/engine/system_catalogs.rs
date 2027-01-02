@@ -81,7 +81,10 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 || !t.brin_indexes.is_empty()
         });
         let method = match kind {
-            b'r' | b't' => 2,
+            b'r' | b'p' | b'm' => table
+                .and_then(|t| t.options.as_ref()?.method)
+                .map_or(if kind == b'p' { 0 } else { 2 }, i64::from),
+            b't' => 2,
             b'i' | b'I' => methods.get(name).copied().unwrap_or(403),
             _ => 0,
         };
