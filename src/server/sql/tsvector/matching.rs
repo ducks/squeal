@@ -4,9 +4,9 @@ use crate::sql::{
     tsquery::{self, Node, Term, TsQuery},
 };
 
-pub(super) fn normalize(config: &str, text: &str) -> Result<TsQuery> {
+pub(super) fn normalize(config: &str, text: &str, phrase: bool) -> Result<TsQuery> {
     let english = super::search::is_english(config)?;
-    mapped(text, |word| {
+    mapped(text, phrase, |word| {
         super::search::tokens(english, word)?
             .map(|token| token.map(|w| super::search::Position::single(w.into_iter().collect())))
             .collect()
@@ -15,9 +15,22 @@ pub(super) fn normalize(config: &str, text: &str) -> Result<TsQuery> {
 
 pub(super) fn mapped(
     text: &str,
+    phrase: bool,
     scan: impl Fn(&str) -> Result<Vec<super::search::Position>>,
 ) -> Result<TsQuery> {
-    let mut query = tsquery::input(text)?;
+    let mut query = if phrase {
+        TsQuery(
+            vec![Term {
+                word: text.into(),
+                weights: 0,
+                prefix: false,
+                distance: None,
+            }],
+            vec![Node::Word(0)],
+        )
+    } else {
+        tsquery::input(text)?
+    };
     for (i, node) in query.1.iter().enumerate().skip(1) {
         match node {
             Node::Word(n) if i % 2 == 1 && *n == i.div_ceil(2) => {}

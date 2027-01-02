@@ -19,7 +19,10 @@ pub(in crate::sql) fn bind(
 ) -> Result<Bound> {
     let name = crate::sql::functions::name_for_oid(function as u32).unwrap();
     let (a, b) = match function {
-        Function::TsLexize | Function::ToTsVector | Function::ToTsQuery => {
+        Function::TsLexize
+        | Function::ToTsVector
+        | Function::ToTsQuery
+        | Function::PhraseToTsQuery => {
             if matches!(left.kind, Kind::Parameter(..) | Kind::InferredParameter(..)) {
                 return Err(SqlError::new(
                     "0A000",
@@ -60,7 +63,7 @@ pub(in crate::sql) fn bind(
         ),
         ty: if function == Function::TsLexize {
             Type::Array(crate::sql::array::Element::Text)
-        } else if function == Function::ToTsQuery {
+        } else if matches!(function, Function::ToTsQuery | Function::PhraseToTsQuery) {
             Type::TsQuery
         } else {
             Type::TsVector
@@ -113,12 +116,17 @@ pub(in crate::sql) fn evaluate(
         }
         return finish(entries).map(Value::TsVector);
     }
-    if let (Function::ToTsQuery, Value::Text(config), Value::Text(text), Some(resolver)) =
-        (function, &left, &right, context.resolver)
+    if let (
+        Function::ToTsQuery | Function::PhraseToTsQuery,
+        Value::Text(config),
+        Value::Text(text),
+        Some(resolver),
+    ) = (function, &left, &right, context.resolver)
         && let Some(map) = resolver.mappings(config, context.search_path)
     {
         let scan = |word: &str| map_tokens(word, |ids, words| resolver.recognize(ids, words), map);
-        return super::matching::mapped(text, scan).map(Value::TsQuery);
+        return super::matching::mapped(text, function == Function::PhraseToTsQuery, scan)
+            .map(Value::TsQuery);
     }
     let left = match (left, context.resolver) {
         (Value::Text(config), Some(resolver)) => {
@@ -128,9 +136,12 @@ pub(in crate::sql) fn evaluate(
     };
     match (function, left, right) {
         (_, Value::Null, _) | (_, _, Value::Null) => Ok(Value::Null),
-        (Function::ToTsQuery, Value::Text(config), Value::Text(text)) => {
-            super::matching::normalize(&config, &text).map(Value::TsQuery)
-        }
+        (
+            Function::ToTsQuery | Function::PhraseToTsQuery,
+            Value::Text(config),
+            Value::Text(text),
+        ) => super::matching::normalize(&config, &text, function == Function::PhraseToTsQuery)
+            .map(Value::TsQuery),
         (Function::ToTsVector, Value::Text(config), Value::Text(text)) => {
             vector(&config, &text).map(Value::TsVector)
         }

@@ -1,0 +1,15 @@
+what = "Implement phraseto_tsquery with an explicit text configuration."
+why = "Phrase searches count stopwords and document positions across multiple dictionary variants."
+how = "Use parser positions and build phrase nodes with measured distances between groups."
+backup = "Reject unsupported configurations or token classes."
+[context]
+id = "1055-phrase-conversion"
+status = "complete"
+branch = "feat/phrase-conversion-1055"
+depends_on = ["1054-mapped-queries"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/to_tsany.c"]
+acceptance = ["Compare English phrase gaps, simple configuration and mapped compound forms.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/phrase_conversion.py","make lint"]
+evidence = ["docs/PHRASE-CONVERSION.md"]
