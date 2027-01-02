@@ -9,6 +9,10 @@ pub(super) struct Storage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) plain: Vec<usize>,
     pub(super) toast_oid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) toast_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) toast_node: Option<u32>,
 }
 
 impl Storage {

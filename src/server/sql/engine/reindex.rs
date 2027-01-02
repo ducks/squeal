@@ -172,6 +172,20 @@ impl Catalog {
                 self.rewrite_index_node(index)?;
             }
         }
+        if let Some(options) = table
+            .options
+            .as_mut()
+            .filter(|opts| opts.toast_index.is_some())
+        {
+            if concurrent {
+                options.toast_index = Some(self.reserve_relation_oid()?);
+                options.toast_node = None;
+                self.column_catalogs = Default::default();
+            } else {
+                options.toast_node = Some(self.reserve_relation_oid()?);
+            }
+            self.class_catalog.take();
+        }
         self.tables.insert(name.name, table);
         self.validate()?;
         Ok(())
