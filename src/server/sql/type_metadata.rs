@@ -156,7 +156,7 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
             }
             Some(Some(def)) => {
                 let mut meta = builtin(match def.layout {
-                    base::Layout::Text => 25,
+                    base::Layout::Text | base::Layout::VariableBool => 25,
                     base::Layout::Int4 => 23,
                     base::Layout::Int8 => 20,
                 });
