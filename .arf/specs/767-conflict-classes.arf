@@ -1,0 +1,15 @@
+what = "Restrict unique index inference by optional C collation and text pattern class."
+why = "PostgreSQL matches each inference element independently, including repeated keys with additional restrictions."
+how = "Carry column requirements from the parser into the shared executor and EXPLAIN arbiter resolver."
+backup = "Reject unsupported collations and operator classes. Keep expression inference separate."
+[context]
+id = "767-conflict-classes"
+status = "complete"
+branch = "feat/conflict-classes-767"
+depends_on = ["764-unique-collation"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/optimizer/util/plancat.c"]
+acceptance = ["Check independent and combined inference restrictions, repeated terms, failed inference and actual writes."]
+validation = ["python3 tests/unique_pattern.py","make lint"]
+evidence = ["docs/CONFLICT-CLASSES.md"]

@@ -360,11 +360,18 @@ pub enum InsertReturn {
 }
 
 #[derive(Clone, Debug)]
+pub struct ConflictKey {
+    pub name: String,
+    pub pattern: bool,
+    pub c_collation: bool,
+}
+
+#[derive(Clone, Debug)]
 pub enum Conflict {
     Nothing,
-    Ignore(Vec<String>),
+    Ignore(Vec<ConflictKey>),
     Update(
-        Vec<String>,
+        Vec<ConflictKey>,
         Vec<(String, Expr)>,
         Option<Expr>,
         Option<String>,
@@ -5090,9 +5097,25 @@ impl Parser<'_> {
             return Ok(Some(Box::new(Conflict::Nothing)));
         }
         self.expect("(")?;
-        let mut keys = vec![self.identifier()?];
-        while self.eat(",") {
-            keys.push(self.identifier()?);
+        let mut keys = Vec::new();
+        loop {
+            let name = self.identifier()?;
+            let c_collation = self.eat("collate");
+            if c_collation {
+                let locale = self.relation_name()?;
+                if !locale.catalog_visible() || locale.name != "C" {
+                    return Err(SqlError::new("0A000", "unsupported conflict collation"));
+                }
+            }
+            let pattern = self.eat("text_pattern_ops");
+            keys.push(ConflictKey {
+                name,
+                pattern,
+                c_collation,
+            });
+            if !self.eat(",") {
+                break;
+            }
         }
         self.expect(")")?;
         self.expect("do")?;
