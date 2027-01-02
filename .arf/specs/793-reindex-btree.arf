@@ -1,0 +1,15 @@
+what = "Rebuild an ordinary B-tree index concurrently by name."
+why = "Single-index concurrent reindexing currently handles only BRIN and rejects supported B-tree definitions."
+how = "Rebuild the chosen index on the maintenance snapshot and publish a new identity, retaining comments and other indexes."
+backup = "Reject unsupported index types and avoid rebuilding unrelated objects."
+[context]
+id = "793-reindex-btree"
+status = "complete"
+branch = "feat/reindex-btree-793"
+depends_on = ["712-brin-reindex"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/backend/commands/indexcmds.c"]
+acceptance = ["Compare catalog identity, comments, ordered rows, transaction rejection and restart."]
+validation = ["python3 tests/reindex_btree.py","make lint"]
+evidence = ["docs/REINDEX-BTREE.md"]

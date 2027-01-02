@@ -3,6 +3,59 @@ use super::*;
 pub(super) const MAX_INDEXES: usize = 1024;
 
 impl Catalog {
+    pub(super) fn rebuild_single_index(
+        &mut self,
+        name: &RelationName,
+        context: EvaluationContext,
+    ) -> Result<()> {
+        let identity = self.relation_identity(name)?;
+        if identity.kind != relation_identity::RelationKind::Index {
+            return Err(SqlError::new(
+                "42809",
+                format!(r#""{name}" is not an index"#),
+            ));
+        }
+        if let Some(actor) = context.role_oid {
+            self.check_relation_owner(actor, &name.name, "index")?;
+        }
+        // Keep all unrelated indexes intact, including BRIN summary state.
+        if let Some((owner, pos, mut replacement)) =
+            self.tables.iter().find_map(|(owner, table)| {
+                let pos = table
+                    .ordered_indexes
+                    .iter()
+                    .position(|idx| idx.name.as_ref() == name.name.as_str())?;
+                Some((owner.clone(), pos, table.ordered_indexes[pos].clone()))
+            })
+        {
+            replacement.rebuild_with_context(&self.tables[&owner], context.maintenance())?;
+            self.replace_index_identity(&name.name)?;
+            self.tables.get_mut(&owner).unwrap().ordered_indexes[pos] = replacement;
+            return self.validate();
+        }
+        let (owner, pos, index) = self
+            .tables
+            .iter()
+            .find_map(|(owner, table)| {
+                let pos = table
+                    .brin_indexes
+                    .iter()
+                    .position(|idx| idx.name == name.name)?;
+                let idx = &table.brin_indexes[pos];
+                Some((owner.clone(), pos, idx.rebuilt(table)))
+            })
+            .ok_or_else(|| {
+                SqlError::new(
+                    "0A000",
+                    "concurrent single-index rebuild requires a BRIN or ordinary B-tree index",
+                )
+            })?;
+        let index = index?;
+        self.replace_index_identity(&name.name)?;
+        self.tables.get_mut(&owner).unwrap().brin_indexes[pos] = index;
+        self.validate()
+    }
+
     pub(in super::super) fn relation_name_in_use(&self, name: &str) -> bool {
         self.relation_oids.contains_key(name)
     }

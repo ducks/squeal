@@ -2016,7 +2016,7 @@ pub(super) fn execute_from(
         }
         Statement::ReindexIndex(name) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
-            catalog.rebuild_brin_index(&name, context.role_oid)?;
+            catalog.rebuild_single_index(&name, context)?;
             Ok(Output::command("REINDEX"))
         }
         Statement::ReindexTable(name, concurrent) => {
