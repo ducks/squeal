@@ -922,7 +922,9 @@ pub fn pagination_with_aliases(
 
 pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
-        ExprKind::Column(..) | ExprKind::Attribute(..) => Some(expr.position),
+        ExprKind::WholeRow(_) | ExprKind::Column(..) | ExprKind::Attribute(..) => {
+            Some(expr.position)
+        }
         ExprKind::ArrayProbe(inner, _)
         | ExprKind::InSelect(inner, ..)
         | ExprKind::Cast(inner, ..)
@@ -1615,7 +1617,12 @@ fn bind_scalar(
             }
             (Kind::Column(index), column.ty, column.name.clone())
         }
-        ExprKind::Column(qualifier, name) => {
+        ExprKind::Column(_, name) | ExprKind::WholeRow(name) => {
+            let whole = matches!(expr.kind, ExprKind::WholeRow(_));
+            let qualifier = match &expr.kind {
+                ExprKind::Column(q, _) => q.as_ref(),
+                _ => Some(name),
+            };
             if let Some(qualifier) = qualifier {
                 if context.ambiguous_excluded && qualifier == "excluded" {
                     return Err(SqlError::new(
@@ -1655,14 +1662,13 @@ fn bind_scalar(
                 .iter()
                 .enumerate()
                 .filter(|(index, c)| {
-                    c.name == *name
+                    !whole
+                        && c.name == *name
                         && (qualifier.is_some()
                             || context
                                 .visible_columns
                                 .is_none_or(|visible| visible.contains(index)))
-                        && qualifier
-                            .as_ref()
-                            .is_none_or(|q| c.qualifier.as_ref() == Some(q))
+                        && qualifier.is_none_or(|q| c.qualifier.as_ref() == Some(q))
                 })
                 .collect();
             let local = context
@@ -1686,7 +1692,7 @@ fn bind_scalar(
                     });
                 }
                 // An unqualified name resolves to a column before a range variable.
-                if qualifier.is_none() {
+                if whole || qualifier.is_none() {
                     let fields: Vec<_> = columns
                         .iter()
                         .enumerate()
@@ -1731,7 +1737,7 @@ fn bind_scalar(
                 return Err(column_hint::missing(
                     columns,
                     context.visible_columns,
-                    qualifier.as_deref(),
+                    qualifier.map(String::as_str),
                     name,
                 )
                 .at(expr.position));
@@ -1791,7 +1797,9 @@ fn bind_scalar(
             Type::Bool,
             "?column?".into(),
         ),
-        ExprKind::Binary(op, _, b) => {
+        ExprKind::Binary(op, lhs, b) => {
+            let composite = matches!(lhs.kind, ExprKind::WholeRow(_))
+                || matches!(b.kind, ExprKind::WholeRow(_));
             let mut a = left.expect("binary left operand bound at entry");
             if let Some(registry) = context
                 .routines
@@ -2251,6 +2259,11 @@ fn bind_scalar(
                         expr.position,
                     );
                 }
+                let op = match (composite, op.as_str()) {
+                    (true, "=") => "is not distinct from",
+                    (true, "!=" | "<>") => "is distinct from",
+                    _ => op,
+                };
                 return comparison(op, a, b, expr.position, context);
             }
             (

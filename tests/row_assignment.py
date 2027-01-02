@@ -32,6 +32,16 @@ def observe(port):
         run(prefix+"(a,b,c)=ROW(dst.b,dst.a,excluded.c) RETURNING *")
         run(prefix+"(a,b)=(NULL,excluded.b) WHERE dst.id=1 RETURNING *")
         run("SELECT * FROM offers")
+        assign = prefix + "a=excluded.a,b=excluded.b,c=excluded.c WHERE "
+        run(assign+"dst.* != excluded.* RETURNING *")
+        run(assign+"dst.* != excluded.* RETURNING *")
+        run(assign+"dst.* = excluded.* RETURNING *")
+        run(prefix+"c=excluded.*::text RETURNING *")
+        run(prefix+"c=dst.*::text RETURNING *")
+        nullable = "INSERT INTO offers AS dst VALUES(1,NULL,44,NULL) ON CONFLICT(id) DO UPDATE SET "
+        run(nullable+"a=NULL,c=NULL WHERE dst.* <> excluded.* RETURNING *")
+        run(nullable+"c='equal' WHERE dst.* = excluded.* RETURNING *")
+        run(prefix+"a=1 WHERE missing.* = excluded.*", "42P01")
     return results
 
 

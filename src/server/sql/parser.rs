@@ -41,6 +41,7 @@ pub enum ExprKind {
     Parameter(usize, Option<Type>),
     Literal(Value, Type),
     Column(Option<String>, String),
+    WholeRow(String),
     Attribute(String, usize, Type),
     Cast(Box<Expr>, Type, Option<usize>, Option<String>),
     ExtractEpoch(Box<Expr>),
@@ -3129,6 +3130,9 @@ impl Parser<'_> {
     }
 
     fn qualified_expression(&mut self, schema: String) -> Result<ExprKind> {
+        if self.eat("*") {
+            return Ok(ExprKind::WholeRow(schema));
+        }
         let quoted = matches!(
             self.tokens.get(self.cursor).map(|t| &t.kind),
             Some(TokenKind::Quoted(_))
@@ -10351,6 +10355,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         | ExprKind::Default
         | ExprKind::InferredParameter(_, _)
         | ExprKind::Parameter(_, None)
+        | ExprKind::WholeRow(_)
         | ExprKind::Column(_, _) => Ok(()),
     }
 }
