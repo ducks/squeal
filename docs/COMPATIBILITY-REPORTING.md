@@ -2,6 +2,49 @@
 
 ## In-memory SQL compatibility
 
+At 6df36123, Squeal passed **133 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 839](../evidence/milestones/839-upstream-conflicts.json)
+adds [GiST](GIST-AUDIT.md) and insert_conflict. Conflict updates now
+support [correlated EXISTS](CONFLICT-EXISTS.md) and its [plan
+output](CONFLICT-EXISTS-PLAN.md). Three fresh runs matched test_setup,
+insert and insert_conflict. The remaining direct failures were
+create_table and create_type.
+
+The 141 raw matches include files with skipped checks
+or unmet dependencies (amutils, brin, brin_bloom, brin_multi, btree_index, collate.icu.utf8, select_distinct, select_distinct_on). There were 100
+blocked files. Both engines passed 93 standalone files independently.
+Squeal passed test_setup alone. The separate btree_gin contrib run
+matched 28 of 30 files. The timetz and enum cases still differ.
+
+| Changed lines | Milestone 817 | Milestone 839 |
+| --- | ---: | ---: |
+| opr_sanity | 0 | 0 |
+| oidjoins | 0 | 0 |
+| drop_if_exists | 0 | 0 |
+| brin | 0 | 0 |
+| brin_bloom | 0 | 0 |
+| brin_multi | 0 | 0 |
+| stats_import | 0 | 0 |
+| copy | 0 | 0 |
+| gin | 0 | 0 |
+| gist | 120 | 0 |
+| btree_index | 4 | 0 |
+| amutils | 0 | 0 |
+| select_distinct | 0 | 0 |
+| create_index | 1236 | 1111 |
+| create_procedure | 0 | 0 |
+| insert | 0 | 0 |
+| insert_conflict | 203 | 0 |
+| create_operator | 0 | 0 |
+| replica_identity | 0 | 0 |
+| create_table | 707 | 705 |
+| create_type | 261 | 261 |
+
+Line counts are diagnostic. Only whole files with satisfied prerequisites
+count toward the total.
+
+## Index and catalog checks (817)
+
 At bacd5275, Squeal passed **131 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 817](../evidence/milestones/817-upstream-indexes.json)
 restores opr_sanity and copy and adds insert and gin. The
