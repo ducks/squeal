@@ -426,6 +426,17 @@ impl Catalog {
         Ok(oid as u32)
     }
 
+    pub(super) fn replace_index_identity(&mut self, index: &str) -> Result<()> {
+        let old = self.relation_oids[index];
+        let new = self.reserve_relation_oid()?;
+        self.relation_estimates.remove(&old);
+        self.remap_relation_oid(index, new)?;
+        if let Some(comments) = self.relation_comments.remove(&old) {
+            self.relation_comments.insert(new, comments);
+            self.description_catalog.take();
+        }
+        Ok(())
+    }
     pub(in super::super) fn remap_relation_oid(&mut self, name: &str, oid: u32) -> Result<()> {
         if !self.relation_oids.contains_key(name)
             || u64::from(oid) < FIRST_USER_OID
@@ -613,4 +624,23 @@ mod tests {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn replacing_an_index_transfers_its_description() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE metrics(i int)", &mut catalog).unwrap();
+    run("CREATE INDEX idx ON metrics USING brin (i)", &mut catalog).unwrap();
+    let old = catalog.relation_oids["idx"];
+    catalog
+        .relation_comments
+        .entry(old)
+        .or_default()
+        .insert(0, "metrics range".into());
+    catalog.replace_index_identity("idx").unwrap();
+    let new = catalog.relation_oids["idx"];
+    assert_ne!(old, new);
+    assert!(!catalog.relation_comments.contains_key(&old));
+    assert_eq!(catalog.relation_comments[&new][&0], "metrics range");
 }

@@ -608,6 +608,7 @@ pub enum Statement {
     GrantSelect(RelationName, Vec<String>, bool, bool, String),
     LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
+    ReindexIndex(RelationName),
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
     AttachPartition(RelationName, RelationName, PartitionBound),
@@ -5921,6 +5922,9 @@ impl Parser<'_> {
         }
         if self.eat("reindex") {
             if self.eat("index") {
+                if self.eat("concurrently") {
+                    return self.relation_name().map(Statement::ReindexIndex);
+                }
                 return Ok(Statement::HashMaintenance(self.relation_name()?, None));
             }
             self.expect("table")?;
@@ -9899,6 +9903,7 @@ pub(super) fn validate_enum_references(
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
         | Statement::ReindexTable(..)
+        | Statement::ReindexIndex(_)
         | Statement::LockTable(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)

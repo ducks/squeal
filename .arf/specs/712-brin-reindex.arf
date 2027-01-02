@@ -1,0 +1,15 @@
+what = "Rebuild one named BRIN index with REINDEX INDEX CONCURRENTLY."
+why = "The BRIN regression checks rebuilding an index after a redundant update."
+how = "Reconstruct BRIN summaries from a heap snapshot and publish a new identity through the existing concurrent maintenance executor."
+backup = "Reject unsupported index families and never publish a stale rebuild."
+[context]
+id = "712-brin-reindex"
+status = "complete"
+branch = "feat/brin-reindex-712"
+depends_on = ["699-brin-coercions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/brin.sql"]
+acceptance = ["Compare rebuilt index identities, comments, range state and transaction errors with PostgreSQL.","Test recovery and preservation of unrelated indexes."]
+validation = ["python3 tests/brin_reindex.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-REINDEX.md"]

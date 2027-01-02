@@ -1775,6 +1775,7 @@ impl Session {
             Statement::Vacuum(..)
                 | Statement::Rewrite(_, None)
                 | Statement::ReindexTable(_, true)
+                | Statement::ReindexIndex(_)
                 | Statement::CreateIndex(_, _, _, _, true)
         ) {
             return self
@@ -2147,6 +2148,7 @@ impl Session {
                 | Statement::HashMaintenance(..)
                 | Statement::Rewrite(..)
                 | Statement::ReindexTable(..)
+                | Statement::ReindexIndex(_)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
                 | Statement::CreateAs(..)
