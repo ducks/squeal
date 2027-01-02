@@ -4521,6 +4521,17 @@ fn prepare_select_arm<'a>(
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
         ..binding
     };
+    let expansions = project_set::bind_targets(
+        &mut select.items,
+        &mut select.order,
+        &mut columns,
+        &aliases,
+        binding,
+    )?;
+    let binding = BindingContext {
+        visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
+        ..binding
+    };
     let bind_filter = || {
         select
             .filter
@@ -4538,7 +4549,6 @@ fn prepare_select_arm<'a>(
     let mut aggregates = Vec::new();
     let mut window = None;
     let mut window_arithmetic = false;
-    let mut expansions = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
     let mut positions = Vec::new();
     for item in select.items {
@@ -4671,39 +4681,6 @@ fn prepare_select_arm<'a>(
                     bound.label = alias;
                 }
                 projections.push(bound);
-            }
-            Item::Expr(
-                Expr {
-                    kind: super::parser::ExprKind::Call(name, args),
-                    ..
-                },
-                alias,
-            ) if name == "unnest" && args.len() == 1 => {
-                let arg = bind::bind_with_aliases(&args[0], &columns, &aliases, binding)?;
-                projections.push(Bound {
-                    kind: Kind::Column(columns.len() + expansions.len()),
-                    ty: table_function::element(arg.ty)?,
-                    label: alias.unwrap_or(name),
-                });
-                expansions.push(vec![arg]);
-            }
-            Item::Expr(
-                Expr {
-                    kind: super::parser::ExprKind::Call(name, args),
-                    ..
-                },
-                alias,
-            ) if name == "generate_series" => {
-                let plan = series::plan(name.clone(), args, &columns, binding)?;
-                let (SourceKind::Series(args) | SourceKind::LateralSeries(args)) = plan.kind else {
-                    unreachable!("series plan")
-                };
-                projections.push(Bound {
-                    kind: Kind::Column(columns.len() + expansions.len()),
-                    ty: plan.columns[0].ty,
-                    label: alias.unwrap_or(name),
-                });
-                expansions.push(args);
             }
             Item::Expr(expr, alias) => {
                 let mut bound = match aggregate::bind_aggregate(
@@ -4861,7 +4838,7 @@ fn prepare_select_arm<'a>(
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases, binding))
         .transpose()?;
     if !expansions.is_empty() {
-        if columns.len() + expansions.len() > MAX_SOURCE_COLUMNS {
+        if columns.len() > MAX_SOURCE_COLUMNS {
             return Err(limit("unnest column limit exceeded"));
         }
         if plans.len() > 1

@@ -266,3 +266,84 @@ pub(super) fn explain(
     }
     Ok(Some(explain::output(lines)))
 }
+
+// A private qualifier keeps expanded slots out of ordinary column lookup
+// while allowing the scalar binder to refer to a target by its ordinal.
+const TARGET: &str = "\0project_set";
+
+pub(super) fn bind_targets(
+    items: &mut [Item],
+    order: &mut [(Expr, bool)],
+    columns: &mut Vec<Column>,
+    aliases: &BTreeMap<String, String>,
+    binding: BindingContext,
+) -> Result<Vec<Vec<Bound>>> {
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    let mut bind = |e: &mut Expr| -> Result<()> {
+        use crate::sql::parser::ExprKind;
+        let ExprKind::Call(name, args) = &mut e.kind else {
+            return Ok(());
+        };
+        let (args, ty) = match name.as_str() {
+            "generate_series" => {
+                let plan = series::plan(name.clone(), std::mem::take(args), columns, binding)?;
+                let (SourceKind::Series(args) | SourceKind::LateralSeries(args)) = plan.kind else {
+                    unreachable!()
+                };
+                (args, plan.columns[0].ty)
+            }
+            "unnest" if args.len() == 1 => {
+                let arg = bind::bind_with_aliases(&args[0], columns, aliases, binding)?;
+                let ty = table_function::element(arg.ty)?;
+                (vec![arg], ty)
+            }
+            _ => return Ok(()),
+        };
+        let slot = inputs
+            .iter()
+            .position(|a| a == &args && !args.iter().any(bind::volatile))
+            .unwrap_or_else(|| {
+                inputs.push(args);
+                outputs.push(Column {
+                    qualifier: Some(TARGET.into()),
+                    name: name.clone(),
+                    ty,
+                });
+                outputs.len() - 1
+            });
+        e.kind = ExprKind::Attribute(TARGET.into(), slot, ty);
+        Ok(())
+    };
+    fn visit(
+        e: &mut Expr,
+        depth: usize,
+        bind: &mut impl FnMut(&mut Expr) -> Result<()>,
+    ) -> Result<()> {
+        use crate::sql::parser::ExprKind;
+        if depth > 64 {
+            return Err(limit("set target depth limit exceeded"));
+        }
+        match &mut e.kind {
+            ExprKind::Binary(_, left, right) => {
+                visit(left, depth + 1, bind)?;
+                visit(right, depth + 1, bind)
+            }
+            ExprKind::Is(arg, ..)
+            | ExprKind::Cast(arg, ..)
+            | ExprKind::UnaryPlus(arg)
+            | ExprKind::UnaryMinus(arg) => visit(arg, depth + 1, bind),
+            _ => bind(e),
+        }
+    }
+    for item in items {
+        if let Item::Expr(expr, _) = item {
+            visit(expr, 0, &mut bind)?;
+        }
+    }
+    for (expr, _) in order {
+        visit(expr, 0, &mut bind)?;
+    }
+    columns.extend(outputs);
+    Ok(inputs)
+}

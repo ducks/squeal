@@ -1,0 +1,15 @@
+what = "Expand series beneath simple scalar targets and ORDER BY expressions."
+why = "Ordering may reference a set directly or reuse an existing target."
+how = "Bind supported expressions to private expansion slots and share nonvolatile duplicate series."
+backup = "Keep conditional and aggregate arguments outside this rewrite."
+[context]
+id = "915-series-expressions"
+status = "complete"
+branch = "feat/series-expressions-915"
+depends_on = ["914-explain-ordered-sum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/optimizer/util/tlist.c"]
+acceptance = ["Check duplicate series, arithmetic, null padding and hidden ordering keys.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/series_expressions.py","make lint"]
+evidence = ["docs/SERIES-EXPRESSIONS.md"]
