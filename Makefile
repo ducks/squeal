@@ -425,6 +425,7 @@ test-numeric-ranges:
 	python3 tests/explain_floating_casts.py
 	python3 tests/ordered_sum.py
 	python3 tests/explain_ordered_sum.py
+	python3 tests/temporary_set_queries.py
 	python3 tests/update_source_filter.py
 	python3 tests/temporary_like.py
 	python3 tests/partitioned_window_sum.py
