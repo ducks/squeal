@@ -1,0 +1,15 @@
+what = "Honor explicit transaction READ ONLY and READ WRITE modes."
+why = "Large object calls can write persistent data even when nested in ordinary SELECT expressions."
+how = "Preserve access mode on transaction identity and validate commands, writable plans and large object operations before execution."
+backup = "Reject unsupported writes explicitly and refuse dirty commits when read-only."
+[context]
+id = "1252-transaction-read-only"
+status = "complete"
+branch = "feat/transaction-read-only-1252"
+depends_on = ["1251-large-object-fastpath"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/backend/commands/variable.c"]
+acceptance = ["Compare guarded DML, large object functions, failed transactions, savepoints, read-only handles and session recovery.","Rerun unchanged upstream largeobject."]
+validation = ["python3 tests/transaction_read_only.py","make lint"]
+evidence = ["docs/TRANSACTION-READ-ONLY.md"]

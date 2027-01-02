@@ -418,6 +418,9 @@ impl Transaction {
             Some(db.notifications.prepare(endpoint, self.notifications)?)
         };
         if self.dirty {
+            if self.identity.read_only {
+                return Err(read_only_error("write"));
+            }
             db.publish_transaction(self.working)?;
         }
         if let Some(delivery) = pending {
@@ -544,7 +547,16 @@ pub struct Session {
     notices: Vec<crate::sql::Notice>,
 }
 
+pub(super) fn read_only_error(name: &str) -> SqlError {
+    SqlError::new(
+        "25006",
+        format!("cannot execute {name} in a read-only transaction"),
+    )
+}
 impl Session {
+    fn read_only(&self) -> bool {
+        matches!(&self.ownership,Ownership::Explicit(tx) if tx.identity.read_only)
+    }
     fn execute_sequence_call(&mut self, call: &SequenceCall) -> Result<Output, SqlError> {
         let tx = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx,
@@ -602,6 +614,15 @@ impl Session {
                     })?)
                 }
                 SequenceOperation::Next | SequenceOperation::Set => {
+                    if tx.identity.read_only {
+                        return Err(read_only_error(
+                            if call.operation == SequenceOperation::Set {
+                                "setval()"
+                            } else {
+                                "nextval()"
+                            },
+                        ));
+                    }
                     let setting = if call.operation == SequenceOperation::Set {
                         Some((
                             call.value
@@ -961,6 +982,9 @@ impl Session {
                     self.execute_statement(syntax.clone()).await
                 }
                 super::prepared::Plan::Mutation(plan) => {
+                    if self.read_only() {
+                        return Err(read_only_error("modification"));
+                    }
                     self.start_extended_command().await?;
                     let context = self.command_context();
                     let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership
@@ -1362,6 +1386,9 @@ impl Session {
         let result = match self.start_extended_command().await {
             Ok(()) => match &mut self.ownership {
                 Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    if tx.identity.read_only {
+                        return Err(read_only_error("INSERT"));
+                    }
                     context.transaction_timestamp = Some(tx.started_at.micros());
                     let mut changes = SequenceChanges::new();
                     let mut allocate = |working: &mut Catalog, id| {
@@ -1571,6 +1598,12 @@ impl Session {
         if self.status() == b'E' {
             return Err(Self::aborted());
         }
+        if self.read_only() {
+            return Err(SqlError::new(
+                "0A000",
+                "anonymous blocks in read-only transactions are unsupported",
+            ));
+        }
         match &self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx.committed.available()?,
             _ => {
@@ -1678,6 +1711,10 @@ impl Session {
         ) else {
             return Ok(None);
         };
+        if self.read_only() && !self.is_temporary(&name) {
+            self.fail();
+            return Err(read_only_error("COPY FROM"));
+        }
         if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
             self.fail();
             return Err(Self::unsynchronized_query());
@@ -1893,6 +1930,14 @@ impl Session {
         }
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
+        }
+        if self.read_only() {
+            match &statement {
+                Statement::InsertCte(..) => return Err(read_only_error("INSERT")),
+                Statement::LockRows(..) => return Err(read_only_error("SELECT FOR UPDATE")),
+                Statement::Call(..) => return Err(read_only_error("CALL")),
+                _ => (),
+            }
         }
         self.validate_role_scope(&statement).await?;
         if !matches!(self.ownership, Ownership::Idle) {
@@ -2161,6 +2206,9 @@ impl Session {
             statement,
             Statement::Insert(..) | Statement::InsertSelect(..)
         ) {
+            if self.read_only() {
+                return Err(read_only_error("INSERT"));
+            }
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
             let catalog = match &self.ownership {
@@ -2351,7 +2399,7 @@ impl Session {
                 return Ok((output, None));
             }
         }
-        if let Statement::Begin(mode, tag) = statement {
+        if let Statement::Begin(mode, read_only, tag) = statement {
             if matches!(self.ownership, Ownership::Explicit(_)) {
                 return Ok((
                     Output::command(tag),
@@ -2373,6 +2421,7 @@ impl Session {
             // session can publish a newer committed snapshot during the block.
             // Only serializable transactions need predicate read tracking.
             tx.isolation = mode;
+            tx.identity.read_only = read_only;
             if mode == parser::Isolation::Serializable {
                 tx.reads = Some(Default::default())
             }
@@ -2423,13 +2472,20 @@ impl Session {
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             }
             let result = if let super::settings::SettingsCommand::Show { name } = &command
-                && name == "transaction_isolation"
-            {
+                && matches!(
+                    name.as_str(),
+                    "transaction_isolation" | "transaction_read_only"
+                ) {
                 let mut output = command_result(
                     name.clone(),
                     super::Type::Text,
                     Some(super::Value::Text(
-                        self.evaluation_context().isolation.name().into(),
+                        if name == "transaction_read_only" {
+                            if self.read_only() { "on" } else { "off" }
+                        } else {
+                            self.evaluation_context().isolation.name()
+                        }
+                        .into(),
                     )),
                 );
                 output.tag = "SHOW".into();
@@ -2555,6 +2611,16 @@ impl Session {
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)
         );
+        if write && self.read_only() {
+            let tag = match &statement {
+                Statement::Create(..) | Statement::CreateAs(..) => "CREATE TABLE",
+                Statement::Drop(..) => "DROP TABLE",
+                Statement::Truncate(..) => "TRUNCATE TABLE",
+                Statement::Mutation(..) => "modification",
+                _ => "write",
+            };
+            return Err(read_only_error(tag));
+        }
         let path = self.settings.search_path().to_owned();
         let context = super::EvaluationContext {
             path_text: Some(&path),

@@ -266,6 +266,25 @@ impl Operation {
         if args.contains(&Value::Null) {
             return Ok(Value::Null);
         }
+        if context.txid.is_some_and(|tx| tx.read_only) {
+            let operation = match self {
+                Self::Create => "lo_create()",
+                Self::Creat => "lo_creat()",
+                Self::Unlink => "lo_unlink()",
+                Self::FromBytes => "lo_from_bytea()",
+                Self::Put => "lo_put()",
+                Self::Truncate(true) => "lo_truncate64()",
+                Self::Truncate(false) => "lo_truncate()",
+                Self::Write => "lowrite()",
+                Self::Open if matches!(args.get(1),Some(Value::Integer(mode)) if mode&0x20000!=0) => {
+                    "lo_open(INV_WRITE)"
+                }
+                _ => "",
+            };
+            if !operation.is_empty() {
+                return Err(super::transaction::read_only_error(operation));
+            }
+        }
         let frame = context.objects.ok_or_else(|| {
             SqlError::new(
                 "0A000",

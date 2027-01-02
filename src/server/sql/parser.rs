@@ -931,7 +931,7 @@ pub enum Statement {
     Setting(super::settings::SettingsCommand),
     Load(String),
     Notify(super::notify::Command),
-    Begin(Isolation, &'static str),
+    Begin(Isolation, bool, &'static str),
     Savepoint(String),
     Release(String),
     RollbackTo(String),
@@ -5774,25 +5774,38 @@ impl Parser<'_> {
     }
 
     fn begin_transaction(&mut self, tag: &'static str) -> Result<Statement> {
-        if !self.eat("isolation") {
-            return Ok(Statement::Begin(Isolation::default(), tag));
-        }
-        self.expect("level")?;
-        let mode = if self.eat("serializable") {
-            Isolation::Serializable
-        } else if self.eat("repeatable") {
-            self.expect("read")?;
-            Isolation::RepeatableRead
-        } else {
-            self.expect("read")?;
-            if self.eat("committed") {
-                Isolation::ReadCommitted
+        let mut mode = Isolation::default();
+        let mut read_only = false;
+        loop {
+            if self.eat("isolation") {
+                self.expect("level")?;
+                mode = if self.eat("serializable") {
+                    Isolation::Serializable
+                } else if self.eat("repeatable") {
+                    self.expect("read")?;
+                    Isolation::RepeatableRead
+                } else {
+                    self.expect("read")?;
+                    if self.eat("committed") {
+                        Isolation::ReadCommitted
+                    } else {
+                        self.expect("uncommitted")?;
+                        Isolation::ReadUncommitted
+                    }
+                };
+            } else if self.eat("read") {
+                read_only = self.eat("only");
+                if !read_only {
+                    self.expect("write")?;
+                }
             } else {
-                self.expect("uncommitted")?;
-                Isolation::ReadUncommitted
+                break;
             }
-        };
-        Ok(Statement::Begin(mode, tag))
+            if self.eat(",") && !self.is("isolation") && !self.is("read") {
+                return Err(self.syntax());
+            }
+        }
+        Ok(Statement::Begin(mode, read_only, tag))
     }
 
     fn conflict(&mut self, target: &str, alias: Option<&str>) -> Result<Option<Box<Conflict>>> {
