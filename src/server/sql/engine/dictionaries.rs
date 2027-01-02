@@ -3,14 +3,38 @@ use super::*;
 use crate::sql::SearchPath;
 
 const BASE: u32 = 120_000_000;
-const DICTS: &[(&str, &str)] = &[(
-    "ispell_sample",
-    include_str!("../tsvector/ispell_sample.dict"),
-)];
-const AFFIXES: &[(&str, &str)] = &[(
-    "ispell_sample",
-    include_str!("../tsvector/ispell_sample.affix"),
-)];
+const DICTS: &[(&str, &str)] = &[
+    (
+        "ispell_sample",
+        include_str!("../tsvector/ispell_sample.dict"),
+    ),
+    (
+        "hunspell_sample_long",
+        include_str!("../tsvector/hunspell_sample_long.dict"),
+    ),
+    (
+        "hunspell_sample_num",
+        include_str!("../tsvector/hunspell_sample_num.dict"),
+    ),
+];
+const AFFIXES: &[(&str, &str)] = &[
+    (
+        "ispell_sample",
+        include_str!("../tsvector/ispell_sample.affix"),
+    ),
+    (
+        "hunspell_sample_long",
+        include_str!("../tsvector/hunspell_sample_long.affix"),
+    ),
+    (
+        "hunspell_sample_num",
+        include_str!("../tsvector/hunspell_sample_num.affix"),
+    ),
+    (
+        "hunspell_sample",
+        include_str!("../tsvector/hunspell_sample.affix"),
+    ),
+];
 const STOP_WORDS: &[(&str, &str)] = &[("english", include_str!("../tsvector/english.stop"))];
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
