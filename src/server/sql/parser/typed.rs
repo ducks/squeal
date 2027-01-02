@@ -12,6 +12,22 @@ pub(in crate::sql) struct Typed {
     pub unique: Vec<String>,
 }
 impl Parser<'_> {
+    pub(super) fn table_column_datatype(&mut self, column: &str) -> Result<Type> {
+        let start = self.cursor;
+        match self.column_datatype(column) {
+            Err(error) if error.code == "42704" => {
+                self.cursor = start;
+                let name = self.relation_name()?;
+                if self.search_path.public_visible(name.schema.as_deref())
+                    && let Some(id) = self.enums.and_then(|r| r.row_candidates.get(&name.name))
+                {
+                    return Ok(Type::Composite(*id));
+                }
+                Err(error)
+            }
+            result => result,
+        }
+    }
     pub(super) fn column_datatype(&mut self, column: &str) -> Result<Type> {
         // Keep the pseudo-type out of ordinary expression type resolution.
         let start = self.cursor;

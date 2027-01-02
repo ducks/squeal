@@ -1838,6 +1838,11 @@ impl Parser<'_> {
                 .and_then(|r| r.range(oid))
                 .map_or(Type::Enum(oid), Type::Range));
         }
+        if self.search_path.public_visible(schema)
+            && let Some((_, ty)) = self.enums.and_then(|types| types.base.row_types.get(name))
+        {
+            return Ok(Type::Composite(*ty));
+        }
         let name = schema.map_or_else(|| name.to_owned(), |schema| format!("{schema}.{name}"));
         Err(SqlError::new(
             "42704",
@@ -9542,7 +9547,7 @@ impl Parser<'_> {
                     ));
                     ty
                 } else {
-                    self.column_datatype(&column)?
+                    self.table_column_datatype(&column)?
                 };
                 let ty = if ty == Type::Text && self.eat("collate") {
                     let name = self.identifier()?;

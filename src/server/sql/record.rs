@@ -66,6 +66,8 @@ pub(super) fn composite_field(ty: Type) -> bool {
             | Type::Varbit(_)
             | Type::Jsonb
             | Type::Bytea
+            | Type::Numeric
+            | Type::NumericModified { .. }
     )
 }
 

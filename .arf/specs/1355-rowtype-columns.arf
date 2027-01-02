@@ -1,0 +1,15 @@
+what = "Allow ordinary table row types as direct stored column types."
+why = "A dependent table column prevents changes to its source row type."
+how = "Reuse registered row descriptors when binding table definitions, support exact numeric fields and check dependent columns before ALTER or DROP."
+backup = "Restrict descriptors to supported columns and public tables. No automatic column rewrites."
+[context]
+id = "1355-rowtype-columns"
+status = "complete"
+branch = "feat/rowtype-columns-1355"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/rowtype_columns.py","make lint"]
+evidence = ["docs/ROWTYPE-COLUMNS.md"]

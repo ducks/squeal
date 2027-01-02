@@ -1738,12 +1738,25 @@ pub(super) fn execute_with_notices(
     execute_using(statement, catalog, context, notices, None)
 }
 pub(super) fn execute_using(
-    statement: Statement,
+    mut statement: Statement,
     catalog: &mut Catalog,
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
     source: Option<&Catalog>,
 ) -> Result<Output> {
+    // An unresolved table type carries its relation identity until DDL binds it.
+    if let Statement::Create(name, definitions, _, options) = &mut statement
+        && !(options.if_not_exists && catalog.relation_oids.contains_key(&name.name))
+        && definitions.iter().any(|d|matches!(d.1,Type::Composite(id) if !catalog.enum_types().base.composites.contains_key(&id)))
+    {
+        let mut staged = catalog.clone();
+        for (_, ty, _, _) in definitions {
+            staged.bind_row_type(ty)?;
+        }
+        let output=execute_using(statement, &mut staged, context, notices, source)?;
+        *catalog=staged;
+        return Ok(output);
+    }
     if let Some(actor) = context.role_oid.filter(|_| catalog.temporary.is_none()) {
         catalog.authorize_ddl(&statement, actor)?;
         let new = match &statement {

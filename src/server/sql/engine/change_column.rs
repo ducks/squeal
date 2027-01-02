@@ -138,7 +138,22 @@ fn rewrite(
         .get(key)
         .ok_or_else(|| SqlError::new("42809", "expected a table"))?;
     catalog.require_no_view_dependents(key)?;
-    if catalog.enum_types().base.row_types.contains_key(key) {
+    if let Some((_, id)) = catalog.enum_types().base.row_types.get(key) {
+        for (dependent, relation) in &catalog.tables {
+            if let Some(field) = relation
+                .columns
+                .iter()
+                .find(|c| c.ty == Type::Composite(*id))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    format!(
+                        "cannot alter table \"{key}\" because column \"{dependent}.{}\" uses its row type",
+                        field.name
+                    ),
+                ));
+            }
+        }
         return Err(SqlError::new(
             "0A000",
             "cannot modify registered table row type",
