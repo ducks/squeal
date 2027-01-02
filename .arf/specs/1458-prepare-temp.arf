@@ -1,0 +1,15 @@
+what = "Reject PREPARE TRANSACTION after using temporary objects."
+why = "Preparing a transaction touching local state must roll back all changes."
+how = "Track temporary accesses in the transaction and share rollback cleanup for rejected preparation."
+backup = "Keep two-phase commit explicitly disabled."
+[context]
+id = "1458-prepare-temp"
+status = "complete"
+branch = "feat/prepare-temp-1458"
+depends_on = ["1454-temp-partitions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare SQLSTATE, transaction exit, rollback, temporary reads and writes."]
+validation = ["python3 tests/prepare_temp.py","make lint"]
+evidence = ["docs/PREPARE-TEMP.md"]

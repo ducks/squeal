@@ -650,6 +650,7 @@ impl Session {
         context.check_timeout()?;
         *base = staged;
         tx.executed = true;
+        tx.accessed_temp = true;
         Ok(output)
     }
 
@@ -682,6 +683,7 @@ impl Session {
             Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
                 tx.committed.available()?;
                 tx.executed = true;
+                tx.accessed_temp = true;
                 (&mut tx.temporary, &mut *tx.committed, Some(&tx.working))
             }
             Ownership::FailedExplicit => return Err(Self::aborted()),

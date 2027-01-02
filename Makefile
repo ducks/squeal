@@ -1067,6 +1067,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/bit_length.py
 	python3 tests/temp_foreign_keys.py
 	python3 tests/temp_partitions.py
+	python3 tests/prepare_temp.py
 	python3 tests/temp_path_order.py
 	python3 tests/temp_routines.py
 	python3 tests/gist_series.py
