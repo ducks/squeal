@@ -1,0 +1,15 @@
+what = "Audit create_procedure against its test_setup prerequisite."
+why = "The ptest4c argument requires the row type of int8_tbl, while the script supplies its procedures and other tables."
+how = "Run both unchanged scripts on fresh PostgreSQL and Squeal, then require test_setup for the create_procedure result."
+backup = "Keep the pass blocked whenever setup fails or an unchanged output differs."
+[context]
+id = "736-procedure-dependency"
+status = "complete"
+branch = "feat/procedure-dependency-736"
+depends_on = ["719-procedure-rows"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Verify unchanged test_setup and create_procedure in each engine.","Check dependency eligibility with missing setup."]
+validation = ["make lint","cargo test --bin squeal-regress"]
+evidence = ["docs/PROCEDURE-DEPENDENCY.md"]
