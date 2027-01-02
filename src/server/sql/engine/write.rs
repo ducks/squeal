@@ -794,7 +794,9 @@ impl PreparedInsert {
         Ok(match self.conflict.as_deref() {
             Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
                 let mut key = Vec::new();
-                for name in names {
+                let mut requirements = Vec::new();
+                for term in names {
+                    let name = &term.name;
                     let i = target
                         .columns
                         .iter()
@@ -805,9 +807,13 @@ impl PreparedInsert {
                     if !key.contains(&i) {
                         key.push(i);
                     }
+                    if term.c_collation || term.pattern {
+                        requirements.push((i, term));
+                    }
                 }
                 let mut matched = false;
                 if let Some(pk) = &target.primary_key
+                    && requirements.is_empty()
                     && pk.columns.len() == key.len()
                     && pk.columns.iter().all(|i| key.contains(i))
                 {
@@ -818,6 +824,16 @@ impl PreparedInsert {
                 for index in &target.unique_indexes {
                     if index.constraint != Some(table_key::Kind::Exclusion)
                         && index.matches_key(&key)
+                        && requirements.iter().all(|(column, term)| {
+                            index.columns.iter().enumerate().any(|(pos, c)| {
+                                let has = |keys: &Option<Box<[usize]>>| {
+                                    keys.as_deref().is_some_and(|keys| keys.contains(&pos))
+                                };
+                                c == column
+                                    && (!term.c_collation || has(&index.c_collation))
+                                    && (!term.pattern || has(&index.pattern_keys))
+                            })
+                        })
                     {
                         record(&index.name);
                         matched = true;
