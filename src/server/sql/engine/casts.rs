@@ -123,10 +123,12 @@ impl Catalog {
                 {
                     return Err(invalid());
                 }
-                for (oid, input) in [
-                    (def.input, base::Internal::Input),
-                    (def.output, base::Internal::Output),
-                ] {
+                if (!def.support.empty() && def.layout != base::Layout::Varchar)
+                    || (def.support.varchar_mod_out && !def.support.varchar_mod_in)
+                {
+                    return Err(invalid());
+                }
+                for (oid, input) in def.codecs() {
                     let f = self.routines.definitions.get(&oid).ok_or_else(invalid)?;
                     let sig = f.sql.as_ref().ok_or_else(invalid)?;
                     if (!sig.internal && sig.module.is_none())
@@ -165,7 +167,7 @@ impl Catalog {
         let mut staged = self.clone();
         let mut dropped = Vec::new();
         let tag = match ddl {
-            Ddl::Storage(name, storage) => {
+            Ddl::AlterBase(name, options) => {
                 name.require_public_write()?;
                 if context.role_oid.is_some_and(|actor| actor != 10) {
                     return Err(SqlError::new(
@@ -185,25 +187,66 @@ impl Catalog {
                     .ok_or_else(|| {
                         SqlError::new("42704", format!(r#"type "{name}" is only a shell"#))
                     })?;
-                if storage == b'p' && def.storage.is_some_and(|s| s != b'p') {
-                    return Err(SqlError::new(
-                        "42P17",
-                        "cannot change type's storage to PLAIN",
-                    ));
+                if let Some(storage) = options.storage {
+                    if storage == b'p' && def.storage.is_some_and(|s| s != b'p') {
+                        return Err(SqlError::new(
+                            "42P17",
+                            "cannot change type's storage to PLAIN",
+                        ));
+                    }
+                    if def.layout.size() != -1
+                        || self.tables.values().any(|t| {
+                            t.columns
+                                .iter()
+                                .any(|c| c.ty.domain_base() == Type::Base(id))
+                        })
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "type storage requires an unused variable-length base type",
+                        ));
+                    }
+                    def.storage = Some(storage);
                 }
-                if def.layout.size() != -1
-                    || self.tables.values().any(|t| {
-                        t.columns
-                            .iter()
-                            .any(|c| c.ty.domain_base() == Type::Base(id))
-                    })
-                {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "type storage requires an unused variable-length base type",
-                    ));
+                let mut support = options.support;
+                if let Some(send) = options.send {
+                    support.send = Some(self.cast_function(&send, Type::Base(id))?);
                 }
-                def.storage = Some(storage);
+                if let Some(receive) = options.receive {
+                    receive.require_public_write()?;
+                    support.receive = Some(
+                        self.routines
+                            .resolve_signature(
+                                "public",
+                                &receive.name,
+                                &[Type::Internal, Type::Oid, Type::Int4],
+                            )
+                            .ok_or_else(|| {
+                                SqlError::new("42883", format!("function {receive} does not exist"))
+                            })?,
+                    );
+                }
+                if !support.empty() {
+                    if def.layout != base::Layout::Varchar {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported base type support function layout",
+                        ));
+                    }
+                    support.send = support.send.or(def.support.send);
+                    support.receive = support.receive.or(def.support.receive);
+                    support.varchar_mod_in |= def.support.varchar_mod_in;
+                    support.varchar_mod_out |= def.support.varchar_mod_out;
+                    support.raw_subscript |= def.support.raw_subscript;
+                    support.ts_analyze |= def.support.ts_analyze;
+                    if support.varchar_mod_out && !support.varchar_mod_in {
+                        return Err(SqlError::new(
+                            "42P17",
+                            "type modifier output function is useless without a type modifier input function",
+                        ));
+                    }
+                    def.support = support;
+                }
                 "ALTER TYPE"
             }
             Ddl::CommentType(name, text) => {
@@ -379,6 +422,7 @@ impl Catalog {
                     input,
                     output: self.cast_function(&output, Type::Base(id))?,
                     layout,
+                    support: Default::default(),
                     storage: (layout == base::Layout::Varchar).then_some(b'm'),
                     preference,
                     default,

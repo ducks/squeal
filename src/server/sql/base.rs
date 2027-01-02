@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 pub enum Ddl {
     AddAttribute(RelationName, String, Type),
     AlterAttribute(RelationName, String, Type),
-    Storage(RelationName, u8),
+    AlterBase(RelationName, TypeOptions),
     CommentType(RelationName, Option<String>),
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
@@ -55,12 +55,50 @@ pub enum Layout {
     Int8,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct TypeOptions {
+    pub storage: Option<u8>,
+    pub send: Option<RelationName>,
+    pub receive: Option<RelationName>,
+    pub support: Support,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Support {
+    pub send: Option<u32>,
+    pub receive: Option<u32>,
+    pub varchar_mod_in: bool,
+    pub varchar_mod_out: bool,
+    pub ts_analyze: bool,
+    pub raw_subscript: bool,
+}
+impl Support {
+    pub fn empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+impl Definition {
+    pub(super) fn codecs(&self) -> impl Iterator<Item = (u32, Internal)> {
+        [
+            (Some(self.input), Internal::Input),
+            (Some(self.output), Internal::Output),
+            (self.support.send, Internal::Send),
+            (self.support.receive, Internal::Receive),
+        ]
+        .into_iter()
+        .filter_map(|(oid, role)| oid.map(|id| (id, role)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub input: u32,
     pub output: u32,
     pub layout: Layout,
+    #[serde(default, skip_serializing_if = "Support::empty")]
+    pub support: Support,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

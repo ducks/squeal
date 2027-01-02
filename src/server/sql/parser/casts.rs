@@ -2,6 +2,60 @@ use super::*;
 use crate::sql::base::{Ddl, Layout, MethodSpec};
 
 impl Parser<'_> {
+    pub(super) fn base_options(&mut self, name: RelationName) -> Result<Statement> {
+        let mut options = crate::sql::base::TypeOptions::default();
+        loop {
+            let key = self.identifier()?;
+            self.expect("=")?;
+            let value = self.relation_name()?;
+            let builtin = matches!(value.schema.as_deref(), None | Some("pg_catalog"));
+            let support = &mut options.support;
+            match key.as_str() {
+                "send" if options.send.is_none() => options.send = Some(value),
+                "receive" if options.receive.is_none() => options.receive = Some(value),
+                "storage" if options.storage.is_none() && value.schema.is_none() => {
+                    options.storage = Some(match value.name.as_str() {
+                        "plain" => b'p',
+                        "main" => b'm',
+                        "extended" => b'x',
+                        "external" => b'e',
+                        _ => return Err(SqlError::new("0A000", "unsupported type storage")),
+                    })
+                }
+                "typmod_in"
+                    if !support.varchar_mod_in && builtin && value.name == "varchartypmodin" =>
+                {
+                    support.varchar_mod_in = true
+                }
+                "typmod_out"
+                    if !support.varchar_mod_out && builtin && value.name == "varchartypmodout" =>
+                {
+                    support.varchar_mod_out = true
+                }
+                "analyze" if !support.ts_analyze && builtin && value.name == "ts_typanalyze" => {
+                    support.ts_analyze = true
+                }
+                "subscript"
+                    if !support.raw_subscript
+                        && builtin
+                        && value.name == "raw_array_subscript_handler" =>
+                {
+                    support.raw_subscript = true
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported or duplicate type option",
+                    ));
+                }
+            }
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        Ok(Statement::CastDdl(Box::new(Ddl::AlterBase(name, options))))
+    }
     pub(super) fn base_ddl(&mut self, name: RelationName) -> Result<Statement> {
         if !self.eat("(") {
             return Ok(Statement::CastDdl(Box::new(Ddl::Shell(name))));
