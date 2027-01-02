@@ -26,6 +26,7 @@ pub(super) fn columns(
     clauses: Vec<LikeClause>,
     checks: &mut Vec<(Option<String>, String)>,
     defaults: &mut BTreeMap<String, defaults::StoredDefault>,
+    compression: &mut Vec<(String, String)>,
     path: SearchPath,
 ) -> Result<Vec<ColumnDefinition>> {
     if clauses.is_empty() {
@@ -55,6 +56,14 @@ pub(super) fn columns(
                     .as_ref()
                     .and_then(|names| names.get(&index).cloned())
             });
+            if clause.compression
+                && table
+                    .options
+                    .as_ref()
+                    .is_some_and(|opts| opts.pglz.contains(&index))
+            {
+                compression.push((column.name.clone(), "pglz".to_owned()));
+            }
             columns.push((column.name.clone(), column.ty, required, None));
             if let Some(default) = table.defaults.get(&index) {
                 let copy = match &default.generation {

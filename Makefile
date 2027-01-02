@@ -778,6 +778,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/index_expression_types.py
 	python3 tests/btree_dedup.py
 	python3 tests/concat_unique.py
+	python3 tests/like_compression.py
 	python3 tests/column_compression.py
 	python3 tests/insert_set_targets.py
 	python3 tests/unique_statistics.py
