@@ -56,13 +56,16 @@ pub(super) fn execute(
     context.scans.bitmapscan = changes[1].unwrap_or(context.scans.bitmapscan);
     drop(changes);
     let sql = format!("{}{sql}", body.prefix);
-    let Statement::Select(query) = crate::sql::parser::parse_with_path(
+    let (query, analyze) = match crate::sql::parser::parse_with_path(
         &sql,
         Some(frame.catalog.enum_types()),
         context.search_path,
-    )?
-    else {
-        return Err(unsupported());
+    )? {
+        Statement::Select(query) => (query, false),
+        Statement::Explain(query, false, crate::sql::parser::ExplainMode::AnalyzeJson) => {
+            (query, true)
+        }
+        _ => return Err(unsupported()),
     };
     if !query.unions.is_empty() || !query.memberships.is_empty() {
         return Err(unsupported());
@@ -76,7 +79,13 @@ pub(super) fn execute(
         _ => return Err(unsupported()),
     };
     let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context.into())?;
-    if !matches!(plan.describe().as_slice(),[c] if c.ty==body.result) {
+    if analyze && body.result == Type::Json {
+        return Ok(table_plan::Plan::build(&plan, context.scans)
+            .ok_or_else(explain::unsupported)?
+            .analyze_json(&plan, context)?
+            .rows);
+    }
+    if analyze || !matches!(plan.describe().as_slice(),[c] if c.ty==body.result) {
         return Err(SqlError::new(
             "42804",
             "structure of query does not match function result type",
