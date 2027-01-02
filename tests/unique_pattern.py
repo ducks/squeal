@@ -19,6 +19,9 @@ def observe(port, restart=False):
             records.append((sql, rows(events), [(e['fields']['M'],e['fields'].get('D')) for e in events if e['tag'] == 'E' and code == '23505'], notices, [e['command'] for e in events if e['tag'] == 'C']))
 
         if not restart:
+            check("CREATE TABLE mixed (label text)")
+            check('CREATE UNIQUE INDEX mixed_case ON mixed(lower(label) COLLATE "C", upper(label) text_pattern_ops)')
+            check("INSERT INTO mixed VALUES ('Kiwi')")
             check("CREATE TABLE stock(id int, fruit text)")
             check("CREATE UNIQUE INDEX tag_pattern ON stock(id, fruit text_pattern_ops)")
             check("CREATE UNIQUE INDEX folded_pattern ON stock(id, lower(fruit) text_pattern_ops)")
@@ -27,6 +30,13 @@ def observe(port, restart=False):
             check('CREATE UNIQUE INDEX folded_both ON stock(id, lower(fruit) COLLATE "C" text_pattern_ops)')
             check("CREATE UNIQUE INDEX broken_pattern ON stock(id text_pattern_ops)", "42804")
             check("INSERT INTO stock VALUES(1,'Berry'), (2,'Berry'),(1,'Berry '),(1,NULL),(1,NULL)")
+        check("SELECT pg_get_indexdef('mixed_case'::regclass)")
+        check("INSERT INTO mixed VALUES('kiwi')", "23505")
+        prefix = "INSERT INTO mixed VALUES('KIWI') ON CONFLICT "
+        check(prefix+"(upper(label)) DO NOTHING", "42P10")
+        check(prefix+'(upper(label) collate "C",lower(label) text_pattern_ops) DO NOTHING', "42P10")
+        check(prefix+'(upper(label) text_pattern_ops,lower(label) collate "C") DO NOTHING')
+        check(prefix+"(upper(label),lower(label)) DO UPDATE SET label=excluded.label RETURNING *")
         for index in ('tag_pattern', 'folded_pattern', 'by_collation', 'by_both', 'folded_both'):
             check(f"SELECT pg_get_indexdef('{index}'::regclass)")
             check(f"SELECT pg_get_indexdef('{index}'::regclass,2,false)")
