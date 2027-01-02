@@ -76,7 +76,9 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
         || !matches!(sig.parallel, b'r' | b's' | b'u')
         || !matches!(
             (symbol, sig.types().as_slice(), sig.result),
-            ("test_atomic_ops", [], Bool)
+            ("widget_in" | "int44in", [Cstring], Base(_))
+                | ("widget_out" | "int44out", [Base(_)], Cstring)
+                | ("test_atomic_ops", [], Bool)
                 | ("is_catalog_text_unique_index_oid", [Oid], Bool)
                 | ("binary_coercible", [Oid, Oid], Bool)
                 | ("make_tuple_indirect", [Record], Record)

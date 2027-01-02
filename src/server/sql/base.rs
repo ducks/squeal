@@ -22,7 +22,7 @@ pub enum Ddl {
         Layout,
         Option<String>,
     ),
-    Internal(RelationName, routines::Body, usize),
+    Internal(RelationName, routines::Body, usize, Option<RelationName>),
     Create(Type, Type, MethodSpec, bool),
     Drop(Type, Type),
     DropFunction(RelationName, Option<Vec<Type>>),

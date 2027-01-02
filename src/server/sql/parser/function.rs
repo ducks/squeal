@@ -281,6 +281,7 @@ impl Parser<'_> {
         };
         let setof = table || explicit && self.eat("setof");
         let event = !table && explicit && self.eat("event_trigger");
+        let mut implicit = None;
         let result = if procedure {
             Some(if outputs.is_empty() {
                 Type::Void
@@ -296,7 +297,31 @@ impl Parser<'_> {
         } else if event || self.eat("trigger") {
             None
         } else {
-            Some(self.datatype()?)
+            let start = self.cursor;
+            Some(match self.datatype() {
+                Ok(ty) => ty,
+                Err(err)
+                    if err.code == "42704"
+                        && !setof
+                        && matches!(args.as_slice(), [(_, Type::Cstring)]) =>
+                {
+                    self.cursor = start;
+                    let ty = self.relation_name()?;
+                    if self.is("[") {
+                        return Err(SqlError::new(
+                            "42704",
+                            format!(r#"type "{ty}[]" does not exist"#),
+                        ));
+                    }
+                    if self.is("(") || self.is("%") {
+                        return Err(err);
+                    }
+                    implicit = Some((ty, err));
+                    // Resolved on the staged catalog before routine validation.
+                    Type::Base(0)
+                }
+                Err(err) => return Err(err),
+            })
         };
         if !procedure && derived.is_some() && derived != result {
             return Err(SqlError::new(
@@ -457,6 +482,12 @@ impl Parser<'_> {
                 ));
             }
         }
+        let implicit = match implicit {
+            Some((_, err)) if !matches!(language.as_deref(), Some("c" | "internal")) => {
+                return Err(err);
+            }
+            other => other.map(|(ty, _)| ty),
+        };
         let module = if language.as_deref() == Some("c") {
             let path = body
                 .take()
@@ -528,8 +559,17 @@ impl Parser<'_> {
             source: body.ok_or_else(|| self.fail("no function body specified"))?,
             sql,
         };
-        if language.as_deref() == Some("internal")
-            && !matches!(body.source.as_str(), "contsel" | "contjoinsel")
+        let native_io = body.sql.as_ref().is_some_and(|sig| {
+            sig.module.is_some()
+                && matches!(
+                    (sig.types().as_slice(), sig.result),
+                    ([Type::Cstring], Type::Base(_)) | ([Type::Base(_)], Type::Cstring)
+                )
+        });
+        if native_io
+            || implicit.is_some()
+            || language.as_deref() == Some("internal")
+                && !matches!(body.source.as_str(), "contsel" | "contjoinsel")
         {
             if replace {
                 return Err(SqlError::new(
@@ -538,7 +578,7 @@ impl Parser<'_> {
                 ));
             }
             return Ok(Statement::CastDdl(Box::new(
-                crate::sql::base::Ddl::Internal(name, body, argpos),
+                crate::sql::base::Ddl::Internal(name, body, argpos, implicit),
             )));
         }
         Ok(Statement::CreateFunction(name, body, replace))
