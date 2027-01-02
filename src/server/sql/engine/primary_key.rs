@@ -451,11 +451,11 @@ impl Keys {
                         "numeric expression requires abs(float8) or int4 plus a constant",
                     ));
                 }
-                (Expression::Coalesce(_), Type::Int4) => (),
+                (Expression::Coalesce(_), Type::Int4 | Type::Int8) => (),
                 (Expression::Coalesce(_), _) => {
                     return Err(SqlError::new(
                         "0A000",
-                        "COALESCE index keys require an int4 column",
+                        "COALESCE index keys require an int4 or int8 column",
                     ));
                 }
                 (Expression::Date, Type::Timestamp(_))

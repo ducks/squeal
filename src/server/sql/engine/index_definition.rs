@@ -306,8 +306,13 @@ impl Catalog {
                             .iter()
                             .find(|(pos, _)| *pos == i)
                         {
-                            format!("COALESCE({}, {})", column(c), integer_literal(*n as i64))
-                                .into()
+                            let literal = integer_literal(i64::from(*n));
+                            let fallback = if table.columns[c].ty == Type::Int8 {
+                                format!("({literal})::bigint")
+                            } else {
+                                literal
+                            };
+                            format!("COALESCE({}, {fallback})", column(c)).into()
                         } else {
                             column(c).into()
                         }
