@@ -2,6 +2,7 @@
 // dropped columns, and each ANALYZE samples the current transaction's rows.
 use super::*;
 use crate::sql::array::{Array, Dimension, Element};
+use crate::sql::parser::StatisticsKind;
 // Preserve the serialized representation of existing integer samples.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
@@ -27,6 +28,8 @@ const TARGET: usize = 100;
 pub(super) struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     summary: Option<Summary>,
+    #[serde(default)]
+    concat: bool,
     name: String,
     pub(super) table: u32,
     owner: u32,
@@ -75,7 +78,7 @@ impl Entry {
             slots.swap(0, 1);
             keys.swap(0, 1)
         }
-        if oid != self.table || slots != self.keys || self.total == 0 {
+        if self.concat || oid != self.table || slots != self.keys || self.total == 0 {
             return None;
         }
         let mut remaining = self.total;
@@ -115,6 +118,16 @@ impl Entry {
                     SqlError::new("0A000", "statistics require integer or text columns")
                 })?;
         }
+        if self.concat
+            && !out
+                .iter()
+                .any(|&slot| matches!(t.columns[slot].ty, Type::Text))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "concatenation statistics need a text column",
+            ));
+        }
         Ok(out)
     }
     pub(super) fn analyze(&mut self, t: &Table, context: EvaluationContext) -> Result<()> {
@@ -125,11 +138,22 @@ impl Entry {
             if i % 1024 == 0 {
                 context.check_timeout()?
             }
-            let key = positions.map(|slot| match row[slot] {
+            let mut key = positions.map(|slot| match row[slot] {
                 Value::Integer(v) => Some(Sample::Integer(v)),
                 Value::Text(ref s) => Some(Sample::Text(s.clone())),
                 _ => None,
             });
+            if self.concat {
+                let string = |sample: Option<Sample>| {
+                    sample.map(|v| match v {
+                        Sample::Integer(n) => n.to_string(),
+                        Sample::Text(s) => s,
+                    })
+                };
+                let [left, right] = key.map(string);
+                let joined = left.zip(right).map(|(a, b)| Sample::Text(a + &b));
+                key = [joined, None];
+            }
             bytes = write::budget(bytes, std::mem::size_of::<Key>() + text_bytes(&key))?;
             *counts.entry(key).or_insert(0usize) += 1;
         }
@@ -163,7 +187,8 @@ impl Catalog {
                 || s.name.is_empty()
                 || s.name.len() > 63
                 || !names.insert(&s.name)
-                || s.keys[0] >= s.keys[1]
+                || (!s.concat && s.keys[0] >= s.keys[1])
+                || (s.concat && s.summary.is_some())
                 || s.summary.as_ref().is_some_and(|v| {
                     v.distinct > s.total
                         || v.distinct < s.common.len()
@@ -178,8 +203,15 @@ impl Catalog {
             let mut distinct = BTreeSet::new();
             for (key, n) in &s.common {
                 let n = *n;
+                if s.concat && key[1].is_some() {
+                    return Err(invalid());
+                }
                 for (value, slot) in key.iter().zip(positions) {
-                    let ty = t.columns[slot].ty;
+                    let ty = if s.concat {
+                        Type::Text
+                    } else {
+                        t.columns[slot].ty
+                    };
                     if value.as_ref().is_some_and(|value| match value {
                         Sample::Text(s) => {
                             !matches!(ty, Type::Text | Type::Varchar(_)) || s.contains('\0')
@@ -200,7 +232,7 @@ impl Catalog {
     pub(super) fn statistics_ddl(
         &mut self,
         name: RelationName,
-        def: Option<(RelationName, Vec<String>, bool)>,
+        def: Option<(RelationName, Vec<String>, StatisticsKind)>,
         context: EvaluationContext,
     ) -> Result<Output> {
         require_writable_with_path(&name, context.search_path, "statistics object")?;
@@ -208,7 +240,7 @@ impl Catalog {
             .statistics
             .iter()
             .find_map(|(&id, s)| (s.name == name.name).then_some(id));
-        let Some((table, columns, defaults)) = def else {
+        let Some((table, columns, kind)) = def else {
             let oid = existing.ok_or_else(|| {
                 SqlError::new(
                     "42704",
@@ -259,8 +291,11 @@ impl Catalog {
                 })?;
             *slot = t.physical_slot(pos);
         }
-        keys.sort();
-        if keys[0] == keys[1] {
+        let concat = kind == StatisticsKind::Concat;
+        if !concat {
+            keys.sort();
+        }
+        if !concat && keys[0] == keys[1] {
             return Err(SqlError::new(
                 "42701",
                 "duplicate column name in statistics definition",
@@ -271,7 +306,8 @@ impl Catalog {
             self.check_relation_owner(owner, &table.name, "table")?
         }
         let s = Entry {
-            summary: defaults.then(Summary::default),
+            summary: (kind == StatisticsKind::Default).then(Summary::default),
+            concat,
             name: name.name,
             table: self.relation_oids[&table.name],
             owner,
@@ -301,7 +337,11 @@ impl Catalog {
             let columns = entry
                 .positions(table)?
                 .map(|i| table.columns[i].name.clone());
-            let key = columns.join("_");
+            let key = if entry.concat {
+                "expr".into()
+            } else {
+                columns.join("_")
+            };
             let name = (0..=self.statistics.len() + steps.len())
                 .map(|i| {
                     let suffix = if i == 0 {
@@ -323,7 +363,13 @@ impl Catalog {
                 Some(Box::new((
                     target.clone(),
                     columns.to_vec(),
-                    entry.summary.is_some(),
+                    if entry.concat {
+                        StatisticsKind::Concat
+                    } else if entry.summary.is_some() {
+                        StatisticsKind::Default
+                    } else {
+                        StatisticsKind::Mcv
+                    },
                 ))),
             ));
         }
@@ -342,11 +388,19 @@ impl Catalog {
                     .positions(t)
                     .ok()?
                     .map(|pos| crate::sql::regclass::quote(&t.columns[pos].name));
-                Some((id, cols.join(", ")))
+                Some((
+                    id,
+                    if s.concat {
+                        format!("({} || {})", cols[0], cols[1])
+                    } else {
+                        cols.join(", ")
+                    },
+                ))
             })
             .collect()
     }
     pub(super) fn statistics_rows(&self) -> Vec<Vec<Value>> {
+        let mut definitions = self.stats_columns();
         self.statistics
             .iter()
             .map(|(&oid, s)| {
@@ -358,7 +412,11 @@ impl Catalog {
                     Value::Integer(s.owner.into()),
                     Value::Scalar(
                         crate::sql::discovery::Kind::Int2Vector,
-                        format!("{} {}", s.keys[0] + 1, s.keys[1] + 1),
+                        if s.concat {
+                            String::new()
+                        } else {
+                            format!("{} {}", s.keys[0] + 1, s.keys[1] + 1)
+                        },
                     ),
                     Value::Null,
                     Value::Array(Box::new(Array {
@@ -367,13 +425,22 @@ impl Catalog {
                             lower: 1,
                             length: if s.summary.is_some() { 3 } else { 1 },
                         }],
-                        values: if s.summary.is_some() {
+                        values: if s.concat {
+                            vec![Value::Byte(b'e')]
+                        } else if s.summary.is_some() {
                             vec![Value::Byte(b'd'), Value::Byte(b'f'), Value::Byte(b'm')]
                         } else {
                             vec![Value::Byte(b'm')]
                         },
                     })),
-                    Value::Null,
+                    if s.concat {
+                        definitions
+                            .remove(&oid)
+                            .map(Value::Text)
+                            .unwrap_or(Value::Null)
+                    } else {
+                        Value::Null
+                    },
                 ]
             })
             .collect()
