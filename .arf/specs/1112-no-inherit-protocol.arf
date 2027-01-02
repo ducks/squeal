@@ -1,0 +1,15 @@
+what = "Exercise local-only CHECK and NOT NULL against PostgreSQL."
+why = "The protocol suite previously rejected the supported NO INHERIT declarations."
+how = "Verify ordinary enforcement and child exceptions with both engines."
+backup = "Keep separate negative coverage for still unsupported declarations."
+[context]
+id = "1112-no-inherit-protocol"
+status = "complete"
+branch = "feat/no-inherit-protocol-1112"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Exercise local-only CHECK and NOT NULL against PostgreSQL.","Compare enforcement on parent and child against live PostgreSQL."]
+validation = ["python3 tests/sql_differential.py --checks-only","python3 tests/sql_differential.py --named-not-null-only","make lint"]
+evidence = ["docs/NO-INHERIT-PROTOCOL.md"]

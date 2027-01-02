@@ -105,10 +105,15 @@ def check_protocol(reference_port,squeal_port):
         query('INSERT INTO rolled_check VALUES (1)');query('ROLLBACK')
         query('CREATE TABLE rolled_check (n int, CONSTRAINT x CHECK (n<0))')
         query('INSERT INTO rolled_check VALUES (-1)');query('DROP TABLE rolled_check')
+        query('CREATE TABLE local_check (n int, CONSTRAINT x CHECK(n>0) NO INHERIT)')
+        error('INSERT INTO local_check VALUES (0)','23514')
+        query('CREATE TABLE child_check () INHERITS(local_check)')
+        query('INSERT INTO child_check VALUES (0)')
+        query('DROP TABLE child_check')
+        query('DROP TABLE local_check')
         for sql in [
             'CREATE TABLE unsupported_check (n int, CHECK(now() IS NOT NULL))',
             'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(now() IS NOT NULL))',
-            'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(n>0) NO INHERIT)',
             'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(n>0) NOT VALID)',
         ]:
             events=copy_cases.query(clients[1],sql)
