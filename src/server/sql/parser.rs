@@ -621,6 +621,7 @@ impl RoutineKind {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ExplainMode {
+    AnalyzeJson,
     Costs,
     Plan,
     Analyze,
@@ -6688,6 +6689,14 @@ impl Parser<'_> {
                 let mut options = std::collections::BTreeSet::new();
                 while self.eat(",") {
                     let key = self.identifier()?;
+                    if options.is_empty() && key == "format" && self.eat("json") {
+                        self.expect(")")?;
+                        self.expect("select")?;
+                        let query = self.project(Some(&mut None))?;
+                        return self
+                            .select_tail(query)
+                            .map(|q| Statement::Explain(q, false, ExplainMode::AnalyzeJson));
+                    }
                     if !matches!(key.as_str(), "costs" | "timing" | "summary" | "buffers")
                         || !options.insert(key)
                         || !(self.eat("off") || self.eat("false"))

@@ -103,6 +103,7 @@ test-unique-indexes:
 	python3 tests/dynamic_return.py
 	python3 tests/gin_array_bitmap.py
 	python3 tests/gin_fuzzy.py
+	python3 tests/bitmap_json.py
 	python3 tests/conflict_batch.py
 	python3 tests/conflict_alias.py
 	python3 tests/conflict_explain.py
