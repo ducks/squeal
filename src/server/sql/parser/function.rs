@@ -435,7 +435,34 @@ impl Parser<'_> {
         let mut return_body = false;
         let mut symbol = None;
         while self.cursor < self.tokens.len() && !self.is(";") {
-            if procedure && self.eat("begin") {
+            if !procedure && self.eat("begin") {
+                self.expect("atomic")?;
+                let start = self.tokens[self.cursor - 1].end;
+                self.expect("select")?;
+                // Defer expression binding until the staged catalog contains
+                // any table row types introduced by the function signature.
+                while self.cursor < self.tokens.len() && !self.is(";") {
+                    self.cursor += 1;
+                }
+                self.expect(";")?;
+                let end = self.tokens[self.cursor - 1].position - 1;
+                self.expect("end")?;
+                unique(
+                    &mut body,
+                    self.source[start..end].iter().collect::<String>(),
+                )?;
+                if language.is_none() {
+                    language = Some("sql".into());
+                }
+                if language.as_deref() != Some("sql") || setof || !outputs.is_empty() || variadic {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported SQL-standard function signature",
+                    ));
+                }
+                return_body = true;
+                break;
+            } else if procedure && self.eat("begin") {
                 self.expect("atomic")?;
                 let start = self.tokens[self.cursor - 1].end;
                 while !self.is("end") {
