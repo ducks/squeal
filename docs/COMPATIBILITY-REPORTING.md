@@ -2,6 +2,26 @@
 
 ## In-memory SQL compatibility
 
+At f91748f3, Squeal passed **143 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1062](../evidence/milestones/1062-upstream-catalogs.json) records
+145 raw matches. The other exact outputs (amutils, collate.icu.utf8)
+have skipped checks or unmet prerequisites. The direct failures were
+create_table, create_type, oidjoins. There were 89 blocked files.
+
+[TOAST index attributes](TOAST-ATTRIBUTES.md) restored type_sanity.
+[Polymorphic coercion](ARRAY-COERCION.md) covers array arguments when
+checking operators after index creation. The run gained
+copy, insert, insert_conflict, type_sanity over milestone 1022.
+The oidjoins check still reported an unresolved unnest procedure.
+An event_trigger connection timed out. Its blocked result provides no evidence about that script.
+Both engines passed all 93 standalone files. The separate btree_gin
+comparison held at 28 of 30, with timetz and enum still open.
+
+Lint, 517 server tests with six ignored, 14 runner tests, 26 Python unit
+tests, three focused suites and 2,108 SQL comparisons passed.
+
+## Index rebuilds (1022)
+
 At 3eabecb5, Squeal passed **139 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 1022](../evidence/milestones/1022-upstream-index-rebuilds.json) records
 144 raw matches. The remaining exact outputs
