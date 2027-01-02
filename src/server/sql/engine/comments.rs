@@ -5,8 +5,8 @@ const MAX_COMMENTS: usize = 4096;
 
 impl Catalog {
     pub(super) fn constraint_comments(&self) -> impl Iterator<Item = (u32, &str)> {
-        self.tables
-            .values()
+        self.descriptors()
+            .map(|(_, table)| table)
             .flat_map(|t| t.constraint_oids.values())
             .filter_map(|id| id.comment.as_deref().map(|text| (id.oid, text)))
     }
@@ -70,7 +70,7 @@ impl Catalog {
                     }
                     fields.len()
                 } else if let Some(name) = name {
-                    if let Some(table) = self.tables.get(name) {
+                    if let Some(table) = self.descriptor(name) {
                         table.attribute_count()
                     } else if let Some(view) = self.views.get(name) {
                         view_query::StoredQuery::decode(view.as_bytes())?

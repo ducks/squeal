@@ -125,7 +125,7 @@ impl Catalog {
         seen: &mut BTreeSet<u32>,
         next: u64,
     ) -> Result<()> {
-        for t in self.tables.values() {
+        for (_, t) in self.descriptors() {
             // Legacy catalogs acquire their first map after NOT NULL name migration.
             if t.constraint_oids.is_empty() {
                 continue;
@@ -249,7 +249,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
             ],
         )?;
     }
-    for (name, t) in &catalog.tables {
+    for (name, t) in catalog.descriptors() {
         let Some(&relid) = catalog.relation_oids.get(name) else {
             return Err(limit("missing constraint relation identity"));
         };

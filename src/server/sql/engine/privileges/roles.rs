@@ -290,7 +290,7 @@ impl Catalog {
         candidate.bootstrap_user(user);
         let tag = match cmd {
             Conversion(command) => candidate.conversion_command(*command, context)?,
-            Foreign(command) => candidate.foreign_command(*command, path)?,
+            Foreign(command) => candidate.foreign_command(*command, context)?,
             DefaultInsert(name, grant) => {
                 let roles = &mut candidate.namespaces.acls.roles;
                 let role = roles.get_mut(&name).ok_or_else(|| {

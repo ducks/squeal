@@ -16,6 +16,8 @@ pub(super) struct Registry {
 pub(super) struct Definition {
     server: String,
     pub(super) columns: Vec<Column>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) descriptor: Option<Box<Table>>,
 }
 
 fn valid(s: &str) -> bool {
@@ -28,7 +30,12 @@ impl Registry {
     }
     pub(super) fn bytes(&self) -> usize {
         // Names are bounded to 63 bytes. Include tree and descriptor overhead.
-        384 * (self.wrappers.len() + self.servers.len() + self.tables.len())
+        self.tables
+            .values()
+            .filter_map(|def| def.descriptor.as_deref())
+            .map(|t| t.metadata_bytes() + size_of::<Table>())
+            .sum::<usize>()
+            + 384 * (self.wrappers.len() + self.servers.len() + self.tables.len())
             + self
                 .tables
                 .values()
@@ -57,6 +64,22 @@ impl Registry {
             {
                 return Err(limit("invalid foreign table descriptor"));
             }
+            if let Some(t) = &def.descriptor {
+                t.validate_not_null_names()?;
+                t.validate_dropped()?;
+                if !t.rows.is_empty()
+                    || !t.dropped_slots.is_empty()
+                    || t.columns.len() != def.columns.len()
+                    || t.columns
+                        .iter()
+                        .zip(&def.columns)
+                        .any(|(a, b)| a.name != b.name || a.ty != b.ty)
+                    || t.index_names().next().is_some()
+                    || t.defaults.keys().any(|&slot| slot >= t.columns.len())
+                {
+                    return Err(limit("invalid foreign LIKE descriptor"));
+                }
+            }
             let mut names = BTreeSet::new();
             for c in &def.columns {
                 if c.qualifier.as_deref() != Some(name)
@@ -69,6 +92,7 @@ impl Registry {
                             | Type::Int8
                             | Type::Bool
                             | Type::Text
+                            | Type::Varchar(_)
                             | Type::Uuid
                             | Type::Date
                     )
@@ -102,15 +126,31 @@ fn dependent(object: String, edges: Vec<String>) -> Result<()> {
 }
 
 impl Catalog {
+    // Inspect declarative metadata without exposing foreign tables to heap scans.
+    pub(super) fn descriptors(&self) -> impl Iterator<Item = (&String, &Table)> {
+        self.tables.iter().chain(
+            self.foreign
+                .tables
+                .iter()
+                .filter_map(|(name, d)| Some((name, d.descriptor.as_deref()?))),
+        )
+    }
+
+    pub(super) fn descriptor(&self, name: &str) -> Option<&Table> {
+        self.tables
+            .get(name)
+            .or_else(|| self.foreign.tables.get(name)?.descriptor.as_deref())
+    }
     pub(in crate::sql) fn is_foreign_table(&self, name: &str) -> bool {
         self.foreign.tables.contains_key(name)
     }
     pub(super) fn foreign_command(
         &mut self,
         cmd: Foreign,
-        path: crate::sql::SearchPath,
+        context: EvaluationContext,
     ) -> Result<&'static str> {
         use Foreign::*;
+        let path = context.search_path;
         let missing_server =
             |s: &str| SqlError::new("42704", format!("server \"{s}\" does not exist"));
         let missing_wrapper = |w: &str| {
@@ -149,6 +189,47 @@ impl Catalog {
                 }
                 self.foreign.servers.insert(s, w);
                 Ok("CREATE SERVER")
+            }
+            Like(name, clause, server) => {
+                if !self.foreign.servers.contains_key(&server) {
+                    return Err(missing_server(&server));
+                }
+                // The caller stages administration in a private catalog. Expand
+                // LIKE there, then detach the rowless descriptor before publish.
+                let options = crate::sql::parser::CreateOptions {
+                    like: vec![*clause],
+                    ..Default::default()
+                };
+                execute_with_context(
+                    Statement::Create(name.clone(), vec![], vec![], Box::new(options)),
+                    self,
+                    context,
+                )?;
+                let descriptor = self
+                    .tables
+                    .remove(&name.name)
+                    .ok_or_else(|| limit("missing LIKE descriptor"))?;
+                if descriptor
+                    .defaults
+                    .values()
+                    .any(|d| d.sequence_id().is_some())
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "foreign sequence defaults are unsupported",
+                    ));
+                }
+                let columns = descriptor.columns.clone();
+                self.foreign.tables.insert(
+                    name.name,
+                    Definition {
+                        server,
+                        columns,
+                        descriptor: Some(Box::new(descriptor)),
+                    },
+                );
+                self.column_catalogs = Default::default();
+                Ok("CREATE FOREIGN TABLE")
             }
             Table(name, cols, server) => {
                 require_writable_with_path(&name, path, "foreign table")?;
@@ -194,9 +275,14 @@ impl Catalog {
                 }
                 let oid = self.reserve_relation_oid()?;
                 self.relation_oids.insert(name.clone(), oid);
-                self.foreign
-                    .tables
-                    .insert(name, Definition { server, columns });
+                self.foreign.tables.insert(
+                    name,
+                    Definition {
+                        server,
+                        columns,
+                        descriptor: None,
+                    },
+                );
                 Ok("CREATE FOREIGN TABLE")
             }
             DropTable(name) => {
@@ -218,6 +304,7 @@ impl Catalog {
                     .relation_oids
                     .remove(&name)
                     .ok_or_else(|| limit("missing foreign table identity"))?;
+                self.statistics.retain(|_, entry| entry.table != oid);
                 self.namespaces.acls.remove(oid);
                 self.relation_comments.remove(&oid);
                 self.description_catalog.take();

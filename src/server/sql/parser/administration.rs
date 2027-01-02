@@ -6,6 +6,7 @@ pub enum Foreign {
     Wrapper(String),
     Server(String, String),
     Table(RelationName, Vec<(String, Type)>, String),
+    Like(RelationName, Box<LikeClause>, String),
     DropWrapper(String),
     DropServer(String),
     DropTable(RelationName),
@@ -142,30 +143,44 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 if create {
                     self.expect("(")?;
-                    let mut cols = Vec::new();
-                    loop {
-                        let col = self.identifier()?;
-                        let ty = self.datatype()?;
-                        if !matches!(
-                            ty,
-                            Type::Int2
-                                | Type::Int4
-                                | Type::Int8
-                                | Type::Bool
-                                | Type::Text
-                                | Type::Uuid
-                                | Type::Date
-                        ) {
-                            return Err(SqlError::new("0A000", "unsupported foreign column type"));
+                    if self.eat("like") {
+                        let mut clause = self.like_clause(0)?;
+                        clause.compression = false;
+                        clause.storage = false;
+                        clause.indexes = false;
+                        clause.identity = false;
+                        self.expect(")")?;
+                        self.expect("server")?;
+                        Foreign::Like(name, Box::new(clause), self.identifier()?)
+                    } else {
+                        let mut cols = Vec::new();
+                        loop {
+                            let col = self.identifier()?;
+                            let ty = self.datatype()?;
+                            if !matches!(
+                                ty,
+                                Type::Int2
+                                    | Type::Int4
+                                    | Type::Int8
+                                    | Type::Bool
+                                    | Type::Text
+                                    | Type::Uuid
+                                    | Type::Date
+                            ) {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "unsupported foreign column type",
+                                ));
+                            }
+                            cols.push((col, ty));
+                            if !self.eat(",") {
+                                break;
+                            }
                         }
-                        cols.push((col, ty));
-                        if !self.eat(",") {
-                            break;
-                        }
+                        self.expect(")")?;
+                        self.expect("server")?;
+                        Foreign::Table(name, cols, self.identifier()?)
                     }
-                    self.expect(")")?;
-                    self.expect("server")?;
-                    Foreign::Table(name, cols, self.identifier()?)
                 } else {
                     Foreign::DropTable(name)
                 }
