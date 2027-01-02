@@ -1,0 +1,15 @@
+what = "Honor the composite_type_mismatch session setting in cursor reads."
+why = "A superuser can choose an error, warning or silence when an old tuple has matching field types but changed versions."
+how = "Use the transactional settings state and pass warning diagnostics through the normal notice path."
+backup = "Keep explicit errors on incompatible binary layouts."
+[context]
+id = "1162-composite-mismatch"
+status = "complete"
+branch = "feat/composite-mismatch-1162"
+depends_on = ["1161-composite-change"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/attribute_version.sql","src/test/regress/expected/attribute_version.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to attribute_version.out."]
+validation = ["python3 tests/composite_mismatch.py","make lint"]
+evidence = ["docs/COMPOSITE-MISMATCH.md"]
