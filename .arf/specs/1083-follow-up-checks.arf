@@ -1,0 +1,15 @@
+what = "Check the combined changes after the index method run."
+why = "Catch interactions between independently tested SQL features."
+how = "Run the changed suites, units, differential checks and focused replays."
+backup = "Leave the qualified schedule score unchanged."
+[context]
+id = "1083-follow-up-checks"
+status = "complete"
+branch = "feat/follow-up-checks-1083"
+depends_on = ["1082-base-storage","1255-largeobject-dependency","1162-composite-mismatch","1122-foreign-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/test/regress/sql/create_type.sql"]
+acceptance = ["Record commands, results and remaining type differences."]
+validation = ["RUST_MIN_STACK=8388608 make test","python3 tests/sql_differential.py","make lint"]
+evidence = ["docs/FOLLOW-UP-CHECKS.md"]
