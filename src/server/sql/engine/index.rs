@@ -3,6 +3,14 @@ use super::*;
 pub(super) const MAX_INDEXES: usize = 1024;
 
 impl Catalog {
+    pub(in crate::sql) fn invalid_unique_count(&self) -> usize {
+        self.tables
+            .values()
+            .flat_map(|t| &t.unique_indexes)
+            .filter(|i| i.invalid)
+            .count()
+    }
+
     pub(super) fn rebuild_single_index(
         &mut self,
         name: &RelationName,
@@ -20,13 +28,18 @@ impl Catalog {
         }
         // Unique keys are derived from stored rows. Rebuild and validate them
         // before publishing the replacement identity.
-        for table in self.tables.values() {
-            if let Some(index) = table
+        for table in self.tables.values_mut() {
+            if let Some(pos) = table
                 .unique_indexes
                 .iter()
-                .find(|idx| idx.name == name.name)
+                .position(|idx| idx.name == name.name)
             {
-                index.keys(table).map_err(|e| build_error(e, &index.name))?;
+                let mut replacement = table.unique_indexes[pos].clone();
+                replacement.invalid = false;
+                replacement
+                    .keys(table)
+                    .map_err(|e| build_error(e, &replacement.name))?;
+                table.unique_indexes[pos] = replacement;
                 self.replace_index_identity(&name.name)?;
                 return self.validate();
             }
@@ -212,6 +225,7 @@ pub(super) fn create(
                 columns.clone(),
                 kind.clone(),
                 context,
+                false,
             )?;
             let mut parents = BTreeMap::from([(relation.name.clone(), root)]);
             // Descendants are in parent-first order. Install links only in the
@@ -254,6 +268,7 @@ pub(super) fn create(
                         columns.clone(),
                         kind.clone(),
                         context,
+                        false,
                     )?;
                     index
                 };
@@ -268,17 +283,19 @@ pub(super) fn create(
             return Ok(Output::command("CREATE INDEX"));
         }
     }
-    create_one(catalog, name, relation, columns, kind, context)
+    create_one(catalog, name, relation, columns, kind, context, false)
 }
 
-fn create_one(
+pub(super) fn create_one(
     catalog: &mut Catalog,
     name: Option<String>,
     relation: RelationName,
     columns: Vec<String>,
     kind: IndexKind,
     context: EvaluationContext,
+    retain_invalid: bool,
 ) -> Result<Output> {
+    let mut failure = None;
     require_writable_with_path(&relation, context.search_path, "table")?;
     let name = catalog.index_name(&relation, name.as_deref(), &columns, &kind)?;
     require_writable(&RelationName::new(None, name.clone()))?;
@@ -519,7 +536,8 @@ fn create_one(
             }
             let mut columns = columns;
             let payload = columns.split_off(columns.len() - include);
-            let definition = Definition {
+            let mut definition = Definition {
+                invalid: false,
                 order: order
                     .iter()
                     .any(|o| o.descending || o.nulls_first)
@@ -542,9 +560,14 @@ fn create_one(
                 upper_keys: (!upper_keys.is_empty()).then(|| upper_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
             };
-            definition
-                .keys(target)
-                .map_err(|e| build_error(e, &definition.name))?;
+            if let Err(error) = definition.keys(target) {
+                let error = build_error(error, &definition.name);
+                if !retain_invalid || error.code != "23505" {
+                    return Err(error);
+                }
+                definition.invalid = true;
+                failure = Some(error);
+            }
             owner.unique_indexes.push(definition);
         }
         IndexKind::Ordinary {
@@ -603,6 +626,9 @@ fn create_one(
     }
     proposed.validate()?;
     *catalog = proposed;
+    if let Some(error) = failure {
+        return Err(error);
+    }
     Ok(Output::command("CREATE INDEX"))
 }
 
@@ -728,6 +754,8 @@ pub(super) struct Definition {
     pub(super) include: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) constraint: Option<table_key::Kind>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) invalid: bool,
     pub(super) nulls_not_distinct: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) predicate: Option<Box<str>>,
@@ -836,7 +864,8 @@ impl Definition {
     }
 
     pub(super) fn matches_key(&self, key: &[usize]) -> bool {
-        self.columns.len() == key.len()
+        !self.invalid
+            && self.columns.len() == key.len()
             && self.columns.iter().all(|k| key.contains(k))
             && self.predicate.is_none()
             && self.lower_keys.is_none()
@@ -1002,6 +1031,12 @@ impl Definition {
         }
         let predicate =
             index_predicate::Predicate::compile(self.predicate.as_deref(), &table.columns)?;
+        if self.invalid {
+            if self.constraint.is_some() {
+                return Err(limit("invalid unique index cannot back a constraint"));
+            }
+            return Ok((predicate, keys));
+        }
         for row in &table.rows {
             if row.len() != table.columns.len() {
                 return Err(limit("invalid stored row width"));
@@ -1198,6 +1233,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             constraint: None,
             name: "indexed_pair".into(),
             columns: vec![0, 1],
+            invalid: false,
             nulls_not_distinct: false,
             c_collation: None,
             pattern_keys: None,
@@ -1289,6 +1325,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 constraint: None,
                 name,
                 columns: vec![0],
+                invalid: false,
                 nulls_not_distinct: false,
                 c_collation: None,
                 pattern_keys: None,

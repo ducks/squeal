@@ -1,0 +1,15 @@
+what = "Keep a failed concurrent unique build as an invalid index and repair it with REINDEX TABLE."
+why = "A duplicate discovered during concurrent construction should leave an inspectable definition without enforcing uniqueness."
+how = "Persist an invalid flag with the unique key, publish the failed candidate under generation checks, and revalidate keys before nonconcurrent table reindex."
+backup = "Keep ordinary failed builds atomic. Exclude invalid keys from scans, inference, constraints and foreign-key targets."
+[context]
+id = "883-invalid-concurrent-index"
+status = "complete"
+branch = "feat/invalid-concurrent-index-883"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/index.c","src/backend/commands/indexcmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare invalid flags after duplicate construction and after VACUUM FULL and repair.","Check restart, failed and successful reindex, drop and uniqueness enforcement."]
+validation = ["python3 tests/invalid_unique.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INVALID-UNIQUE.md"]

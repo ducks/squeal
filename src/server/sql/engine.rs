@@ -1696,6 +1696,8 @@ pub(super) fn execute_from(
             | Statement::DropSequence(..)
             | Statement::CreateIndex(..)
             | Statement::DropIndex(..)
+            | Statement::ReindexTable(..)
+            | Statement::ReindexIndex(..)
             | Statement::CreateView(..)
             | Statement::DropView(..)
             | Statement::AddKey(..)
@@ -2025,10 +2027,27 @@ pub(super) fn execute_from(
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
             let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
+            if !concurrent {
+                for i in 0..table.unique_indexes.len() {
+                    if table.unique_indexes[i].invalid {
+                        table.unique_indexes[i].invalid = false;
+                        let idx = &table.unique_indexes[i];
+                        idx.keys(&table)
+                            .map_err(|e| index::build_error(e, &idx.name))?;
+                    }
+                }
+            }
             table.rebuild_with_context(context.maintenance())?;
             if concurrent {
                 // The replacement indexes have new identities but retain their comments.
                 for index in table.index_names() {
+                    if table
+                        .unique_indexes
+                        .iter()
+                        .any(|idx| idx.invalid && idx.name == index)
+                    {
+                        continue;
+                    }
                     catalog.replace_index_identity(index)?;
                 }
             }
@@ -2217,7 +2236,7 @@ pub(super) fn execute_from(
         Statement::AddPrimaryKey(name, constraint, columns, _) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
-        Statement::CreateIndex(name, table, columns, kind, _, if_not_exists) => {
+        Statement::CreateIndex(name, table, columns, kind, concurrent, if_not_exists) => {
             if matches!(kind, crate::sql::parser::IndexKind::Rtree) {
                 notices.push(SqlError::new(
                     "00000",
@@ -2228,10 +2247,16 @@ pub(super) fn execute_from(
                 .as_deref()
                 .filter(|n| if_not_exists && catalog.relation_name_in_use(n))
                 .map(|n| scoped::unpack(n).map_or(n, |(_, local)| local).to_owned());
-            match (
-                index::create(catalog, name, table, columns, kind, context),
-                existing,
-            ) {
+            let result = if concurrent
+                && matches!(kind, crate::sql::parser::IndexKind::Unique { .. })
+                && catalog.temporary.is_none()
+                && !catalog.partitioned(&table.name)
+            {
+                index::create_one(catalog, name, table, columns, kind, context, true)
+            } else {
+                index::create(catalog, name, table, columns, kind, context)
+            };
+            match (result, existing) {
                 (Err(error), Some(existing)) if error.code == "42P07" => {
                     notices.push(SqlError::new(
                         "42P07",

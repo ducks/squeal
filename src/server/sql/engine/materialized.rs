@@ -117,10 +117,9 @@ impl Catalog {
                 }
                 // Readers retain their pre-refresh snapshots while the candidate is rebuilt.
                 if concurrent
-                    && !self.tables[&key]
-                        .unique_indexes
-                        .iter()
-                        .any(|idx| idx.predicate.is_none() && !idx.attributes().contains(&0))
+                    && !self.tables[&key].unique_indexes.iter().any(|idx| {
+                        !idx.invalid && idx.predicate.is_none() && !idx.attributes().contains(&0)
+                    })
                 {
                     return Err(SqlError::new("55000",format!("cannot refresh materialized view \"public.{key}\" concurrently")).hint("Create a unique index with no WHERE clause on one or more columns of the materialized view."));
                 }
