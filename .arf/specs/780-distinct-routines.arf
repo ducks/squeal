@@ -1,0 +1,15 @@
+what = "Choose serial or parallel DISTINCT for integer calls based on routine safety."
+why = "Upstream select_distinct replaces a routine and checks the resulting change of plan."
+how = "Look up the current routine identity, evaluate calls per input row, and sort and deduplicate worker results for safe routines."
+backup = "Do not parallelize unsafe or restricted routines."
+[context]
+id = "780-distinct-routines"
+status = "complete"
+branch = "feat/distinct-routines-780"
+depends_on = ["768-distinct-count"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Check plans before and after replacing a routine plus execution with empty and repeated inputs."]
+validation = ["python3 tests/distinct_routines.py","make lint"]
+evidence = ["docs/DISTINCT-ROUTINES.md"]
