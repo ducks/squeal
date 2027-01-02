@@ -3355,7 +3355,8 @@ impl Parser<'_> {
             if qualified {
                 self.cursor += 1;
                 self.expect("(")?;
-                if self.eat("public") {
+                let local = self.eat("pg_temp");
+                if local || self.eat("public") {
                     self.expect(".")?;
                     if self.is("+") || self.is("-") || self.is("/") || self.is("*") {
                         return Err(SqlError::new(
@@ -3369,7 +3370,11 @@ impl Parser<'_> {
                     left = Expr {
                         position,
                         kind: ExprKind::Binary(
-                            format!("public.{op}"),
+                            if local {
+                                format!("pg_temp.{op}")
+                            } else {
+                                format!("public.{op}")
+                            },
                             Box::new(left),
                             Box::new(self.expr(7)?),
                         ),

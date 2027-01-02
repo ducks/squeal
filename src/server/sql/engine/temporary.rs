@@ -181,6 +181,7 @@ impl Catalog {
     }
     pub(in crate::sql) fn start_temporary(&mut self, public: &Catalog) -> Result<()> {
         self.merge_relation_allocator(public);
+        self.routines.temporary_operators = true;
         if self.temporary.is_none() {
             self.temporary = Some(Box::new(Temporary {
                 namespace: self.reserve_relation_oid()?,

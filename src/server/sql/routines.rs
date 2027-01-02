@@ -36,6 +36,8 @@ pub struct Definition {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(skip)]
+    pub(super) temporary_operators: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) comparisons: BTreeMap<u32, Comparison>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -68,6 +70,7 @@ impl Default for Registry {
     fn default() -> Self {
         Self {
             version: 1,
+            temporary_operators: false,
             aggregates: Default::default(),
             definitions: BTreeMap::new(),
             comparisons: BTreeMap::new(),
