@@ -5,7 +5,7 @@ use super::{
     types::*,
 };
 
-mod formatting;
+pub(super) mod formatting;
 mod timestamp_format;
 pub(super) use timestamp_format::input::parse as parse_datetime;
 
