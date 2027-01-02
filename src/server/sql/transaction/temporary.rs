@@ -96,6 +96,10 @@ impl Session {
                     .is_none_or(|targets| targets.iter().all(|col| col.path.is_empty()))
         };
         let allowed = match statement {
+            ReindexTable(name, false) | HashMaintenance(name, None) => {
+                name.schema.as_deref() == Some("pg_toast")
+            }
+            ReindexScope(parser::ReindexScope::Schema(_), _) => true,
             Administration(
                 crate::sql::parser::Administration::Owner(..)
                 | crate::sql::parser::Administration::RangeOwner(..)

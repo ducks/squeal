@@ -39,6 +39,17 @@ def observe(port, restart=False):
             assert (before[0] != after[0]) == bool(mode), (before, after)
             assert before[1] == after[1]
             check("SELECT * FROM maintenance.sample ORDER BY k")
+        if not restart:
+            check("CREATE ROLE observer NOLOGIN")
+        for grant in [False, True]:
+            if grant:
+                check("GRANT USAGE ON SCHEMA pg_toast TO observer")
+            check("SET SESSION ROLE observer")
+            check("REINDEX SCHEMA maintenance","42501")
+            check("REINDEX TABLE pg_toast.pg_toast_1262", "42501")
+            check("REINDEX INDEX pg_toast.pg_toast_1262_index", "42501")
+            check("RESET ROLE")
+        check("REVOKE USAGE ON SCHEMA pg_toast FROM observer")
         for target in ["TABLE CONCURRENTLY pg_class", "INDEX CONCURRENTLY pg_class_oid_index",
                        "TABLE CONCURRENTLY pg_toast.pg_toast_1262",
                        "INDEX CONCURRENTLY pg_toast.pg_toast_1262_index",
