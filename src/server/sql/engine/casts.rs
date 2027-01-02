@@ -185,18 +185,47 @@ impl Catalog {
                     .insert(oid, None);
                 "CREATE TYPE"
             }
-            Ddl::Internal(name, body, pos) => {
+            Ddl::Internal(name, mut body, pos, implicit) => {
                 name.require_public_write()?;
-                let (id, _, input) =
-                    base::internal(&body.source, body.sql.as_ref().ok_or_else(invalid)?)?;
-                let ty = base::name(Type::Base(id), self.enum_types());
-                if self
-                    .enum_types()
-                    .base
-                    .types
-                    .get(&id)
-                    .ok_or_else(invalid)?
-                    .is_none()
+                let sig = body.sql.as_mut().ok_or_else(invalid)?;
+                let mut created = false;
+                if let Some(ty) = &implicit {
+                    ty.require_public_write()?;
+                    if let Some(id) = staged.enum_types().resolve(None, &ty.name) {
+                        sig.result = Type::Base(id);
+                    } else {
+                        created = true;
+                        staged.cast_ddl(Ddl::Shell(ty.clone()), context, notices)?;
+                        let id = staged
+                            .enum_types()
+                            .resolve(None, &ty.name)
+                            .ok_or_else(invalid)?;
+                        sig.result = Type::Base(id);
+                        notices.push(
+                            SqlError::new("42704", format!(r#"type "{ty}" is not yet defined"#))
+                                .detail("Creating a shell type definition."),
+                        );
+                    }
+                }
+                let (id, input) = if sig.module.is_some() {
+                    match (sig.types().as_slice(), sig.result) {
+                        ([Type::Cstring], Type::Base(id)) => (id, base::Internal::Input),
+                        ([Type::Base(id)], Type::Cstring) => (*id, base::Internal::Output),
+                        _ => return Err(invalid()),
+                    }
+                } else {
+                    let (id, _, op) = base::internal(&body.source, sig)?;
+                    (id, op)
+                };
+                let ty = base::name(Type::Base(id), staged.enum_types());
+                if !created
+                    && staged
+                        .enum_types()
+                        .base
+                        .types
+                        .get(&id)
+                        .ok_or_else(invalid)?
+                        .is_none()
                 {
                     notices.push(if input == base::Internal::Input {
                         SqlError::new("42809", format!("return type {ty} is only a shell"))
