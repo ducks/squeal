@@ -113,14 +113,12 @@ pub(in crate::sql) fn evaluate(
         }
         return finish(entries).map(Value::TsVector);
     }
-    if let (Function::ToTsQuery, Value::Text(config), Some(resolver)) =
-        (function, &left, context.resolver)
-        && resolver.mappings(config, context.search_path).is_some()
+    if let (Function::ToTsQuery, Value::Text(config), Value::Text(text), Some(resolver)) =
+        (function, &left, &right, context.resolver)
+        && let Some(map) = resolver.mappings(config, context.search_path)
     {
-        return Err(SqlError::new(
-            "0A000",
-            "mapped text search queries are unsupported",
-        ));
+        let scan = |word: &str| map_tokens(word, |ids, words| resolver.recognize(ids, words), map);
+        return super::matching::mapped(text, scan).map(Value::TsQuery);
     }
     let left = match (left, context.resolver) {
         (Value::Text(config), Some(resolver)) => {
@@ -272,10 +270,12 @@ pub(in crate::sql) fn simple_lexemes(word: &str, stop: bool, stem: bool) -> Vec<
 #[derive(Default)]
 pub(in crate::sql) struct Position {
     pub forms: Vec<Vec<String>>,
+    pub prefix: bool,
 }
 impl Position {
     pub(in crate::sql) fn single(words: Vec<String>) -> Self {
         Self {
+            prefix: false,
             forms: words.into_iter().map(|w| vec![w]).collect(),
         }
     }

@@ -464,8 +464,14 @@ impl currtid::Resolver<'_> {
             match entry.template {
                 3727 => return Ok((1, vec![Position::single(simple_lexemes(word, stop, false))])),
                 3730 => {
-                    if let Some((replacement, _)) = entry.synonym(word)? {
-                        return Ok((1, vec![Position::single(vec![replacement])]));
+                    if let Some((replacement, prefix)) = entry.synonym(word)? {
+                        return Ok((
+                            1,
+                            vec![Position {
+                                prefix,
+                                forms: vec![vec![replacement]],
+                            }],
+                        ));
                     }
                 }
                 3733 => {
@@ -479,7 +485,13 @@ impl currtid::Resolver<'_> {
                         }
                         forms.retain(|v| !v.is_empty());
                     }
-                    return Ok((1, vec![Position { forms }]));
+                    return Ok((
+                        1,
+                        vec![Position {
+                            forms,
+                            prefix: false,
+                        }],
+                    ));
                 }
                 3742 => {
                     if let Some((used, replacements)) = entry.thesaurus(words)? {

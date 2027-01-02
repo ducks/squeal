@@ -1,0 +1,15 @@
+what = "Build structured tsquery expressions for configured lexeme variants."
+why = "Compounds require AND and alternate stems require OR with weight and prefix metadata preserved."
+how = "Reuse dictionary positions to construct bounded postfix query expressions and preserve operator precedence."
+backup = "Reject unsupported structured normalization explicitly."
+[context]
+id = "1054-mapped-queries"
+status = "complete"
+branch = "feat/mapped-queries-1054"
+depends_on = ["1053-mapped-vectors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/to_tsany.c"]
+acceptance = ["Compare alternate forms, weighted compound terms, synonym prefixes and phrase matches.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/mapped_queries.py","make lint"]
+evidence = ["docs/MAPPED-QUERIES.md"]
