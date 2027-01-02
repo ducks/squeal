@@ -562,6 +562,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/integer_format.py
 	python3 tests/integer_series.py
 	python3 tests/explain_series.py
+	python3 tests/distinct_limit.py
 	python3 tests/pg_lsn.py
 	python3 tests/time_extract.py
 	python3 tests/timestamp_format.py

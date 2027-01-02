@@ -46,6 +46,7 @@ pub(super) struct Plan<'a> {
     covering: bool,
     bitmap: bool,
     count_rows: bool,
+    distinct_limit: bool,
     dependent_exists: bool,
     spatial: Option<gist::Probe<'a>>,
     regex: Option<regex::Probe<'a>>,
@@ -70,6 +71,45 @@ fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
         }
     }
     terms.push(expr);
+}
+
+// A conjunction fixing every projected integer column can yield at most
+// one distinct row. Equality under OR, casts and expressions are not proofs.
+fn single_value(query: &PreparedSelect<'_>) -> bool {
+    if query.window.is_some()
+        || !query.order.is_empty()
+        || !query.aggregates.is_empty()
+        || query.distinct_on.is_some()
+    {
+        return false;
+    }
+    let Some(filter) = &query.filter else {
+        return false;
+    };
+    let mut terms = Vec::new();
+    clauses(filter, &mut terms);
+    let fixed = terms
+        .iter()
+        .filter_map(|term| {
+            if let Kind::Binary(op, a, b) = &term.kind
+                && op == "="
+                && let Kind::Column(slot) = a.kind
+                && matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8)
+                && matches!(b.kind, Kind::Literal(Value::Integer(_)))
+                && matches!(b.ty, Type::Int2 | Type::Int4 | Type::Int8)
+            {
+                Some(slot)
+            } else {
+                None
+            }
+        })
+        .collect::<BTreeSet<_>>();
+    !fixed.is_empty()
+        && query.projections.iter().all(|expr| match expr.kind {
+            Kind::Literal(_) => true,
+            Kind::Column(slot) => fixed.contains(&slot),
+            _ => false,
+        })
 }
 
 fn interval_key(text: &str) -> Scalar<'static> {
@@ -311,7 +351,7 @@ impl<'a> Plan<'a> {
         let count_rows =
             matches!(query.aggregates.as_slice(),[a] if a.counts_rows()) && query.order.is_empty();
         if query.union.is_some()
-            || query.distinct
+            || (query.distinct && !single_value(query))
             || !query.memberships.is_empty()
             || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
@@ -345,6 +385,20 @@ impl<'a> Plan<'a> {
         let mut terms = Vec::new();
         if let Some(filter) = &query.filter {
             clauses(filter, &mut terms);
+            // PostgreSQL adds implied equalities after ordinary restrictions.
+            // Reorder only infallible integer comparisons.
+            if query.distinct
+                && terms.iter().all(|term| {
+                    matches!(&term.kind,
+                        Kind::Binary(_,a,b) if matches!(a.kind,Kind::Column(_))
+                         && matches!(a.ty,Type::Int2|Type::Int4|Type::Int8)
+                         && matches!(b.kind, Kind::Literal(Value::Integer(_)))
+                         && matches!(b.ty,Type::Int2|Type::Int4|Type::Int8)
+                    )
+                })
+            {
+                terms.sort_by_key(|term| matches!(&term.kind, Kind::Binary(op,_,_) if op=="="));
+            }
         }
         let mut plan = Self {
             table,
@@ -355,6 +409,7 @@ impl<'a> Plan<'a> {
             covering: false,
             bitmap: false,
             count_rows,
+            distinct_limit: query.distinct,
             dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
             spatial: None,
             regex: None,
@@ -643,6 +698,12 @@ impl<'a> Plan<'a> {
             result.push(Value::Integer(count));
             visit(&result)?;
             return Ok(());
+        }
+        if self.distinct_limit {
+            return self.scan_input(parameters, context, &mut |row| {
+                visit(row)?;
+                Ok(false)
+            });
         }
         self.scan_input(parameters, context, visit)
     }
@@ -964,7 +1025,7 @@ impl<'a> Plan<'a> {
         let context = context.with_relations(&query.relations);
         let mut lines = Vec::new();
         let mut depth = 0;
-        if query.count.is_some() || query.offset.is_some() {
+        if self.distinct_limit || query.count.is_some() || query.offset.is_some() {
             explain::node(&mut lines, depth, "Limit");
             depth += 1;
         }
