@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub enum Ddl {
+    CommentType(RelationName, Option<String>),
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
     Shell(RelationName),
