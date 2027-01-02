@@ -205,9 +205,12 @@ impl Catalog {
     fn text_value(&self, parent: &str, value: &Value) -> Option<String> {
         match value {
             Value::Text(s) if self.partitions.text_keys[parent] => Some(s.to_ascii_lowercase()),
-            Value::Text(s) | Value::Scalar(crate::sql::discovery::Kind::Bpchar, s) => {
-                Some(s.clone())
-            }
+            Value::Bool(b) => Some(b.to_string()),
+            Value::Text(s)
+            | Value::Scalar(
+                crate::sql::discovery::Kind::Bpchar | crate::sql::discovery::Kind::Money,
+                s,
+            ) => Some(s.clone()),
             _ => None,
         }
     }
@@ -301,6 +304,20 @@ impl Catalog {
         let mut bytes = 0;
         for value in values {
             let bound = match (ty, value) {
+                (Type::Bool, Some(raw)) => {
+                    let Value::Bool(b) = crate::sql::types::cast(
+                        Value::Text(raw.clone()),
+                        Type::Unknown,
+                        Type::Bool,
+                    )?
+                    else {
+                        return Err(limit("invalid boolean bound"));
+                    };
+                    Some(b.to_string())
+                }
+                (Type::Scalar(crate::sql::discovery::Kind::Money), Some(raw)) => Some(
+                    crate::sql::address_money::parse(crate::sql::discovery::Kind::Money, raw)?,
+                ),
                 (Type::Record, Some(raw)) => {
                     Some(partition_row::input(raw, self.range_keys[parent].len())?)
                 }
@@ -500,7 +517,12 @@ impl Catalog {
                     && if self.partitions.text_keys.contains_key(parent) {
                         c.ty == Type::Text
                             || !self.partitions.text_keys[parent]
-                                && matches!(c.ty, Type::Character(_))
+                                && matches!(
+                                    c.ty,
+                                    Type::Character(_)
+                                        | Type::Bool
+                                        | Type::Scalar(crate::sql::discovery::Kind::Money)
+                                )
                     } else {
                         matches!(c.ty, Type::Int2 | Type::Int4 | Type::Int8)
                     }
@@ -1131,6 +1153,31 @@ impl Catalog {
                 format!("invalid bound specification for a {strategy} partition"),
             )
             .at(position));
+        }
+        if list && !self.partitions.row_keys.contains_key(root) {
+            let column = &self.tables[root].columns[self.range_key(root)?];
+            if options.boolean_bound && column.ty != Type::Bool
+                || column.ty == Type::Bool && options.list_bound
+            {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        r#"specified value cannot be cast to type {} for column "{}""#,
+                        column.ty.display_name(),
+                        column.name
+                    ),
+                )
+                .at(options.bound_value_position.unwrap_or(position)));
+            }
+            if column.ty == Type::Scalar(crate::sql::discovery::Kind::Money)
+                && let Some((start, end)) = options.range_bound.take()
+            {
+                if end.abs_diff(start) > 128 {
+                    return Err(limit("too many money list bounds"));
+                }
+                options.text_bound = Some((start..end).map(|i| Some(i.to_string())).collect());
+                options.list_bound = false;
+            }
         }
         if !list
             || self.partitions.text_keys.contains_key(root)

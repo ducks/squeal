@@ -228,7 +228,11 @@ fn partitions(c: &Catalog) -> Result<Table> {
                     )
                 }
             } else {
-                btree_class::class_oid(col.ty.oid(), None).map(|v| v as u32)
+                if col.ty == Type::Scalar(Kind::Money) {
+                    Some(10047)
+                } else {
+                    btree_class::class_oid(col.ty.oid(), None).map(|v| v as u32)
+                }
             };
             classes.push(
                 class.ok_or_else(|| {

@@ -1,0 +1,15 @@
+what = "Route Boolean, bigint and money LIST keys."
+why = "Assignment casts for partition bounds depend on the parent type."
+how = "Use typed bounds and compare canonical values at insert, direct leaf check and recovery. Reject incompatible assignments with value positions."
+backup = "Reject unsupported arbitrary expressions and casts."
+[context]
+id = "1411-typed-list-bounds"
+status = "complete"
+branch = "feat/typed-list-bounds-1411"
+depends_on = ["1410-list-bound-expressions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Check type errors, overlap, SQL arithmetic, quoted keys, row routing and restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/typed_list_bounds.py"]
+evidence = ["docs/TYPED-LIST-BOUNDS.md"]

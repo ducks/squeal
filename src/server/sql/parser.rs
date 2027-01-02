@@ -732,6 +732,7 @@ pub struct CreateOptions {
     pub range_keys: Vec<String>,
     pub row_key: Option<bool>,
     pub row_bound: bool,
+    pub boolean_bound: bool,
     pub bound_position: Option<usize>,
     pub bound_value_position: Option<usize>,
     pub key_positions: Vec<usize>,
@@ -10410,6 +10411,21 @@ impl Parser<'_> {
         }
         if self.eat("in") {
             self.expect("(")?;
+            if self.is("true")
+                || self.is("false")
+                || matches!(
+                    self.tokens.get(self.cursor).map(|t| &t.kind),
+                    Some(TokenKind::String(_))
+                ) && matches!(self.tokens.get(self.cursor+1).map(|t|&t.kind),Some(TokenKind::Symbol(s)) if matches!(s.as_str(),"<"|">"|"="|"<>"|"<="|">="))
+            {
+                let opt = options
+                    .as_deref_mut()
+                    .ok_or_else(|| SqlError::new("0A000", "Boolean ATTACH bounds unsupported"))?;
+                opt.boolean_bound = true;
+                let value = self.partition_boolean()?;
+                self.expect(")")?;
+                return Ok(PartitionBound::Text(vec![Some(value.to_string())]));
+            }
             if self.is("null")
                 || matches!(
                     self.tokens.get(self.cursor).map(|t| &t.kind),

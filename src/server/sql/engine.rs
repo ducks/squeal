@@ -3125,7 +3125,13 @@ pub(super) fn execute_from(
                         && columns.iter().any(|c| {
                             c.name == range_keys[0]
                                 && (c.ty == Type::Text
-                                    || !list_lower && matches!(c.ty, Type::Character(_)))
+                                    || !list_lower
+                                        && matches!(
+                                            c.ty,
+                                            Type::Character(_)
+                                                | Type::Bool
+                                                | Type::Scalar(crate::sql::discovery::Kind::Money)
+                                        ))
                         })
                     {
                         catalog
@@ -3135,7 +3141,8 @@ pub(super) fn execute_from(
                     } else if list_lower
                         || range_keys.len() != 1
                         || !columns.iter().any(|c| {
-                            c.name == range_keys[0] && matches!(c.ty, Type::Int2 | Type::Int4)
+                            c.name == range_keys[0]
+                                && matches!(c.ty, Type::Int2 | Type::Int4 | Type::Int8)
                         })
                     {
                         return Err(SqlError::new(
