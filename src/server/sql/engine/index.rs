@@ -1185,7 +1185,7 @@ impl Definition {
                 return Err(limit("unsupported stored unique index key type"));
             }
         }
-        if self.matches_key(&self.columns)
+        if !self.attributes().contains(&0)
             || ((self.lower_keys.is_some()
                 || self.upper_keys.is_some()
                 || self.concat_keys.is_some()
