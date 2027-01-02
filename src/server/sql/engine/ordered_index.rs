@@ -197,6 +197,16 @@ impl Definition {
             && self.columns.len() == 1
     }
 
+    fn integer_key(&self, columns: &[Column]) -> bool {
+        self.expressions.is_none()
+            && self.order.is_none()
+            && self.columns.len() == 1
+            && matches!(
+                columns[self.columns[0]].ty,
+                Type::Int2 | Type::Int4 | Type::Int8
+            )
+    }
+
     fn index_keys(
         &self,
         rows: &[Vec<Value>],
@@ -204,7 +214,7 @@ impl Definition {
         reserved: usize,
     ) -> Arc<Directory> {
         let mut groups = Vec::new();
-        if self.simple_key() {
+        if self.simple_key() || self.integer_key(columns) {
             let column = self.columns[0];
             if columns[column].ty == INTERVAL {
                 let keys = self
@@ -888,12 +898,7 @@ pub(super) fn stage(
                         .ok_or_else(|| limit("btree key directory budget exceeded"))?;
                 }
             }
-            if index.simple_key()
-                && matches!(
-                    table.columns[index.columns[0]].ty,
-                    Type::Int2 | Type::Int4 | Type::Int8
-                )
-            {
+            if index.integer_key(&table.columns) {
                 // Each incoming row can add at most one distinct key.
                 *available = available
                     .checked_sub(positions.len() * std::mem::size_of::<(i64, usize)>())

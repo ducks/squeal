@@ -1,0 +1,15 @@
+what = "Cover projections of non-null integer keys from partial btrees."
+why = "A stored guard can discharge the only condition referencing another column."
+how = "Build grouped key directories and replay each qualifying key according to its position span."
+backup = "Retain heap scans for nullable index entries and residual filters."
+[context]
+id = "848-partial-index-only"
+status = "complete"
+branch = "feat/partial-index-only-848"
+depends_on = ["847-name-index-guards"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/executor/nodeIndexonlyscan.c"]
+acceptance = ["Validate duplicate keys, index-only plans and fallback filters across recovery.","Rerun unchanged upstream select."]
+validation = ["python3 tests/partial_index_only.py","make lint"]
+evidence = ["docs/PARTIAL-INDEX-ONLY.md"]
