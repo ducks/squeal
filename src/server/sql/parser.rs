@@ -7346,6 +7346,11 @@ impl Parser<'_> {
                     }
                     self.expect("type")?;
                     let ty = self.column_datatype(&field)?;
+                    // CASCADE can propagate to typed tables. The engine
+                    // rejects those dependencies before changing the type.
+                    if !self.eat("cascade") {
+                        self.eat("restrict");
+                    }
                     return Ok(Statement::CastDdl(Box::new(
                         super::base::Ddl::AlterAttribute(name, field, ty),
                     )));
@@ -8228,6 +8233,11 @@ impl Parser<'_> {
                 let base = self.datatype()?;
                 let mut labels = Vec::new();
                 let mut checks = super::domains::Checks::default();
+                // A bare DEFAULT NULL on a composite type has no expression
+                // to store and cannot override any underlying type default.
+                if matches!(base, Type::Composite(_)) && self.eat("default") {
+                    self.expect("null")?;
+                }
                 if base == Type::Int4 && self.eat("not") {
                     self.expect("null")?;
                     checks.not_null = true;

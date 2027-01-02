@@ -63,7 +63,7 @@ pub(super) fn row_type(relation: u32) -> u32 {
 #[derive(Clone, Copy)]
 struct Layout(bool, u8, u8, [u32; 7]);
 
-pub(super) const FIELDS: [(&str, Type); 14] = [
+pub(super) const FIELDS: [(&str, Type); 15] = [
     ("typisdefined", Type::Bool),
     ("typbyval", Type::Bool),
     ("typalign", Type::Char),
@@ -78,6 +78,7 @@ pub(super) const FIELDS: [(&str, Type); 14] = [
     ("typdefault", Type::Text),
     ("typcategory", Type::Char),
     ("typispreferred", Type::Bool),
+    ("typdefaultbin", Type::PgNodeTree),
 ];
 
 pub(super) fn array_type(oid: u32) -> bool {
@@ -110,7 +111,7 @@ impl Layout {
 pub(super) fn append_builtin(row: &mut Vec<Value>, oid: u32) {
     builtin(oid).append(row, true);
     let (category, preferred) = preference(oid);
-    row.extend([Value::Byte(category), Value::Bool(preferred)]);
+    row.extend([Value::Byte(category), Value::Bool(preferred), Value::Null]);
 }
 
 fn double_aligned(def: crate::sql::ranges::Definition) -> bool {
@@ -134,7 +135,7 @@ pub(super) fn append_array(row: &mut Vec<Value>, registry: &enums::Registry, ele
         meta.3[5] = if def.support.varchar_mod_out { 2916 } else { 0 };
     }
     meta.append(row, true);
-    row.extend([Value::Byte(b'A'), Value::Bool(false)]);
+    row.extend([Value::Byte(b'A'), Value::Bool(false), Value::Null]);
 }
 
 const ENUM: Layout = Layout(true, b'i', b'p', [0, 3507, 3532, 3533, 0, 0, 0]);
@@ -194,7 +195,7 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
             .and_then(|d| d.as_ref()?.preference)
             .map_or((b'U', false), |p| (p.category, p.preferred)),
     };
-    row.extend([Value::Byte(category), Value::Bool(preferred)]);
+    row.extend([Value::Byte(category), Value::Bool(preferred), Value::Null]);
 }
 
 fn support_functions(def: &base::Definition) -> [u32; 7] {
