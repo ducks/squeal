@@ -531,6 +531,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/unique_attach.py
 	python3 tests/integer_list.py
 	python3 tests/unique_partition.py
+	python3 tests/partition_leaf_scan.py
 	python3 tests/partition_conflict.py
 	python3 tests/insert_visibility.py
 	python3 tests/writable_insert.py

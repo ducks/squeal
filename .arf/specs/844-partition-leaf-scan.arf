@@ -1,0 +1,15 @@
+what = "Read only physical leaves when scanning declarative partitions."
+why = "A partitioned parent stores no tuples, and a nested tree without leaves is an empty input."
+how = "Remove partitioned nodes from inherited scans and let the empty-result plan handle an empty tree."
+backup = "Retain ordinary inheritance parent rows and leaf tableoid mapping."
+[context]
+id = "844-partition-leaf-scan"
+status = "complete"
+branch = "feat/partition-leaf-scan-844"
+depends_on = ["843-values-subqueries"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/optimizer/util/inherit.c"]
+acceptance = ["Compare empty roots, nested partitions, multiple leaves, ONLY, tableoid and EXPLAIN.","Rerun unchanged upstream select."]
+validation = ["python3 tests/partition_leaf_scan.py","make lint"]
+evidence = ["docs/PARTITION-LEAF-SCAN.md"]

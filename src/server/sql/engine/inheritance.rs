@@ -287,7 +287,7 @@ pub(super) fn source<'a>(
         children
     };
     let generation = generated::Plan::compile(&root.columns, &root.defaults)?;
-    if children.is_empty() && !generation.has_virtual() {
+    if children.is_empty() && !generation.has_virtual() && !catalog.partitioned(name) {
         return Ok(SourceKind::Table(root, name.into()));
     }
     let mut parts = vec![Part {
@@ -298,7 +298,15 @@ pub(super) fn source<'a>(
         generation,
         indexes: (0..root.columns.len()).collect(),
     }];
+    // Declarative partitions route all writes to physical leaves.
+    // Ordinary inheritance parents still contribute their own tuples.
+    if catalog.partitioned(name) {
+        parts.clear();
+    }
     for child in children {
+        if catalog.partitioned(child) {
+            continue;
+        }
         let table = &catalog.tables[child];
         let indexes = root
             .columns
