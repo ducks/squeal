@@ -77,6 +77,7 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
         || !matches!(
             (symbol, sig.types().as_slice(), sig.result),
             ("test_atomic_ops", [], Bool)
+                | ("reverse_name", [Name], Name)
                 | ("is_catalog_text_unique_index_oid", [Oid], Bool)
                 | ("binary_coercible", [Oid, Oid], Bool)
                 | ("make_tuple_indirect", [Record], Record)
@@ -143,6 +144,14 @@ fn binary_coercible(source: i64, target: i64, context: EvaluationContext) -> Res
 pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext) -> Result<Value> {
     match (symbol, values) {
         ("test_atomic_ops", []) => atomic::run(),
+        ("reverse_name", [Value::Text(value)]) => {
+            // The extension iterates the bytes of a NameData value, not
+            // Unicode scalars. Never send malformed UTF8 to a text client.
+            let reversed = value.bytes().rev().collect();
+            String::from_utf8(reversed)
+                .map(Value::Text)
+                .map_err(|_| SqlError::new("22021", "invalid UTF8 after reversing name bytes"))
+        }
         ("test_valid_server_encoding", [Value::Text(name)]) => Ok(wide::valid(name)),
         ("test_text_to_wchars", [Value::Text(name), text]) => wide::to_wide(name, text),
         ("test_wchars_to_text", [Value::Text(name), Value::Array(array)]) => {
