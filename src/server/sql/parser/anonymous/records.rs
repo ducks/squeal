@@ -11,12 +11,17 @@ pub(in crate::sql) struct Program {
     body: Vec<Action>,
 }
 
+enum Severity {
+    Info,
+    Notice,
+    Warning,
+}
 enum Action {
     Assign(String, Box<Expr>),
     Into(String, Box<Expr>),
     Set(SettingsCommand),
     If(Box<Expr>, Vec<Action>, Vec<Action>),
-    Raise(bool, String, Vec<Expr>),
+    Raise(Severity, String, Vec<Expr>),
     For(String, Source, Vec<Action>),
 }
 enum Source {
@@ -106,10 +111,14 @@ fn actions(p: &mut Parser<'_>, depth: usize, budget: &mut usize) -> Result<Vec<A
             p.expect("into")?;
             Action::Into(p.identifier()?, command)
         } else if p.eat("raise") {
-            let warning = p.eat("warning");
-            if !warning {
+            let severity = if p.eat("warning") {
+                Severity::Warning
+            } else if p.eat("info") {
+                Severity::Info
+            } else {
                 p.expect("notice")?;
-            }
+                Severity::Notice
+            };
             let format = string(p)?;
             let mut args = vec![];
             while p.eat(",") {
@@ -118,7 +127,7 @@ fn actions(p: &mut Parser<'_>, depth: usize, budget: &mut usize) -> Result<Vec<A
                 }
                 args.push(p.expr(0)?);
             }
-            Action::Raise(warning, format, args)
+            Action::Raise(severity, format, args)
         } else {
             let name = p.identifier()?;
             p.eat(":");
@@ -352,7 +361,7 @@ impl Runtime<'_> {
                     let stmt = self.dynamic(expr)?;
                     self.records(name, stmt, body)?;
                 }
-                Action::Raise(warning, format, args) => {
+                Action::Raise(severity, format, args) => {
                     let mut message = String::new();
                     let mut args = args.iter();
                     let mut chars = format.chars().peekable();
@@ -377,9 +386,11 @@ impl Runtime<'_> {
                         ));
                     }
                     self.charge(message.len())?;
+                    let warning = matches!(severity, Severity::Warning);
                     let mut notice =
-                        SqlError::new(if *warning { "01000" } else { "00000" }, message);
-                    notice.warning = *warning;
+                        SqlError::new(if warning { "01000" } else { "00000" }, message);
+                    notice.warning = warning;
+                    notice.info = matches!(severity, Severity::Info);
                     self.notices.push(notice);
                 }
             }
