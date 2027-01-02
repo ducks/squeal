@@ -1958,6 +1958,7 @@ pub(super) fn execute_from(
         Statement::IndexStatistics(name, pos, target) => {
             index_attribute::statistics(catalog, name, pos, target, context)
         }
+        Statement::GinOptions(name, options) => catalog.alter_gin(name, options, context),
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }

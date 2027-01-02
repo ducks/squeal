@@ -154,6 +154,9 @@ impl Definition {
         Self {
             name,
             hash: true,
+            pending: Vec::new(),
+            pending_limit: None,
+            fastupdate: None,
             class: None,
             column,
             additional: Vec::new(),
@@ -167,6 +170,7 @@ impl Definition {
     }
 
     pub(in crate::sql::engine) fn rebuild(mut self, table: &Table) -> Result<Self> {
+        self.pending.clear();
         self.check_column(table)?;
         self.buckets.take();
         let mut budget = MAX_BYTES;
@@ -176,6 +180,9 @@ impl Definition {
     }
 
     pub(in crate::sql::engine) fn suffix(&self, column: &str) -> String {
+        if !self.hash {
+            return self.gin_suffix();
+        }
         let mut suffix = self
             .fillfactor
             .map_or_else(String::new, |n| format!(" WITH (fillfactor='{n}')"));

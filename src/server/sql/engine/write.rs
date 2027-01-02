@@ -1840,6 +1840,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
         | Statement::IndexStatistics(..)
+        | Statement::GinOptions(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
         | Statement::ReindexTable(..)
