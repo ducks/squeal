@@ -5084,7 +5084,7 @@ impl PreparedSelect<'_> {
             xip: _,
             outer_parameters: _,
             window,
-            distinct_on,
+            distinct_on: _,
             memberships: _,
             parameter_types: _,
             plans,
@@ -5124,7 +5124,9 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
-        let unique = distinct_on.map(|keys| distinct_on::Plan::build(self, keys, context.scans));
+        let plain = distinct_on::plain_order(self, context.scans);
+        let unique = distinct_on::Plan::choose(self, context.scans, &plain);
+        let order = unique.as_ref().map_or(order.as_slice(), |p| p.order);
         let table = if window.as_ref().is_none_or(|w| w.rank) && unique.is_none() {
             table_plan::Plan::build(self, context.scans)
         } else {

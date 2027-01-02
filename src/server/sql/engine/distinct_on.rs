@@ -57,18 +57,60 @@ pub(super) fn bind(
     Ok(Some(Keys { width, requested }))
 }
 
-fn expression<'a>(query: &'a PreparedSelect<'_>, index: usize) -> &'a Bound {
-    match &query.order[index].0 {
+fn expression<'a>(
+    query: &'a PreparedSelect<'_>,
+    order: &'a [(Key, bool)],
+    index: usize,
+) -> &'a Bound {
+    match &order[index].0 {
         Key::Expression(e) => e,
         Key::Output(i) => &query.projections[*i],
     }
 }
 
-fn column(query: &PreparedSelect<'_>, index: usize) -> Option<usize> {
-    match expression(query, index).kind {
+fn column(query: &PreparedSelect<'_>, order: &[(Key, bool)], index: usize) -> Option<usize> {
+    match expression(query, order, index).kind {
         Kind::Column(n) => Some(n),
         _ => None,
     }
+}
+
+/// Complete the requested ordering with every remaining output. This gives
+/// ordinary DISTINCT a grouping prefix containing the entire projected row.
+pub(super) fn plain_order(query: &PreparedSelect<'_>, scans: ScanSettings) -> Vec<(Key, bool)> {
+    if !query.distinct
+        || scans.hashagg
+        || query.distinct_on.is_some()
+        || query.filter.is_some()
+        || query.window.is_some()
+        || query.having.is_some()
+        || !query.aggregates.is_empty()
+        || !query.group_by.is_empty()
+        || query.union.is_some()
+        || query.count.is_some()
+        || query.offset.is_some()
+        || query.projections.len() < 2
+        || !query
+            .projections
+            .iter()
+            .all(|e| matches!(e.kind, Kind::Column(_)))
+    {
+        return vec![];
+    }
+    let mut order = Vec::new();
+    for (key, desc) in &query.order {
+        let Key::Output(i) = key else { return vec![] };
+        if *desc || order.iter().any(|(k, _)| k == key) {
+            return vec![];
+        }
+        order.push((Key::Output(*i), false));
+    }
+    for i in 0..query.projections.len() {
+        if !order.iter().any(|(k, _)| *k == Key::Output(i)) {
+            order.push((Key::Output(i), false));
+        }
+    }
+    order
 }
 
 struct Source<'a> {
@@ -116,7 +158,7 @@ impl<'a> Source<'a> {
                         if inner.order[i].1 {
                             None
                         } else {
-                            column(inner, i)
+                            column(inner, &inner.order, i)
                         }
                     })
                     .collect::<Option<Vec<_>>>()?;
@@ -144,6 +186,7 @@ impl<'a> Source<'a> {
 
 pub(super) struct Plan<'a> {
     query: &'a PreparedSelect<'a>,
+    pub(super) order: &'a [(Key, bool)],
     keys: Keys,
     source: Option<Source<'a>>,
     sort: Vec<usize>,
@@ -153,7 +196,30 @@ pub(super) struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    pub(super) fn build(query: &'a PreparedSelect<'a>, keys: Keys, scans: ScanSettings) -> Self {
+    pub(super) fn choose(
+        query: &'a PreparedSelect<'a>,
+        scans: ScanSettings,
+        plain: &'a [(Key, bool)],
+    ) -> Option<Self> {
+        if let Some(keys) = query.distinct_on {
+            return Some(Self::build(query, keys, scans, &query.order));
+        }
+        if plain.is_empty() {
+            return None;
+        }
+        let keys = Keys {
+            width: plain.len(),
+            requested: query.order.len(),
+        };
+        let plan = Self::build(query, keys, scans, plain);
+        (plan.presorted > 0 && plan.source.as_ref()?.covering).then_some(plan)
+    }
+    fn build(
+        query: &'a PreparedSelect<'a>,
+        keys: Keys,
+        scans: ScanSettings,
+        order: &'a [(Key, bool)],
+    ) -> Self {
         let mut source = Source::get(query);
         let fixed = match query.filter.as_ref().map(|f| &f.kind) {
             Some(Kind::Binary(op, a, b))
@@ -166,8 +232,8 @@ impl<'a> Plan<'a> {
             }
             _ => None,
         };
-        let limit = keys.width == 1 && fixed.is_some_and(|e| e == expression(query, 0));
-        let mut sort: Vec<_> = (usize::from(limit)..query.order.len()).collect();
+        let limit = keys.width == 1 && fixed.is_some_and(|e| e == expression(query, order, 0));
+        let mut sort: Vec<_> = (usize::from(limit)..order.len()).collect();
         let mut presorted = 0;
         let mut resort = false;
         if let Some(src) = source.as_mut() {
@@ -189,15 +255,15 @@ impl<'a> Plan<'a> {
                     } else if limit {
                         !sort.is_empty()
                             && sort.iter().enumerate().all(|(j, &i)| {
-                                !query.order[i].1
-                                    && column(query, i) == index.columns.get(j).copied()
+                                !order[i].1
+                                    && column(query, order, i) == index.columns.get(j).copied()
                                     && j < index.columns.len()
                             })
                     } else {
                         index.columns.len() >= keys.width
                             && index.columns[..keys.width].iter().all(|&slot| {
                                 (0..keys.width)
-                                    .any(|i| !query.order[i].1 && column(query, i) == Some(slot))
+                                    .any(|i| !order[i].1 && column(query, order, i) == Some(slot))
                             })
                     };
                     if !usable {
@@ -216,7 +282,7 @@ impl<'a> Plan<'a> {
                     let mut used = query
                         .projections
                         .iter()
-                        .chain((0..query.order.len()).map(|i| expression(query, i)));
+                        .chain((0..order.len()).map(|i| expression(query, order, i)));
                     src.covering=scans.indexonlyscan && query.filter.is_none() && index.columns.len()<=8 && integer_keys &&
                         used.all(|expr|matches!(expr.kind,Kind::Column(slot) if index.columns.contains(&slot)));
                     break;
@@ -229,7 +295,7 @@ impl<'a> Plan<'a> {
                     keys.width
                 };
                 let Some(i) = (presorted..end.min(sort.len()))
-                    .find(|&i| !query.order[sort[i]].1 && column(query, sort[i]) == Some(slot))
+                    .find(|&i| !order[sort[i]].1 && column(query, order, sort[i]) == Some(slot))
                 else {
                     break;
                 };
@@ -245,6 +311,7 @@ impl<'a> Plan<'a> {
         }
         Self {
             query,
+            order,
             keys,
             source,
             sort,
@@ -304,11 +371,7 @@ impl<'a> Plan<'a> {
         for i in keys {
             let cmp = order::compare(&a[i], &b[i]);
             if cmp != Ordering::Equal {
-                return if self.query.order[i].1 {
-                    cmp.reverse()
-                } else {
-                    cmp
-                };
+                return if self.order[i].1 { cmp.reverse() } else { cmp };
             }
         }
         Ordering::Equal
@@ -343,14 +406,17 @@ impl<'a> Plan<'a> {
             ids.iter()
                 .map(|&i| {
                     let mut name = explain::expression(
-                        expression(self.query, i),
+                        expression(self.query, self.order, i),
                         &self.query.plans,
                         src.alias.is_some(),
                     )?;
-                    if let Some(alias) = src.alias.filter(|_| column(self.query, i).is_some()) {
+                    if let Some(alias) = src
+                        .alias
+                        .filter(|_| column(self.query, self.order, i).is_some())
+                    {
                         name = format!("{}.{name}", quote(alias));
                     }
-                    if self.query.order[i].1 {
+                    if self.order[i].1 {
                         name.push_str(" DESC");
                     }
                     Ok(name)

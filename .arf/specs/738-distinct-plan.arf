@@ -1,0 +1,15 @@
+what = "Use ordered scans for ordinary multi-column DISTINCT when hash aggregation is disabled."
+why = "A covering index can deliver adjacent duplicate keys even when the projection lists its columns in a different order."
+how = "Extend the DISTINCT ON planner with a complete set of ordinary output keys, preserving requested order and incremental sorting."
+backup = "Keep the existing executor for unsupported shapes and missing index paths."
+[context]
+id = "738-distinct-plan"
+status = "complete"
+branch = "feat/distinct-plan-738"
+depends_on = ["704-distinct-limit"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare plans and results with reordered projections, derived input and explicit ordering."]
+validation = ["python3 tests/distinct_plan.py","make lint"]
+evidence = ["docs/DISTINCT-PLAN.md"]
