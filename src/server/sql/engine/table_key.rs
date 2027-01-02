@@ -123,6 +123,16 @@ pub(super) fn add(
                     format!(r#"relation "{requested}" already exists"#),
                 ));
             }
+            if t.clustered() == Some(existing) {
+                staged
+                    .tables
+                    .get_mut(owner)
+                    .unwrap()
+                    .options
+                    .as_mut()
+                    .unwrap()
+                    .clustered = Some(requested.clone().into());
+            }
             if t.replica_index() == Some(existing) {
                 return Err(SqlError::new(
                     "0A000",

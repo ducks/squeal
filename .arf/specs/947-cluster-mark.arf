@@ -1,0 +1,15 @@
+what = "Maintain the chosen clustering index on a table."
+why = "Concurrent rebuilds preserve the clustering choice."
+how = "Persist the choice with index metadata and publish indisclustered."
+backup = "Reject unsupported index methods."
+[context]
+id = "947-cluster-mark"
+status = "complete"
+branch = "feat/cluster-mark-947"
+depends_on = ["945-schema-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Check mark changes, rebuilds, rollback and restart."]
+validation = ["python3 tests/cluster_marks.py","make lint"]
+evidence = ["docs/CLUSTER-MARK.md"]

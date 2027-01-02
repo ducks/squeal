@@ -742,7 +742,7 @@ pub(super) fn drop(
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
-    table.forget_replica_index(&name.name);
+    table.forget_index_marks(&name.name);
     table.gist_indexes.retain(|index| index.name != name.name);
     table.brin_indexes.retain(|index| index.name != name.name);
     table.gin_indexes.retain(|index| index.name != name.name);

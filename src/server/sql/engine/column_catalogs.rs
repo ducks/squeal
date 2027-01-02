@@ -1009,7 +1009,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                             }),
                     ),
                     Value::Scalar(Int2Vector, vector),
-                    B(false),
+                    B(table.clustered() == Some(index)),
                     B(table.replica_index() == Some(index)),
                     index_attribute::predicate(table, index),
                     index_attribute::classes(catalog, table, index, &attributes[..keys]),
