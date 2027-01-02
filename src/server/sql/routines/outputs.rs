@@ -98,6 +98,7 @@ impl Signature {
             fold: None,
             block: None,
             execute_into: false,
+            discard: None,
             value: Bound {
                 kind: Kind::Row(values),
                 ty: Type::Record,

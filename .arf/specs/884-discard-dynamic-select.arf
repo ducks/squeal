@@ -1,0 +1,15 @@
+what = "Execute a scalar SELECT literal before returning from PL/pgSQL."
+why = "A discarded dynamic result can still assign a transaction identity or raise an error."
+how = "Validate the literal using the existing bounded dynamic SELECT parser, bind it separately and evaluate it in the caller's transaction before the return expression."
+backup = "Reject dynamic writes, arbitrary routine calls and multi-statement commands."
+[context]
+id = "884-discard-dynamic-select"
+status = "complete"
+branch = "feat/discard-dynamic-select-884"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_exec.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Check transaction identity assignment and error propagation through a discarded scalar command.","Compare return values and transaction rollback against PostgreSQL."]
+validation = ["python3 tests/discard_select.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DISCARD-SELECT.md"]
