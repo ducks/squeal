@@ -366,6 +366,10 @@ impl Keys {
                 Expression::Concat(right, form) => {
                     index_definition::concat_call(*form, table, *i, *right)
                 }
+                Expression::Numeric(NumericKey::Abs) => format!(
+                    "abs({})",
+                    crate::sql::regclass::quote(&table.columns[*i].name)
+                ),
                 Expression::Upper => index_definition::text_call("upper", &table.columns[*i]).sql,
                 Expression::Lower => index_definition::text_call("lower", &table.columns[*i]).sql,
                 _ => table.columns[*i].name.clone(),
@@ -449,12 +453,12 @@ impl Keys {
                 .ok_or_else(|| limit("invalid expression slot"))?
                 .ty;
             match (expression, ty) {
-                (Expression::Numeric(NumericKey::Abs), Type::Float8)
+                (Expression::Numeric(NumericKey::Abs), Type::Float8 | Type::Int4)
                 | (Expression::Numeric(NumericKey::Add(_)), Type::Int4) => (),
                 (Expression::Numeric(_), _) => {
                     return Err(SqlError::new(
                         "0A000",
-                        "numeric expression requires abs(float8) or int4 plus a constant",
+                        "numeric expression requires abs(float8), abs(int4) or int4 plus a constant",
                     ));
                 }
                 (Expression::Concat(right, _), Type::Text)
@@ -540,6 +544,13 @@ impl Keys {
                     }
                     value.bytes()
                 }
+                (Expression::Numeric(NumericKey::Abs), Value::Integer(n)) => {
+                    i32::try_from(*n)
+                        .ok()
+                        .and_then(i32::checked_abs)
+                        .ok_or_else(|| SqlError::new("22003", "integer out of range"))?;
+                    value.bytes()
+                }
                 (Expression::Numeric(NumericKey::Abs), Value::Float8(_))
                 | (Expression::Column, _)
                 | (Expression::Coalesce(_), Value::Integer(_))
@@ -575,6 +586,9 @@ impl Keys {
                 match (expression, &row[*index]) {
                     (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
                         Value::Integer(n + i64::from(*delta))
+                    }
+                    (Expression::Numeric(NumericKey::Abs), Value::Integer(n)) => {
+                        Value::Integer(n.abs())
                     }
                     (Expression::Numeric(NumericKey::Abs), Value::Float8(n)) => {
                         Value::Float8(crate::sql::float8::Float8::new(n.get().abs()))
