@@ -4658,6 +4658,7 @@ fn prepare_select_arm<'a>(
     };
     let mut aggregates = Vec::new();
     let mut window = None;
+    let mut unordered = Vec::new();
     let mut window_arithmetic = false;
     let mut projections: Vec<Bound> = Vec::new();
     let mut positions = Vec::new();
@@ -4667,6 +4668,31 @@ fn prepare_select_arm<'a>(
             _ => None,
         };
         match item {
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if matches!(name.as_str(), "\0lag_plain" | "\0count_plain") => {
+                let lag = name == "\0lag_plain";
+                unordered.push((projections.len(), lag));
+                let value = if lag {
+                    let value = bind::bind_with_aliases(&args[0], &columns, &aliases, binding)?;
+                    Bound {
+                        ty: value.ty,
+                        kind: Kind::Lag(Box::new(value)),
+                        label: alias.unwrap_or_else(|| "lag".into()),
+                    }
+                } else {
+                    Bound {
+                        ty: Type::Int8,
+                        kind: Kind::RowNumber,
+                        label: alias.unwrap_or_else(|| "count".into()),
+                    }
+                };
+                projections.push(value);
+            }
             Item::Lag(input, alias, _, order) => {
                 window = Some(order);
                 let value = bind::bind_with_aliases(&input, &columns, &aliases, binding)?;
@@ -5039,9 +5065,26 @@ fn prepare_select_arm<'a>(
             "lag with grouping, views or UNION is unsupported",
         ));
     }
-    let window = window
-        .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
-        .transpose()?;
+    let window = if unordered.is_empty() {
+        window
+            .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
+            .transpose()?
+    } else {
+        if window.is_some()
+            || window_arithmetic
+            || !aggregates.is_empty()
+            || !group_by.is_empty()
+            || having.is_some()
+            || union_arm
+            || plans.iter().any(view_cursor::contains_view)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported unordered window context",
+            ));
+        }
+        Some(window::Plan::unordered(unordered))
+    };
     if parameter_types.len() != parameter_count
         && memberships.iter().any(|m| !m.outer_parameters.is_empty())
     {

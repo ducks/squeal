@@ -4935,14 +4935,30 @@ impl Parser<'_> {
                     else {
                         return Err(SqlError::new("0A000", "lag requires one input column"));
                     };
-                    let order = self
-                        .window_order()?
-                        .ok_or_else(|| SqlError::new("0A000", "lag requires an ORDER BY column"))?;
-                    items.push(Item::Lag(
-                        Box::new(arg),
+                    let order = self.window_order()?;
+                    let alias = self.optional_relation_alias()?;
+                    if let Some(order) = order {
+                        items.push(Item::Lag(Box::new(arg), alias, expr.position, order));
+                    } else {
+                        items.push(Item::Expr(
+                            Expr {
+                                kind: ExprKind::Call("\0lag_plain".into(), vec![arg]),
+                                position: expr.position,
+                            },
+                            alias,
+                        ));
+                    }
+                } else if matches!(&expr.kind,ExprKind::Call(name,args) if name=="count" && args.is_empty())
+                    && self.eat("over")
+                {
+                    self.expect("(")?;
+                    self.expect(")")?;
+                    items.push(Item::Expr(
+                        Expr {
+                            kind: ExprKind::Call("\0count_plain".into(), vec![]),
+                            position: expr.position,
+                        },
                         self.optional_relation_alias()?,
-                        expr.position,
-                        order,
                     ));
                 } else {
                     let alias = self.optional_relation_alias()?;
