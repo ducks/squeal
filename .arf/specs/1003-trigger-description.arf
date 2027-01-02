@@ -1,0 +1,15 @@
+what = "Display stored trigger properties and deparse row event triggers."
+why = "psql inspects enabled non-internal triggers when foreign keys or user triggers exist."
+how = "Project enabled and internal flags and resolve pg_get_triggerdef against the live trigger catalog."
+backup = "Fail explicitly for unsupported trigger forms."
+[context]
+id = "1003-trigger-description"
+status = "complete"
+branch = "feat/trigger-description-1003"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/trigger_description.py","make lint"]
+evidence = ["docs/TRIGGER-DESCRIPTION.md"]

@@ -143,7 +143,7 @@ mod tablespaces;
 mod temporary;
 #[cfg(test)]
 mod timestamptz_tests;
-mod triggers;
+pub(super) mod triggers;
 mod typed;
 mod union;
 #[cfg(test)]

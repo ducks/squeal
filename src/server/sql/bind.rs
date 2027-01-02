@@ -3815,7 +3815,8 @@ fn bind_scalar(
                 }
             }
             if let Some(
-                f @ (Function::PgGetConstraintdef
+                f @ (Function::PgGetTriggerdef
+                | Function::PgGetConstraintdef
                 | Function::PgGetIndexdef
                 | Function::PgGetRuledef),
             ) = named(name)

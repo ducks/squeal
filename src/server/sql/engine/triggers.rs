@@ -551,6 +551,77 @@ pub(super) fn after_statement(
     Ok(())
 }
 
+pub(in crate::sql) fn definition(
+    oid: u32,
+    pretty: bool,
+    context: EvaluationContext,
+) -> Result<Value> {
+    use crate::sql::regclass::quote;
+    let unavailable = || SqlError::new("0A000", "unsupported trigger definition");
+    let catalog = context.resolver.ok_or_else(unavailable)?.0;
+    // Use the same dense OID order as the pg_trigger projection.
+    let Some(mut index) = oid.checked_sub(16384).map(|id| id as usize) else {
+        return Ok(Value::Null);
+    };
+    for (name, table) in &catalog.tables {
+        let Some(trigger) = table.triggers.get(index) else {
+            index -= table.triggers.len();
+            continue;
+        };
+        let (after, events, level) = match &trigger.when {
+            TriggerWhen::Events {
+                after,
+                insert,
+                update,
+                delete,
+            } => {
+                let mut events = Vec::new();
+                if *insert {
+                    events.push("INSERT".to_owned())
+                }
+                if *delete {
+                    events.push("DELETE".to_owned())
+                }
+                if *update {
+                    events.push(if trigger.update_column.is_empty() {
+                        "UPDATE".into()
+                    } else {
+                        format!("UPDATE OF {}", quote(&trigger.update_column))
+                    })
+                }
+                (*after, events.join(" OR "), "ROW")
+            }
+            TriggerWhen::AfterInsertStatement => (true, "INSERT".into(), "STATEMENT"),
+            _ => return Err(unavailable()),
+        };
+        let timing = if after { "AFTER" } else { "BEFORE" };
+        if crate::sql::relation::unqualified(name) != name {
+            return Err(unavailable());
+        }
+        let visible = context.search_path.public_visible(None);
+        let target = if pretty && visible {
+            quote(name)
+        } else {
+            format!("public.{}", quote(name))
+        };
+        let function = if trigger.function == SUPPRESS_REDUNDANT {
+            "suppress_redundant_updates_trigger".into()
+        } else {
+            let func = &catalog.routines.definitions[&trigger.function];
+            if visible && func.schema == "public" {
+                quote(&func.name)
+            } else {
+                format!("{}.{}", quote(&func.schema), quote(&func.name))
+            }
+        };
+        return Ok(Value::Text(format!(
+            "CREATE TRIGGER {} {timing} {events} ON {target} FOR EACH {level} EXECUTE FUNCTION {function}()",
+            quote(&trigger.name)
+        )));
+    }
+    Ok(Value::Null)
+}
+
 pub(super) fn catalog(catalog: &Catalog) -> Result<Table> {
     use crate::sql::discovery::Kind::Int2Vector;
     use Type::{Name, Oid};
@@ -577,6 +648,8 @@ pub(super) fn catalog(catalog: &Catalog) -> Result<Table> {
                     I(0),
                     I(0),
                     I(0),
+                    Value::Byte(b'O'),
+                    Value::Bool(false),
                     Value::Scalar(Int2Vector, attrs),
                 ],
             )?;
@@ -593,6 +666,8 @@ pub(super) fn catalog(catalog: &Catalog) -> Result<Table> {
             ("tgconstrrelid", Oid),
             ("tgconstrindid", Oid),
             ("tgconstraint", Oid),
+            ("tgenabled", Type::Char),
+            ("tgisinternal", Type::Bool),
             ("tgattr", Type::Scalar(Int2Vector)),
         ],
         rows,
