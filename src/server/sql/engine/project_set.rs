@@ -308,6 +308,7 @@ pub(super) fn nested(expr: &Expr) -> bool {
 
 pub(super) fn bind_targets(
     lower: bool,
+    group_by: &mut [Expr],
     items: &mut [Item],
     order: &mut [(Expr, bool)],
     columns: &mut Vec<Column>,
@@ -392,6 +393,9 @@ pub(super) fn bind_targets(
                 visit(expr, 0, &mut bind)?;
             }
         }
+    }
+    for expr in group_by {
+        visit(expr, 0, &mut bind)?;
     }
     for (expr, _) in order {
         visit(expr, 0, &mut bind)?;
@@ -491,4 +495,14 @@ fn series_targets(
         start += size;
     }
     Ok(targets)
+}
+
+// A set output used by GROUP BY contributes one input row per
+// generated element. Independent target sets run after aggregation.
+pub(super) fn grouping_slots(group_by: &[Bound], columns: usize, width: usize) -> usize {
+    let mut slots = BTreeSet::new();
+    for key in group_by {
+        view_projection::columns_outside(key, &[], &mut slots);
+    }
+    slots.range(columns - width..columns).count()
 }
