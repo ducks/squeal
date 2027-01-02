@@ -73,7 +73,7 @@ impl Catalog {
             ));
         }
         let result = match cmd {
-            Materialize::Create(query, data, aliases) => {
+            Materialize::Create(query, data, aliases, method) => {
                 let mut definition =
                     StoredQuery::capture_materialized((*query).clone(), self, context.into())?;
                 let out = execute_with_context(
@@ -81,7 +81,10 @@ impl Catalog {
                         name,
                         aliases.clone(),
                         query,
-                        crate::sql::parser::Ctas::new(data, false),
+                        crate::sql::parser::Ctas {
+                            method,
+                            ..crate::sql::parser::Ctas::new(data, false)
+                        },
                         Vec::new(),
                     ),
                     &mut candidate,

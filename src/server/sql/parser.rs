@@ -760,7 +760,7 @@ pub enum CursorCommand {
 
 #[derive(Clone, Debug)]
 pub enum Materialize {
-    Create(Box<Select>, bool, Vec<String>),
+    Create(Box<Select>, bool, Vec<String>, Option<Box<str>>),
     Refresh { concurrent: bool, data: bool },
     Drop,
 }
@@ -8965,11 +8965,17 @@ impl Parser<'_> {
                         self.expect(",")?;
                     }
                 }
+                let method = self.table_method()?;
                 self.expect("as")?;
                 self.expect("select")?;
                 return Ok(Statement::Materialized(
                     name,
-                    Materialize::Create(Box::new(self.select()?), self.with_data()?, aliases),
+                    Materialize::Create(
+                        Box::new(self.select()?),
+                        self.with_data()?,
+                        aliases,
+                        method,
+                    ),
                 ));
             }
             let temp_view = (self.is("temp") || self.is("temporary"))

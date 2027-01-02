@@ -1,0 +1,15 @@
+what = "Bind explicit access methods on materialized views."
+why = "Materialized views have stored rows and method metadata across refresh."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1312-materialized-method"
+status = "complete"
+branch = "feat/materialized-method-1312"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/matview.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Bind explicit access methods on materialized views.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/materialized_method.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/MATERIALIZED-METHOD.md"]
