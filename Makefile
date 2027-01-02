@@ -607,6 +607,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/dictionary_lexize.py
 	python3 tests/ispell_lexemes.py
 	python3 tests/hunspell_flags.py
+	python3 tests/dictionary_compounds.py
 	python3 tests/scalar_range_expression.py
 	python3 tests/redundant_update.py
 	python3 tests/attach_range.py

@@ -307,7 +307,9 @@ impl Book {
     fn add(&mut self, word: String, stem: &str, only: bool, mask: u8) {
         if mask != 0 {
             let entries = self.parts.entry(word.clone()).or_default();
-            if entries.last().is_none_or(|(s, _)| s != stem) {
+            if let Some((_, old)) = entries.iter_mut().find(|(s, _)| s == stem) {
+                *old |= mask;
+            } else {
                 entries.push((stem.into(), mask));
             }
         }
@@ -319,7 +321,66 @@ impl Book {
         }
     }
     pub(super) fn normalize(&self, word: &str) -> Result<Vec<String>> {
+        Ok(self.variants(word)?.into_iter().flatten().collect())
+    }
+
+    pub(super) fn variants(&self, word: &str) -> Result<Vec<Vec<String>>> {
+        if word.len() > 256 || !word.is_ascii() {
+            return Ok(vec![]);
+        }
         let key = word.to_ascii_lowercase();
-        Ok(self.forms.get(&key).cloned().unwrap_or_default())
+        let mut variants = self
+            .forms
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|s| vec![s.clone()])
+            .collect();
+        self.split(&key, &mut vec![], &mut variants, &mut 0)?;
+        Ok(variants)
+    }
+    fn split(
+        &self,
+        rest: &str,
+        path: &mut Vec<String>,
+        out: &mut Vec<Vec<String>>,
+        steps: &mut usize,
+    ) -> Result<()> {
+        *steps += 1;
+        if *steps > 4096 || path.len() > 128 || out.len() >= 1024 {
+            return Err(SqlError::new(
+                "54000",
+                "dictionary expansion limit exceeded",
+            ));
+        }
+        for end in 1..=rest.len() {
+            let Some(forms) = self.parts.get(&rest[..end]) else {
+                continue;
+            };
+            let done = end == rest.len();
+            if done && path.is_empty() {
+                continue;
+            }
+            let role = if done {
+                4
+            } else if path.is_empty() {
+                1
+            } else {
+                2
+            };
+            for (stem, mask) in forms {
+                if mask & role == 0 {
+                    continue;
+                }
+                path.push(stem.clone());
+                if done {
+                    out.push(path.clone());
+                } else {
+                    self.split(&rest[end..], path, out, steps)?;
+                }
+                path.pop();
+            }
+        }
+        Ok(())
     }
 }
