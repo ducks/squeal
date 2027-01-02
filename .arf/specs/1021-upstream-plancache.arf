@@ -1,0 +1,15 @@
+what = "Measure prepared plan invalidation on the pinned schedule."
+why = "Test prepared statements after shared and temporary schema changes."
+how = "Build a locked release, repeat core and standalone runs, inspect dependency closures and retain hashes."
+backup = "Keep blocked matches and contrib comparisons separate from the score."
+[context]
+id = "1021-upstream-plancache"
+status = "complete"
+branch = "feat/upstream-plancache-1021"
+depends_on = ["839-upstream-conflicts","857-plancache-dependency","943-view-input-indexes","902-scan-filter-order","914-explain-ordered-sum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/plancache.sql"]
+acceptance = ["Record exact commands, complete pass list, remaining failures, run hashes and qualified counts."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["evidence/milestones/1021-upstream-plancache.json","docs/COMPATIBILITY-REPORTING.md"]

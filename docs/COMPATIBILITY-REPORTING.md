@@ -2,6 +2,58 @@
 
 ## In-memory SQL compatibility
 
+At 9cedb03e, Squeal passed **129 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1021](../evidence/milestones/1021-upstream-plancache.json)
+gained [plancache](PLANCACHE-DEPENDENCY.md). The temporary view
+[borrows the identities of indexes](VIEW-INPUT-INDEXES.md) on
+shared tables. This intermediate run lost opr_sanity and tablesample. The failed opr_sanity prerequisite also blocked copy, insert and insert_conflict despite matching outputs.
+Index plan changes also broke the raw matches for brin and brin_multi.
+One ordered range unit failed, with 515 passing and six ignored. The
+corrections are tracked separately in [967](RETAIN-ORDERED-BOUNDS.md),
+[971](BRIN-CROSS-INTEGER.md), [950](SAMPLED-LEAVES.md) and
+[1006](OID-JOIN.md). At 17d124f4 the range and BRIN fixes passed all
+516 enabled server tests, 12 runner tests and 26 Python unit tests.
+Three fresh runs matched test_setup, insert and
+insert_conflict. The remaining direct failures were
+opr_sanity, tablesample.
+
+The 140 raw matches include files with skipped checks
+or unmet dependencies (amutils, brin_bloom, btree_index, collate.icu.utf8, copy, insert, insert_conflict, limit, select, select_distinct, select_distinct_on). There were 104
+blocked files. Both engines passed 93 standalone files independently.
+Squeal passed test_setup alone. The separate btree_gin contrib run
+matched 28 of 30 files. The timetz and enum cases still differ.
+
+| Changed lines | Milestone 839 | Milestone 1021 |
+| --- | ---: | ---: |
+| opr_sanity | 0 | 21 |
+| oidjoins | 0 | 0 |
+| drop_if_exists | 0 | 0 |
+| brin | 0 | 24 |
+| brin_bloom | 0 | 0 |
+| brin_multi | 0 | 24 |
+| stats_import | 0 | 0 |
+| copy | 0 | 0 |
+| gin | 0 | 0 |
+| gist | 0 | 0 |
+| plancache | 123 | 0 |
+| select | 206 | 0 |
+| limit | 376 | 0 |
+| btree_index | 0 | 0 |
+| amutils | 0 | 0 |
+| select_distinct | 0 | 0 |
+| create_index | 1111 | 319 |
+| create_procedure | 0 | 0 |
+| insert | 0 | 0 |
+| insert_conflict | 0 | 0 |
+| create_operator | 0 | 0 |
+| replica_identity | 0 | 0 |
+| tablesample | 0 | 10 |
+
+Line counts are diagnostic. Only whole files with satisfied prerequisites
+count toward the total.
+
+## Conflict and GiST checks (839)
+
 At 6df36123, Squeal passed **133 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 839](../evidence/milestones/839-upstream-conflicts.json)
 adds [GiST](GIST-AUDIT.md) and insert_conflict. Conflict updates now
