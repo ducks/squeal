@@ -28,7 +28,7 @@ impl Signature {
             || self.internal
             || self.module.is_some()
             || self.setof
-            || !self.outputs.is_empty()
+            || !self.procedure && !self.outputs.is_empty()
         {
             return Err(SqlError::new("0A000", "unsupported variadic signature"));
         }

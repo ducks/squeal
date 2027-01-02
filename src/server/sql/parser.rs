@@ -632,7 +632,7 @@ pub enum Statement {
     CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
-    Call(RelationName, Vec<Expr>),
+    Call(RelationName, Vec<Expr>, Vec<Option<String>>),
     DropRoutine(RoutineKind, Vec<RoutineTarget>),
     CreateView(RelationName, Select, Vec<String>, bool, bool),
     DropView(RelationName, bool),
@@ -5521,7 +5521,42 @@ impl Parser<'_> {
             let mut name = self.relation_name()?;
             name.position = position;
             self.expect("(")?;
-            return Ok(Statement::Call(name, self.arguments()?));
+            let mut args = Vec::new();
+            let mut labels = Vec::new();
+            let mut names = std::collections::BTreeSet::new();
+            if !self.eat(")") {
+                loop {
+                    if args.len() >= super::routines::MAX_ARGS {
+                        return Err(SqlError::new("54000", "too many procedure arguments"));
+                    }
+                    let label = if self.at_identifier() && self.named_argument_marker() {
+                        let label = self.identifier()?;
+                        if !names.insert(label.clone()) {
+                            return Err(SqlError::new(
+                                "42601",
+                                format!("argument name \"{label}\" used more than once"),
+                            )
+                            .at(self.tokens[self.cursor - 1].position));
+                        }
+                        self.cursor += 2;
+                        Some(label)
+                    } else {
+                        if !names.is_empty() {
+                            return Err(
+                                self.fail("positional argument cannot follow named argument")
+                            );
+                        }
+                        None
+                    };
+                    labels.push(label);
+                    args.push(self.expr(0)?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+            }
+            return Ok(Statement::Call(name, args, labels));
         }
         if self.eat("prepare") {
             let name = self.identifier()?;

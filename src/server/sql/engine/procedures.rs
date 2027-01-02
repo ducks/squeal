@@ -18,7 +18,7 @@ pub(super) fn execute(
     let mut staged = catalog.clone();
     let mut output = Output::command("CALL");
     while let Some(command) = pending.pop() {
-        let Statement::Call(name, args) = command else {
+        let Statement::Call(name, args, labels) = command else {
             if output.is_query && pending.is_empty() {
                 let Statement::Select(query) = command else {
                     return Err(SqlError::new("42P13", "expected final result query"));
@@ -89,6 +89,7 @@ pub(super) fn execute(
             &name.to_string(),
             staged.routines.named(&schema, &name.name),
             inputs,
+            &labels,
             binding.into(),
         )
         .map_err(|e| e.at(position))?;
@@ -153,7 +154,7 @@ pub(super) fn execute(
                 })
             };
             match statement {
-                Statement::Call(_, args) => args.iter_mut().try_for_each(replace)?,
+                Statement::Call(_, args, _) => args.iter_mut().try_for_each(replace)?,
                 Statement::Insert(_, _, rows, ..) => {
                     rows.iter_mut().flatten().try_for_each(replace)?
                 }
