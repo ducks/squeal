@@ -1182,7 +1182,7 @@ impl Catalog {
             }
             table.validate_replica()?;
             let generated = generated::Plan::compile(&table.columns, &table.defaults)?;
-            let check_plan = checks::compile(&table.checks, &table.columns)?;
+            let check_plan = checks::active(table)?;
             if table
                 .not_null_names
                 .as_ref()
@@ -2686,11 +2686,7 @@ pub(super) fn execute_from(
             let mut not_null_names = BTreeMap::new();
             let mut given_names = BTreeSet::new();
             let mut used_names = catalog.constraint_names();
-            used_names.extend(
-                check_definitions
-                    .iter()
-                    .filter_map(|(name, _)| name.clone()),
-            );
+            used_names.extend(check_definitions.iter().filter_map(|def| def.name.clone()));
             let mut defaults = BTreeMap::new();
             let mut bytes = catalog.bounded_metadata_bytes()?
                 + catalog.ownership_bytes()
@@ -2802,7 +2798,13 @@ pub(super) fn execute_from(
                 columns.push(column);
             }
             let mut checks = BTreeMap::new();
-            for (constraint, sql) in check_definitions {
+            let mut inactive = BTreeSet::new();
+            for super::parser::CheckDefinition {
+                name: constraint,
+                sql,
+                unenforced,
+            } in check_definitions
+            {
                 let constraint = checks::choose(&name, constraint, &sql, &used_names)?;
                 if not_null_names.values().any(|name| name == &constraint) {
                     return Err(SqlError::new(
@@ -2824,6 +2826,9 @@ pub(super) fn execute_from(
                     &mut used_names,
                     &not_null_names,
                 )?;
+                if unenforced {
+                    inactive.insert(constraint.clone());
+                }
                 checks.insert(constraint, sql);
             }
             let plan = generated::Plan::compile(&columns, &defaults)?;
@@ -3037,6 +3042,13 @@ pub(super) fn execute_from(
             }
             catalog.refresh_constraints(&name)?;
             let created = catalog.tables.get_mut(&name).expect("created table");
+            for label in inactive {
+                created
+                    .constraint_oids
+                    .get_mut(&label)
+                    .expect("CHECK identity")
+                    .unenforced = true;
+            }
             if !created.parents.is_empty() {
                 for label in inherited_checks {
                     created

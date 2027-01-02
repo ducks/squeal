@@ -67,6 +67,26 @@ impl Parser<'_> {
         Ok(clause)
     }
 
+    pub(super) fn create_check(&mut self, name: Option<String>) -> Result<CheckDefinition> {
+        let sql = self.check_definition()?;
+        let unenforced = if self.is("not")
+            && self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|t| matches!(&t.kind,TokenKind::Word(w) if w=="enforced"))
+        {
+            self.cursor += 2;
+            true
+        } else {
+            self.eat("enforced");
+            false
+        };
+        Ok(CheckDefinition {
+            name,
+            sql,
+            unenforced,
+        })
+    }
     pub(super) fn check_definition(&mut self) -> Result<String> {
         self.expect("(")?;
         let start = self

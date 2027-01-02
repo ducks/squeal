@@ -142,7 +142,7 @@ pub(super) fn definitions(
     catalog: &Catalog,
     parents: &[String],
     local: &BTreeSet<String>,
-    checks: &mut Vec<(Option<String>, String)>,
+    checks: &mut Vec<crate::sql::parser::CheckDefinition>,
     defaults: &mut BTreeMap<String, defaults::StoredDefault>,
 ) -> Result<BTreeSet<String>> {
     let mut inherited = BTreeSet::new();
@@ -168,14 +168,18 @@ pub(super) fn definitions(
             if identity.no_inherit {
                 continue;
             }
-            if identity.unvalidated || checks.iter().any(|(name, _)| name.as_ref() == Some(label)) {
+            if identity.unvalidated || checks.iter().any(|def| def.name.as_ref() == Some(label)) {
                 return Err(SqlError::new(
                     "0A000",
                     "unvalidated or repeated inherited CHECK constraints are unsupported",
                 ));
             }
             inherited.insert(label.clone());
-            checks.push((Some(label.clone()), sql.clone()));
+            checks.push(crate::sql::parser::CheckDefinition {
+                name: Some(label.clone()),
+                sql: sql.clone(),
+                unenforced: identity.unenforced,
+            });
         }
     }
     Ok(inherited)

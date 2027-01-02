@@ -677,6 +677,13 @@ pub enum OnCommit {
     DeleteRows,
 }
 
+#[derive(Clone, Debug)]
+pub struct CheckDefinition {
+    pub name: Option<String>,
+    pub sql: String,
+    pub unenforced: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub compression: Vec<(String, String)>,
@@ -934,7 +941,7 @@ pub enum Statement {
     Create(
         RelationName,
         Vec<ColumnDefinition>,
-        Vec<(Option<String>, String)>,
+        Vec<CheckDefinition>,
         Box<CreateOptions>,
     ),
     CreateAs(
@@ -9284,7 +9291,7 @@ impl Parser<'_> {
                             "only named table CHECK constraints are supported",
                         ));
                     }
-                    checks.push((check_name, self.check_definition()?));
+                    checks.push(self.create_check(check_name)?);
                     if checks.len() > 32 {
                         return Err(SqlError::new(
                             "54000",
@@ -9380,6 +9387,7 @@ impl Parser<'_> {
                             ));
                         }
                         if !self.is("not")
+                            && !self.is("check")
                             && !self.is("references")
                             && !self.is("unique")
                             && !self.is("primary")
@@ -9393,6 +9401,10 @@ impl Parser<'_> {
                     } else {
                         None
                     };
+                    if self.eat("check") {
+                        checks.push(self.create_check(explicit)?);
+                        continue;
+                    }
                     if self.is("unique") || self.is("primary") {
                         let primary = self.eat("primary");
                         self.expect(if primary { "key" } else { "unique" })?;
@@ -9557,9 +9569,6 @@ impl Parser<'_> {
                     {
                         return Err(SqlError::new("0A000", "NOT NULL constraint options are not supported"));
                     }
-                }
-                if self.eat("check") {
-                    checks.push((None, self.check_definition()?));
                 }
                 columns.push((
                     column,
