@@ -794,6 +794,7 @@ impl Catalog {
                 ref name,
                 _,
             ) if candidate.search.drop_copy(name, path) => tag,
+            AlterRoutine(change) => candidate.alter_routine(*change, path)?,
             DropCatalog(kind, name, missing) => {
                 return self.resolve_drop(kind, name, missing, context, notices);
             }

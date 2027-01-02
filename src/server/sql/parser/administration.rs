@@ -43,6 +43,7 @@ pub enum Administration {
     Conversion(Box<Conversion>),
     CreateDictionary(RelationName, Vec<(String, String)>),
     CopyConfig(RelationName, RelationName),
+    AlterRoutine(Box<function::Alter>),
     DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),
     DefaultInsert(String, bool),

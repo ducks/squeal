@@ -1,0 +1,15 @@
+what = "Rename overloaded procedures and SQL functions and validate routine attributes."
+why = "ALTER ROUTINE preserves routine identity and must distinguish missing signatures from wrong object kinds."
+how = "Resolve the requested input signature, check kind and collisions and stage routine catalog changes atomically."
+backup = "Reject unsupported attribute combinations and object classes."
+[context]
+id = "717-alter-routine"
+status = "complete"
+branch = "feat/alter-routine-717"
+depends_on = ["716-atomic-procedures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/backend/commands/functioncmds.c"]
+acceptance = ["Compare routine alteration, rollback and restart.","Rerun unchanged create_procedure."]
+validation = ["python3 tests/alter_routine.py","make lint"]
+evidence = ["docs/ALTER-ROUTINE.md"]
