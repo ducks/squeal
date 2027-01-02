@@ -124,9 +124,14 @@ impl Session {
             result?
         };
         drop(db);
-        if self.settings.allows_notice() {
-            self.notices.extend(notices);
-        }
+        self.notices
+            .extend(notices.into_iter().filter_map(|notice| {
+                if notice.warning {
+                    self.settings.warning(notice)
+                } else {
+                    self.settings.allows_notice().then_some(notice)
+                }
+            }));
         if extended {
             // Later commands before Sync are inside a pipeline transaction.
             self.start_extended_command().await?;
