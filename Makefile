@@ -1031,6 +1031,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/aggregate_ddl.py
 	python3 tests/scoped_ctas.py
 	python3 tests/ctas_functions.py
+	python3 tests/sql_void_select.py
 	python3 tests/dynamic_temp.py
 	python3 tests/hash_functions.py
 	python3 tests/relation_locks.py
