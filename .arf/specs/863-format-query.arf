@@ -1,0 +1,15 @@
+what = "Return tabular results from formatted PL/pgSQL queries."
+why = "A return query can join a supplied table to the live catalog using quoted identifiers."
+how = "Render the dynamic SELECT with named text arguments at binding time, bind a relation-only derived source and check declared result columns."
+backup = "Disallow nonliteral inputs, recursive function sources and multiple statements."
+[context]
+id = "863-format-query"
+status = "complete"
+branch = "feat/format-query-863"
+depends_on = ["862-format-ctas"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/format_query.py","make lint"]
+evidence = ["docs/FORMAT-QUERY.md"]

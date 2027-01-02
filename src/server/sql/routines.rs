@@ -458,6 +458,9 @@ impl Registry {
                     continue;
                 }
                 if sql.plpgsql && sql.setof && !sql.args.is_empty() {
+                    if parser::local_sql::Formatted::parse(definition)?.is_some() {
+                        continue;
+                    }
                     parser::function::dynamic(&definition.body, sql)?;
                     continue;
                 }

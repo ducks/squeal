@@ -15,7 +15,10 @@ impl Signature {
             || self.internal
             || self.plpgsql
                 && !(self.setof
-                    && (self.args.is_empty() || self.args.len() == 1 && self.outputs.len() == 1))
+                    && self
+                        .args
+                        .iter()
+                        .all(|(name, ty)| name.is_some() && *ty == Type::Text))
             || self.module.is_some()
             || self.return_body
             || self.result
@@ -43,7 +46,7 @@ impl Signature {
                     && !super::polymorphic(output.ty)
                     && !(self.plpgsql
                         && self.setof
-                        && output.ty == Type::Json
+                        && matches!(output.ty, Type::Json | Type::Name | Type::Char)
                         && !self.args.is_empty()))
                 || !enums.valid_domain(output.ty)
                 || matches!(output.ty,Type::Enum(oid) if enums.definition(oid).is_none())

@@ -4272,6 +4272,33 @@ fn prepare_select_arm<'a>(
     let mut system = BTreeSet::new();
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = match source {
+            Source::TableFunction(
+                super::parser::TableFunction::Routine(name),
+                args,
+                alias,
+                labels,
+            ) if binding.search_path.public_visible(None)
+                && let Some(oid) = catalog.routines.resolve_signature(
+                    "public",
+                    &name,
+                    &vec![Type::Text; args.len()],
+                )
+                && let definition = &catalog.routines.definitions[&oid]
+                && let Some(sig) = definition.sql.as_ref().filter(|s| s.setof)
+                && let Some(format) = super::parser::local_sql::Formatted::parse(definition)? =>
+            {
+                let plan = table_function::formatted(
+                    &format,
+                    sig,
+                    args,
+                    (alias, labels),
+                    catalog,
+                    &mut qualifiers,
+                    binding,
+                )?;
+                let indices = (0..plan.columns.len()).collect();
+                (plan, indices)
+            }
             Source::TableFunction(function, args, alias, labels) => {
                 add_qualifier(&mut qualifiers, &alias)?;
                 let plan = table_function::plan(function, args, alias, labels, &columns, binding)?;

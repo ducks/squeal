@@ -240,14 +240,20 @@ impl Formatted {
                 .iter()
                 .all(|(name, ty)| name.is_some() && *ty == Type::Text)
             || sig.strict
-            || sig.setof
-            || sig.result != Type::Void
-            || !sig.outputs.is_empty()
+            || if sig.setof {
+                sig.outputs.is_empty()
+            } else {
+                sig.result != Type::Void || !sig.outputs.is_empty()
+            }
         {
             return Ok(None);
         }
         let mut p = statement_parser(&def.body, None, crate::sql::SearchPath::Public)?;
-        if !(p.eat("begin") && p.eat("execute") && p.eat("format")) {
+        if !(p.eat("begin")
+            && (!sig.setof || p.eat("return") && p.eat("query"))
+            && p.eat("execute")
+            && p.eat("format"))
+        {
             return Ok(None);
         }
         p.expect("(")?;
