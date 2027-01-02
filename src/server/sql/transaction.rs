@@ -525,6 +525,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    pub(crate) file_roots: Arc<crate::copy_directory::Directories>,
     random: Arc<super::random_stream::Stream>,
     held_cursors: cursors::Cursors,
     prepared: BTreeMap<String, sql_prepare::Entry>,
@@ -1082,6 +1083,7 @@ impl Session {
 
     pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
+            file_roots: Default::default(),
             lock_owner: Default::default(),
             random: Default::default(),
             user: "postgres".into(),
@@ -1260,7 +1262,7 @@ impl Session {
         self.ownership = Ownership::Implicit(Transaction {
             isolation: parser::Isolation::default(),
             reads: None,
-            identity: super::txid::Transaction::for_session(&self.random),
+            identity: super::txid::Transaction::for_session(&self.random, &self.file_roots),
             held: Default::default(),
             relations: Default::default(),
             notifications: Vec::new(),
@@ -2798,7 +2800,8 @@ impl Session {
                 }
                 notice = notice_for(&catalog.catalog, &statement);
                 if let Statement::Select(select) = statement {
-                    let mut identity = super::txid::Transaction::for_session(&self.random);
+                    let mut identity =
+                        super::txid::Transaction::for_session(&self.random, &self.file_roots);
                     let (output, objects) = select_rows(
                         select,
                         &catalog.catalog,
@@ -2837,7 +2840,8 @@ impl Session {
                         context.role_oid,
                     )?;
                     let mut working = catalog.catalog.clone();
-                    let mut identity = super::txid::Transaction::for_session(&self.random);
+                    let mut identity =
+                        super::txid::Transaction::for_session(&self.random, &self.file_roots);
                     let result = catalog.execute_working(
                         &mut working,
                         self.temporary.as_deref(),

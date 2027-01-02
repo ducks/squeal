@@ -1,0 +1,15 @@
+what = "Import large objects and export object data under configured server file roots."
+why = "Clients need SQL file operations independent from client-side libpq import and export."
+how = "Reuse the pinned directory handles, bounded single-component reads and exclusive scratch writes with bootstrap privileges."
+backup = "Deny paths outside configured roots, symlinks and non-regular files."
+[context]
+id = "1253-large-object-files"
+status = "complete"
+branch = "feat/large-object-files-1253"
+depends_on = ["1252-transaction-read-only"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/backend/libpq/be-fsstubs.c"]
+acceptance = ["Verify byte round trips, denied paths, failed opens and read-only mode.","Rerun unchanged upstream largeobject."]
+validation = ["python3 tests/large_object_files.py","make lint"]
+evidence = ["docs/LARGE-OBJECT-FILES.md"]

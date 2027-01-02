@@ -171,6 +171,8 @@ pub(crate) enum Operation {
     Create,
     Creat,
     FromBytes,
+    Import,
+    Export,
     Get,
     Put,
     Unlink,
@@ -188,6 +190,8 @@ impl Operation {
             "lo_create" => Self::Create,
             "lo_creat" => Self::Creat,
             "lo_from_bytea" => Self::FromBytes,
+            "lo_import" => Self::Import,
+            "lo_export" => Self::Export,
             "lo_get" => Self::Get,
             "lo_put" => Self::Put,
             "lo_unlink" => Self::Unlink,
@@ -215,6 +219,9 @@ impl Operation {
             Self::Create => (&[Oid], Oid),
             Self::Creat => (&[Int4], Oid),
             Self::FromBytes => (&[Oid, Bytea], Oid),
+            Self::Import if args.len() == 2 => (&[Type::Text, Oid], Oid),
+            Self::Import => (&[Type::Text], Oid),
+            Self::Export => (&[Oid, Type::Text], Int4),
             Self::Get if args.len() == 3 => (&[Oid, Type::Int8, Int4], Bytea),
             Self::Get => (&[Oid], Bytea),
             Self::Put => (&[Oid, Type::Int8, Bytea], Type::Void),
@@ -269,6 +276,7 @@ impl Operation {
         if context.txid.is_some_and(|tx| tx.read_only) {
             let operation = match self {
                 Self::Create => "lo_create()",
+                Self::Import => "lo_import()",
                 Self::Creat => "lo_creat()",
                 Self::Unlink => "lo_unlink()",
                 Self::FromBytes => "lo_from_bytea()",
@@ -294,6 +302,36 @@ impl Operation {
         let actor = context.role_oid.unwrap_or(10);
         let mut state = frame.0.lock().unwrap();
         let (objects, dirty) = &mut *state;
+        if matches!(self, Self::Import | Self::Export) {
+            if actor != 10 {
+                return Err(SqlError::new(
+                    "42501",
+                    "permission denied for large object file operation",
+                ));
+            }
+            let tx = context.txid.ok_or_else(|| {
+                SqlError::new("0A000", "large object files require a transaction")
+            })?;
+            match args {
+                [Value::Text(path), ..] if self == Self::Import => {
+                    let id = match args.get(1) {
+                        Some(Value::Integer(v)) => *v as u32,
+                        _ => 0,
+                    };
+                    let data = tx.file_roots.import_object(path)?;
+                    let result = objects.create(id, actor, &data)?;
+                    *dirty = true;
+                    tx.assign();
+                    return Ok(result);
+                }
+                [Value::Integer(id), Value::Text(path)] if self == Self::Export => {
+                    let data = objects.get(*id as u32, actor, true)?.read(0, u64::MAX)?;
+                    tx.file_roots.export_object(path, &data)?;
+                    return Ok(Value::Integer(1));
+                }
+                _ => return Err(SqlError::new("XX000", "invalid file operation arguments")),
+            }
+        }
         let Value::Integer(arg) = args[0] else {
             return Err(SqlError::new("XX000", "invalid large object arguments"));
         };
