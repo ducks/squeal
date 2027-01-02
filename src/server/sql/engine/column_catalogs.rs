@@ -18,7 +18,7 @@ impl From<Table> for CachedTable {
 
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
-    pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
+    pub(super) snapshot_sizes: Option<crate::sql::regclass::StorageMap>,
     available: OnceLock<Box<[Table; 2]>>,
     spaces: CachedTable,
     conversions: CachedTable,

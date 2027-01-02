@@ -79,6 +79,8 @@ pub enum Function {
     ToHex = 2089,
     ToHex64 = 2090,
     RelationSize = 2325,
+    RelationFilenode = 2999,
+    FilenodeRelation = 3454,
     Gcd = 5044,
     Lcm = 5046,
     Lower = 870,
@@ -344,6 +346,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("to_oct", Function::ToOct),
     ("to_hex", Function::ToHex),
     ("pg_relation_size", Function::RelationSize),
+    ("pg_relation_filenode", Function::RelationFilenode),
+    ("pg_filenode_relation", Function::FilenodeRelation),
     ("gcd", Function::Gcd),
     ("lcm", Function::Lcm),
     ("lower", Function::Lower),
@@ -993,7 +997,10 @@ mod tests {
                 Function::Gcd | Function::Lcm => format!("SELECT {name}(NULL,1)"),
                 Function::CurrTid => format!("SELECT {name}(NULL,NULL)"),
                 Function::ToBin | Function::ToOct | Function::ToHex => format!("SELECT {name}(-1)"),
-                Function::RelationSize => format!("SELECT {name}(NULL::regclass)"),
+                Function::FilenodeRelation => format!("SELECT {name}(NULL::oid,NULL::oid)"),
+                Function::RelationFilenode | Function::RelationSize => {
+                    format!("SELECT {name}(NULL::regclass)")
+                }
                 Function::CashLarger | Function::CashSmaller => format!("SELECT {name}(NULL,NULL)"),
                 Function::CashWords => format!("SELECT {name}(NULL)"),
                 Function::SizePretty => format!("SELECT {name}(NULL::int8)"),

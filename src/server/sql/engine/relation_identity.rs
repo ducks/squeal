@@ -95,7 +95,8 @@ impl Catalog {
         Ok(())
     }
 
-    pub(super) fn sizes(&self) -> std::sync::Arc<BTreeMap<u32, usize>> {
+    pub(super) fn sizes(&self) -> crate::sql::regclass::StorageMap {
+        use crate::sql::regclass::Storage;
         if let Some(sizes) = &self.column_catalogs.snapshot_sizes {
             return sizes.clone();
         }
@@ -106,7 +107,15 @@ impl Catalog {
                     || table.rows.dense_allocation(table),
                     |heap| heap.allocated(),
                 );
-                sizes.insert(oid, size);
+                let node = if self.partitioned(name) { 0 } else { oid };
+                sizes.insert(
+                    oid,
+                    Storage {
+                        bytes: Some(size),
+                        node,
+                        space: table.tablespace.unwrap_or(0),
+                    },
+                );
             }
             if let Some(oid) = table.options.as_ref().and_then(|o| o.toast_oid) {
                 let size = if table.tracks_storage() || table.heap.is_some() {
@@ -114,12 +123,66 @@ impl Catalog {
                 } else {
                     0
                 };
-                sizes.insert(oid, size);
+                sizes.insert(
+                    oid,
+                    Storage {
+                        bytes: Some(size),
+                        node: oid,
+                        space: 0,
+                    },
+                );
+                if let Some(index) = table.options.as_ref().and_then(|opts| opts.toast_index) {
+                    let node = table
+                        .options
+                        .as_ref()
+                        .and_then(|opts| opts.toast_node)
+                        .unwrap_or(index);
+                    sizes.insert(
+                        index,
+                        Storage {
+                            bytes: None,
+                            node,
+                            space: 0,
+                        },
+                    );
+                }
+            }
+            if self.partitioned(name) {
+                continue;
+            }
+            for index in table.index_names() {
+                if let Some(&oid) = self.relation_oids.get(index) {
+                    let node = self.index_nodes.get(&oid).copied().unwrap_or(oid);
+                    sizes.insert(
+                        oid,
+                        Storage {
+                            bytes: None,
+                            node,
+                            space: 0,
+                        },
+                    );
+                }
             }
             for index in &table.ordered_indexes {
-                if let Some(&oid) = self.relation_oids.get(index.name.as_ref()) {
-                    sizes.insert(oid, index.allocation());
+                if let Some(storage) = self
+                    .relation_oids
+                    .get(index.name.as_ref())
+                    .and_then(|oid| sizes.get_mut(oid))
+                {
+                    storage.bytes = Some(index.allocation());
                 }
+            }
+        }
+        for name in self.sequences.keys() {
+            if let Some(&oid) = self.relation_oids.get(name) {
+                sizes.insert(
+                    oid,
+                    Storage {
+                        bytes: None,
+                        node: oid,
+                        space: 0,
+                    },
+                );
             }
         }
         std::sync::Arc::new(sizes)

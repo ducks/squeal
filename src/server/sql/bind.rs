@@ -3986,7 +3986,11 @@ fn bind_scalar(
                 return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
             }
             if let Some(
-                function @ (Function::SizePretty | Function::SizeBytes | Function::RelationSize),
+                function @ (Function::SizePretty
+                | Function::SizeBytes
+                | Function::RelationSize
+                | Function::RelationFilenode
+                | Function::FilenodeRelation),
             ) = named(name)
             {
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
