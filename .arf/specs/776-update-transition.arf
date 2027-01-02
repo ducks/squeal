@@ -1,0 +1,15 @@
+what = "Materialize AFTER UPDATE statement transition tables for conflict updates."
+why = "PostgreSQL exposes only actually updated rows in the original target layout."
+how = "Track updated leaf row locations per command, map rows to target columns and provide a working SELECT source."
+backup = "Reject unsupported event combinations and preserve atomic trigger execution."
+[context]
+id = "776-update-transition"
+status = "complete"
+branch = "feat/update-transition-776"
+depends_on = ["775-trigger-query-loop"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/trigger.c"]
+acceptance = ["Compare reordered routed updates, skipped rows, ordinary updates and rollback.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/update_transition.py","make lint"]
+evidence = ["docs/UPDATE-TRANSITION.md"]

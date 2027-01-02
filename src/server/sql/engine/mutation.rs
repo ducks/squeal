@@ -486,6 +486,7 @@ impl Mutation {
         output.columns = self.describe();
         let mut count = 0;
         let mut after_rows = Vec::new();
+        let transition = updating && only.is_none() && triggers::has_transition(target);
         let after = triggers::has_after(target);
         let mut retained = 0;
         let mut projected = 0;
@@ -571,7 +572,7 @@ impl Mutation {
                     }
                 }
                 count += 1;
-                if after {
+                if after || transition {
                     after_rows.push(row.to_vec());
                 }
                 if !self.returning.is_empty() {
@@ -652,7 +653,12 @@ impl Mutation {
                 index.recheck(table, exclusion_context)?;
             }
             candidate.validate()?;
+            if transition {
+                triggers::after_update(&candidate, name, &after_rows, exclusion_context)?;
+            }
             *catalog = candidate;
+        } else if transition {
+            triggers::after_update(catalog, name, &[], exclusion_context)?;
         }
         output.relations = relations;
         if let Some(c) = self.current.as_ref().filter(|c| c.analyze) {
