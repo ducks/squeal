@@ -479,6 +479,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/partition_checks.py
 	python3 tests/trigger_assignment.py
 	python3 tests/character_list.py
+	python3 tests/returning_whole.py
 	python3 tests/returning_tableoid.py
 	python3 tests/insert_cte.py
 	python3 tests/absolute_range.py

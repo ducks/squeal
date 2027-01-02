@@ -29,24 +29,19 @@ struct InsertState {
     affected: BTreeSet<usize>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Returned {
+    Whole(String),
     Ctid,
     Column(usize),
     TableOid(Type),
 }
 
-impl Returned {
-    fn value(self, row: &[Value], oid: u32, tid: Option<heap::Tid>) -> Value {
-        match self {
-            Self::Column(i) => row[i].clone(),
-            Self::Ctid => {
-                let (block, offset) = tid.expect("requested tuple location");
-                Value::Tid(block, offset)
-            }
-            Self::TableOid(Type::Regclass) => Value::Relation(oid),
-            Self::TableOid(_) => Value::Integer(oid.into()),
-        }
+fn returned_oid(ty: Type, oid: u32) -> Value {
+    if ty == Type::Regclass {
+        Value::Relation(oid)
+    } else {
+        Value::Integer(oid.into())
     }
 }
 #[derive(Clone)]
@@ -995,7 +990,12 @@ impl PreparedInsert {
                     .extend((0..self.schema.len()).map(Returned::Column)),
                 InsertReturn::TableOid(ty) => self.returning.push(Returned::TableOid(*ty)),
                 InsertReturn::Column(name) if name == "ctid" => self.returning.push(Returned::Ctid),
-                InsertReturn::Column(name) => {
+                InsertReturn::Target(name)
+                    if !self.schema.iter().any(|(column, _)| column == name) =>
+                {
+                    self.returning.push(Returned::Whole(name.clone()))
+                }
+                InsertReturn::Target(name) | InsertReturn::Column(name) => {
                     let index = self
                         .schema
                         .iter()
@@ -1015,8 +1015,9 @@ impl PreparedInsert {
     pub fn describe(&self) -> Vec<Column> {
         self.returning
             .iter()
-            .map(|&field| {
-                let (name, ty) = match field {
+            .map(|field| {
+                let (name, ty) = match *field {
+                    Returned::Whole(ref name) => (name.clone(), Type::Record),
                     Returned::Column(i) => self.schema[i].clone(),
                     Returned::Ctid => return heap::system_column(None),
                     Returned::TableOid(ty) => ("tableoid".to_owned(), ty),
@@ -1350,11 +1351,11 @@ impl PreparedInsert {
                 let returning = self
                     .returning
                     .iter()
-                    .map(|&field| {
-                        let Returned::Column(i) = field else {
+                    .map(|field| {
+                        let Returned::Column(i) = *field else {
                             return Err(SqlError::new(
                                 "0A000",
-                                "tableoid with conflict updates is unsupported",
+                                "system columns and records with conflict updates is unsupported",
                             ));
                         };
                         Ok((
@@ -1554,8 +1555,24 @@ impl PreparedInsert {
                 });
                 generation.project(row, true)?;
                 let mut projected = Vec::with_capacity(self.returning.len());
-                for &field in &self.returning {
-                    let value = field.value(row, self.target_oid.unwrap_or_default(), tid);
+                for field in &self.returning {
+                    let value = match *field {
+                        Returned::Whole(_) => crate::sql::record::build(
+                            self.schema
+                                .iter()
+                                .zip(row.iter())
+                                .map(|((_, ty), value)| Ok((*ty, value.clone()))),
+                            context,
+                        )?,
+                        Returned::Column(i) => row[i].clone(),
+                        Returned::Ctid => {
+                            let (block, offset) = tid.expect("requested tuple location");
+                            Value::Tid(block, offset)
+                        }
+                        Returned::TableOid(ty) => {
+                            returned_oid(ty, self.target_oid.unwrap_or_default())
+                        }
+                    };
                     retained = budget(retained, value.bytes() + std::mem::size_of::<Value>())?;
                     projected.push(value);
                 }
@@ -1572,9 +1589,9 @@ impl PreparedInsert {
                 !self.returning.is_empty(),
             )?;
             for (row, oid) in output.rows.iter_mut().zip(oids) {
-                for (value, &field) in row.iter_mut().zip(&self.returning) {
-                    if matches!(field, Returned::TableOid(_)) {
-                        *value = field.value(&[], oid, None);
+                for (value, field) in row.iter_mut().zip(&self.returning) {
+                    if let Returned::TableOid(ty) = *field {
+                        *value = returned_oid(ty, oid);
                     }
                 }
             }
