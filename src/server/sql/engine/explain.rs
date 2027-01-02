@@ -149,6 +149,9 @@ pub(super) fn plan(
         detail(&mut lines, 0, "Output", &expressions.join(", "));
         return Ok(output(lines));
     }
+    if let Some(out) = lateral_spatial::explain_plan(query, context)? {
+        return Ok(out);
+    }
     let scans = context.scans;
     if let Some(plan) = parallel_distinct::Plan::build(query, scans) {
         return Ok(plan.explain());

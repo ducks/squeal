@@ -4003,6 +4003,15 @@ impl Parser<'_> {
             || self.is("left")
             || self.is("full")
         {
+            if self.is("cross") && nesting == 0 {
+                let checkpoint = self.cursor;
+                self.cursor += 1;
+                if self.eat("join") && self.eat("lateral") && self.is("(") {
+                    self.cursor = checkpoint;
+                    break;
+                }
+                self.cursor = checkpoint;
+            }
             let position = self.tokens[self.cursor].position;
             let cross = self.eat("cross");
             let natural = !cross && self.eat("natural");
@@ -4730,6 +4739,13 @@ impl Parser<'_> {
                     sources.push(self.subquery_source(true)?);
                 } else {
                     sources.push(self.joined_source(0)?);
+                }
+                if self.eat("cross") {
+                    self.expect("join")?;
+                    if !self.is("lateral") {
+                        return Err(self.syntax());
+                    }
+                    continue;
                 }
                 if !self.eat(",") {
                     break;

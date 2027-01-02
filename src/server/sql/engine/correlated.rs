@@ -399,7 +399,11 @@ pub(super) fn outer_parameters(
             }
         }
     }
-    if let Some(filter) = &mut query.filter {
+    for filter in query
+        .filter
+        .iter_mut()
+        .chain(query.order.iter_mut().map(|(e, _)| e))
+    {
         walk(filter, 0, &mut |e| match &e.kind {
             ExprKind::Column(Some(q), _) if qualifiers.contains(q) => Ok(()),
             ExprKind::Column(None, n) if names.contains(n) => Ok(()),

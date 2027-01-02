@@ -249,7 +249,9 @@ pub(super) fn lateral(
     else {
         return Ok(None);
     };
-    if matches!(inner.sources.as_slice(), [Source::Sample(..)]) {
+    if matches!(inner.sources.as_slice(), [Source::Sample(..)])
+        || matches!(outer, Source::Derived(..))
+    {
         return Ok(None);
     }
     let unsupported = || SqlError::new("0A000", "unsupported lateral count query");

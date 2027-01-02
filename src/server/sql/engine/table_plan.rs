@@ -455,6 +455,14 @@ impl<'a> Plan<'a> {
             }
         }
         if scans.indexscan && plan.filters.len() <= 1 {
+            if !query.outer_parameters.is_empty()
+                && let Some(path) = lateral_spatial::path(query)
+            {
+                plan.spatial_order = Some(path.key);
+                plan.covering = scans.indexonlyscan && path.covering;
+                plan.disabled = false;
+                return Some(plan);
+            }
             if let Some(key) = query
                 .window
                 .as_ref()
@@ -712,7 +720,12 @@ impl<'a> Plan<'a> {
     ) -> Result<()> {
         let rows = &self.table.rows;
         if rows.len()
-            > if self.count_rows || self.window || self.dependent_exists || self.spatial.is_some() {
+            > if self.count_rows
+                || self.window
+                || self.dependent_exists
+                || self.spatial.is_some()
+                || self.spatial_order.is_some()
+            {
                 MAX_TABLE_ROWS
             } else {
                 MAX_ROWS
@@ -833,6 +846,15 @@ impl<'a> Plan<'a> {
             return probe.scan(self.table, self.bitmap, &mut emit);
         }
         if let Some(condition) = self.rescan_key(parameters, context)? {
+            if let Some(key) = self.spatial_order {
+                let mut key = key.clone();
+                if let Kind::Binary(_, _, rhs) = &mut key.kind {
+                    rhs.kind = Kind::Literal(bind::evaluate(rhs, &[], parameters, context)?);
+                }
+                if let Some(probe) = gist::Probe::ordered(self.table, Some(&condition), &key) {
+                    return probe.key_scan(self.table, self.covering, &mut emit);
+                }
+            }
             if let Some(probe) = gist::Probe::resolve(self.table, &condition) {
                 if !(context.scans.seqscan && probe.single_region_leaf(self.table))
                     && (context.scans.indexscan || probe.partitioned())
