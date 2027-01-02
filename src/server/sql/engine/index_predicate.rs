@@ -42,6 +42,16 @@ fn implies(filter: &Bound, stored: &Bound) -> bool {
     {
         return implies(a, stored) || implies(b, stored);
     }
+    if let bind::Kind::Binary(op, a, b) = &filter.kind
+        && op == "or"
+    {
+        return implies(a, stored) && implies(b, stored);
+    }
+    if let bind::Kind::Binary(op, a, b) = &stored.kind
+        && op == "or"
+    {
+        return implies(filter, a) || implies(filter, b);
+    }
     let Some((left, op, n)) = integer_comparison(filter) else {
         return false;
     };
