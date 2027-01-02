@@ -1,0 +1,15 @@
+what = "Measure custom types, table copying and large objects on the full schedule."
+why = "Separate isolated matches from full-run qualification."
+how = "Use a clean release and compare all qualified outputs and prerequisite closures."
+backup = "Record unmet dependencies and direct failures independently."
+[context]
+id = "1455-upstream-types"
+status = "complete"
+branch = "feat/upstream-types-1455"
+depends_on = ["1075-upstream-index-methods","1305-like-audit","1354-create-type-audit","1255-largeobject-dependency"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Verify exact output on the pinned full schedule and independent runs."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","RUST_MIN_STACK=8388608 make test","make test-sql","make lint"]
+evidence = ["evidence/milestones/1455-upstream-types.json","docs/COMPATIBILITY-REPORTING.md"]
