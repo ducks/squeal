@@ -1,0 +1,15 @@
+what = "Rebuild temporary tables and indexes inside the owning session."
+why = "Temporary relations use ordinary rebuilds even when CONCURRENTLY is requested, with the standard transactional exclusion remaining in force."
+how = "Dispatch explicit and shadowing temporary relation names before the persistent maintenance path and preserve namespace and index identities."
+backup = "Restrict the change to table and index commands. Schema-wide requests are separate."
+[context]
+id = "865-temp-reindex"
+status = "complete"
+branch = "feat/temp-reindex-865"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/temp_reindex.py","make lint"]
+evidence = ["docs/TEMP-REINDEX.md"]

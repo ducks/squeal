@@ -393,7 +393,10 @@ impl Session {
                 }
                 return Ok(local != 0);
             }
-            CommentIndex(name, _)
+            ReindexTable(name, _)
+            | ReindexIndex(name)
+            | HashMaintenance(name, None)
+            | CommentIndex(name, _)
                 if name.schema.as_deref() == Some("pg_temp")
                     || name.schema.is_none()
                         && self
@@ -432,20 +435,9 @@ impl Session {
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
             | Rewrite(name, _)
-            | ReindexTable(name, _)
-            | ReindexIndex(name)
             | LockTable(name, ..)
             | CopyFrom(name, ..)
                 if self.is_temporary(name) =>
-            {
-                return Err(unsupported());
-            }
-            ReindexIndex(name)
-                if name.schema.is_none()
-                    && self
-                        .local_catalog()
-                        .as_ref()
-                        .is_some_and(|c| c.relation_identity(name).is_ok()) =>
             {
                 return Err(unsupported());
             }
@@ -552,6 +544,14 @@ impl Session {
         &mut self,
         mut statement: Statement,
     ) -> Result<Output, SqlError> {
+        // CONCURRENTLY still rejects explicit transactions in maintenance().
+        // Once inside this session's private catalog there are no other
+        // readers and the ordinary rebuild retains the index OID.
+        statement = match statement {
+            Statement::ReindexTable(name, true) => Statement::ReindexTable(name, false),
+            Statement::ReindexIndex(name) => Statement::HashMaintenance(name, None),
+            other => other,
+        };
         let shared = self.shared_join_input(&statement);
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
@@ -576,6 +576,8 @@ impl Session {
             statement,
             Statement::Create(..)
                 | Statement::CreateSequence(..)
+                | Statement::ReindexTable(..)
+                | Statement::HashMaintenance(_, None)
                 | Statement::CreateView(..)
                 | Statement::AddKey(..)
                 | Statement::AddPrimaryKey(..)
