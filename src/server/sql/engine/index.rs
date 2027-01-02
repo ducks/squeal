@@ -423,6 +423,7 @@ fn create_one(
                 &columns,
                 target,
                 catalog.enum_types().scalar_gin.as_ref(),
+                context.scans.maintenance_work_mem_kb,
             )?;
             if !options.is_empty() {
                 index.set_options(target, options)?;
@@ -438,7 +439,12 @@ fn create_one(
                 gin_array::resolve(catalog, &class, target.columns[columns[0]].ty)?;
             }
             owner.gin_indexes.push(gin_array::Definition::hash(
-                name, &columns, target, predicate, fillfactor,
+                name,
+                &columns,
+                target,
+                predicate,
+                fillfactor,
+                context.scans.maintenance_work_mem_kb,
             )?);
         }
         IndexKind::Unique {

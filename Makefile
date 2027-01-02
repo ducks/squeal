@@ -560,6 +560,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/float4_arithmetic.py
 	python3 tests/values_cte.py
 	python3 tests/hash_indexes.py
+	python3 tests/index_sort_memory.py
 	python3 tests/truncate_checkpoint.py
 	python3 tests/predicate_plans.py
 	python3 tests/alter_not_null.py
