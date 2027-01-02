@@ -255,6 +255,17 @@ fn rewrite(
             // on which to evaluate the conversion or its domain constraints.
             let registry = catalog.enum_types();
             match (ty, using) {
+                (Type::Varchar(_), None)
+                    if matches!(source, Type::Int2 | Type::Int4 | Type::Int8) => {}
+                (Type::Int4, Some(expr)) if matches!(source, Type::Varchar(_)) => {
+                    let bound = bind::bind(expr, &t.columns)?;
+                    if bound.ty != Type::Int4 {
+                        return Err(SqlError::new(
+                            "42804",
+                            "USING expression must yield integer",
+                        ));
+                    }
+                }
                 (Type::Int4Range, Some(expr)) => {
                     let bound = bind::bind_with_context(
                         expr,
