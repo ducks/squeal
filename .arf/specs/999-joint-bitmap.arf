@@ -1,0 +1,15 @@
+what = "Choose independent two-key B-tree probes using estimated joint frequencies."
+why = "A shared predicate may radically change each OR arm's selectivity."
+how = "Compare ANALYZE MCV estimates and union distinct selective probes, retaining shared filters on the heap."
+backup = "Use existing access paths without applicable statistics or when both arms prefer one index."
+[context]
+id = "999-joint-bitmap"
+status = "complete"
+branch = "feat/joint-bitmap-999"
+depends_on = ["996-mcv-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/joint_bitmap.py","make lint"]
+evidence = ["docs/JOINT-BITMAP.md"]

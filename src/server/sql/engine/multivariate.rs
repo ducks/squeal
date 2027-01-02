@@ -16,6 +16,30 @@ pub(super) struct Entry {
     common: Vec<(Key, usize)>,
 }
 impl Entry {
+    // With no histogram for the tail, estimate a missing pair as a
+    // singleton unless the MCV list accounts for every sampled row.
+    pub(super) fn estimate(
+        &self,
+        oid: u32,
+        mut slots: [usize; 2],
+        mut keys: [i64; 2],
+    ) -> Option<usize> {
+        if slots[0] > slots[1] {
+            slots.swap(0, 1);
+            keys.swap(0, 1)
+        }
+        if oid != self.table || slots != self.keys || self.total == 0 {
+            return None;
+        }
+        let mut remaining = self.total;
+        for &(pair, n) in &self.common {
+            if pair == keys.map(Some) {
+                return Some(n);
+            }
+            remaining -= n;
+        }
+        Some(usize::from(remaining != 0))
+    }
     pub(super) fn bytes(&self) -> usize {
         192 + self.name.len() + std::mem::size_of_val(self.common.as_slice())
     }

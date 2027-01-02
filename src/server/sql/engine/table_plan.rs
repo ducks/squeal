@@ -852,7 +852,9 @@ impl<'a> Plan<'a> {
         }
         if scans.bitmapscan
             && let Some(filter) = &query.filter
-            && let Some(pair) = bitmap::Pair::partial(table, filter)
+            && let Some(pair) = bitmap::Pair::partial(table, filter).or_else(|| {
+                bitmap::Pair::joint(table, name, query.lookup_catalog?, filter, &plan.filters)
+            })
         {
             plan.pair = Some(pair);
             plan.disabled = false;
