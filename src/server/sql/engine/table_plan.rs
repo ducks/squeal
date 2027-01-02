@@ -704,7 +704,11 @@ impl<'a> Plan<'a> {
                 .filter
                 .as_ref()
                 .and_then(|filter| bitmap::Pair::build(table, filter))
-                .filter(|pair| !scans.indexscan || pair.hash_union())
+                .filter(|pair| {
+                    !scans.indexscan
+                        || pair.hash_union()
+                        || (count_rows && pair.array_intersection())
+                })
             {
                 plan.pair = Some(pair);
                 plan.disabled = false;

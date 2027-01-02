@@ -1,6 +1,72 @@
 use super::*;
 
+struct Alternatives {
+    op: &'static str,
+    values: Vec<i64>,
+}
+
+impl Alternatives {
+    fn resolve(expr: &Bound, column: usize) -> Option<Self> {
+        fn add(expr: &Bound, column: usize, list: &mut Alternatives) -> Option<()> {
+            let Kind::Binary(op, a, b) = &expr.kind else {
+                return None;
+            };
+            if op == "or" {
+                add(a, column, list)?;
+                return add(b, column, list);
+            }
+            if a.ty != Type::Int4 || b.ty != Type::Int4 {
+                return None;
+            }
+            let (n, reverse) = match (&a.kind, &b.kind) {
+                (Kind::Column(i), Kind::Literal(Value::Integer(n))) if *i == column => (*n, false),
+                (Kind::Literal(Value::Integer(n)), Kind::Column(i)) if *i == column => (*n, true),
+                _ => return None,
+            };
+            let normalized = match (op.as_str(), reverse) {
+                ("=", _) => "=",
+                ("<", false) | (">", true) => "<",
+                (">", false) | ("<", true) => ">",
+                ("<=", false) | (">=", true) => "<=",
+                (">=", false) | ("<=", true) => ">=",
+                _ => return None,
+            };
+            if !list.values.is_empty() && normalized != list.op {
+                return None;
+            }
+            list.op = normalized;
+            list.values.push(n);
+            Some(())
+        }
+        let mut list = Self {
+            op: "",
+            values: Vec::new(),
+        };
+        add(expr, column, &mut list)?;
+        (list.values.len() > 1).then_some(list)
+    }
+    fn ranges<'a>(&self) -> Vec<(Endpoint<'a>, Endpoint<'a>)> {
+        let mut values = self.values.clone();
+        values.sort_unstable();
+        values.dedup();
+        let min = (Scalar::Min, false);
+        let max = (Scalar::Null, false);
+        match self.op {
+            "<" | "<=" => vec![(
+                min,
+                (Scalar::Integer(*values.last().unwrap()), self.op == "<="),
+            )],
+            ">" | ">=" => vec![((Scalar::Integer(values[0]), self.op == ">"), max)],
+            _ => values
+                .into_iter()
+                .map(|v| ((Scalar::Integer(v), false), (Scalar::Integer(v), true)))
+                .collect(),
+        }
+    }
+}
+
 struct Leaf<'a> {
+    alternatives: Option<Alternatives>,
     index: Index<'a>,
     predicate: &'a Bound,
     bounds: (Endpoint<'a>, Endpoint<'a>),
@@ -57,8 +123,18 @@ impl<'a> Leaf<'a> {
             if !matches!(index.access, Access::Ordinary(_) | Access::Hash(_)) {
                 return None;
             }
-            let bounds = range(predicate, &index)?;
+            let alternatives = if matches!(index.access, Access::Ordinary(_)) {
+                Alternatives::resolve(predicate, index.column)
+            } else {
+                None
+            };
+            let bounds = if alternatives.is_none() {
+                range(predicate, &index)?
+            } else {
+                ((Scalar::Min, false), (Scalar::Null, false))
+            };
             Some(Self {
+                alternatives,
                 index,
                 predicate,
                 bounds,
@@ -86,11 +162,17 @@ impl<'a> Leaf<'a> {
         };
         let entries = &entries.positions;
         let key = |&pos: &usize| (scalar(&rows[pos][self.index.column]), false);
-        let start = entries.partition_point(|pos| key(pos) < self.bounds.0);
-        let end = entries.partition_point(|pos| key(pos) < self.bounds.1);
-        for &pos in &entries[start..end] {
-            context.check_timeout()?;
-            bitmap.mark(pos);
+        let ranges = self
+            .alternatives
+            .as_ref()
+            .map_or_else(|| vec![self.bounds], Alternatives::ranges);
+        for (lo, hi) in ranges {
+            let start = entries.partition_point(|pos| key(pos) < lo);
+            let end = entries.partition_point(|pos| key(pos) < hi);
+            for &pos in &entries[start..end] {
+                context.check_timeout()?;
+                bitmap.mark(pos);
+            }
         }
         Ok(bitmap)
     }
@@ -167,6 +249,7 @@ impl<'a> Pair<'a> {
                     };
                     return Some((
                         Leaf {
+                            alternatives: None,
                             index,
                             predicate: key,
                             bounds,
@@ -194,6 +277,9 @@ impl<'a> Pair<'a> {
             .any(|l| matches!(l.index.access, Access::Hash(_)))
     }
 
+    pub(super) fn array_intersection(&self) -> bool {
+        !self.union && self.leaves.iter().any(|l| l.alternatives.is_some())
+    }
     pub(super) fn hash_union(&self) -> bool {
         self.union && self.has_hash()
     }
@@ -283,6 +369,22 @@ impl<'a> Pair<'a> {
                 depth + 2,
                 &format!("Bitmap Index Scan on {}", quote(leaf.index.name)),
             );
+            if let Some(list) = &leaf.alternatives {
+                let name = quote(&query.plans[0].columns[leaf.index.column].name);
+                let values = list
+                    .values
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                explain::detail(
+                    lines,
+                    depth + 2,
+                    "Index Cond",
+                    &format!("({name} {} ANY ('{{{values}}}'::integer[]))", list.op),
+                );
+                continue;
+            }
             explain::clauses(
                 lines,
                 depth + 2,
