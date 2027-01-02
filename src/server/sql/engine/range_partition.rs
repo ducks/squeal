@@ -53,6 +53,44 @@ impl Catalog {
             self.partition_path(name)?;
         }
         let table = &self.tables[parent];
+        let inherited = table
+            .unique_indexes
+            .iter()
+            .filter(|key| key.constraint == Some(table_key::Kind::Unique))
+            .map(|key| {
+                (
+                    key.name.clone(),
+                    key.columns
+                        .iter()
+                        .map(|&slot| table.columns[slot].name.clone())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let parent = parent.clone();
+        for (base, columns) in inherited {
+            let relation = RelationName::new(Some("public".into()), name.into());
+            table_key::add(
+                self,
+                relation,
+                crate::sql::parser::TableKey {
+                    columns,
+                    name: None,
+                    primary: false,
+                    deferrable: false,
+                    exclusion: false,
+                    using_index: None,
+                    include: Vec::new(),
+                },
+                context,
+            )?;
+            let index = self.tables[name]
+                .unique_indexes
+                .last()
+                .expect("newly added partition key");
+            self.partitions.indexes.insert(index.name.clone(), base);
+        }
+        let table = &self.tables[&parent];
         let Some(pk) = &table.primary_key else {
             return Ok(());
         };

@@ -7890,10 +7890,39 @@ impl Parser<'_> {
             if !temporary && self.eat("partition") {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
+                let mut keys = Vec::new();
+                if self.eat("(") {
+                    loop {
+                        let column = self.identifier()?;
+                        self.eat("with")
+                            .then(|| self.expect("options"))
+                            .transpose()?;
+                        let label = if self.eat("constraint") {
+                            Some(self.identifier()?)
+                        } else {
+                            None
+                        };
+                        self.expect("unique")?;
+                        keys.push(TableKey {
+                            columns: vec![column],
+                            name: label,
+                            primary: false,
+                            deferrable: false,
+                            exclusion: false,
+                            using_index: None,
+                            include: Vec::new(),
+                        });
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                }
                 if self.eat("default") {
                     let mut options = CreateOptions {
                         parents: vec![parent],
                         default_bound: true,
+                        keys,
                         ..Default::default()
                     };
                     self.partition_tail(&mut options)?;
@@ -7902,7 +7931,11 @@ impl Parser<'_> {
                 self.expect("for")?;
                 self.expect("values")?;
                 if self.is("in") || self.is("from") {
-                    return self.bounded_partition(name, parent);
+                    let mut create = self.bounded_partition(name, parent)?;
+                    if let Statement::Create(_, _, _, options) = &mut create {
+                        options.keys = keys;
+                    }
+                    return Ok(create);
                 }
                 for token in ["with", "(", "modulus"] {
                     self.expect(token)?
@@ -7919,6 +7952,7 @@ impl Parser<'_> {
                     Box::new(CreateOptions {
                         parents: vec![parent],
                         hash_bound: Some((modulus, remainder)),
+                        keys,
                         reloptions: self.partition_storage()?,
                         ..Default::default()
                     }),

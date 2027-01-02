@@ -16,7 +16,34 @@ pub(super) fn add(
     require_writable_with_path(&name, context.search_path, "table")?;
     let t = table(catalog, &name)?;
     let owner = &name.name;
-    if !t.parents.is_empty() || catalog.has_children(owner) || catalog.partitioned(owner) {
+    if catalog.partitioned(owner) || catalog.partitions.children.contains_key(owner) {
+        if spec.primary
+            || spec.exclusion
+            || spec.deferrable
+            || spec.using_index.is_some()
+            || !spec.include.is_empty()
+            || catalog.has_children(owner)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported partition constraint options",
+            ));
+        }
+        if catalog.partitioned(owner)
+            && (catalog.partitions.range_offsets.contains_key(owner)
+                || catalog.partitions.divisors.contains_key(owner)
+                || catalog.partitions.text_keys.get(owner) == Some(&true)
+                || catalog
+                    .range_keys
+                    .get(owner)
+                    .is_none_or(|keys| keys.iter().any(|k| !spec.columns.contains(k))))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unique constraint on partitioned table must include all partitioning columns",
+            ));
+        }
+    } else if !t.parents.is_empty() || catalog.has_children(owner) {
         return Err(SqlError::new(
             "0A000",
             "inherited table keys are unsupported",
