@@ -1,6 +1,7 @@
 mod alter_default;
 mod alter_not_null;
 mod attribute_stats;
+mod bitmap_count_join;
 mod brin;
 #[cfg(test)]
 mod capacity_tests;

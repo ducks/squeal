@@ -1,0 +1,15 @@
+what = "Count indexed integer joins with one-sided and cross-table disjunctions."
+why = "A constant equality can narrow both inputs to an inner join while preserving the full join filter."
+how = "Use matching B-tree ranges and materialize one filtered input before counting matching pairs."
+backup = "Leave non-equality, outer or unindexed joins outside this change."
+[context]
+id = "962-bitmap-count-join"
+status = "complete"
+branch = "feat/bitmap-count-join-962"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/joinpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Count indexed integer joins with one-sided and cross-table disjunctions.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/bitmap_count_join.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BITMAP-COUNT-JOIN.md"]
