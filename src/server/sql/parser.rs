@@ -304,6 +304,7 @@ pub enum IndexKind {
         expressions: Vec<(usize, String)>,
     },
     Unique {
+        order: Vec<IndexOrder>,
         dedup: Option<Box<BtreeDedup>>,
         only: bool,
         include: usize,
@@ -7546,13 +7547,16 @@ impl Parser<'_> {
                             options,
                         });
                     }
-                    if !ordinary && (self.is("asc") || self.is("desc") || self.is("nulls")) {
+                    if !ordinary
+                        && !unique
+                        && (self.is("asc") || self.is("desc") || self.is("nulls"))
+                    {
                         return Err(SqlError::new(
                             "0A000",
                             "key ordering is only supported for ordinary btree indexes",
                         ));
                     }
-                    if ordinary {
+                    if ordinary || unique {
                         let descending = self.eat("desc");
                         if !descending {
                             self.eat("asc");
@@ -7570,7 +7574,7 @@ impl Parser<'_> {
                         order.push(IndexOrder {
                             descending,
                             nulls_first,
-                            lower: lower_keys.last() == Some(&order.len()),
+                            lower: ordinary && lower_keys.last() == Some(&order.len()),
                             class: None,
                         });
                     }
@@ -7777,6 +7781,7 @@ impl Parser<'_> {
                         IndexKind::Brin(pages, brin_classes, expressions.pop().map(|(_, sql)| sql))
                     } else if unique {
                         IndexKind::Unique {
+                            order,
                             dedup,
                             only,
                             include,

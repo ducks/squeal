@@ -225,11 +225,7 @@ impl Catalog {
                     ..Default::default()
                 };
                 if method == "btree"
-                    && let Some(order) = table
-                        .ordered_indexes
-                        .iter()
-                        .find(|i| i.name.as_ref() == index)
-                        .and_then(|i| i.order.as_ref())
+                    && let Some(order) = table.index_order(index)
                 {
                     properties.order = order
                         .iter()
@@ -376,6 +372,9 @@ impl Catalog {
                             {
                                 k.sql.push_str(" text_pattern_ops");
                             }
+                            if let Some(order) = &idx.order {
+                                append_order(&mut k.sql, order[pos]);
+                            }
                             k.sql
                         })
                         .collect(),
@@ -404,16 +403,7 @@ impl Catalog {
                         key.push(' ');
                         key.push_str(class.name());
                     }
-                    if order.descending {
-                        key.push_str(" DESC");
-                    }
-                    if order.nulls_first != order.descending {
-                        key.push_str(if order.nulls_first {
-                            " NULLS FIRST"
-                        } else {
-                            " NULLS LAST"
-                        });
-                    }
+                    append_order(&mut key, order);
                     keys.push(key);
                 }
                 let mut suffix = String::new();
@@ -497,5 +487,18 @@ impl Catalog {
             }
         }
         result
+    }
+}
+
+fn append_order(key: &mut String, order: crate::sql::parser::IndexOrder) {
+    if order.descending {
+        key.push_str(" DESC");
+    }
+    if order.nulls_first != order.descending {
+        key.push_str(if order.nulls_first {
+            " NULLS FIRST"
+        } else {
+            " NULLS LAST"
+        });
     }
 }
