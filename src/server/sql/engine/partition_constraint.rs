@@ -82,6 +82,7 @@ fn literal(value: &Datum, ty: Type) -> String {
             let text = s.replace("'", "''");
             match ty {
                 Type::Bool => text,
+                Type::Varchar(_) => format!("'{text}'::character varying"),
                 Type::Scalar(crate::sql::discovery::Kind::Money) => format!("'{text}'::money"),
                 Type::Character(width) => format!("'{text}'::character({width})"),
                 _ => format!("'{text}'::text"),
@@ -196,9 +197,14 @@ impl Definitions {
         } else {
             format!("({expr} IS NOT NULL)")
         };
+        let cmp = if matches!(key.ty, Type::Varchar(_)) {
+            format!("({expr})::text")
+        } else {
+            expr.clone()
+        };
         let equality = match values.as_slice() {
             [] => return vec![test],
-            [value] => format!("({expr} = {})", literal(value, key.ty)),
+            [value] => format!("({cmp} = {})", literal(value, key.ty)),
             _ => {
                 let elements = values
                     .iter()

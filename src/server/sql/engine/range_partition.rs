@@ -252,6 +252,14 @@ impl Catalog {
                     return Err(limit("invalid stored row partition bound"));
                 }
             }
+        } else if let Type::Varchar(len) = self.tables[parent].columns[self.range_key(parent)?].ty {
+            if bounds
+                .iter()
+                .flatten()
+                .any(|v| !crate::sql::varchar::valid(v, len))
+            {
+                return Err(limit("invalid varchar partition bound"));
+            }
         } else if let Type::Character(width) =
             self.tables[parent].columns[self.range_key(parent)?].ty
         {
@@ -304,6 +312,9 @@ impl Catalog {
         let mut bytes = 0;
         for value in values {
             let bound = match (ty, value) {
+                (Type::Varchar(len), Some(raw)) => {
+                    Some(crate::sql::varchar::input(raw.clone(), len, false)?)
+                }
                 (Type::Bool, Some(raw)) => {
                     let Value::Bool(b) = crate::sql::types::cast(
                         Value::Text(raw.clone()),
@@ -519,7 +530,8 @@ impl Catalog {
                             || !self.partitions.text_keys[parent]
                                 && matches!(
                                     c.ty,
-                                    Type::Character(_)
+                                    Type::Varchar(_)
+                                        | Type::Character(_)
                                         | Type::Bool
                                         | Type::Scalar(crate::sql::discovery::Kind::Money)
                                 )
@@ -1179,6 +1191,59 @@ impl Catalog {
                         format!("{clause} must specify exactly one value per partitioning column"),
                     ));
                 }
+            }
+        }
+        if list && let Some(values) = &options.text_bound {
+            for (value, &pos) in values.iter().zip(&options.bound_positions) {
+                if let Some((other, _)) =
+                    self.partitions.text_bounds.iter().find(|(n, existing)| {
+                        self.partitions
+                            .children
+                            .get(*n)
+                            .is_some_and(|(p, ..)| p == root)
+                            && existing.contains(value)
+                    })
+                {
+                    return Err(SqlError::new(
+                        "42P17",
+                        format!(r#"partition "{name}" would overlap partition "{other}""#),
+                    )
+                    .at(pos));
+                }
+            }
+        }
+        if !list
+            && let Some((lo, hi)) = options.range_bound
+            && let [from, to] = options.bound_positions.as_slice()
+        {
+            if lo >= hi {
+                return Err(SqlError::new(
+                    "42P17",
+                    format!(r#"empty range bound specified for partition "{name}""#),
+                )
+                .at(*from)
+                .detail(format!(
+                    "Specified lower bound ({lo}) is greater than or equal to upper bound ({hi})."
+                )));
+            }
+            if !self.tuple_range(root)
+                && let Some((other, (_, start, _))) = self
+                    .partitions
+                    .children
+                    .iter()
+                    .filter(|(id, (p, start, end))| {
+                        p == root
+                            && !self.partitions.defaults.contains(*id)
+                            && lo < *end
+                            && *start < hi
+                    })
+                    .min_by_key(|(_, (_, start, _))| start)
+            {
+                return Err(SqlError::new(
+                    "42P17",
+                    format!(r#"partition "{name}" would overlap partition "{other}""#),
+                )
+                .at(if lo < *start { *to } else { *from }));
             }
         }
         if list && !self.partitions.row_keys.contains_key(root) {
