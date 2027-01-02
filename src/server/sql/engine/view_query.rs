@@ -471,6 +471,53 @@ impl StoredQuery {
         &self.columns
     }
 
+    // Only identity projections can reuse the base table's assignment and
+    // conflict namespaces without translating individual column references.
+    pub(super) fn insert_target(&self, catalog: &Catalog) -> Result<Option<RelationName>> {
+        let query = self.resolved_query(catalog)?;
+        let [Source::Table(name, Some(alias))] = query.sources.as_slice() else {
+            return Ok(None);
+        };
+        let Some(table) = catalog.tables.get(&name.name) else {
+            return Ok(None);
+        };
+        if query.distinct
+            || !query.distinct_on.is_empty()
+            || !query.unions.is_empty()
+            || query.filter.is_some()
+            || !query.memberships.is_empty()
+            || !query.group_by.is_empty()
+            || query.having.is_some()
+            || query.limit.is_some()
+            || query.offset.is_some()
+            || !query.order.is_empty()
+            || query.items.len() != table.columns.len()
+            || self.columns.len() != query.items.len()
+        {
+            return Ok(None);
+        }
+        for (i, item) in query.items.iter().enumerate() {
+            let Item::Expr(
+                Expr {
+                    kind: ExprKind::Attribute(q, slot, ty),
+                    ..
+                },
+                _,
+            ) = item
+            else {
+                return Ok(None);
+            };
+            if q != alias
+                || *slot != i
+                || *ty != table.columns[i].ty
+                || self.columns[i].name != table.columns[i].name
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(name.clone()))
+    }
+
     pub(super) fn set_column_names(&mut self, names: &[String]) -> Result<()> {
         if names.len() > self.columns.len() {
             return Err(SqlError::new(

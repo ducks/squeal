@@ -53,6 +53,7 @@ pub(crate) struct PreparedInsert {
     copy_from: Option<Box<CopyPlan>>,
     returning: Vec<Returned>,
     conflict_order: Vec<usize>,
+    view_name: Option<String>,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
     not_null_names: Option<BTreeMap<usize, String>>,
@@ -360,6 +361,16 @@ pub(in super::super) fn prepare_insert_values(
     binding: BindingContext,
 ) -> Result<PreparedInsert> {
     if queries.is_empty() && initial.is_none() {
+        if let Some(definition) = catalog.views.get(&name.name) {
+            require_writable_with_path(&name, binding.search_path, "relation")?;
+            let view = view_query::StoredQuery::decode(definition.as_bytes())?;
+            if let Some(target) = view.insert_target(catalog)? {
+                let mut plan =
+                    prepare_insert_with_context(target, columns, inputs, catalog, &[], binding)?;
+                plan.view_name = Some(name.name);
+                return Ok(plan);
+            }
+        }
         return prepare_insert_with_context(name, columns, inputs, catalog, &[], binding);
     }
     let mut targets = super::super::regclass::resolve_rows(
@@ -679,6 +690,7 @@ fn prepare_bound(
         copy_from: None,
         returning: Vec::new(),
         conflict_order: Vec::new(),
+        view_name: None,
         target_oid: catalog.relation_oids.get(&name.name).copied(),
         not_null: table.not_null.clone(),
         not_null_names: table.not_null_names.clone(),
@@ -1195,6 +1207,22 @@ impl PreparedInsert {
     }
 
     pub(in super::super) fn with_conflict(mut self, conflict: Option<Box<Conflict>>) -> Self {
+        let mut conflict = conflict;
+        if let Some(name) = &self.view_name
+            && let Some(action) = conflict.as_deref_mut()
+        {
+            let target = match action {
+                Conflict::Update(target, _, _, alias) => {
+                    alias.get_or_insert_with(|| name.clone());
+                    Some(target)
+                }
+                Conflict::Ignore(target) => Some(target),
+                Conflict::Nothing => None,
+            };
+            if let Some(ConflictTarget::Keys(_, Some(filter))) = target {
+                filter.1.get_or_insert_with(|| name.clone());
+            }
+        }
         self.conflict = conflict;
         self
     }
@@ -1393,6 +1421,15 @@ impl PreparedInsert {
     ) -> Result<Self> {
         use crate::sql::parser::InsertReturn;
         for name in names {
+            if self.view_name.is_some()
+                && (matches!(name, InsertReturn::TableOid(_))
+                    || matches!(name,InsertReturn::Column(n) if n=="ctid"))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "view system-column returns are unsupported",
+                ));
+            }
             match name {
                 InsertReturn::Integer(value) => self.returning.push(Returned::Integer(*value)),
                 InsertReturn::All => self
@@ -1484,6 +1521,12 @@ impl PreparedInsert {
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
         if let Some(actor) = context.role_oid {
+            if actor != 10 && self.view_name.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "view inserts as a switched role are unsupported",
+                ));
+            }
             if catalog.temporary.is_none() {
                 catalog.check_insert_role(&self.target.name, actor)?;
             }
