@@ -101,7 +101,8 @@ impl Session {
             }
             ReindexScope(parser::ReindexScope::Schema(_), _) => true,
             Administration(
-                crate::sql::parser::Administration::Owner(..)
+                crate::sql::parser::Administration::Large(..)
+                | crate::sql::parser::Administration::Owner(..)
                 | crate::sql::parser::Administration::RangeOwner(..)
                 | crate::sql::parser::Administration::RangeUsage(..)
                 | crate::sql::parser::Administration::Operator(_)
@@ -219,7 +220,12 @@ impl Session {
                         || (n.catalog_visible()
                             && (matches!(
                                 n.name.as_str(),
-                                "pg_class" | "pg_type" | "pg_enum" | "pg_namespace" | "pg_locks"
+                                "pg_largeobject_metadata"
+                                    | "pg_class"
+                                    | "pg_type"
+                                    | "pg_enum"
+                                    | "pg_namespace"
+                                    | "pg_locks"
                             ) || superuser
                                 && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })

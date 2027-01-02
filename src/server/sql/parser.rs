@@ -6613,6 +6613,18 @@ impl Parser<'_> {
             if !grant {
                 self.expect("revoke")?;
             }
+            let start = self.cursor;
+            if self.eat("select") && self.eat("on") && self.eat("large") && self.eat("object") {
+                let id = self.object_id()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                self.expect("public")?;
+                return Ok(Administration::Large(
+                    id,
+                    administration::LargeChange::PublicRead(grant),
+                )
+                .statement());
+            }
+            self.cursor = start;
             if let Some(stmt) = self.table_grant(grant)? {
                 return Ok(stmt);
             }
@@ -6978,6 +6990,17 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.eat("large") {
+                self.expect("object")?;
+                let id = self.object_id()?;
+                self.expect("owner")?;
+                self.expect("to")?;
+                return Ok(Administration::Large(
+                    id,
+                    administration::LargeChange::Owner(self.identifier()?),
+                )
+                .statement());
+            }
             if self.eat("materialized") {
                 self.expect("view")?;
                 let name = self.relation_name()?;
@@ -7788,6 +7811,21 @@ impl Parser<'_> {
         }
         if self.eat("comment") {
             self.expect("on")?;
+            if self.eat("large") {
+                self.expect("object")?;
+                let id = self.object_id()?;
+                self.expect("is")?;
+                let comment = if self.eat("null") {
+                    None
+                } else {
+                    Some(self.string_literal()?).filter(|s| !s.is_empty())
+                };
+                return Ok(Administration::Large(
+                    id,
+                    administration::LargeChange::Comment(comment),
+                )
+                .statement());
+            }
             if self.eat("role") {
                 let name = self.identifier()?;
                 self.expect("is")?;
@@ -10400,6 +10438,11 @@ impl Parser<'_> {
         }
         self.expect(")")?;
         Ok(options)
+    }
+    fn object_id(&mut self) -> Result<u32> {
+        self.sequence_integer()?
+            .try_into()
+            .map_err(|_| SqlError::new("22003", "OID out of range"))
     }
     fn sequence_integer(&mut self) -> Result<i64> {
         let negative = self.eat("-");

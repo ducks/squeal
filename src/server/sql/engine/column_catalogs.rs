@@ -1273,12 +1273,15 @@ fn extra_catalog(catalog: &Catalog, name: &str) -> Table {
         "pg_largeobject" => relation(
             name,
             &[("loid", Oid), ("pageno", Int4), ("data", Bytea)],
-            vec![],
+            catalog.objects.pages(),
         ),
         "pg_largeobject_metadata" => relation(
             name,
             &[("oid", Oid), ("lomowner", Oid), ("lomacl", AclArray)],
-            vec![],
+            catalog.objects.metadata(|owner, public| {
+                let (name, _) = catalog.effective_role(Some(owner))?;
+                Ok(super::privileges::large_object_acl(name, public))
+            }),
         ),
         "pg_replication_origin" => relation(name, &[("roident", Oid), ("roname", Text)], vec![]),
         "pg_shdepend" => {

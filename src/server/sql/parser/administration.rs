@@ -52,7 +52,14 @@ pub enum Mapping {
     Replace(RelationName, RelationName),
 }
 #[derive(Clone, Debug)]
+pub enum LargeChange {
+    Owner(String),
+    Comment(Option<String>),
+    PublicRead(bool),
+}
+#[derive(Clone, Debug)]
 pub enum Administration {
+    Large(u32, LargeChange),
     AlterMapping(RelationName, Box<Mapping>),
     Conversion(Box<Conversion>),
     AlterDictionary(RelationName, Vec<(String, String)>),

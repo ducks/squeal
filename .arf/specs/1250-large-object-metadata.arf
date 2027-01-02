@@ -1,0 +1,15 @@
+what = "Register large object metadata, ownership, public SELECT and comments."
+why = "Large objects need discoverable identities, page contents and permission checks."
+how = "Use the staged registry to generate catalog rows and resolve object comments. Enforce ownership on modifications and allow granted reads."
+backup = "Refuse unsupported privileges and prevent dropping a role owning large objects."
+[context]
+id = "1250-large-object-metadata"
+status = "complete"
+branch = "feat/large-object-metadata-1250"
+depends_on = ["1059-large-object-descriptors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/backend/commands/comment.c"]
+acceptance = ["Compare grants, ownership changes, metadata lookup, page lengths, descriptions, permission errors and rollback.","Rerun unchanged upstream largeobject."]
+validation = ["python3 tests/large_object_metadata.py","make lint"]
+evidence = ["docs/LARGE-OBJECT-METADATA.md"]

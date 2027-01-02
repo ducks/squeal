@@ -294,7 +294,7 @@ impl Database {
             source.as_ref(),
         )?;
         if let Some(updated) = objects.changes() {
-            working.objects = updated;
+            working.set_objects(updated);
         }
         if let Some(oid) = existing_enum {
             working.mark_enum_additions(oid, &self.catalog);
@@ -1401,7 +1401,7 @@ impl Session {
                     let result = publish_sequences(&mut tx.committed, changes).and(result);
                     if result.is_ok() {
                         if let Some(changed) = objects.changes() {
-                            tx.working.objects = changed;
+                            tx.working.set_objects(changed);
                         }
                         tx.dirty = true;
                         tx.executed = true;
@@ -2238,7 +2238,7 @@ impl Session {
                 else {
                     unreachable!()
                 };
-                tx.working.objects = changed;
+                tx.working.set_objects(changed);
                 tx.dirty = true;
             }
             if idle {
@@ -2624,7 +2624,7 @@ impl Session {
                     if failure.is_none()
                         && let Some(changed) = objects
                     {
-                        tx.working.objects = changed;
+                        tx.working.set_objects(changed);
                         tx.dirty = true;
                     }
                     let messages = tx.identity.take_notices();
@@ -2706,7 +2706,7 @@ impl Session {
                         super::encoding::check_output(&output, self.client_encoding(), context)?;
                         context.check_timeout()?;
                         let mut working = catalog.catalog.clone();
-                        working.objects = changed;
+                        working.set_objects(changed);
                         catalog.publish_transaction(working)?;
                     }
                     identity.complete(failure.is_none());

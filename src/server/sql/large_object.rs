@@ -23,6 +23,10 @@ pub(super) struct Registry {
 #[serde(deny_unknown_fields)]
 struct Object {
     owner: u32,
+    #[serde(default)]
+    comment: Option<String>,
+    #[serde(default)]
+    public_read: Option<bool>,
     len: u64,
     pages: BTreeMap<u32, Arc<Vec<u8>>>,
 }
@@ -81,7 +85,7 @@ impl Registry {
     pub(super) fn size(&self) -> usize {
         self.objects
             .values()
-            .map(|o| 128 + o.pages.len() * (PAGE + 64))
+            .map(|o| 128 + o.comment.as_ref().map_or(0, String::len) + o.pages.len() * (PAGE + 64))
             .sum()
     }
     pub(super) fn validate(&self) -> Result<()> {
@@ -90,6 +94,9 @@ impl Registry {
             || self.objects.iter().any(|(&id, o)| {
                 id == 0
                     || o.owner == 0
+                    || o.comment
+                        .as_deref()
+                        .is_some_and(|s| s.is_empty() || s.contains('\0'))
                     || o.len > MAX_SIZE
                     || o.pages.iter().any(|(&n, data)| {
                         data.len() > PAGE || u64::from(n) * PAGE as u64 + data.len() as u64 > o.len
@@ -121,6 +128,8 @@ impl Registry {
         }
         let mut object = Object {
             owner,
+            comment: None,
+            public_read: None,
             len: 0,
             pages: BTreeMap::new(),
         };
@@ -131,12 +140,12 @@ impl Registry {
         }
         Ok(Value::Integer(id.into()))
     }
-    fn get(&self, id: u32, actor: u32) -> Result<&Object> {
+    fn get(&self, id: u32, actor: u32, read: bool) -> Result<&Object> {
         let object = self
             .objects
             .get(&id)
             .ok_or_else(|| SqlError::new("42704", format!("large object {id} does not exist")))?;
-        if actor != 10 && actor != object.owner {
+        if actor != 10 && actor != object.owner && !(read && object.public_read == Some(true)) {
             return Err(SqlError::new(
                 "42501",
                 format!("permission denied for large object {id}"),
@@ -289,13 +298,15 @@ impl Operation {
                     ),
                     _ => (0, u64::MAX),
                 };
-                return Ok(Value::Bytes(objects.get(id, actor)?.read(seek(start)?, n)?));
+                return Ok(Value::Bytes(
+                    objects.get(id, actor, true)?.read(seek(start)?, n)?,
+                ));
             }
             Self::Put => {
                 let [_, Value::Integer(start), Value::Bytes(data)] = args else {
                     return Err(SqlError::new("XX000", "invalid large object write"));
                 };
-                objects.get(id, actor)?;
+                objects.get(id, actor, false)?;
                 Arc::make_mut(&mut objects.objects)
                     .get_mut(&id)
                     .unwrap()
@@ -306,7 +317,7 @@ impl Operation {
                 Value::Text(String::new())
             }
             Self::Unlink => {
-                objects.get(id, actor)?;
+                objects.get(id, actor, false)?;
                 Arc::make_mut(&mut objects.objects).remove(&id);
                 if let Some(tx) = context.txid {
                     tx.large
@@ -393,7 +404,7 @@ impl Handles {
                     format!("invalid flags for opening a large object: {mode}"),
                 ));
             }
-            let object = registry.get(id, actor)?;
+            let object = registry.get(id, actor, mode & 0x20000 == 0)?;
             let fd = (0..256)
                 .find(|i| !self.open.contains_key(i))
                 .ok_or_else(limit)?;
@@ -430,7 +441,7 @@ impl Handles {
         }
         let object = match &handle.snapshot {
             Some(s) => s,
-            None => registry.get(handle.id, actor)?,
+            None => registry.get(handle.id, actor, false)?,
         };
         match op {
             Read => {
@@ -491,5 +502,93 @@ impl Handles {
             }
             _ => Err(SqlError::new("XX000", "invalid descriptor operation")),
         }
+    }
+}
+
+impl Registry {
+    pub(super) fn owners(&self) -> impl Iterator<Item = u32> + '_ {
+        self.objects.values().map(|o| o.owner)
+    }
+    pub(super) fn owned(&self, owner: u32) -> impl Iterator<Item = String> + '_ {
+        self.objects
+            .iter()
+            .filter(move |(_, o)| o.owner == owner)
+            .map(|(oid, _)| format!("owner of large object {oid}"))
+    }
+    pub(super) fn description(&self, id: u32) -> Option<String> {
+        self.objects.get(&id)?.comment.clone()
+    }
+    pub(super) fn metadata(
+        &self,
+        acl: impl Fn(u32, Option<bool>) -> Result<Value>,
+    ) -> Vec<Vec<Value>> {
+        self.objects
+            .iter()
+            .map(|(&oid, o)| {
+                vec![
+                    Value::Integer(oid.into()),
+                    Value::Integer(o.owner.into()),
+                    acl(o.owner, o.public_read).expect("validated owner"),
+                ]
+            })
+            .collect()
+    }
+    pub(super) fn alter(
+        &mut self,
+        id: u32,
+        actor: u32,
+        change: super::parser::administration::LargeChange,
+        roles: &BTreeMap<String, u32>,
+    ) -> Result<&'static str> {
+        use super::parser::administration::LargeChange::*;
+        let object = Arc::make_mut(&mut self.objects)
+            .get_mut(&id)
+            .ok_or_else(|| SqlError::new("42704", format!("large object {id} does not exist")))?;
+        if actor != 10 && actor != object.owner {
+            return Err(SqlError::new(
+                "42501",
+                format!("must be owner of large object {id}"),
+            ));
+        }
+        match change {
+            Owner(name) => {
+                let oid = *roles.get(&name).ok_or_else(|| {
+                    SqlError::new("42704", format!("role \"{name}\" does not exist"))
+                })?;
+                if actor != 10 && actor != oid {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("must be able to SET ROLE \"{name}\""),
+                    ));
+                }
+                object.owner = oid;
+                Ok("ALTER LARGE OBJECT")
+            }
+            Comment(text) => {
+                object.comment = text;
+                Ok("COMMENT")
+            }
+            PublicRead(grant) => {
+                object.public_read = Some(grant);
+                Ok(if grant { "GRANT" } else { "REVOKE" })
+            }
+        }
+    }
+}
+
+impl Registry {
+    pub(super) fn pages(&self) -> Vec<Vec<Value>> {
+        self.objects
+            .iter()
+            .flat_map(|(&oid, o)| {
+                o.pages.iter().map(move |(&index, data)| {
+                    vec![
+                        Value::Integer(oid.into()),
+                        Value::Integer(index.into()),
+                        Value::Bytes((**data).clone()),
+                    ]
+                })
+            })
+            .collect()
     }
 }

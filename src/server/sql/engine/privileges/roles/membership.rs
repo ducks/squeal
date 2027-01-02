@@ -209,7 +209,7 @@ impl Privileges {
                 }
                 Ok(())
             }
-            Owner(..) | RangeOwner(..) | RangeUsage(..) => Ok(()),
+            Large(..) | Owner(..) | RangeOwner(..) | RangeUsage(..) => Ok(()),
             RoleCommand(command) => match command.as_ref() {
                 crate::sql::parser::RoleCommand::Comment(name, _) => {
                     self.require_admin(r, name, "comment")
