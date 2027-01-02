@@ -1,0 +1,15 @@
+what = "Allow a single direct SELECT CTE as the input of INSERT SELECT."
+why = "The BRIN TOAST probes create long deterministic test values in a WITH query and insert the projected result."
+how = "Parse the INSERT through the usual path, then bind the read-only WITH query as its derived source."
+backup = "Reject writable CTEs, nested references, ambiguous sources and unsupported query forms."
+[context]
+id = "710-with-insert"
+status = "complete"
+branch = "feat/with-insert-710"
+depends_on = ["684-brin-heap-plans"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_cte.c","src/test/regress/sql/brin.sql"]
+acceptance = ["Compare INSERT SELECT from an aggregate CTE with PostgreSQL, including rollback and restart.","Rerun the unchanged upstream BRIN regression."]
+validation = ["python3 tests/with_insert.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/WITH-INSERT.md"]

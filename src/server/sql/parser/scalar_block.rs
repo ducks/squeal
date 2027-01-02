@@ -214,7 +214,10 @@ impl Scope<'_> {
             p.expect("(")?;
             let start = p.cursor;
             let query = if p.eat("with") {
-                p.nonrecursive_ctes()?
+                let Statement::Select(select) = p.nonrecursive_ctes()? else {
+                    return Err(p.fail("expected read-only WITH query"));
+                };
+                select
             } else {
                 p.expect("select")?;
                 p.nested_select()?
