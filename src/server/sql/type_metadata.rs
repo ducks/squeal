@@ -155,7 +155,12 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
                 return Layout(true, b'i', b'p', [0, 2399, 0, 0, 0, 0, 0]).append(row, false);
             }
             Some(Some(def)) => {
+                if def.layout == base::Layout::Widget {
+                    return Layout(false, b'd', b'p', [0, def.output, 0, 0, 2917, 2918, 0])
+                        .append(row, true);
+                }
                 let mut meta = builtin(match def.layout {
+                    base::Layout::Widget => unreachable!(),
                     base::Layout::Text | base::Layout::VariableBool => 25,
                     base::Layout::Int4 => 23,
                     base::Layout::Int8 => 20,

@@ -1282,7 +1282,9 @@ impl Catalog {
                             (value, ty @ Type::Base(_)) => {
                                 let physical = match self.enum_types().base.layout(ty)? {
                                     super::base::Layout::VariableBool => Type::Bool,
-                                    super::base::Layout::Text => Type::Text,
+                                    super::base::Layout::Text | super::base::Layout::Widget => {
+                                        Type::Text
+                                    }
                                     super::base::Layout::Int4 => Type::Int4,
                                     super::base::Layout::Int8 => Type::Int8,
                                 };

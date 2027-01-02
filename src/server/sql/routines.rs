@@ -1604,7 +1604,10 @@ impl Call {
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);
         }
-        if sql.internal {
+        if sql.internal
+            || (sql.module.is_some()
+                && matches!(definition.body.as_str(), "widget_in" | "widget_out"))
+        {
             return super::base::invoke(&definition.body, sql, values, context);
         }
         if sql.module.is_some() {

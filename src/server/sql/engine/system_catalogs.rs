@@ -1050,21 +1050,13 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
         )
     };
     let mut add = |oid: u32, name: &str, input, kind| {
-        use crate::sql::base::Layout;
         let length = match kind {
             b'e' => 4,
             b'd' => registry.domain(oid).map_or(-1, |d| d.base().size()),
             b'b' => match registry.base.types.get(&oid) {
-                Some(None)
-                | Some(Some(crate::sql::base::Definition {
-                    layout: Layout::Int4,
-                    ..
-                })) => 4,
-                Some(Some(crate::sql::base::Definition {
-                    layout: Layout::Int8,
-                    ..
-                })) => 8,
-                _ => -1,
+                Some(None) => 4,
+                Some(Some(def)) => def.layout.size(),
+                None => -1,
             },
             _ => -1,
         };
