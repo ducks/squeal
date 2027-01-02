@@ -23,6 +23,8 @@ type Rect = [[f64; 2]; 2];
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) alias: Option<u32>,
     pub(super) name: String,
     pub(super) column: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -257,6 +259,7 @@ impl Definition {
             .split_first()
             .ok_or_else(|| limit("missing spatial key"))?;
         let mut index = Self {
+            alias: None,
             lengths,
             signatures: OnceLock::new(),
             buffering: None,
@@ -697,7 +700,8 @@ impl<'a> Probe<'a> {
             .iter()
             .flat_map(Definition::keys)
             .find(|i| {
-                i.column == *column
+                i.alias.is_none()
+                    && i.column == *column
                     && (i.partitioned
                         || matches!(
                             left.ty,

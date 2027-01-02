@@ -43,7 +43,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         for index in &table.gist_indexes {
             methods.insert(
                 index.name.as_str(),
-                if index.partitioned { 4000 } else { 783 },
+                index
+                    .alias
+                    .map_or(if index.partitioned { 4000 } else { 783 }, Into::into),
             );
         }
         for index in &table.brin_indexes {
