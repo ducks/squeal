@@ -218,7 +218,10 @@ pub(super) fn sort<T>(
 
 // PostgreSQL 18.7 sort_template.h packs ties into the middle partition.
 // Above 40 elements the pivot is a median of three sample medians.
-fn partition_sort<T>(mut rows: &mut [T], cmp: impl Fn(&T, &T) -> std::cmp::Ordering + Copy) {
+pub(super) fn partition_sort<T>(
+    mut rows: &mut [T],
+    cmp: impl Fn(&T, &T) -> std::cmp::Ordering + Copy,
+) {
     loop {
         let n = rows.len();
         if n < 7 {

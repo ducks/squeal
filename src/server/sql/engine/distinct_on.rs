@@ -12,6 +12,30 @@ pub(super) struct Keys {
     requested: usize,
 }
 
+impl Keys {
+    // With no explicit ORDER BY PostgreSQL expands before selecting
+    // representatives. Otherwise only keys using the set force expansion.
+    pub(super) fn expanded(
+        &self,
+        order: &[(Key, bool)],
+        projections: &[Bound],
+        first: usize,
+    ) -> bool {
+        if self.requested == 0 {
+            return true;
+        }
+        let mut slots = BTreeSet::new();
+        for (key, _) in order {
+            let e = match key {
+                Key::Output(i) => &projections[*i],
+                Key::Expression(e) => e,
+            };
+            view_projection::columns_outside(e, &[], &mut slots);
+        }
+        slots.range(first..).next().is_some()
+    }
+}
+
 pub(super) fn bind(
     expressions: &[Expr],
     order: &mut Vec<(Key, bool)>,
@@ -479,7 +503,11 @@ impl<'a> Plan<'a> {
         if self.presorted < self.sort.len() {
             let (prefix, rest) = self.sort.split_at(self.presorted);
             for run in rows.chunk_by_mut(|a, b| prefix.iter().all(|&i| a.1[i] == b.1[i])) {
-                run.sort_by(|a, b| self.compare(&a.1, &b.1, rest.iter().copied()));
+                if self.query.plans.last().is_some_and(|p| matches!(&p.kind,SourceKind::TableFunction(f) if !f.target_widths.is_empty())) {
+                    order::partition_sort(run,|a,b|self.compare(&a.1,&b.1,rest.iter().copied()));
+                }else{
+                    run.sort_by(|a, b| self.compare(&a.1, &b.1, rest.iter().copied()));
+                }
             }
         }
         if self.limit {
