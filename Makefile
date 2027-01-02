@@ -845,6 +845,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/like_descriptors.py
 	python3 tests/no_inherit_definitions.py
 	python3 tests/constraint_comments.py
+	python3 tests/like_index_comments.py
 	python3 tests/default_statistics.py
 	python3 tests/like_constraint_comments.py
 	python3 tests/check_length.py
