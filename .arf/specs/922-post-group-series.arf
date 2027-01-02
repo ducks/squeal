@@ -1,0 +1,15 @@
+what = "Expand set targets after grouping."
+why = "PostgreSQL evaluates independent set targets once per surviving group."
+how = "Defer set expansion to grouped rows after HAVING, preserving aggregate indexes and validating set arguments."
+backup = "Reject mixed phases and unsupported grouped plans."
+[context]
+id = "922-post-group-series"
+status = "complete"
+branch = "feat/post-group-series-922"
+depends_on = ["921-series-group-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/executor/nodeProjectSet.c"]
+acceptance = ["Compare aggregate totals, filters, empty groups and HAVING.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/post_group_series.py","make lint"]
+evidence = ["docs/POST-GROUP-SERIES.md"]
