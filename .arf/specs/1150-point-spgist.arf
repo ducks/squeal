@@ -12,4 +12,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
 acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
 validation = ["python3 tests/point_spgist_scans.py","make lint"]
-evidence = ["docs/POINT-SPGIST.md"]
+evidence = ["docs/POINT-SPGIST-SCANS.md"]

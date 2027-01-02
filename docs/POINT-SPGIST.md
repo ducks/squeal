@@ -1,24 +1,14 @@
-# Point SP-GiST scans
+# Point SP-GiST
 
-Slice 1150 visits point partitions for spatial and NULL predicates, retains
-NULL row positions and emits stored coordinates for index-only counts.
-Bitmap scans evaluate the original predicate, preserving the argument
-order of commuted containment rechecks. Open count scans include all
-leaves. Ordered probes sort candidate coordinates by exact distance.
-All 81 scan and plan observations and 23 existing maintenance and
-restart observations matched PostgreSQL. Search uses the existing
-balanced partition representation. The distance path sorts qualifying
-entries in memory and does not prune by a nearest-neighbor bound.
+The balanced spatial partitioner stores points as zero-width boxes.
+Searches prune by coordinate, using exact bounds for containment and a
+conservative tolerance for point equality. Heap rechecks apply the operator.
 
-## Validation in nix-shell
+The native leaf threshold scales with fillfactor, defaulting to 80 percent.
+ALTER INDEX changes the stored setting and invalidates the partition.
+REINDEX rebuilds from visible rows. The native tree uses in-memory leaves
+and does not reproduce PostgreSQL disk-page layout or vacuum routines.
 
-```sh
-export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
-cargo build --bin squeal
-python3 tests/point_spgist_scans.py
-python3 tests/point_spgist.py
-make lint
-```
-
-These checks cover a subset of create_index_spgist behavior. The full upstream
-file remains unqualified.
+Run `cargo build --bin squeal && python3 tests/point_spgist.py` to compare
+23 observations with PostgreSQL 18.7. The suite covers out-of-bounds options,
+maintenance, fractional coordinates, duplicates, NULLs and restart.
