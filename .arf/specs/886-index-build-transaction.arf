@@ -1,0 +1,15 @@
+what = "Give the concurrent index worker a transaction identity."
+why = "Index construction can invoke an immutable function that executes a scalar transaction-identity call before returning its value."
+how = "Keep the worker transaction alive through generation checks. Complete it only after publication, discard stale identities and allocate a fresh retry context."
+backup = "Do not leak notices from failed attempts or assign transaction IDs on catalog replay."
+[context]
+id = "886-index-build-transaction"
+status = "complete"
+branch = "feat/index-build-transaction-886"
+depends_on = ["883-invalid-concurrent-index","884-discard-dynamic-select","885-constant-predicate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare concurrent PL/pgSQL expression builds and recovery with PostgreSQL.","Verify transaction ID status and conditional notices."]
+validation = ["python3 tests/index_build_txid.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INDEX-BUILD-TXID.md"]

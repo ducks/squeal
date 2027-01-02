@@ -484,6 +484,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/tid_probes.py
 	python3 tests/txid.py
 	python3 tests/discard_select.py
+	python3 tests/index_build_txid.py
 	python3 tests/varchar_domains.py
 	python3 tests/box_regression.py
 	python3 tests/catalog_sanity.py
