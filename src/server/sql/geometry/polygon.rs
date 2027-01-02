@@ -49,7 +49,7 @@ pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, pos: usize) -> Resul
         }
     };
     let mut b = bind::coerce(b, rhs)?;
-    if rhs == BOX && constant(&b) {
+    if (rhs == BOX || op == "<->" && rhs == POINT) && constant(&b) {
         b.kind = bind::Kind::Literal(bind::evaluate(
             &b,
             &[],

@@ -6,6 +6,7 @@ use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
 mod exclusion;
+mod nearest;
 mod network;
 mod radix;
 pub(super) mod range;
@@ -103,11 +104,12 @@ fn union(rects: impl Iterator<Item = Rect>) -> Rect {
 impl Tree {
     fn build(table: &Table, column: usize, include: &[usize]) -> Result<Self> {
         let mut entries = Vec::new();
-        let size = if include.is_empty() {
-            0
-        } else {
-            table.rows.len()
-        };
+        let size =
+            if include.is_empty() && !matches!(table.columns[column].ty, POINT | spatial::BOX) {
+                0
+            } else {
+                table.rows.len()
+            };
         let mut keys = Vec::with_capacity(size);
         let mut payload = Vec::with_capacity(size * include.len());
         for (slot, row) in table.rows.iter().enumerate() {
@@ -123,7 +125,7 @@ impl Tree {
             if let Some(rect) = key {
                 entries.push((rect, slot));
             }
-            if !include.is_empty() {
+            if size > 0 {
                 keys.push(key.unwrap_or_default());
                 Payload::append(&mut payload, row, include)?;
             }
@@ -322,7 +324,7 @@ impl Definition {
             + self.name.len()
             + std::mem::size_of::<Tree>()
             + rows * std::mem::size_of::<usize>();
-        if !self.include.is_empty() {
+        if !self.include.is_empty() || self.tree.get().is_some_and(|tree| !tree.keys.is_empty()) {
             bytes += self.include.len() * std::mem::size_of::<usize>()
                 + rows
                     * (std::mem::size_of::<Rect>()
@@ -442,10 +444,12 @@ impl<'a> Probe<'a> {
         else {
             return None;
         };
-        let index = table
-            .gist_indexes
-            .iter()
-            .find(|i| i.partitioned && i.column == *column)?;
+        if op != "<->" {
+            return None;
+        }
+        let index = table.gist_indexes.iter().find(|i| {
+            i.column == *column && (i.partitioned || matches!(left.ty, POINT | spatial::BOX))
+        })?;
         let mut probe = if let Some(condition) = condition {
             let p = Self::resolve(table, condition)?;
             if p.index.column != *column {

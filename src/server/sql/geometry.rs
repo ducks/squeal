@@ -513,6 +513,10 @@ pub(in crate::sql) fn box_compare(op: &str, a: Value, b: Value) -> Result<Value>
     }))
 }
 
+pub(in crate::sql) fn point_value(coords: [f64; 2]) -> Value {
+    Value::Scalar(Kind::Point, point(coords.map(Float8::new)))
+}
+
 pub(in crate::sql) fn box_value([lo, hi]: polygon::Rect) -> Value {
     Value::Scalar(
         Kind::Box,

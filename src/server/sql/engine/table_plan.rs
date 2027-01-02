@@ -496,9 +496,15 @@ impl<'a> Plan<'a> {
                 .window
                 .as_ref()
                 .and_then(|w| w.spatial_key(&query.projections))
+                .or(match query.order.as_slice() {
+                    [(Key::Expression(e), false)] if matches!(e.ty, Type::Float8) => Some(e),
+                    _ => None,
+                })
             {
                 if let Some(probe) = gist::Probe::ordered(table, plan.filters.first().copied(), key)
                 {
+                    plan.covering =
+                        scans.indexonlyscan && probe.can_cover(table, query, count_rows);
                     plan.spatial = Some(probe);
                     plan.spatial_order = Some(key);
                     plan.disabled = false;
@@ -538,6 +544,9 @@ impl<'a> Plan<'a> {
                                 .all(|expr| matches!(expr.kind,Kind::Column(n) if n==column));
                     }
                     plan.bitmap = !scans.indexscan || scans.bitmapscan && probe.is_text();
+                    plan.covering |= !plan.bitmap
+                        && scans.indexonlyscan
+                        && probe.can_cover(table, query, count_rows);
                     plan.spatial = Some(probe);
                     plan.disabled = false;
                     plan.conditions = std::mem::take(&mut plan.filters);
@@ -732,7 +741,7 @@ impl<'a> Plan<'a> {
         self.ordered_unique
     }
     pub(super) fn ordered(&self) -> bool {
-        self.direction.is_some()
+        self.direction.is_some() || self.spatial_order.is_some()
     }
 
     pub(super) fn scan(
@@ -743,7 +752,7 @@ impl<'a> Plan<'a> {
     ) -> Result<()> {
         let rows = &self.table.rows;
         if rows.len()
-            > if self.count_rows || self.window || self.dependent_exists {
+            > if self.count_rows || self.window || self.dependent_exists || self.spatial.is_some() {
                 MAX_TABLE_ROWS
             } else {
                 MAX_ROWS
@@ -873,6 +882,9 @@ impl<'a> Plan<'a> {
         if let Some(probe) = &self.spatial {
             if probe.network_column().is_some() {
                 return probe.network_scan(self.table, self.covering, &mut emit);
+            }
+            if !probe.partitioned() && (self.covering || self.spatial_order.is_some()) {
+                return probe.key_scan(self.table, self.covering, &mut emit);
             }
             return probe.scan(self.table, self.bitmap, &mut emit);
         }
