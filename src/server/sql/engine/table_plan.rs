@@ -250,6 +250,35 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         .chain(hashes)
 }
 
+fn partial_indexes<'a>(
+    table: &'a Table,
+    filter: Option<&'a Bound>,
+) -> impl Iterator<Item = Index<'a>> {
+    table.ordered_indexes.iter().filter_map(move |index| {
+        let &[column] = index.columns.as_ref() else {
+            return None;
+        };
+        if index.expressions.is_some()
+            || index.order.is_some()
+            || !matches!(
+                table.columns[column].ty,
+                Type::Int2 | Type::Int4 | Type::Int8
+            )
+        {
+            return None;
+        }
+        let sql = index.predicate.as_deref()?;
+        index_predicate::Predicate::compile(Some(sql), &table.columns)
+            .ok()?
+            .implied_by(filter)
+            .then_some(Index {
+                name: &index.name,
+                column,
+                access: Access::Ordinary(index),
+            })
+    })
+}
+
 fn spatial_key(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Parameter(_) | Kind::Literal(_) => true,
@@ -733,7 +762,7 @@ impl<'a> Plan<'a> {
             }
         }
         let mut best = 0;
-        for index in indexes(table) {
+        for index in indexes(table).chain(partial_indexes(table, query.filter.as_ref())) {
             let mut score = 0;
             for term in &plan.filters {
                 if let Some((lo, hi)) = range(term, &index) {
