@@ -687,7 +687,8 @@ impl Session {
             }
         }
         let named = !matches!(path, "" | "\"\"" | "public" | "\"$user\", public");
-        if (named || sql.contains('.'))
+        let catalog_name = matches!(&statement, Statement::Create(n,..) if super::regclass::catalog_oid(&n.name).is_some());
+        if (named || sql.contains('.') || catalog_name)
             && !matches!(
                 statement,
                 Statement::Begin(..)

@@ -1,0 +1,15 @@
+what = "Keep public heap and system catalog identities distinct."
+why = "A LIKE target can have the same name as a catalog."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1303-catalog-shadow"
+status = "complete"
+branch = "feat/catalog-shadow-1303"
+depends_on = ["1301-scoped-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Keep public heap and system catalog identities distinct.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/catalog_shadow.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CATALOG-SHADOW.md"]

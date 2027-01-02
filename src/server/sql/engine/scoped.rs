@@ -116,6 +116,15 @@ impl Scope<'_> {
     }
 
     fn relation(&self, n: &mut RelationName, create: bool) -> Result<bool> {
+        // Catalog names win unqualified lookup. A qualified reference may
+        // instead name the separately stored heap in the public schema.
+        if !create && n.schema.as_deref() == Some("public") {
+            let key = format!("{PREFIX}{:x}:{}", 2200, n.name);
+            if self.catalog.relation_oids.contains_key(&key) {
+                n.name = key;
+                return Ok(true);
+            }
+        }
         if let Some(schema) = n.schema.as_deref() {
             if !custom(schema)
                 || self
@@ -303,6 +312,13 @@ impl Scope<'_> {
             }
             Statement::Create(n, _, _, opts) => {
                 self.relation(n, true)?;
+                if n.public_visible()
+                    && system_catalogs::is_reserved(&n.name)
+                    && (n.schema.is_some() || self.path.contains(&"public"))
+                {
+                    self.check_type_conflict("public", &n.name, true)?;
+                    n.name = format!("{PREFIX}{:x}:{}", 2200, n.name);
+                }
                 for parent in &mut opts.parents {
                     self.relation(parent, false)?;
                 }
