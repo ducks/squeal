@@ -4698,6 +4698,10 @@ fn prepare_select_arm<'a>(
         .order
         .iter()
         .map(|(expr, desc)| {
+            let expr = match &expr.kind {
+                super::parser::ExprKind::ReverseNullOrder(inner) => inner.as_ref(),
+                _ => expr,
+            };
             let key = if let Some(total) =
                 aggregate::bind_aggregate(expr, &columns, &aliases, binding, &mut aggregates)?
             {
@@ -4883,6 +4887,24 @@ fn prepare_select_arm<'a>(
             "0A000",
             "DISTINCT ON with grouping, windows or UNION is unsupported",
         ));
+    }
+    if select
+        .order
+        .iter()
+        .any(|(expr, _)| matches!(expr.kind, super::parser::ExprKind::ReverseNullOrder(_)))
+    {
+        if select.distinct
+            || union_arm
+            || window.is_some()
+            || !group_by.is_empty()
+            || !aggregates.is_empty()
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "nondefault NULLS ordering requires a simple SELECT",
+            ));
+        }
+        order = super::order::place_nulls(order, &select.order, &projections)?;
     }
     let xip = snapshot_projection(
         &mut projections,

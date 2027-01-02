@@ -44,6 +44,39 @@ pub enum Key {
     Expression(Bound),
 }
 
+// Use a boolean key ahead of a plain column so ordinary sort and limit
+// processing share the requested null placement. Never evaluate a volatile
+// expression twice or treat an ordered index as satisfying this extra key.
+pub(super) fn place_nulls(
+    keys: Vec<(Key, bool)>,
+    syntax: &[(Expr, bool)],
+    projections: &[Bound],
+) -> Result<Vec<(Key, bool)>> {
+    let mut placed = Vec::with_capacity(keys.len());
+    for ((key, desc), (expr, _)) in keys.into_iter().zip(syntax) {
+        if matches!(expr.kind, ExprKind::ReverseNullOrder(_)) {
+            let bound = match &key {
+                Key::Output(i) => &projections[*i],
+                Key::Expression(e) => e,
+            };
+            if !matches!(bound.kind, bind::Kind::Column(_)) || bound.ty == Type::Record {
+                return Err(
+                    SqlError::new("0A000", "nondefault NULLS ordering requires a column")
+                        .at(expr.position),
+                );
+            }
+            let is_null = Bound {
+                kind: bind::Kind::Is(Box::new(bound.clone()), None, false),
+                ty: Type::Bool,
+                label: "?column?".into(),
+            };
+            placed.push((Key::Expression(is_null), !desc));
+        }
+        placed.push((key, desc));
+    }
+    Ok(placed)
+}
+
 pub fn bind(
     expr: &Expr,
     projections: &[Bound],
