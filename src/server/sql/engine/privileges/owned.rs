@@ -180,23 +180,30 @@ impl Catalog {
             CreateIndex(_, table, ..) | Rewrite(table, _) => {
                 self.check_relation_owner(actor, &table.name, "table")?
             }
-            CommentIndex(index, _) | DropIndex(index) => {
-                if let Some((table, _)) = self
-                    .tables
-                    .iter()
-                    .find(|(_, t)| t.index_names().any(|n| n == index.name))
-                {
-                    self.check_relation_owner(actor, table, "index")
-                        .map_err(|e| {
-                            if e.code == "42501" {
-                                SqlError::new(
-                                    "42501",
-                                    format!("must be owner of index {}", index.name),
-                                )
-                            } else {
-                                e
-                            }
-                        })?
+            CommentIndex(..) | DropIndex(..) => {
+                let names = match statement {
+                    CommentIndex(index, _) => std::slice::from_ref(index),
+                    DropIndex(names) => names.as_slice(),
+                    _ => unreachable!(),
+                };
+                for index in names {
+                    if let Some((table, _)) = self
+                        .tables
+                        .iter()
+                        .find(|(_, t)| t.index_names().any(|n| n == index.name))
+                    {
+                        self.check_relation_owner(actor, table, "index")
+                            .map_err(|e| {
+                                if e.code == "42501" {
+                                    SqlError::new(
+                                        "42501",
+                                        format!("must be owner of index {}", index.name),
+                                    )
+                                } else {
+                                    e
+                                }
+                            })?
+                    }
                 }
             }
             Drop(names, _) => {

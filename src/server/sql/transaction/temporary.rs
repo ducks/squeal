@@ -357,7 +357,25 @@ impl Session {
                     return Err(unsupported());
                 }
             }
-            CommentIndex(name, _) | DropIndex(name)
+            DropIndex(names) => {
+                let mut local = 0;
+                for name in names.iter_mut() {
+                    if name.schema.as_deref() == Some("pg_temp")
+                        || name.schema.is_none()
+                            && self
+                                .local_catalog()
+                                .is_some_and(|c| c.has_temp_relation(&name.name))
+                    {
+                        name.schema = None;
+                        local += 1;
+                    }
+                }
+                if local != 0 && local != names.len() {
+                    return Err(unsupported());
+                }
+                return Ok(local != 0);
+            }
+            CommentIndex(name, _)
                 if name.schema.as_deref() == Some("pg_temp")
                     || name.schema.is_none()
                         && self

@@ -1,0 +1,15 @@
+what = "Drop several indexes atomically in one statement."
+why = "Spatial access method tests dispose of alternative indexes together before exercising the one left behind."
+how = "Resolve and owner-check each relation and apply drops on a staged catalog snapshot."
+backup = "Reject mixed temporary and persistent targets and conditional multiple drops outside the supported scope."
+[context]
+id = "804-drop-indexes"
+status = "complete"
+branch = "feat/drop-indexes-804"
+depends_on = ["801-gist-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql"]
+acceptance = ["Verify atomic failure, rollback and catalog cleanup against PostgreSQL.","Run unchanged gist."]
+validation = ["python3 tests/drop_indexes.py","make lint"]
+evidence = ["docs/DROP-INDEXES.md"]
