@@ -1,0 +1,15 @@
+what = "Measure catalog references and conditional drops after earlier DDL in the unchanged schedule."
+why = "Standalone successes need a matching result in schedule order to count."
+how = "Compare verified in-memory reports and record all gains, losses and unmet dependencies."
+backup = "Keep isolated runs and contrib observations separate from core counts."
+[context]
+id = "701-upstream-drops"
+status = "complete"
+branch = "feat/upstream-drops-701"
+depends_on = ["673-upstream-catalog","696-drop-audit","700-runtime-catalog-links"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/test/regress/sql/drop_if_exists.sql","src/test/regress/parallel_schedule"]
+acceptance = ["Compare every qualified file and verify hashes and linked documentation."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["evidence/milestones/701-upstream-drops.json","docs/COMPATIBILITY-REPORTING.md"]

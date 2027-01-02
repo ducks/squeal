@@ -2,6 +2,42 @@
 
 ## In-memory SQL compatibility
 
+At a0888cd9, Squeal passed **125 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 701](../evidence/milestones/701-upstream-drops.json)
+adds drop_if_exists but loses create_operator and replica_identity.
+The complete schedule checks the catalog references after user DDL.
+The [runtime catalog fix](RUNTIME-CATALOG-LINKS.md) removed all six
+foreign key warnings. An unsupported CHECK expression still blocked oidjoins. The [conditional DROP audit](DROP-AUDIT.md)
+also verified the script on fresh databases.
+
+Both engines independently matched all 91 standalone files. Squeal
+passed test_setup on its own. The full schedule had 127 raw matches,
+with collate.icu.utf8 skipped and select_distinct_on blocked by
+create_index. There were 5 direct failures and
+105 blocked files. The separate btree_gin run
+matched 28 of 30 contrib files.
+
+| Changed lines | Milestone 673 | Milestone 701 |
+| --- | ---: | ---: |
+| oidjoins | 6 | 182 |
+| drop_if_exists | 105 | 0 |
+| brin | 95 | 211 |
+| brin_bloom | 8 | 1 |
+| brin_multi | 162 | 245 |
+| stats_import | 0 | 0 |
+| copy | 0 | 0 |
+| insert | 338 | 215 |
+| insert_conflict | 523 | 521 |
+| create_operator | 0 | 4 |
+| replica_identity | 0 | 142 |
+
+Only whole files with satisfied prerequisites count. The local unit
+suite caught a memory budget failure in a portal snapshot on this
+revision. Slice 715 addresses it separately,
+without changing the upstream results.
+
+## Catalog checks after DDL (673)
+
 At 0668bdea, Squeal retained **126 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 673](../evidence/milestones/673-upstream-catalog.json)
 records the release build, commands, hashes and every qualified file.
