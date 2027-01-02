@@ -584,9 +584,9 @@ impl Session {
                 | Statement::ColumnStorage(..)
                 | Statement::StorageOptions(..)
         );
-        let delete = match &statement {
-            Statement::Create(name, _, _, options) if options.delete_on_commit => {
-                Some(name.name.clone())
+        let on_commit = match &statement {
+            Statement::Create(name, _, _, options) => {
+                options.on_commit.map(|action| (name.name.clone(), action))
             }
             _ => None,
         };
@@ -638,7 +638,7 @@ impl Session {
         }
         crate::sql::encoding::check_output(&output, encoding, context)?;
         context.check_timeout()?;
-        working.update_temporary(context.role_oid.unwrap_or(10), delete.as_deref());
+        working.update_temporary(context.role_oid.unwrap_or(10), on_commit);
         if idle {
             working.finish_temporary()?;
         }
