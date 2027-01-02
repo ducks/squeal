@@ -772,6 +772,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/concat_unique.py
 	python3 tests/insert_set_targets.py
 	python3 tests/table_oid_options.py
+	python3 tests/ctas_storage_options.py
 	python3 tests/unique_statistics.py
 	python3 tests/unique_analyze.py
 	python3 tests/division_index.py
