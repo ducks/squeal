@@ -1,0 +1,15 @@
+what = "Allow composite attribute type changes with a default-free domain."
+why = "An explicit DEFAULT NULL carries no stored composite expression."
+how = "Normalize NULL default expressions and guard stored domain columns on type changes."
+backup = "Retain explicit errors for changes requiring stored tuple rewrite."
+[context]
+id = "1364-domain-null"
+status = "complete"
+branch = "feat/domain-null-1364"
+depends_on = ["1357-composite-text"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/domain_null.py","make lint"]
+evidence = ["docs/DOMAIN-NULL.md"]

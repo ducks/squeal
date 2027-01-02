@@ -53,7 +53,7 @@ impl Catalog {
         Ok(())
     }
 
-    fn mutable_composite(&mut self, name: &RelationName, ty: Type) -> Result<u32> {
+    fn mutable_composite(&mut self, name: &RelationName, ty: Type, append: bool) -> Result<u32> {
         let registry = self
             .enums
             .as_mut()
@@ -72,7 +72,7 @@ impl Catalog {
             .hint("Use ALTER ... CASCADE to alter the typed tables too."));
         }
         if registry.definitions.values().any(|definition| {
-            definition.scalar_domain == Some(Type::Composite(id))
+            (definition.scalar_domain == Some(Type::Composite(id)) && (append || !definition.container_checks.is_empty()))
                 || matches!(definition.range, Some(crate::sql::ranges::Definition::Int4Composite(parent, _)) if parent == id)
         }) {
             return Err(SqlError::new("0A000", "cannot extend composite with dependent types"));
@@ -92,7 +92,7 @@ impl Catalog {
         field: &str,
         ty: Type,
     ) -> Result<()> {
-        let id = self.mutable_composite(&name, ty)?;
+        let id = self.mutable_composite(&name, ty, false)?;
         let base = &mut self.enums.as_mut().unwrap().base;
         let fields = base.composites.get_mut(&id).unwrap();
         let pos = fields
@@ -109,7 +109,8 @@ impl Catalog {
             })?;
         for (table_name, table) in &self.tables {
             for col in &table.columns {
-                if col.ty == Type::Composite(id)
+                if col.ty.domain_base() == Type::Composite(id)
+                    || matches!(col.ty, Type::Array(crate::sql::array::Element::Domain(crate::sql::domains::Domain::UserComposite(_,base))) if base == id)
                     || matches!(col.ty, Type::Array(crate::sql::array::Element::Composite(oid, _)) if oid == id)
                 {
                     return Err(SqlError::new(
@@ -142,7 +143,7 @@ impl Catalog {
         field: String,
         ty: Type,
     ) -> Result<()> {
-        let id = self.mutable_composite(&name, ty)?;
+        let id = self.mutable_composite(&name, ty, true)?;
         let fields = self
             .enums
             .as_mut()
