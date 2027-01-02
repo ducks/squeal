@@ -7,6 +7,8 @@ use crate::sql::parser::administration::Foreign;
 #[serde(deny_unknown_fields)]
 pub(super) struct Registry {
     wrappers: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    validators: BTreeSet<String>,
     servers: BTreeMap<String, String>,
     pub(super) tables: BTreeMap<String, Definition>,
 }
@@ -35,7 +37,11 @@ impl Registry {
             .filter_map(|def| def.descriptor.as_deref())
             .map(|t| t.metadata_bytes() + size_of::<Table>())
             .sum::<usize>()
-            + 384 * (self.wrappers.len() + self.servers.len() + self.tables.len())
+            + 384
+                * (self.validators.len()
+                    + self.wrappers.len()
+                    + self.servers.len()
+                    + self.tables.len())
             + self
                 .tables
                 .values()
@@ -44,7 +50,8 @@ impl Registry {
                 .sum::<usize>()
     }
     pub(super) fn validate(&self) -> Result<()> {
-        if self.wrappers.len() > MAX_RELATIONS
+        if !self.validators.is_subset(&self.wrappers)
+            || self.wrappers.len() > MAX_RELATIONS
             || self.servers.len() > MAX_RELATIONS
             || self.wrappers.iter().any(|s| !valid(s))
             || self
@@ -59,7 +66,6 @@ impl Registry {
                 || system_catalogs::is_reserved(name)
                 || scoped::unpack(name).is_some()
                 || !self.servers.contains_key(&def.server)
-                || def.columns.is_empty()
                 || def.columns.len() > MAX_COLUMNS
             {
                 return Err(limit("invalid foreign table descriptor"));
@@ -216,12 +222,17 @@ impl Catalog {
                 .collect::<Vec<_>>()
         };
         match cmd {
-            Wrapper(w) => {
+            Wrapper(w, validated) => {
                 if !self.foreign.wrappers.insert(w.clone()) {
                     return Err(SqlError::new(
                         "42710",
                         format!("foreign-data wrapper \"{w}\" already exists"),
                     ));
+                }
+                // The built-in validator accepts empty option sets. Nonempty
+                // options are rejected by the grammar for every object here.
+                if validated {
+                    self.foreign.validators.insert(w);
                 }
                 Ok("CREATE FOREIGN DATA WRAPPER")
             }
@@ -389,6 +400,7 @@ impl Catalog {
                     self.cascade_server(&s, context, &mut dropped)?;
                 }
                 cascade_notice(dropped, notices);
+                self.foreign.validators.remove(&w);
                 Ok("DROP FOREIGN DATA WRAPPER")
             }
             DropWrapper(w, false) => {
@@ -403,6 +415,7 @@ impl Catalog {
                 if !self.foreign.wrappers.remove(&w) {
                     return Err(missing_wrapper(&w));
                 }
+                self.foreign.validators.remove(&w);
                 Ok("DROP FOREIGN DATA WRAPPER")
             }
         }
@@ -439,7 +452,15 @@ impl Registry {
                 ],
                 wrappers
                     .iter()
-                    .map(|(&k, &id)| vec![I(id), S(k.clone()), I(10), I(0), I(0)])
+                    .map(|(&k, &id)| {
+                        vec![
+                            I(id),
+                            S(k.clone()),
+                            I(10),
+                            I(0),
+                            I(if self.validators.contains(k) { 2316 } else { 0 }),
+                        ]
+                    })
                     .collect(),
             ),
             "pg_foreign_server" => column_catalogs::relation(

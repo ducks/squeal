@@ -895,6 +895,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/invalid_using.py
 	python3 tests/heap_using.py
 	python3 tests/heap_aliases.py
+	python3 tests/foreign_validator.py
 	python3 tests/check_varchar.py
 	python3 tests/foreign_options.py
 	python3 tests/text_statistics.py
