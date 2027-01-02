@@ -101,14 +101,22 @@ impl Catalog {
             .insert(name.into(), (parent.clone(), 0, 0));
         Ok(())
     }
-    fn partition_value(&self, parent: &str, value: Option<&Value>) -> Option<i64> {
-        let Value::Integer(n) = value? else {
-            return None;
+    fn partition_value(&self, parent: &str, value: &Value) -> Result<Option<i64>> {
+        let Value::Integer(n) = value else {
+            return Ok(None);
         };
-        match self.partitions.divisors.get(parent) {
+        if let Some(expr) = self
+            .partitions
+            .range_offsets
+            .get(parent)
+            .and_then(|expressions| expressions.get(&0))
+        {
+            return expr.evaluate(*n).map(Some);
+        }
+        Ok(match self.partitions.divisors.get(parent) {
             Some(&d) => n.checked_rem(i64::from(d)),
             None => Some(*n),
-        }
+        })
     }
 
     fn text_value(&self, parent: &str, value: &Value) -> Option<String> {
@@ -211,7 +219,7 @@ impl Catalog {
         self.check_text_bounds(name, parent, &bounds)?;
         if let Some(default) = self.default_child(parent) {
             if self.default_matches(parent, default, |value| {
-                bounds.contains(&self.text_value(parent, value))
+                Ok(bounds.contains(&self.text_value(parent, value)))
             })? {
                 return Err(SqlError::new(
                     "23514",
@@ -245,13 +253,15 @@ impl Catalog {
         &self,
         parent: &str,
         default: &str,
-        matches: impl Fn(&Value) -> bool,
+        matches: impl Fn(&Value) -> Result<bool>,
     ) -> Result<bool> {
         for name in std::iter::once(default).chain(self.descendants(default)) {
             let table = &self.tables[name];
             let slot = self.scalar_slot(parent, table)?;
-            if table.rows.iter().any(|r| matches(&r[slot])) {
-                return Ok(true);
+            for row in &table.rows {
+                if matches(&row[slot])? {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)
@@ -302,7 +312,7 @@ impl Catalog {
                         self.text_child(parent, value)
                             .is_some_and(|n| n == bound.child)
                     } else {
-                        let key = self.partition_value(parent, Some(value));
+                        let key = self.partition_value(parent, value)?;
                         if self.partitions.defaults.contains(bound.child) {
                             !self.partitions.children.values().any(|(p, lo, hi)| {
                                 p == parent && key.is_some_and(|n| (*lo..*hi).contains(&n))
@@ -447,8 +457,9 @@ impl Catalog {
         self.check_range(name, parent, lower, upper)?;
         if let Some(default) = self.default_child(parent) {
             if self.default_matches(parent, default, |value| {
-                self.partition_value(parent, Some(value))
-                    .is_some_and(|n| (lower..upper).contains(&n))
+                Ok(self
+                    .partition_value(parent, value)?
+                    .is_some_and(|n| (lower..upper).contains(&n)))
             })? {
                 return Err(SqlError::new(
                     "23514",
@@ -573,26 +584,27 @@ impl Catalog {
             } else {
                 let key = key.expect("scalar partition key");
                 if self.partitions.text_keys.contains_key(parent) {
-                    self.text_child(parent, &row[key])
+                    self.text_child(parent, &row[key]).ok_or_else(|| {
+                        let value = self.text_value(parent, &row[key]).map(Value::Text);
+                        self.missing_partition(parent, &[value.unwrap_or(Value::Null)])
+                    })?
                 } else {
-                    match self.partition_value(parent, row.get(key)) {
-                        Some(n) => routes
-                            .range(..=n)
-                            .next_back()
-                            .and_then(|(_, (end, name))| (n < *end).then_some(*name)),
-                        _ => None,
-                    }
-                    .or_else(|| self.default_child(parent))
+                    let value = self.partition_value(parent, &row[key])?;
+                    value
+                        .and_then(|n| {
+                            routes
+                                .range(..=n)
+                                .next_back()
+                                .and_then(|(_, (end, name))| (n < *end).then_some(*name))
+                        })
+                        .or_else(|| self.default_child(parent))
+                        .ok_or_else(|| {
+                            self.missing_partition(
+                                parent,
+                                &[value.map_or(Value::Null, Value::Integer)],
+                            )
+                        })?
                 }
-                .ok_or_else(|| {
-                    let value = if self.partitions.text_keys.contains_key(parent) {
-                        self.text_value(parent, &row[key]).map(Value::Text)
-                    } else {
-                        self.partition_value(parent, row.get(key))
-                            .map(Value::Integer)
-                    };
-                    self.missing_partition(parent, &[value.unwrap_or(Value::Null)])
-                })?
             };
             let leaf = &self.tables[name];
             let mut row = if leaf.inherited_slots.is_empty() {

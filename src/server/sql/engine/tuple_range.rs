@@ -321,8 +321,19 @@ impl Catalog {
     }
 
     pub(super) fn validate_tuple_metadata(&self) -> Result<()> {
-        for parent in self.partitions.range_offsets.keys() {
-            self.tuple_key(parent)?;
+        for (parent, expressions) in &self.partitions.range_offsets {
+            if self.partitions.lists.contains(parent) {
+                let slot = self.range_key(parent)?;
+                if expressions.len() != 1
+                    || !expressions.contains_key(&0)
+                    || self.partitions.divisors.contains_key(parent)
+                    || self.tables[parent].columns[slot].ty != Type::Int4
+                {
+                    return Err(SqlError::new("0A000", "invalid integer LIST expression"));
+                }
+            } else {
+                self.tuple_key(parent)?;
+            }
         }
         for name in self.partitions.tuple_bounds.keys() {
             if self.partitions.defaults.contains(name)
