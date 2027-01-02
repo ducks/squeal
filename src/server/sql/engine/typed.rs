@@ -69,7 +69,6 @@ impl Catalog {
                 || self.temporary.is_some()
                 || self.materialized(&name)
                 || self.partitioned(&name)
-                || !table.parents.is_empty()
                 || table.columns.is_empty()
                 || table
                     .columns

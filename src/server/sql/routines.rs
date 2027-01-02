@@ -1319,7 +1319,11 @@ fn bind_resolved<'a>(
             return false;
         };
         context.enums.is_some_and(|r| {
-            r.base.tables.get(&arg.label) == Some(&id)
+            (r.base.tables.get(&arg.label) == Some(&id)
+                || r.base
+                    .row_types
+                    .get(&arg.label)
+                    .is_some_and(|&(_, ty)| ty == id))
                 && r.base.composites.get(&id).is_some_and(|descriptor| {
                     fields
                         .iter()
@@ -1615,7 +1619,7 @@ impl Call {
             return super::base::invoke(&definition.body, sql, values, context);
         }
         if sql.module.is_some() {
-            return super::regress_module::invoke(&definition.body, values, context);
+            return super::regress_module::invoke(&definition.body, sql, values, context);
         }
         let registry = context.routines.ok_or_else(missing)?;
         if let Some(program) = registry.portals.get().and_then(|p| p.get(&self.oid)) {

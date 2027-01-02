@@ -473,7 +473,7 @@ impl Catalog {
         }
         let mut candidate = self.clone();
         let mut sql = sql;
-        if let Some(signature) = sql.as_mut().filter(|s| s.procedure) {
+        if let Some(signature) = sql.as_mut().filter(|s| s.procedure || s.module.is_some()) {
             candidate.bind_row_types(signature)?;
         }
         let oid = match old {

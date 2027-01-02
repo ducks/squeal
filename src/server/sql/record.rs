@@ -57,6 +57,8 @@ pub(super) fn composite_field(ty: Type) -> bool {
             | Type::Int4
             | Type::Int8
             | Type::Text
+            | Type::Name
+            | Type::Scalar(super::discovery::Kind::Point)
             | Type::Varchar(_)
             | Type::Bool
             | Type::Date
