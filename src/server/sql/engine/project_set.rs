@@ -156,6 +156,9 @@ pub(super) fn explain(
     {
         return Ok(None);
     }
+    if let Some(out) = constant_order(query, function, context)? {
+        return Ok(Some(out));
+    }
     let ordered = Ordered::build(query, context.scans);
 
     let lower = match &query.plans[..] {
@@ -576,5 +579,67 @@ fn explain_empty(query: &PreparedSelect<'_>, context: EvaluationContext) -> Resu
         0
     }else{return Ok(None)};
     detail(&mut lines, depth, "One-Time Filter", "false");
+    Ok(Some(explain::output(lines)))
+}
+
+fn constant_order(
+    query: &PreparedSelect<'_>,
+    function: &table_function::Plan,
+    context: EvaluationContext,
+) -> Result<Option<Output>> {
+    use crate::sql::regclass::quote;
+    use explain::{detail, node, unsupported};
+    let [source, _] = query.plans.as_slice() else {
+        return Ok(None);
+    };
+    let SourceKind::Table(_, name) = &source.kind else {
+        return Ok(None);
+    };
+    if query.order.is_empty()
+        || !query.group_by.is_empty()
+        || !query.aggregates.is_empty()
+        || query.having.is_some()
+        || query.offset.is_some()
+        || query.count.is_some()
+        || query.window.is_some()
+        || !query.order.iter().all(|(key, _)| {
+            let e = match key {
+                Key::Output(i) => &query.projections[*i],
+                Key::Expression(e) => e,
+            };
+            matches!(e.kind, Kind::Literal(_))
+        })
+    {
+        return Ok(None);
+    }
+    let targets = series_targets(function, query, None, context)?;
+    let rendered = query
+        .projections
+        .iter()
+        .map(|expr| match expr.kind {
+            Kind::Column(slot) if slot >= source.columns.len() => targets
+                .get(slot - source.columns.len())
+                .cloned()
+                .ok_or_else(unsupported),
+            Kind::Literal(Value::Text(ref value)) if expr.ty == Type::Unknown => {
+                Ok(format!("'{}'::text", value.replace("'", "''")))
+            }
+            _ => explain::typed_expression(expr, &query.plans, false, context),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let columns = source
+        .columns
+        .iter()
+        .map(|c| quote(&c.name))
+        .collect::<Vec<_>>();
+    let mut lines = Vec::new();
+    node(&mut lines, 0, "ProjectSet");
+    detail(&mut lines, 0, "Output", &rendered.join(", "));
+    node(
+        &mut lines,
+        1,
+        &format!("Seq Scan on public.{}", quote(name)),
+    );
+    detail(&mut lines, 1, "Output", &columns.join(", "));
     Ok(Some(explain::output(lines)))
 }
