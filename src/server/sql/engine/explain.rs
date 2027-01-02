@@ -438,6 +438,20 @@ pub(super) fn typed_expression(
         Kind::Literal(Value::Integer(n)) if matches!(expr.ty, Type::Int2 | Type::Int8) => {
             partition_constraint::integer(*n, expr.ty)
         }
+        Kind::Cast(inner, _)
+            if matches!(expr.ty, Type::Float4 | Type::Float8)
+                && matches!(
+                    inner.kind,
+                    Kind::Literal(Value::Integer(_) | Value::Numeric(_))
+                ) =>
+        {
+            let literal = Bound {
+                ty: expr.ty,
+                kind: Kind::Literal(bind::evaluate(expr, &[], &[], context)?),
+                label: String::new(),
+            };
+            typed_expression(&literal, sources, qualify, context)?
+        }
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
             let name = &context

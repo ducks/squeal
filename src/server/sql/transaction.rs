@@ -2166,9 +2166,14 @@ impl Session {
             }
             return Ok((output, None));
         }
+        if let Statement::Explain(select, true, parser::ExplainMode::Plan) = &statement
+            && let Some(projection) = sequence_projection::Projection::bind(select)
+        {
+            return Box::pin(self.project_sequence(projection, true, failure)).await;
+        }
         if let Statement::Select(select) = &statement {
             if let Some(projection) = sequence_projection::Projection::bind(select) {
-                return Box::pin(self.project_sequence(projection, failure)).await;
+                return Box::pin(self.project_sequence(projection, false, failure)).await;
             }
             if let Some(out) = Box::pin(self.lateral_stats(select, failure)).await? {
                 return Ok((out, None));

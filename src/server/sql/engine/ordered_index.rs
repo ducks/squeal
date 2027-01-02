@@ -4,8 +4,11 @@ use crate::sql::clock_types::INTERVAL;
 use std::cmp::Ordering;
 use std::sync::{Arc, OnceLock};
 
+pub(super) type Pair = (Option<i32>, Option<i32>);
+
 #[derive(Clone)]
 enum Directory {
+    Pairs(Box<[Pair]>),
     Integers(Vec<(i64, usize)>),
     // Preserve the stored fields, even when different representations compare equal.
     Intervals(Box<[Option<Box<str>>]>),
@@ -221,12 +224,46 @@ impl Definition {
             )
     }
 
+    fn pair_key(&self, columns: &[Column]) -> bool {
+        self.columns.len() == 2
+            && self.expressions.is_none()
+            && self.predicate.is_none()
+            && self.order.is_none()
+            && self
+                .columns
+                .iter()
+                .all(|&i| matches!(columns[i].ty, Type::Int2 | Type::Int4))
+    }
+
+    pub(super) fn pairs(&self) -> Option<&[Pair]> {
+        match self.directory.get()?.as_ref() {
+            Directory::Pairs(keys) => Some(keys),
+            _ => None,
+        }
+    }
+
     fn index_keys(
         &self,
         rows: &[Vec<Value>],
         columns: &[Column],
         reserved: usize,
     ) -> Arc<Directory> {
+        if self.pair_key(columns) {
+            let key = |v: &Value| match v {
+                Value::Null => None,
+                Value::Integer(n) => Some(*n as i32),
+                _ => unreachable!("validated integer key"),
+            };
+            let keys = self
+                .positions
+                .iter()
+                .map(|&pos| {
+                    let row = &rows[pos];
+                    (key(&row[self.columns[0]]), key(&row[self.columns[1]]))
+                })
+                .collect();
+            return Arc::new(Directory::Pairs(keys));
+        }
         let mut groups = Vec::new();
         if self.simple_key() || self.integer_key(columns) {
             let column = self.columns[0];
@@ -293,6 +330,7 @@ impl Definition {
 
     fn directory_bytes(&self) -> usize {
         match self.directory.get().map(Arc::as_ref) {
+            Some(Directory::Pairs(keys)) => std::mem::size_of_val(keys.as_ref()),
             Some(Directory::Integers(g)) => g.capacity() * std::mem::size_of::<(i64, usize)>(),
             Some(Directory::Intervals(keys)) => {
                 std::mem::size_of_val(keys.as_ref())
@@ -532,7 +570,7 @@ impl Definition {
         self.positions = positions;
         let reserved = self.directory.take().map_or(0, |dir| match dir.as_ref() {
             Directory::Integers(g) => g.capacity(),
-            Directory::Intervals(_) => 0,
+            Directory::Intervals(_) | Directory::Pairs(_) => 0,
         });
         self.directory = OnceLock::from(self.index_keys(&table.rows, &table.columns, reserved));
         self.refresh_payloads(&table.rows);
@@ -961,6 +999,11 @@ pub(super) fn stage(
                         .checked_sub(bytes)
                         .ok_or_else(|| limit("btree key directory budget exceeded"))?;
                 }
+            }
+            if index.pair_key(&table.columns) {
+                *available = available
+                    .checked_sub(positions.len() * std::mem::size_of::<Pair>())
+                    .ok_or_else(|| limit("btree key directory budget exceeded"))?;
             }
             if index.integer_key(&table.columns) {
                 // Each incoming row can add at most one distinct key.

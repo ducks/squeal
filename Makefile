@@ -420,6 +420,9 @@ test-numeric-ranges:
 	python3 tests/ordered_project_set.py
 	python3 tests/explain_project_set.py
 	python3 tests/sequence_projection.py
+	python3 tests/explain_sequence_projection.py
+	python3 tests/explain_floating_casts.py
+	python3 tests/ordered_sum.py
 	python3 tests/btree_analyze.py
 	python3 tests/scan_filter_order.py
 	python3 tests/values_subqueries.py
