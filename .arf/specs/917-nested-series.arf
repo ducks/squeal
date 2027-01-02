@@ -1,0 +1,15 @@
+what = "Expand nested series targets in two layers."
+why = "Inner set values and independent sets advance in lockstep before outer calls."
+how = "Bind inner expressions using private slots and a preceding set source."
+backup = "Keep deeper nesting explicitly unsupported."
+[context]
+id = "917-nested-series"
+status = "complete"
+branch = "feat/nested-series-917"
+depends_on = ["916-explain-series-expressions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/executor/nodeProjectSet.c"]
+acceptance = ["Compare repeated, mixed and independent nested series outputs.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/nested_series.py","make lint"]
+evidence = ["docs/NESTED-SERIES.md"]

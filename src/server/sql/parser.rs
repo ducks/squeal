@@ -4908,7 +4908,9 @@ impl Parser<'_> {
             ] = items.as_mut_slice()
             {
                 let table_function = TableFunction::single_column(name);
-                if name == "generate_series" || table_function.is_some() {
+                if (name == "generate_series" || table_function.is_some())
+                    && !args.iter().any(set_target)
+                {
                     let args = std::mem::take(args);
                     sources.push(if let Some(function) = table_function {
                         Source::TableFunction(function, args, name.clone(), Vec::new())
@@ -11382,4 +11384,8 @@ impl Select {
             && self.limit.is_none()
             && self.offset.is_none()
     }
+}
+
+pub(super) fn set_target(e: &Expr) -> bool {
+    matches!(&e.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"generate_series"|"unnest"))
 }

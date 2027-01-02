@@ -1,5 +1,6 @@
 //! ORDER BY on an input column can precede target-list expansion.
 use super::*;
+use crate::sql::parser;
 use crate::sql::{order::Key, settings::ScanSettings};
 
 pub(super) struct Ordered<'a> {
@@ -279,13 +280,20 @@ pub(super) fn explain(
 // while allowing the scalar binder to refer to a target by its ordinal.
 const TARGET: &str = "\0project_set";
 
+pub(super) fn nested(expr: &Expr) -> bool {
+    parser::set_target(expr)
+        && matches!(&expr.kind,parser::ExprKind::Call(_,args) if args.iter().any(parser::set_target))
+}
+
 pub(super) fn bind_targets(
+    lower: bool,
     items: &mut [Item],
     order: &mut [(Expr, bool)],
     columns: &mut Vec<Column>,
     aliases: &BTreeMap<String, String>,
     binding: BindingContext,
 ) -> Result<Vec<Vec<Bound>>> {
+    let qualifier = if lower { "\0project_set_lower" } else { TARGET };
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     let mut bind = |e: &mut Expr| -> Result<()> {
@@ -314,13 +322,13 @@ pub(super) fn bind_targets(
             .unwrap_or_else(|| {
                 inputs.push(args);
                 outputs.push(Column {
-                    qualifier: Some(TARGET.into()),
+                    qualifier: Some(qualifier.into()),
                     name: name.clone(),
                     ty,
                 });
                 outputs.len() - 1
             });
-        e.kind = ExprKind::Attribute(TARGET.into(), slot, ty);
+        e.kind = ExprKind::Attribute(qualifier.into(), slot, ty);
         Ok(())
     };
     fn visit(
@@ -346,7 +354,16 @@ pub(super) fn bind_targets(
     }
     for item in items {
         if let Item::Expr(expr, _) = item {
-            visit(expr, 0, &mut bind)?;
+            if lower && nested(expr) {
+                let parser::ExprKind::Call(_, args) = &mut expr.kind else {
+                    unreachable!()
+                };
+                for arg in args {
+                    visit(arg, 0, &mut bind)?;
+                }
+            } else {
+                visit(expr, 0, &mut bind)?;
+            }
         }
     }
     for (expr, _) in order {
