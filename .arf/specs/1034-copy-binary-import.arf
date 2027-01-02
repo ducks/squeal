@@ -1,0 +1,15 @@
+what = "Import bounded binary COPY files into persistent and temporary tables."
+why = "Typed scratch exports need a compatible reader for round trips."
+how = "Validate header, widths, lengths and trailer before applying typed field conversion and existing COPY constraints."
+backup = "Reject unsupported types and invalid binary framing explicitly."
+[context]
+id = "1034-copy-binary-import"
+status = "complete"
+branch = "feat/copy-binary-import-1034"
+depends_on = ["1033-copy-binary-export"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/commands/copyfromparse.c"]
+acceptance = ["Compare PostgreSQL file round trips, nulls, rollback and malformed input atomicity.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/copy_binary_import.py","make lint"]
+evidence = ["docs/COPY-BINARY-IMPORT.md"]

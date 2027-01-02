@@ -1446,6 +1446,10 @@ impl PreparedInsert {
             .map(|index| self.schema[*index].0.as_str())
     }
 
+    pub(in super::super) fn copy_types(&self) -> Vec<Type> {
+        self.indexes.iter().map(|&i| self.schema[i].1).collect()
+    }
+
     pub(in super::super) fn copy_width(&self) -> usize {
         self.indexes.len()
     }

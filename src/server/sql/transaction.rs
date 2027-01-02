@@ -1675,6 +1675,7 @@ impl Session {
             options.header,
             options.dialect,
         );
+        input.binary = options.binary;
         input.temporary = temporary;
         Ok(Some(input))
     }
