@@ -894,8 +894,14 @@ mod tests {
         run("CREATE FUNCTION routines.guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$", &mut catalog).unwrap();
         let oid = catalog.function_oid("routines", "guard", &[]).unwrap();
         let invoke = |c: &Catalog| {
-            c.routines
-                .invoke(oid, &[], &[], EvaluationContext::default(), "INSERT", false)
+            c.routines.invoke(
+                oid,
+                &[],
+                &mut [],
+                EvaluationContext::default(),
+                "INSERT",
+                false,
+            )
         };
         assert_eq!(
             invoke(&catalog).unwrap(),
@@ -935,7 +941,14 @@ mod tests {
         assert_eq!(
             restored
                 .routines
-                .invoke(oid, &[], &[], EvaluationContext::default(), "INSERT", false)
+                .invoke(
+                    oid,
+                    &[],
+                    &mut [],
+                    EvaluationContext::default(),
+                    "INSERT",
+                    false
+                )
                 .unwrap_err()
                 .code,
             "42601"

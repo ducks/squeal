@@ -292,7 +292,7 @@ pub(super) struct Update<'a> {
 pub(super) fn retain(
     catalog: &Catalog,
     table: &Table,
-    row: &[Value],
+    row: &mut [Value],
     context: EvaluationContext<'_>,
     updated: Option<Update<'_>>,
     operation: &str,

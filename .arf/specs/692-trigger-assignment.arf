@@ -1,0 +1,15 @@
+what = "Apply PL/pgSQL NEW field assignments before row insertion."
+why = "PostgreSQL insert.sql exercises rerouting failures and inherited checks after a BEFORE trigger changes the tuple."
+how = "Bind scalar assignments against the current row, preserve changes between triggers, recheck partition constraints on modified leaves."
+backup = "Reject unsupported field types and operations explicitly."
+[context]
+id = "692-trigger-assignment"
+status = "complete"
+branch = "feat/trigger-assignment-692"
+depends_on = ["691-partition-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/pl/plpgsql/src/pl_exec.c"]
+acceptance = ["Compare field assignments, trigger order, constraints and restart against PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/trigger_assignment.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/TRIGGER-ASSIGNMENT.md"]

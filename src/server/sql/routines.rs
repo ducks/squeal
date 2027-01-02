@@ -414,7 +414,7 @@ impl Registry {
         &self,
         oid: u32,
         columns: &[super::Column],
-        row: &[Value],
+        row: &mut [Value],
         context: EvaluationContext<'_>,
         operation: &str,
         after: bool,

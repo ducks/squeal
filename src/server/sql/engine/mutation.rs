@@ -522,7 +522,7 @@ impl Mutation {
                 changed = triggers::retain(
                     catalog,
                     target,
-                    &new,
+                    &mut new,
                     context,
                     Some(triggers::Update { old, assignments }),
                     "UPDATE",
@@ -551,8 +551,16 @@ impl Mutation {
                     replacement = Some(new);
                 }
             }
-            if input.is_some() && self.assignments.is_none() {
-                changed = triggers::retain(catalog, target, old, context, None, "DELETE", false)?;
+            if input.is_some() && self.assignments.is_none() && !target.triggers.is_empty() {
+                changed = triggers::retain(
+                    catalog,
+                    target,
+                    &mut old.to_vec(),
+                    context,
+                    None,
+                    "DELETE",
+                    false,
+                )?;
             }
             let row = replacement.as_deref().unwrap_or(old);
             if let Some(input) = input.filter(|_| changed) {
@@ -626,7 +634,7 @@ impl Mutation {
         };
         if count > 0 {
             delete::check_references(catalog, name, &rows, deleting)?;
-            for row in &after_rows {
+            for row in &mut after_rows {
                 triggers::retain(catalog, target, row, context, None, command, true)?;
             }
             drop(plans);

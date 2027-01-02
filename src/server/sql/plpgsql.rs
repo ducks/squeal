@@ -32,6 +32,7 @@ pub(super) enum Instruction {
         json_field: Option<String>,
     },
     Repack(Expr),
+    Assign(String, Expr),
     Null,
     Block(Vec<Instruction>),
     If {
@@ -58,13 +59,13 @@ impl Program {
         row: &[Value],
         context: EvaluationContext<'_>,
     ) -> Result<Action> {
-        self.invoke_event(columns, row, context, "INSERT", false)
+        self.invoke_event(columns, &mut row.to_vec(), context, "INSERT", false)
     }
 
     pub(super) fn invoke_event(
         &self,
         columns: &[Column],
-        row: &[Value],
+        row: &mut [Value],
         context: EvaluationContext<'_>,
         operation: &str,
         after: bool,
@@ -92,7 +93,13 @@ impl Program {
             });
             values.push(Value::Text(value.into()));
         }
-        self.run(&mut columns, &mut values, context, None)
+        let action = self.run(&mut columns, &mut values, context, None)?;
+        if !after && action == Action::Keep {
+            for (field, value) in row.iter_mut().zip(values) {
+                *field = value;
+            }
+        }
+        Ok(action)
     }
 
     pub(super) fn invoke_truncate(
@@ -341,6 +348,33 @@ fn execute(
             }
             Instruction::Return(action) => Some(*action),
             Instruction::Raise(message) => return Err(SqlError::new("P0001", message)),
+            Instruction::Assign(name, expr) => {
+                let width = columns.iter().take_while(|c| c.qualifier.is_some()).count();
+                if !matches!(row.get(width..width+2),Some([Value::Text(op),Value::Text(timing)]) if op=="INSERT"&&timing=="BEFORE")
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "NEW field assignment requires a BEFORE INSERT trigger",
+                    ));
+                }
+                let i = columns[..width]
+                    .iter()
+                    .position(|c| c.name == *name)
+                    .ok_or_else(|| {
+                        SqlError::new("42703", format!(r#"record "new" has no field "{name}""#))
+                    })?;
+                let ty = columns[i].ty;
+                if !scalar(ty) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported trigger assignment type",
+                    ));
+                }
+                let bound = bind::bind_with_context(expr, columns, context.into())?;
+                let bound = bind::coerce_with_context(bound, ty, context.into())?;
+                row[i] = bind::evaluate(&bound, row, &[], context)?;
+                None
+            }
             Instruction::Repack(expr) => {
                 let bound = bind::bind_with_context(expr, columns, context.into())?;
                 if bound.ty != Type::Record {

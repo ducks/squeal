@@ -520,6 +520,7 @@ impl Catalog {
             })
             .collect::<BTreeMap<_, _>>();
         let mut plans = BTreeMap::new();
+        let mut triggered_bytes = 0;
         let mut batches = BTreeMap::<&String, Vec<Vec<Value>>>::new();
         for row in rows {
             let name = if let Some(hash) = &hash {
@@ -554,7 +555,7 @@ impl Catalog {
                 })?
             };
             let leaf = &self.tables[name];
-            let row = if leaf.inherited_slots.is_empty() {
+            let mut row = if leaf.inherited_slots.is_empty() {
                 row
             } else {
                 let mut physical = vec![Value::Null; row.len()];
@@ -570,7 +571,7 @@ impl Catalog {
                         "partition triggers require a leaf BEFORE INSERT without RETURNING",
                     ));
                 }
-                if !triggers::retain(self, leaf, &row, context, None, "INSERT", false)? {
+                if !triggers::retain(self, leaf, &mut row, context, None, "INSERT", false)? {
                     continue;
                 }
             }
@@ -595,6 +596,14 @@ impl Catalog {
                     checks::enforce(plan, &row, name).err()
                 } else {
                     None
+                };
+                let violation = if violation.is_none() && !leaf.triggers.is_empty() {
+                    for value in &row {
+                        triggered_bytes = write::catalog_budget(triggered_bytes, value.bytes())?;
+                    }
+                    self.check_partition_leaf(name, &row).err()
+                } else {
+                    violation
                 };
                 if let Some(error) = violation {
                     if !matches!(error.code, "23514" | "23502") {
