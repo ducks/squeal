@@ -86,7 +86,13 @@ fn priority(idx: &ordered_index::Definition, term: &Bound) -> (usize, bool) {
     let Kind::Column(col) = left.kind else {
         unreachable!()
     };
-    (idx.columns.iter().position(|&c| c == col).unwrap(), true)
+    // Ordinary clauses keep restriction order. Equivalence-derived
+    // equalities are appended after restrictions on the same key.
+    let equality = matches!(&term.kind,Kind::Binary(op,_,_) if op=="=");
+    (
+        idx.columns.iter().position(|&c| c == col).unwrap(),
+        equality,
+    )
 }
 
 fn comparison(key: &ordered_index::Definition, term: &Bound) -> bool {

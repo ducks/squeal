@@ -26,6 +26,8 @@ def observe(port, restart=False):
         check("SET enable_bitmapscan=off")
         for sql in ["SELECT k,n FROM samples WHERE k IN (1,3) AND n>1",
                     "SELECT k,n FROM samples WHERE k IN (3,1) AND n=3 ORDER BY k DESC,n DESC",
+                    "SELECT k,n FROM samples WHERE k>=1 AND (k,n)<(3,2) ORDER BY k,n",
+                    "SELECT k,n FROM samples WHERE (k,n)<=(3,2) AND k>=1 ORDER BY k DESC,n DESC",
                     "SELECT DISTINCT k FROM samples WHERE k IN (1,2,3)",
                     "SELECT DISTINCT k FROM samples WHERE k IN (1,2,3) ORDER BY k DESC",
                     "SELECT proname,proargtypes,pronamespace FROM pg_proc "
