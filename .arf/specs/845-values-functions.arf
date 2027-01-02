@@ -1,0 +1,15 @@
+what = "Support one-argument SQL SETOF integer functions backed by VALUES."
+why = "A set-producing projection must emit and sort actual rows from the function body."
+how = "Compile bounded integer expressions with a typed parameter and bind the function as a set source."
+backup = "Reject unsupported body forms and ambiguous overloads. Honor strict null behavior."
+[context]
+id = "845-values-functions"
+status = "complete"
+branch = "feat/values-functions-845"
+depends_on = ["844-partition-leaf-scan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/executor/execSRF.c"]
+acceptance = ["Compare SELECT, FROM, order, limit, negative inputs, strictness and restart.","Rerun unchanged upstream select."]
+validation = ["python3 tests/values_functions.py","make lint"]
+evidence = ["docs/VALUES-FUNCTIONS.md"]

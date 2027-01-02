@@ -4193,6 +4193,7 @@ fn prepare_select_arm<'a>(
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(&catalog.routines);
     binding.database = Some(&catalog.database_name);
+    table_function::expand_integer_target(&mut select, binding);
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
     let mut aliases = BTreeMap::new();
