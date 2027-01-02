@@ -200,12 +200,7 @@ impl Catalog {
                 ));
             }
             if let Some(key) = t.unique_indexes.iter().find(|i| i.name == name) {
-                if !key.matches_key(&key.columns)
-                    || !key.include.is_empty()
-                    || key.nulls_not_distinct
-                    || key.c_collation.is_some()
-                    || key.pattern_keys.is_some()
-                {
+                if !key.simple_partition_key() {
                     return Err(SqlError::new(
                         "0A000",
                         "only simple partition index keys are supported",
