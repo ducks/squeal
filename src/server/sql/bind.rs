@@ -2116,13 +2116,23 @@ fn bind_scalar(
                 if op == "||" && (a.ty.is_bits() || b.ty.is_bits()) {
                     return super::bits::bind(op, vec![a, b], expr.position, context);
                 }
-                if matches!(op.as_str(), "@>" | "<@")
+                let array = if a.ty == Type::Unknown { b.ty } else { a.ty };
+                if matches!(op.as_str(), "@>" | "<@" | "&&")
                     && matches!(
-                        a.ty,
-                        Type::Array(super::array::Element::Scalar(super::discovery::Kind::Tid))
+                        array,
+                        Type::Array(
+                            super::array::Element::Scalar(super::discovery::Kind::Tid)
+                                | super::array::Element::Text
+                                | super::array::Element::Int4
+                                | super::array::Element::Int8
+                        )
                     )
-                    && a.ty == b.ty
+                    && [a.ty, b.ty]
+                        .iter()
+                        .all(|t| *t == Type::Unknown || *t == array)
                 {
+                    a = coerce_with_context(a, array, context)?;
+                    b = coerce_with_context(b, array, context)?;
                     return Ok(Bound {
                         ty: Type::Bool,
                         kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
@@ -4583,7 +4593,7 @@ fn evaluate_scalar(
                     };
                     super::array::append(a, evaluate(b, row, parameters, context)?, element)?
                 }
-                "@>" | "<@" if matches!(types.0, Type::Array(_)) => {
+                "@>" | "<@" | "&&" if matches!(types.0, Type::Array(_)) => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
                         (Value::Array(left), Value::Array(right)) => {
@@ -4593,12 +4603,12 @@ fn evaluate_scalar(
                                 (right, left)
                             };
                             let keys = all.values.iter().collect::<std::collections::BTreeSet<_>>();
-                            Value::Bool(
-                                subset
-                                    .values
-                                    .iter()
-                                    .all(|v| *v != Value::Null && keys.contains(v)),
-                            )
+                            let present = |v: &Value| *v != Value::Null && keys.contains(v);
+                            Value::Bool(if op == "&&" {
+                                subset.values.iter().any(present)
+                            } else {
+                                subset.values.iter().all(present)
+                            })
                         }
                         _ => {
                             return Err(SqlError::new(

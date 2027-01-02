@@ -408,8 +408,8 @@ impl Catalog {
                     &idx.name,
                     if idx.hash { "hash" } else { "gin" },
                     false,
-                    vec![column(idx.column)],
-                    vec![column(idx.column).into()],
+                    idx.columns().map(column).collect(),
+                    idx.columns().map(|i| column(i).into()).collect(),
                     idx.suffix(&column(idx.column)),
                 );
             }

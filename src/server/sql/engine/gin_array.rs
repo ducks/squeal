@@ -14,6 +14,7 @@ enum Key {
     Hash(u32),
     // A thin pointer keeps existing array postings at their original size.
     Lexeme(Box<Word>),
+    Additional(u8, Box<Key>),
     NullElement,
     // Preserve the original array-only encoding for existing stores.
     #[serde(rename = "EmptyArray")]
@@ -30,6 +31,7 @@ impl Key {
     fn bytes(&self) -> usize {
         std::mem::size_of::<Posting>()
             + match self {
+                Self::Additional(_, inner) => inner.bytes(),
                 Self::Scalar(v) => std::mem::size_of::<Value>() + v.bytes(),
                 Self::Lexeme(word) => std::mem::size_of::<Word>() + word.0.len(),
                 _ => 0,
@@ -44,6 +46,8 @@ type Posting = (Key, usize);
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    additional: Vec<usize>,
     // Keep legacy GIN postings byte compatible when the method is absent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) hash: bool,
@@ -67,6 +71,7 @@ struct Proof {
     rows: Arc<()>,
     postings: Weak<Vec<Posting>>,
     column: usize,
+    additional: Vec<usize>,
     equality: Option<i64>,
 }
 
@@ -77,10 +82,10 @@ impl Definition {
         table: &Table,
         gin: Option<&crate::sql::scalar_gin::Installation>,
     ) -> Result<Self> {
-        let &[column] = columns else {
+        let Some((&column, others)) = columns.split_first() else {
             return Err(SqlError::new(
                 "0A000",
-                "posting index requires one supported column",
+                "posting index requires a supported column",
             ));
         };
         Self {
@@ -88,6 +93,7 @@ impl Definition {
             hash: false,
             class: gin.and_then(|g| g.class(table.columns[column].ty)),
             column,
+            additional: others.to_vec(),
             fillfactor: None,
             equality: None,
             buckets: Default::default(),
@@ -121,9 +127,28 @@ impl Definition {
         }
         Ok(())
     }
+    pub(super) fn columns(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(self.column).chain(self.additional.iter().copied())
+    }
     fn check_column(&self, table: &Table) -> Result<()> {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid stored posting index name"));
+        }
+        if !self.additional.is_empty()
+            && (self.hash
+                || self.class.is_some()
+                || self.additional.len() >= 32
+                || !self.columns().all(|i| {
+                    matches!(
+                        table.columns.get(i).map(|c| c.ty),
+                        Some(Type::Array(Element::Int4 | Element::Int8 | Element::Text))
+                    )
+                }))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported multi-column posting index",
+            ));
         }
         let ty = table.columns.get(self.column).map(|c| c.ty);
         if self.class.is_some() {
@@ -175,14 +200,16 @@ impl Definition {
             return Err(limit("hash options on a GIN index"));
         }
         match ty {
-            Some(Type::TsVector | Type::Array(Element::Int4 | Element::Int8)) => Ok(()),
+            Some(Type::TsVector | Type::Array(Element::Int4 | Element::Int8 | Element::Text)) => {
+                Ok(())
+            }
             Some(Type::Int2 | Type::Int4 | Type::Int8) => Err(SqlError::new(
                 "42704",
                 "no default operator class for GIN on an integer",
             )),
             Some(_) => Err(SqlError::new(
                 "0A000",
-                "only integer array and tsvector GIN indexes are supported",
+                "only supported array and tsvector GIN keys may be indexed",
             )),
             None => Err(limit("invalid stored GIN column")),
         }
@@ -191,6 +218,7 @@ impl Definition {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.name.len()
+            + self.additional.len() * 2 * std::mem::size_of::<usize>()
             + self.directory_bytes(self.postings.len())
             + self
                 .postings
@@ -204,6 +232,7 @@ impl Definition {
         if self.validated.get().is_some_and(|proof| {
             proof.scalar == self.class.is_some()
                 && proof.column == self.column
+                && proof.additional == self.additional
                 && proof.equality == self.equality
                 && Arc::ptr_eq(&proof.rows, table.rows.snapshot())
                 && proof.postings.ptr_eq(&Arc::downgrade(&self.postings))
@@ -211,16 +240,7 @@ impl Definition {
             return Ok(());
         }
         let mut budget = MAX_BYTES;
-        if *self.postings
-            != extract(
-                self.column,
-                &table.rows,
-                0,
-                &mut budget,
-                self.equality,
-                self.class.is_some(),
-            )?
-        {
+        if *self.postings != extract(self, &table.rows, 0, &mut budget)? {
             return Err(limit("invalid stored GIN or hash postings"));
         }
         // Arc::make_mut detaches even a unique vector from weak references.
@@ -230,6 +250,7 @@ impl Definition {
                 rows: Arc::clone(table.rows.snapshot()),
                 postings: Arc::downgrade(&self.postings),
                 column: self.column,
+                additional: self.additional.clone(),
                 equality: self.equality,
             })
         });
@@ -271,54 +292,63 @@ fn enum_hash(value: &crate::sql::enums::EnumValue) -> Key {
 }
 
 fn extract(
-    column: usize,
+    index: &Definition,
     rows: &[Vec<Value>],
     offset: usize,
     available: &mut usize,
-    equality: Option<i64>,
-    scalar: bool,
 ) -> Result<Vec<Posting>> {
     let mut postings = Vec::new();
-    for (position, row) in rows.iter().enumerate() {
-        if equality.is_some_and(|n| row.get(column) != Some(&Value::Integer(n))) {
-            continue;
-        }
-        let mut push = |key: Key| -> Result<()> {
-            *available = available
-                .checked_sub(key.bytes())
-                .ok_or_else(|| limit("index posting memory limit exceeded"))?;
-            postings.push((key, position + offset));
-            Ok(())
-        };
-        match row.get(column) {
-            Some(Value::Null) => push(Key::NullItem)?,
-            Some(v) if scalar => push(Key::Scalar(Box::new(v.clone())))?,
-            Some(Value::TsVector(vector)) => {
-                // Canonical vectors already contain one entry per distinct lexeme.
-                let words = vector.lexemes();
-                if words.len() == 0 {
-                    push(Key::EmptyItem)?;
-                }
-                for word in words {
-                    push(Key::lexeme(word))?;
-                }
+    let scalar = index.class.is_some();
+    let equality = index.equality;
+    for (slot, column) in index.columns().enumerate() {
+        for (position, row) in rows.iter().enumerate() {
+            if equality.is_some_and(|n| row.get(column) != Some(&Value::Integer(n))) {
+                continue;
             }
-            Some(Value::Array(array)) if array.values.is_empty() => push(Key::EmptyItem)?,
-            Some(Value::Array(array)) => {
-                let mut keys = BTreeSet::new();
-                for value in &array.values {
-                    keys.insert(match value {
-                        Value::Integer(n) => Key::Integer(*n),
-                        Value::Null => Key::NullElement,
-                        _ => return Err(limit("invalid GIN array element")),
-                    });
+            let mut push = |key: Key| -> Result<()> {
+                // The first attribute retains the on-disk single-column layout.
+                let key = if slot == 0 {
+                    key
+                } else {
+                    Key::Additional(slot as u8, Box::new(key))
+                };
+                *available = available
+                    .checked_sub(key.bytes())
+                    .ok_or_else(|| limit("index posting memory limit exceeded"))?;
+                postings.push((key, position + offset));
+                Ok(())
+            };
+            match row.get(column) {
+                Some(Value::Null) => push(Key::NullItem)?,
+                Some(v) if scalar => push(Key::Scalar(Box::new(v.clone())))?,
+                Some(Value::TsVector(vector)) => {
+                    // Canonical vectors already contain one entry per distinct lexeme.
+                    let words = vector.lexemes();
+                    if words.len() == 0 {
+                        push(Key::EmptyItem)?;
+                    }
+                    for word in words {
+                        push(Key::lexeme(word))?;
+                    }
                 }
-                for key in keys {
-                    push(key)?;
+                Some(Value::Array(array)) if array.values.is_empty() => push(Key::EmptyItem)?,
+                Some(Value::Array(array)) => {
+                    let mut keys = BTreeSet::new();
+                    for value in &array.values {
+                        keys.insert(match value {
+                            Value::Integer(n) => Key::Integer(*n),
+                            Value::Text(s) => Key::lexeme(s),
+                            Value::Null => Key::NullElement,
+                            _ => return Err(limit("invalid GIN array element")),
+                        });
+                    }
+                    for key in keys {
+                        push(key)?;
+                    }
                 }
+                Some(value) => push(hash::key(value).ok_or_else(|| limit("invalid posting row"))?)?,
+                None => return Err(limit("missing posting column")),
             }
-            Some(value) => push(hash::key(value).ok_or_else(|| limit("invalid posting row"))?)?,
-            None => return Err(limit("missing posting column")),
         }
     }
     postings.sort_unstable();
@@ -329,14 +359,7 @@ fn extract(
 pub(super) fn append(table: &mut Table, rows: &[Vec<Value>], mut available: usize) -> Result<()> {
     let mut additions = Vec::with_capacity(table.gin_indexes.len());
     for index in &table.gin_indexes {
-        let entries = extract(
-            index.column,
-            rows,
-            table.rows.len(),
-            &mut available,
-            index.equality,
-            index.class.is_some(),
-        )?;
+        let entries = extract(index, rows, table.rows.len(), &mut available)?;
         let size = index.postings.len();
         let growth = index.directory_bytes(size + entries.len()) - index.directory_bytes(size);
         available = available
@@ -518,4 +541,29 @@ fn posting_proof_requires_identical_rows_entries_and_extraction_options() {
     assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
     Arc::make_mut(&mut restored.postings).clear();
     assert!(restored.validate(table).is_err());
+}
+
+#[test]
+fn array_postings_separate_identical_keys_by_column() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE lists (a text[],b text[])", &mut catalog).unwrap();
+    run(
+        "INSERT INTO lists VALUES ('{same,same}','{same,same}')",
+        &mut catalog,
+    )
+    .unwrap();
+    run("CREATE INDEX ON lists USING gin (a,b)", &mut catalog).unwrap();
+    run("INSERT INTO lists VALUES (NULL,'{}')", &mut catalog).unwrap();
+    let table = catalog.tables.get_mut("lists").unwrap();
+    let index = &mut table.gin_indexes[0];
+    assert_eq!(index.postings.len(), 4);
+    assert!(index.postings.contains(&(Key::lexeme("same"), 0)));
+    assert!(
+        index
+            .postings
+            .contains(&(Key::Additional(1, Box::new(Key::lexeme("same"))), 0))
+    );
+    index.additional[0] = 0;
+    assert!(catalog.validate().is_err());
 }

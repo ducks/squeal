@@ -24,13 +24,8 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
                 .map(|i| t.columns.get(i).cloned())
                 .collect();
         }
-        if let Some(slot) = t
-            .gin_indexes
-            .iter()
-            .find(|i| i.name == name)
-            .map(|i| i.column)
-        {
-            return Some(vec![t.columns.get(slot)?.clone()]);
+        if let Some(index) = t.gin_indexes.iter().find(|i| i.name == name) {
+            return index.columns().map(|i| t.columns.get(i).cloned()).collect();
         }
         let i = t.gist_indexes.iter().find(|i| i.name == name)?;
         if i.range_offset.is_some() {
