@@ -12,6 +12,7 @@ pub(crate) struct LikeClause {
     pub identity: bool,
     pub generated: bool,
     pub compression: bool,
+    pub storage: bool,
 }
 
 impl Parser<'_> {
@@ -32,6 +33,7 @@ impl Parser<'_> {
             identity: false,
             generated: false,
             compression: false,
+            storage: false,
         };
         while self.is("including") || self.is("excluding") {
             let include = self.eat("including");
@@ -50,9 +52,12 @@ impl Parser<'_> {
                 clause.identity = include;
             } else if self.eat("generated") {
                 clause.generated = include;
+            } else if self.eat("storage") {
+                clause.storage = include;
             } else if self.eat("compression") {
                 clause.compression = include;
             } else if self.eat("all") {
+                clause.storage = include;
                 clause.compression = include;
                 clause.identity = include;
                 clause.generated = include;

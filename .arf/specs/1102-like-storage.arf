@@ -1,0 +1,15 @@
+what = "Copy explicit storage strategies from LIKE sources."
+why = "Including STORAGE must preserve how copied attributes are placed."
+how = "Map named policies to the final physical slots after LIKE expansion."
+backup = "Exclude default storage and reject conflicting policies."
+[context]
+id = "1102-like-storage"
+status = "complete"
+branch = "feat/like-storage-1102"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Copy explicit storage strategies from LIKE sources.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/like_storage.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/LIKE-STORAGE.md"]

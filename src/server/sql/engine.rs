@@ -1757,7 +1757,10 @@ pub(super) fn execute_from(
                 std::mem::take(&mut options.like),
                 checks,
                 &mut BTreeMap::new(),
-                &mut options.compression,
+                table_like::Policies {
+                    compression: &mut options.compression,
+                    storage: &mut options.copied_storage,
+                },
                 context.search_path,
             )?;
         }
@@ -2475,6 +2478,7 @@ pub(super) fn execute_from(
             let mut unlogged = false;
             let storage;
             let mut compression = Vec::new();
+            let mut copied_storage = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut local_columns = BTreeSet::new();
@@ -2510,6 +2514,7 @@ pub(super) fn execute_from(
                         unlogged = options.unlogged;
                         storage = options.reloptions;
                         compression = options.compression;
+                        copied_storage = options.copied_storage;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -2518,7 +2523,10 @@ pub(super) fn execute_from(
                             options.like,
                             &mut checks,
                             &mut copied_defaults,
-                            &mut compression,
+                            table_like::Policies {
+                                compression: &mut compression,
+                                storage: &mut copied_storage,
+                            },
                             context.search_path,
                         )?;
                         if !options.parents.is_empty() {
@@ -2983,6 +2991,23 @@ pub(super) fn execute_from(
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
             let (oid, mut options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
+            for (column, strategy) in copied_storage {
+                use super::parser::StorageStrategy;
+                let slot = columns
+                    .iter()
+                    .position(|c| c.name == column)
+                    .ok_or_else(|| limit("missing copied storage column"))?;
+                let opts = options.get_or_insert_with(Default::default);
+                match strategy {
+                    StorageStrategy::External => opts.external.push(slot),
+                    StorageStrategy::Plain => opts.plain.push(slot),
+                    StorageStrategy::Main => opts.main_slots.push(slot),
+                    StorageStrategy::Extended => (),
+                    StorageStrategy::Compression(..) => {
+                        return Err(limit("invalid copied storage strategy"));
+                    }
+                }
+            }
             for (column, method) in compression {
                 let slot = columns
                     .iter()

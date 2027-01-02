@@ -680,6 +680,7 @@ pub enum OnCommit {
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub compression: Vec<(String, String)>,
+    pub copied_storage: Vec<(String, StorageStrategy)>,
     pub tuple_bound: Option<TupleBound>,
     pub range_offsets: std::collections::BTreeMap<usize, PartitionExpression>,
     pub keys: Vec<TableKey>,
