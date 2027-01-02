@@ -1,3 +1,4 @@
+mod spelling;
 use super::*;
 use crate::sql::SearchPath;
 
@@ -65,6 +66,9 @@ fn check(template: i64, options: &[(String, String)]) -> Result<()> {
             "22023",
             "Ispell dictionary requires DictFile and AffFile",
         ));
+    }
+    if template == 3733 {
+        spelling::lookup(options)?;
     }
     Ok(())
 }
@@ -227,6 +231,16 @@ impl currtid::Resolver<'_> {
             .get(name)
             .ok_or_else(missing)?;
         match entry.template {
+            3733 => {
+                let mut words = spelling::lookup(&entry.options)?.normalize(word)?;
+                if words.is_empty() {
+                    return Ok(None);
+                }
+                if entry.options.iter().any(|(k, _)| k == "stopwords") {
+                    words.retain(|w| !simple_lexemes(w, true, false).is_empty());
+                }
+                Ok(Some(words))
+            }
             3727 => Ok(Some(simple_lexemes(
                 word,
                 entry.options.iter().any(|(k, _)| k == "stopwords"),
