@@ -91,6 +91,7 @@ pub(super) struct Plan<'a> {
     filter: &'a Bound,
     value: i64,
     cross: bool,
+    outer: bool,
 }
 
 fn references(term: &Bound, offset: usize) -> Option<u8> {
@@ -125,14 +126,16 @@ impl<'a> Plan<'a> {
         {
             return None;
         }
-        let (a, b, expr) = match query.plans.as_slice() {
-            [a, b] => (a, b, query.filter.as_ref()?),
+        let (a, b, expr, outer) = match query.plans.as_slice() {
+            [a, b] => (a, b, query.filter.as_ref()?, false),
             [
                 SourcePlan {
-                    kind: SourceKind::Join(a, b, on, JoinType::Inner),
+                    kind: SourceKind::Join(a, b, on, join @ (JoinType::Inner | JoinType::Left)),
                     ..
                 },
-            ] if query.filter.is_none() => (a.as_ref(), b.as_ref(), on),
+            ] if query.filter.is_none() => {
+                (a.as_ref(), b.as_ref(), on, matches!(join, JoinType::Left))
+            }
             _ => return None,
         };
         let offset = a.columns.len();
@@ -169,7 +172,7 @@ impl<'a> Plan<'a> {
         let filter = residual?;
         let cross = match references(filter, offset)? {
             2 => false,
-            3 => true,
+            3 if !outer => true,
             _ => return None,
         };
         let left = Input::build(a, i)?;
@@ -189,6 +192,7 @@ impl<'a> Plan<'a> {
             value,
             filter,
             cross,
+            outer,
         })
     }
     pub(super) fn execute(
@@ -196,6 +200,39 @@ impl<'a> Plan<'a> {
         context: EvaluationContext,
         visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
+        if self.outer {
+            // Only one key passes the outer ON predicate. Its first inner
+            // probe supplies the cardinality for all repeats of that key.
+            let mut memo = None;
+            let mut count = 0i64;
+            let width = self.left.table.columns.len();
+            let mut row = vec![Value::Null; width];
+            for &value in self.left.table.rows.integer_keys(self.left.index).iter() {
+                context.check_timeout()?;
+                if value != Some(self.value) {
+                    count += 1;
+                    continue;
+                }
+                let hits = if let Some(hits) = memo {
+                    hits
+                } else {
+                    let mut hits = 0i64;
+                    for &pos in self.right.entries(self.value) {
+                        context.check_timeout()?;
+                        row.truncate(width);
+                        row.extend_from_slice(&self.right.table.rows[pos]);
+                        if bind::evaluate(self.filter, &row, &[], context)? == Value::Bool(true) {
+                            hits += 1;
+                        }
+                    }
+                    memo = Some(hits);
+                    hits
+                };
+                count += hits.max(1);
+            }
+            visit(&[Value::Integer(count)])?;
+            return Ok(());
+        }
         let rhs = self.right.bitmap(self.value);
         let width = self.left.table.columns.len();
         let mut row = vec![Value::Null; width];
@@ -229,6 +266,46 @@ impl<'a> Plan<'a> {
     pub(super) fn explain(&self, query: &PreparedSelect<'_>) -> Result<Output> {
         let mut lines = vec![];
         node(&mut lines, 0, "Aggregate");
+        if self.outer {
+            let key = format!("{}.{}", quote(self.left.alias), self.left.key());
+            let filter = explain::expression(self.filter, &query.plans, false)?;
+            node(&mut lines, 1, "Nested Loop Left Join");
+            detail(
+                &mut lines,
+                1,
+                "Join Filter",
+                &format!("({key} = {})", self.value),
+            );
+            node(
+                &mut lines,
+                2,
+                &format!(
+                    "Index Only Scan using {} on {}",
+                    quote(&self.left.index.name),
+                    self.left.relation()
+                ),
+            );
+            node(&mut lines, 2, "Memoize");
+            detail(&mut lines, 2, "Cache Key", &key);
+            detail(&mut lines, 2, "Cache Mode", "logical");
+            node(
+                &mut lines,
+                3,
+                &format!(
+                    "Index Scan using {} on {}",
+                    quote(&self.right.index.name),
+                    self.right.relation()
+                ),
+            );
+            detail(
+                &mut lines,
+                3,
+                "Index Cond",
+                &format!("({} = {key})", self.right.key()),
+            );
+            detail(&mut lines, 3, "Filter", &filter);
+            return Ok(explain::output(lines));
+        }
         node(&mut lines, 1, "Nested Loop");
         let filter = explain::expression(self.filter, &query.plans, self.cross)?;
         if self.cross {
