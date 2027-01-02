@@ -35,6 +35,16 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
             return index.columns().map(|i| t.columns.get(i).cloned()).collect();
         }
         let i = t.gist_indexes.iter().find(|i| i.name == name)?;
+        if i.circle_radius.is_some() {
+            return Some(vec![
+                Column {
+                    qualifier: None,
+                    name: "circle".into(),
+                    ty: Type::Scalar(crate::sql::discovery::Kind::Circle),
+                },
+                t.columns[i.column].clone(),
+            ]);
+        }
         if i.range_offset.is_some() {
             return Some(vec![Column {
                 qualifier: None,

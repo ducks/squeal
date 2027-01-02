@@ -1037,6 +1037,9 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             } else {
                 index.column + 1
             }];
+            if index.circle_radius.is_some() {
+                attrs.insert(0, 0)
+            }
             attrs.extend(index.additional.iter().map(|i| i + 1));
             attrs.extend(index.overlap.map(|i| i + 1));
             let keys = attrs.len();

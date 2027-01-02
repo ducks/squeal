@@ -417,6 +417,15 @@ impl Catalog {
                 };
                 let mut columns = vec![description];
                 let mut keys = vec![first];
+                if let Some(r) = idx.circle_radius {
+                    let sql = format!(
+                        "circle({}, ({})::double precision)",
+                        column(idx.column),
+                        crate::sql::float8::output::shortest(r.get())
+                    );
+                    keys.insert(0, sql.clone());
+                    columns.insert(0, sql.into());
+                }
                 for &j in &idx.additional {
                     keys.push(column(j));
                     columns.push(column(j).into());
