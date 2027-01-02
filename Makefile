@@ -526,6 +526,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/partial_arbiter.py
 	python3 tests/conflict_binding.py
 	python3 tests/constraint_conflict.py
+	python3 tests/conflict_heap_order.py
 	python3 tests/conflict_layout.py
 	python3 tests/unique_attach.py
 	python3 tests/integer_list.py

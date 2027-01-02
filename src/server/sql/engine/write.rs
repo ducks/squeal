@@ -25,9 +25,28 @@ struct CopyPlan {
 #[derive(Default)]
 struct InsertState {
     progress: Option<(CopyProgress, usize)>,
-    // Plain inserts append and conflict updates retain their original slot.
-    affected: BTreeSet<(u32, usize)>,
+    affected: Vec<(u32, usize)>,
     updated: Vec<(String, usize)>,
+}
+
+impl InsertState {
+    fn replaced(&mut self, oid: u32, name: &str, old: usize, last: usize) {
+        // Removing the old tuple shifts every following live slot in this
+        // leaf. Preserve command order in the transition table and identify
+        // prior writes at their new slots for the cardinality check.
+        for (id, slot) in &mut self.affected {
+            if *id == oid && *slot > old {
+                *slot -= 1
+            }
+        }
+        for (leaf, slot) in &mut self.updated {
+            if leaf == name && *slot > old {
+                *slot -= 1
+            }
+        }
+        self.affected.push((oid, last));
+        self.updated.push((name.to_owned(), last));
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -2087,10 +2106,13 @@ impl PreparedInsert {
                         let (output, changed) =
                             update.execute_matching(catalog, values, context, Some((i, row)))?;
                         if changed != 0 {
-                            state.updated.push((self.target.name.clone(), i));
-                            state
-                                .affected
-                                .insert((self.target_oid.unwrap_or_default(), i));
+                            let last = table(catalog, &self.target)?.rows.len() - 1;
+                            state.replaced(
+                                self.target_oid.unwrap_or_default(),
+                                &self.target.name,
+                                i,
+                                last,
+                            );
                         }
                         return Ok(Some(output));
                     }
@@ -2112,7 +2134,7 @@ impl PreparedInsert {
                     }
                 }
                 if self.conflict.is_some() {
-                    state.affected.insert((
+                    state.affected.push((
                         self.target_oid.unwrap_or_default(),
                         table(catalog, &self.target)?.rows.len(),
                     ));
