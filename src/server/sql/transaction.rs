@@ -2600,7 +2600,31 @@ impl Session {
                     None,
                 )
             } else {
-                self.settings.execute(command, in_block)?
+                let validated = if let super::settings::SettingsCommand::Set {
+                    name,
+                    value: Some(value),
+                    ..
+                } = &command
+                    && name == "default_table_access_method"
+                    && !value.is_empty()
+                {
+                    let result = match &self.ownership {
+                        Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                            tx.working.table_method(value)
+                        }
+                        Ownership::Idle => self.lock().await?.catalog.table_method(value),
+                        Ownership::FailedExplicit => return Err(Self::aborted()),
+                    };
+                    match result {
+                        Ok(_) => true,
+                        Err(e) if e.code == "42704" => false,
+                        Err(e) => return Err(e),
+                    }
+                } else {
+                    false
+                };
+                self.settings
+                    .execute_checked(command, in_block, validated)?
             };
             if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &mut self.ownership {
                 tx.executed = true;
@@ -2723,8 +2747,10 @@ impl Session {
             return Err(read_only_error(tag));
         }
         let path = self.settings.search_path().to_owned();
+        let method = self.settings.default_method().to_owned();
         let context = super::EvaluationContext {
             path_text: Some(&path),
+            default_method: Some(&method),
             ..self.command_context()
         };
         let notice_for = |catalog: &Catalog, statement: &Statement| {

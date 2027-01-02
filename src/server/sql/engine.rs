@@ -3239,7 +3239,15 @@ pub(super) fn execute_from(
                 .children
                 .get(&name)
                 .and_then(|(parent, ..)| catalog.tables.get(parent)?.options.as_ref()?.method);
-            if let Some(id) = explicit_method.or(parent_method) {
+            let resolved = match explicit_method.or(parent_method) {
+                None if !catalog.partitioned(&name)
+                    && context.default_method.is_some_and(|m| m != "heap") =>
+                {
+                    Some(catalog.table_method(context.default_method.unwrap())?)
+                }
+                other => other,
+            };
+            if let Some(id) = resolved {
                 options.get_or_insert_with(Default::default).method = Some(id);
             }
             for (column, strategy) in copied_storage {

@@ -16,6 +16,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 pub struct EvaluationContext<'a> {
     pub(crate) restricted: bool,
     pub(crate) path_text: Option<&'a str>,
+    pub(crate) default_method: Option<&'a str>,
     pub(crate) portals: Option<&'a super::transaction::cursors::Frame<'a>>,
     pub(crate) objects: Option<&'a super::large_object::Frame>,
     pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
@@ -66,6 +67,7 @@ impl Default for EvaluationContext<'_> {
             txid: None,
             restricted: false,
             path_text: None,
+            default_method: None,
             portals: None,
             dynamic: None,
             sql_calls: None,
@@ -141,6 +143,7 @@ impl<'a> EvaluationContext<'a> {
             txid: self.txid,
             restricted: self.restricted,
             path_text: self.path_text,
+            default_method: self.default_method,
             portals: self.portals,
             dynamic: self.dynamic,
             sql_calls: self.sql_calls,
