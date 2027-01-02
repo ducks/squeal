@@ -1,0 +1,15 @@
+what = "Order inferred equalities after other simple scan restrictions."
+why = "Sequential plan predicates expose the order used for safe restriction checks."
+how = "Stably partition infallible integer and name comparisons by equality after index selection."
+backup = "Preserve the original order for potentially fallible terms."
+[context]
+id = "902-scan-filter-order"
+status = "complete"
+branch = "feat/scan-filter-order-902"
+depends_on = ["901-btree-analyze"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/optimizer/path/equivclass.c"]
+acceptance = ["Compare sequential plan filter order and run upstream select with create_index.","Rerun unchanged upstream select."]
+validation = ["python3 tests/scan_filter_order.py","make lint"]
+evidence = ["docs/SCAN-FILTER-ORDER.md"]

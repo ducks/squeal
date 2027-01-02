@@ -281,6 +281,28 @@ fn partial_indexes<'a>(
     })
 }
 
+// PostgreSQL adds equality-class restrictions after ordinary restrictions.
+// Only reorder simple comparisons where evaluation cannot fail.
+fn order_equalities(terms: &mut [&Bound]) {
+    if terms.iter().all(|term| {
+        let Kind::Binary(op, left, right) = &term.kind else {
+            return false;
+        };
+        matches!(op.as_str(), "=" | ">" | "<" | ">=" | "<=" | "<>" | "!=")
+            && matches!(left.kind, Kind::Column(_))
+            && matches!(
+                (left.ty, right.ty, &right.kind),
+                (
+                    Type::Int2 | Type::Int4 | Type::Int8,
+                    Type::Int2 | Type::Int4 | Type::Int8,
+                    Kind::Literal(Value::Integer(_))
+                ) | (Type::Name, Type::Name, Kind::Literal(Value::Text(_)))
+            )
+    }) {
+        terms.sort_by_key(|term| matches!(&term.kind, Kind::Binary(op,_,_) if op=="="));
+    }
+}
+
 fn spatial_key(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Parameter(_) | Kind::Literal(_) => true,
@@ -470,19 +492,8 @@ impl<'a> Plan<'a> {
         let mut terms = Vec::new();
         if let Some(filter) = &query.filter {
             clauses(filter, &mut terms);
-            // PostgreSQL adds implied equalities after ordinary restrictions.
-            // Reorder only infallible integer comparisons.
-            if query.distinct
-                && terms.iter().all(|term| {
-                    matches!(&term.kind,
-                        Kind::Binary(_,a,b) if matches!(a.kind,Kind::Column(_))
-                         && matches!(a.ty,Type::Int2|Type::Int4|Type::Int8)
-                         && matches!(b.kind, Kind::Literal(Value::Integer(_)))
-                         && matches!(b.ty,Type::Int2|Type::Int4|Type::Int8)
-                    )
-                })
-            {
-                terms.sort_by_key(|term| matches!(&term.kind, Kind::Binary(op,_,_) if op=="="));
+            if query.distinct {
+                order_equalities(&mut terms);
             }
         }
         let mut plan = Self {
@@ -893,6 +904,8 @@ impl<'a> Plan<'a> {
                     .projections
                     .iter()
                     .all(|expr| matches!(expr.kind,Kind::Column(col) if col==index.column));
+        } else if !plan.bitmap {
+            order_equalities(&mut plan.filters);
         }
         Some(plan)
     }
