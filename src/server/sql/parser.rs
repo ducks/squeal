@@ -137,6 +137,84 @@ impl TableFunction {
 }
 
 impl Expr {
+    fn check_column_default(&self, tokens: &[Token]) -> Result<()> {
+        use ExprKind::*;
+        let invalid = |code, message| {
+            let position = if matches!(&self.kind, Column(..) | Call(..)) {
+                // Parentheses group the expression but the diagnostic points to its name.
+                let start = tokens.partition_point(|t| t.position < self.position);
+                tokens[start..]
+                    .iter()
+                    .find(|t| !matches!(&t.kind,TokenKind::Symbol(s) if s=="("))
+                    .map_or(self.position, |t| t.position)
+            } else {
+                self.position
+            };
+            SqlError::new(code, message).at(position)
+        };
+        match &self.kind {
+            Column(..) | WholeRow(..) | Attribute(..) => Err(invalid(
+                "0A000",
+                "cannot use column reference in DEFAULT expression",
+            )),
+            ScalarSelect(..) | Exists(..) | InSelect(..) | ArrayProbe(..) => Err(invalid(
+                "0A000",
+                "cannot use subquery in DEFAULT expression",
+            )),
+            Cast(e, ..)
+            | Is(e, ..)
+            | UnaryPlus(e)
+            | UnaryMinus(e)
+            | BitNot(e)
+            | Not(e)
+            | Field(e, ..)
+            | ExtractEpoch(e) => e.check_column_default(tokens),
+            Binary(_, a, b) | ScalarArray(_, a, b, ..) => {
+                a.check_column_default(tokens)?;
+                b.check_column_default(tokens)
+            }
+            In(e, args, ..) => {
+                e.check_column_default(tokens)?;
+                args.iter().try_for_each(|e| e.check_column_default(tokens))
+            }
+            Case(arms, otherwise, test) => {
+                if let Some(expr) = test {
+                    expr.check_column_default(tokens)?;
+                }
+                for (a, b) in arms {
+                    a.check_column_default(tokens)?;
+                    b.check_column_default(tokens)?;
+                }
+                otherwise.check_column_default(tokens)
+            }
+            Call(_, args)
+            | RoutineCall(_, args)
+            | Row(args)
+            | Array(args, ..)
+            | Coalesce(args)
+            | AtZone(args)
+            | NullIf(args)
+            | MinMax(_, args) => {
+                // The arguments are transformed before the function is classified.
+                args.iter()
+                    .try_for_each(|e| e.check_column_default(tokens))?;
+                if matches!(&self.kind,Call(name,_) if aggregate::builtin_name(name)) {
+                    return Err(invalid(
+                        "42803",
+                        "aggregate functions are not allowed in DEFAULT expressions",
+                    ));
+                }
+                if self.returns_set() {
+                    return Err(invalid(
+                        "0A000",
+                        "set-returning functions are not allowed in DEFAULT expressions",
+                    ));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
     fn returns_set(&self) -> bool {
         matches!(&self.kind, ExprKind::Call(name, _) if TableFunction::set_name(name))
     }
@@ -9298,13 +9376,18 @@ impl Parser<'_> {
                                 ),
                             ));
                         }
-                        default = Some(self.expr(0).map_err(|error| {
+                        let outer = self.memberships.replace(Vec::new());
+                        let parsed = self.expr(0);
+                        self.memberships = outer;
+                        let value = parsed.map_err(|error| {
                             if ["+", "-", "*", "/", "."].iter().any(|token| self.is(token)) {
                                 SqlError::new("0A000", "column default expression is not supported")
                             } else {
                                 error
                             }
-                        })?);
+                        })?;
+                        value.check_column_default(&self.tokens)?;
+                        default = Some(value);
                         if !self.is(",")
                             && !self.is(")")
                             && !self.is("not")

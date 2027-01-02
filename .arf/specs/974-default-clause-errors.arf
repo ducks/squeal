@@ -1,0 +1,15 @@
+what = "Reject row references, aggregates, subqueries and set calls in column defaults."
+why = "A column default is evaluated independently from the row source."
+how = "Inspect nested argument trees before binding and retain source positions."
+backup = "Leave other unsupported functions to the existing default binder."
+[context]
+id = "974-default-clause-errors"
+status = "complete"
+branch = "feat/default-clause-errors-974"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Reject row references, aggregates, subqueries and set calls in column defaults.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/default_clause_errors.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DEFAULT-CLAUSE-ERRORS.md"]
