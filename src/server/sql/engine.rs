@@ -3039,7 +3039,18 @@ pub(super) fn execute_from(
                     );
                 }
             }
-            crate::sql::parser::Expr::check_key_calls(&key_calls, &columns, &catalog.routines)?;
+            crate::sql::parser::Expr::check_key_calls(
+                &key_calls,
+                &mut range_offsets,
+                &columns,
+                &catalog.routines,
+            )?;
+            if !hash_ops.is_empty() && !key_calls.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "SQL hash key expressions are unsupported",
+                ));
+            }
             if !range_keys.is_empty() {
                 if range_keys.len() > 32 {
                     return Err(limit("too many partition keys"));

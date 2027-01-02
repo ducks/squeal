@@ -44,7 +44,7 @@ impl Catalog {
                             .get(name)
                             .and_then(|m| m.get(&i))
                         {
-                            n.sql(key, false)
+                            n.sql(key, false, self)
                         } else {
                             quote(key)
                         };

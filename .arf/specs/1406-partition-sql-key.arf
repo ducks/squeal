@@ -1,0 +1,15 @@
+what = "Route inlined SQL integer offsets with function dependencies."
+why = "Simple SQL functions can inline into immutable arithmetic even with declared volatile semantics."
+how = "Resolve an exact integer signature and validate a single addition body. Bind the function OID for deparsing, dependency checking and recovery."
+backup = "Reject unsupported function bodies and changes that would invalidate stored partition routing."
+[context]
+id = "1406-partition-sql-key"
+status = "complete"
+branch = "feat/partition-sql-key-1406"
+depends_on = ["1405-partition-ordering"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare named inputs, parameter calls, key constraints, dependency errors and restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_sql_key.py"]
+evidence = ["docs/PARTITION-SQL-KEY.md"]

@@ -165,6 +165,42 @@ impl Registry {
         }
     }
 
+    /// SQL inlining can expose an immutable integer addition even when the
+    /// function was declared with the default volatility. Never execute a
+    /// volatile body during routing or recovery.
+    pub(super) fn partition_offset(&self, oid: u32) -> Option<i32> {
+        let def = self.definitions.get(&oid)?;
+        let sig = def.sql.as_ref()?;
+        if def.schema != "public"
+            || sig.setof
+            || sig.plpgsql
+            || sig.procedure
+            || sig.result != Type::Int4
+            || sig.types() != [Type::Int4]
+        {
+            return None;
+        }
+        let program = self.programs.get()?.get(&oid)?;
+        if program.discard.is_some()
+            || program.block.is_some()
+            || program.fold.is_some()
+            || program.notice.is_some()
+            || program.execute_into
+        {
+            return None;
+        }
+        let Kind::Binary(op, left, right) = &program.value.kind else {
+            return None;
+        };
+        if op != "+" || !matches!(left.kind, Kind::Column(0) | Kind::Parameter(0)) {
+            return None;
+        }
+        let Kind::Literal(Value::Integer(n)) = right.kind else {
+            return None;
+        };
+        i32::try_from(n).ok()
+    }
+
     // Partition validation runs during recovery without a session. Permit only
     // immutable scalar expressions that can be evaluated from the key and seed.
     pub(super) fn partition_hash_safe(&self, oid: u32) -> bool {

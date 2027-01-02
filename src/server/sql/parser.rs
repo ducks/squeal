@@ -662,6 +662,7 @@ pub enum PartitionBound {
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum PartitionFunction {
     Abs,
+    SqlOffset { oid: u32, delta: i32 },
     Substr { start: i32, length: i32 },
 }
 
@@ -711,7 +712,7 @@ pub struct CreateOptions {
     pub key_positions: Vec<usize>,
     pub key_collations: std::collections::BTreeMap<usize, String>,
     pub key_classes: std::collections::BTreeMap<usize, IndexClass>,
-    pub key_calls: Vec<Expr>,
+    pub key_calls: Vec<(usize, Expr)>,
     pub references: Vec<Reference>,
     pub unlogged: bool,
     pub reloptions: Vec<(String, String)>,
@@ -9883,7 +9884,7 @@ impl Parser<'_> {
                         "partitioned tables cannot be unlogged",
                     ));
                 }
-                if !options.range_offsets.is_empty()
+                if (!options.range_offsets.is_empty() || !options.key_calls.is_empty())
                     && (options.primary.is_some() || !options.keys.is_empty())
                 {
                     return Err(SqlError::new(

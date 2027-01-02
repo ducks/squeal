@@ -131,7 +131,7 @@ impl Parser<'_> {
                     Column(None, key) => Some(key.clone()),
                     _ => None,
                 });
-                options.key_calls.push(expr);
+                options.key_calls.push((index, expr));
                 if let Some(key) = key {
                     key
                 } else {
@@ -157,11 +157,12 @@ fn set_error() -> SqlError {
 
 impl Expr {
     pub(in crate::sql) fn check_key_calls(
-        calls: &[Self],
+        calls: &[(usize, Self)],
+        expressions: &mut std::collections::BTreeMap<usize, PartitionExpression>,
         columns: &[crate::sql::bind::Column],
         routines: &crate::sql::routines::Registry,
     ) -> Result<()> {
-        for expr in calls {
+        for (i, expr) in calls {
             let ExprKind::Call(name, args) = &expr.kind else {
                 return Err(unsupported());
             };
@@ -171,6 +172,12 @@ impl Expr {
                 .collect::<Result<Vec<_>>>()?;
             let oid = routines
                 .resolve_signature("public", name, &types)
+                .or_else(|| match types.as_slice() {
+                    [ty] if ty.domain_base() == Type::Int4 => {
+                        routines.resolve_signature("public", name, &[Type::Int4])
+                    }
+                    _ => None,
+                })
                 .ok_or_else(unsupported)?;
             let sig = routines.definitions[&oid]
                 .sql
@@ -178,6 +185,20 @@ impl Expr {
                 .ok_or_else(unsupported)?;
             if sig.setof {
                 return Err(set_error());
+            }
+            if matches!(
+                args.as_slice(),
+                [Expr {
+                    kind: ExprKind::Column(None, _),
+                    ..
+                }]
+            ) && let Some(delta) = routines.partition_offset(oid)
+            {
+                expressions.insert(
+                    *i,
+                    PartitionExpression::Function(PartitionFunction::SqlOffset { oid, delta }),
+                );
+                continue;
             }
             if sig.volatility != b'i' {
                 return Err(SqlError::new(
@@ -191,11 +212,8 @@ impl Expr {
                     "cannot use constant expression as partition key",
                 ));
             }
+            return Err(unsupported());
         }
-        if calls.is_empty() {
-            Ok(())
-        } else {
-            Err(unsupported())
-        }
+        Ok(())
     }
 }
