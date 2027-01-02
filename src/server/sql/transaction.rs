@@ -2666,7 +2666,7 @@ fn table_call(
             .sql
             .as_ref()
             .is_some_and(|sig| sig.args.len() == args.len())
-            && routine.ddl_block()?.is_some()
+            && (routine.ddl_block()?.is_some() || parser::local_sql::compile(routine)?.is_some())
         {
             has_ddl = true;
             break;
@@ -2684,6 +2684,28 @@ fn table_call(
             return Ok(None);
         };
         let definition = &registry.definitions[&call.oid];
+        if let Some(block) = parser::local_sql::compile(definition)? {
+            let mut inputs = Vec::new();
+            for value in values {
+                if !super::routines::scalar(&value) {
+                    return Err(SqlError::new("0A000", "unsupported local SQL argument"));
+                }
+                inputs.push((bind::evaluate(&value, &[], &[], context)?, value.ty));
+            }
+            let sig = definition.sql.as_ref().unwrap();
+            let commands = if sig.strict && inputs.iter().any(|(v, _)| *v == super::Value::Null) {
+                vec![]
+            } else {
+                block.instantiate(&inputs)?
+            };
+            return Ok(Some(TableCall {
+                commands,
+                label: alias.clone().unwrap_or(bound.label),
+                ty: sig.result,
+                value: super::Value::Null,
+                ddl: None,
+            }));
+        }
         let Some(block) = definition.ddl_block()? else {
             return Ok(None);
         };
