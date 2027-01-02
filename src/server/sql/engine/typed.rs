@@ -47,6 +47,7 @@ impl Catalog {
             .iter_mut()
             .map(|arg| &mut arg.1)
             .chain(sig.outputs.iter_mut().map(|out| &mut out.ty))
+            .chain(std::iter::once(&mut sig.result))
         {
             let Type::Composite(id) = arg else {
                 continue;

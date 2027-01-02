@@ -298,7 +298,7 @@ impl Parser<'_> {
         } else if event || self.eat("trigger") {
             None
         } else {
-            Some(self.datatype()?)
+            Some(self.argument_type(false, true)?)
         };
         if !procedure && derived.is_some() && derived != result {
             return Err(SqlError::new(
