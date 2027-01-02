@@ -15,12 +15,19 @@ def observe(port, restart=False):
         def check(sql, code=None):
             events = query(client, sql)
             assert error_code(events) == code, (sql, events)
+            if code == '2BP01':
+                diagnostic = next(e['fields'] for e in events if e['tag'] == 'E')
+                records.append((diagnostic['M'], diagnostic['H']))
             notices = [(e['fields']['C'], e['fields']['M']) for e in events if e['tag'] == 'N']
             fields = [(f['name'], f['oid']) for e in events if e['tag'] == 'T'
                       for f in e['columns']]
             records.append((sql, fields if code is None else [], rows(events), notices, [e['command'] for e in events if e['tag'] == 'C']))
 
         if not restart:
+            check('CREATE TABLE "Key Set"(k int PRIMARY KEY, v int CONSTRAINT v_idx UNIQUE)')
+            check('DROP INDEX "Key Set_pkey"', '2BP01')
+            check("DROP INDEX v_idx", '2BP01')
+            check('INSERT INTO "Key Set" VALUES (1, 2)')
             check("CREATE TABLE catalog_items(k int)")
             check("CREATE UNIQUE INDEX item_key ON catalog_items(k)")
             check("INSERT INTO catalog_items VALUES (1)")
@@ -42,6 +49,8 @@ def observe(port, restart=False):
             check("ROLLBACK")
         check("SELECT count(*) FROM pg_index WHERE indrelid='marks'::regclass")
         if restart:
+            check('INSERT INTO "Key Set" VALUES (1, 3)', '23505')
+            check('INSERT INTO "Key Set" VALUES (2, 2)', '23505')
             check("DROP INDEX ia, ib, ic")
             check("SELECT count(*) FROM pg_index WHERE indrelid='marks'::regclass")
             check("DROP TABLE marks")

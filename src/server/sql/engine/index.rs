@@ -663,11 +663,7 @@ pub(super) fn drop(
     let owner = catalog
         .tables
         .iter()
-        .find(|(_, table)| {
-            table
-                .secondary_index_names()
-                .any(|index| index == name.name)
-        })
+        .find(|(_, table)| table.index_names().any(|index| index == name.name))
         .map(|(owner, _)| owner)
         .ok_or_else(|| {
             SqlError::new(
@@ -676,18 +672,25 @@ pub(super) fn drop(
             )
         })?;
     if catalog.tables[owner]
-        .unique_indexes
-        .iter()
-        .any(|i| i.name == name.name && i.constraint.is_some())
+        .primary_key
+        .as_ref()
+        .is_some_and(|pk| pk.name == name.name)
+        || catalog.tables[owner]
+            .unique_indexes
+            .iter()
+            .any(|i| i.name == name.name && i.constraint.is_some())
         || catalog.tables[owner]
             .gist_indexes
             .iter()
             .any(|i| i.exclusion && i.name == name.name)
     {
+        let index = crate::sql::regclass::quote(&name.name);
+        let constraint = &name.name;
+        let relation = crate::sql::regclass::quote(owner);
         return Err(SqlError::new(
             "2BP01",
-            "cannot drop index because a constraint requires it",
-        ));
+            format!("cannot drop index {index} because constraint {constraint} on table {relation} requires it"),
+        ).hint(format!("You can drop constraint {constraint} on table {relation} instead.")));
     }
     catalog.require_no_view_dependents(&name.name)?;
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
