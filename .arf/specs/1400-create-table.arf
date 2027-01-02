@@ -1,0 +1,15 @@
+what = "Validate table persistence, parentage and partition strategy."
+why = "Wrongly allowing unlogged tables under pg_temp gives a relation the wrong lifetime."
+how = "Check schema compatibility before assigning temporary persistence. Preserve key positions through column binding and reject invalid strategies and parentage."
+backup = "Reject unsupported key expressions explicitly."
+[context]
+id = "1400-create-table"
+status = "complete"
+branch = "feat/create-table-1400"
+depends_on = ["1075-upstream-index-methods"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare SQLSTATE, position and message for invalid table definitions.","Verify valid temporary and unlogged table lifetimes."]
+validation = ["make lint","python3 tests/create_table_options.py"]
+evidence = ["docs/CREATE-TABLE.md"]

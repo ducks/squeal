@@ -2536,6 +2536,7 @@ pub(super) fn execute_from(
             let mut range_offsets = BTreeMap::new();
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
+            let mut key_positions = Vec::new();
             let mut unlogged = false;
             let storage;
             let mut base_modifiers = Vec::new();
@@ -2574,6 +2575,7 @@ pub(super) fn execute_from(
                             return Ok(Output::command("CREATE TABLE"));
                         }
                         range_keys = options.range_keys;
+                        key_positions = options.key_positions;
                         unlogged = options.unlogged;
                         storage = options.reloptions;
                         base_modifiers = options.base_modifiers;
@@ -3017,7 +3019,14 @@ pub(super) fn execute_from(
                     return Err(limit("too many partition keys"));
                 }
                 let mut unique = BTreeSet::new();
-                for key in &range_keys {
+                for (key, position) in range_keys.iter().zip(key_positions) {
+                    if inheritance::system_column(key) {
+                        return Err(SqlError::new(
+                            "42P17",
+                            format!(r#"cannot use system column "{key}" in partition key"#),
+                        )
+                        .at(position));
+                    }
                     if !unique.insert(key) {
                         return Err(SqlError::new("42701", "duplicate partition key"));
                     }
@@ -3025,7 +3034,8 @@ pub(super) fn execute_from(
                         return Err(SqlError::new(
                             "42703",
                             format!("column \"{key}\" named in partition key does not exist"),
-                        ));
+                        )
+                        .at(position));
                     }
                 }
                 if !hash_ops.is_empty() {

@@ -428,6 +428,7 @@ test-numeric-ranges:
 	python3 tests/temporary_set_queries.py
 	python3 tests/update_source_filter.py
 	python3 tests/temporary_like.py
+	python3 tests/create_table_options.py
 	python3 tests/partitioned_window_sum.py
 	python3 tests/cube_groups.py
 	python3 tests/window_set_output.py
