@@ -182,6 +182,16 @@ pub(super) fn evaluate(
             if let Some(value) = ctx.scans.value(&key.to_ascii_lowercase()) {
                 return Ok(Value::Text(value));
             }
+            if key.eq_ignore_ascii_case("transaction_read_only") {
+                return Ok(Value::Text(
+                    if ctx.txid.is_some_and(|t| t.read_only) {
+                        "on"
+                    } else {
+                        "off"
+                    }
+                    .into(),
+                ));
+            }
             if key.eq_ignore_ascii_case("transaction_isolation") {
                 return Ok(Value::Text(ctx.isolation.name().into()));
             }
