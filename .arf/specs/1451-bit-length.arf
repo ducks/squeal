@@ -1,0 +1,15 @@
+what = "Evaluate bit_length on text, bytea and bit strings."
+why = "Temporary index expressions require the immutable length in bits."
+how = "Use encoded byte counts with checked multiplication or the actual bit count."
+backup = "Disallow unsupported input types and index expressions."
+[context]
+id = "1451-bit-length"
+status = "complete"
+branch = "feat/bit-length-1451"
+depends_on = ["071-json-encoding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare lengths, nulls, metadata and index enforcement."]
+validation = ["python3 tests/bit_length.py","make lint"]
+evidence = ["docs/BIT-LENGTH.md"]

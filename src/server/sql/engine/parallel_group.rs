@@ -2,7 +2,7 @@ use super::*;
 use crate::sql::settings::ScanSettings;
 
 fn length_column(expr: &Bound) -> Option<usize> {
-    let Kind::CharLength(arg, false) = &expr.kind else {
+    let Kind::CharLength(arg, bind::LengthUnit::Characters) = &expr.kind else {
         return None;
     };
     let arg = match &arg.kind {
