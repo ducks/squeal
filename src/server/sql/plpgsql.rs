@@ -26,6 +26,11 @@ pub(super) enum Instruction {
         args: Vec<Expr>,
         info: bool,
     },
+    ForRecord {
+        query: Box<parser::Select>,
+        target: String,
+        body: Vec<Instruction>,
+    },
     SelectInto {
         query: Box<parser::Select>,
         target: String,
@@ -111,11 +116,12 @@ impl Program {
         after: bool,
         args: Vec<String>,
     ) -> Result<()> {
-        if self
-            .instructions
-            .iter()
-            .any(|i| matches!(i, Instruction::SelectInto { .. }))
-        {
+        if self.instructions.iter().any(|i| {
+            matches!(
+                i,
+                Instruction::SelectInto { .. } | Instruction::ForRecord { .. }
+            )
+        }) {
             return self.invoke_statement(context, |select| {
                 engine::execute_with_context(parser::Statement::Select(select), catalog, context)
             });
@@ -404,7 +410,9 @@ fn execute(
                 emit(fmt, args, *info, columns, row, context)?;
                 None
             }
-            Instruction::SelectInto { .. } => return Err(statement_only()),
+            Instruction::SelectInto { .. } | Instruction::ForRecord { .. } => {
+                return Err(statement_only());
+            }
             Instruction::Null => None,
             Instruction::Block(nested) => {
                 execute(nested, columns, row, context, catalog.as_deref_mut())?
@@ -514,6 +522,20 @@ impl Program {
         let mut values = Vec::new();
         for instruction in &self.instructions {
             match instruction {
+                Instruction::ForRecord {
+                    query: select,
+                    target,
+                    body,
+                } => {
+                    let mut output = query(*select.clone())?;
+                    for col in &mut output.columns {
+                        col.qualifier = Some(target.clone());
+                    }
+                    for mut row in output.rows {
+                        context.check_timeout()?;
+                        execute(body, &output.columns, &mut row, context, None)?;
+                    }
+                }
                 Instruction::SelectInto {
                     query: select,
                     target,

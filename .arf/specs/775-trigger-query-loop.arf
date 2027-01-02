@@ -1,0 +1,15 @@
+what = "Evaluate statement trigger FOR loops over SELECT rows."
+why = "Transition table consumers iterate record variables to emit notices."
+how = "Parse bounded record SELECT loops and bind notice fields to each returned row."
+backup = "Reject modifying loop bodies and unknown record variables."
+[context]
+id = "775-trigger-query-loop"
+status = "complete"
+branch = "feat/trigger-query-loop-775"
+depends_on = ["774-unique-only"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/pl/plpgsql/src/pl_exec.c"]
+acceptance = ["Compare SELECT loop field projection, notices, restart and failure rollback.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/trigger_query_loop.py","make lint"]
+evidence = ["docs/TRIGGER-QUERY-LOOP.md"]
