@@ -545,6 +545,14 @@ pub(super) fn definitions(catalog: &Catalog, out: &mut IndexDefinitions) {
             }) = t.constraint_oids.get(label)
             {
                 let mut key = definition(catalog, t, kind);
+                if t.constraint_oids[label].no_inherit
+                    && let Ok(key) = &mut key
+                {
+                    key.sql.push_str(" NO INHERIT");
+                    if let Some(pretty) = &mut key.pretty {
+                        pretty.push_str(" NO INHERIT")
+                    }
+                }
                 if unenforced && let Ok(key) = &mut key {
                     key.sql.push_str(" NOT ENFORCED");
                     if let Some(pretty) = &mut key.pretty {

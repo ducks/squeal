@@ -1,0 +1,15 @@
+what = "Preserve NO INHERIT on CHECK and NOT NULL declarations."
+why = "LIKE copies local definitions but INHERITS excludes local-only constraints."
+how = "Persist local-only constraint flags using assigned constraint names."
+backup = "Reject local-only constraints on partitioned parents."
+[context]
+id = "1108-no-inherit-definitions"
+status = "complete"
+branch = "feat/no-inherit-definitions-1108"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Preserve NO INHERIT on CHECK and NOT NULL declarations.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/no_inherit_definitions.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/NO-INHERIT-DEFINITIONS.md"]

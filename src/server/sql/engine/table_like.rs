@@ -66,6 +66,7 @@ fn source<'a>(
 }
 
 pub(super) struct Policies<'a> {
+    pub(super) local_not_null: &'a mut Vec<String>,
     pub(super) compression: &'a mut Vec<(String, String)>,
     pub(super) storage: &'a mut Vec<(String, crate::sql::parser::StorageStrategy)>,
 }
@@ -110,6 +111,9 @@ pub(super) fn columns(
                     .as_ref()
                     .and_then(|names| names.get(&index).cloned())
             });
+            if required.is_some() && !table.inherited_requirement(index) {
+                policies.local_not_null.push(column.name.clone());
+            }
             if clause.storage && toast::compressible(column.ty) {
                 use crate::sql::parser::StorageStrategy;
                 let strategy = if table.main_storage(index) {
@@ -155,6 +159,7 @@ pub(super) fn columns(
                     name: Some(name.clone()),
                     sql: sql.clone(),
                     unenforced: table.constraint_oids[name].unenforced,
+                    no_inherit: table.constraint_oids[name].no_inherit,
                 }
             }));
         }

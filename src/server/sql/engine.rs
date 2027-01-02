@@ -1760,6 +1760,7 @@ pub(super) fn execute_from(
                 table_like::Policies {
                     compression: &mut options.compression,
                     storage: &mut options.copied_storage,
+                    local_not_null: &mut options.local_not_null,
                 },
                 context.search_path,
             )?;
@@ -2479,6 +2480,7 @@ pub(super) fn execute_from(
             let storage;
             let mut compression = Vec::new();
             let mut copied_storage = Vec::new();
+            let mut local_not_null = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut local_columns = BTreeSet::new();
@@ -2515,6 +2517,7 @@ pub(super) fn execute_from(
                         storage = options.reloptions;
                         compression = options.compression;
                         copied_storage = options.copied_storage;
+                        local_not_null = options.local_not_null;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -2526,6 +2529,7 @@ pub(super) fn execute_from(
                             table_like::Policies {
                                 compression: &mut compression,
                                 storage: &mut copied_storage,
+                                local_not_null: &mut local_not_null,
                             },
                             context.search_path,
                         )?;
@@ -2806,11 +2810,24 @@ pub(super) fn execute_from(
                 columns.push(column);
             }
             let mut checks = BTreeMap::new();
+            if !range_keys.is_empty() && !local_not_null.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "not-null constraints on partitioned tables cannot be NO INHERIT",
+                ));
+            }
+            let mut local_constraints = BTreeSet::new();
+            for (index, label) in &not_null_names {
+                if local_not_null.contains(&columns[*index].name) {
+                    local_constraints.insert(label.clone());
+                }
+            }
             let mut inactive = BTreeSet::new();
             for super::parser::CheckDefinition {
                 name: constraint,
                 sql,
                 unenforced,
+                no_inherit,
             } in check_definitions
             {
                 let constraint = checks::choose(&name, constraint, &sql, &used_names)?;
@@ -2834,6 +2851,17 @@ pub(super) fn execute_from(
                     &mut used_names,
                     &not_null_names,
                 )?;
+                if no_inherit {
+                    if !range_keys.is_empty() {
+                        return Err(SqlError::new(
+                            "42P16",
+                            format!(
+                                "cannot add NO INHERIT constraint to partitioned table \"{name}\""
+                            ),
+                        ));
+                    }
+                    local_constraints.insert(constraint.clone());
+                }
                 if unenforced {
                     inactive.insert(constraint.clone());
                 }
@@ -3067,6 +3095,13 @@ pub(super) fn execute_from(
             }
             catalog.refresh_constraints(&name)?;
             let created = catalog.tables.get_mut(&name).expect("created table");
+            for label in local_constraints {
+                created
+                    .constraint_oids
+                    .get_mut(&label)
+                    .expect("assigned constraint")
+                    .no_inherit = true;
+            }
             for label in inactive {
                 created
                     .constraint_oids
