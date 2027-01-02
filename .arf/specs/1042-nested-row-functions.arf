@@ -1,0 +1,15 @@
+what = "Project nested SQL row functions as successive lateral expansions."
+why = "A repeated outer row must align with every matching inner result, regardless of target order."
+how = "Bind a dependency chain once per depth and project each hidden record attribute by slot."
+backup = "Reject independent sibling expansions and ensure visible stars exclude hidden attributes."
+[context]
+id = "1042-nested-row-functions"
+status = "complete"
+branch = "feat/nested-row-functions-1042"
+depends_on = ["1041-whole-row-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/executor/nodeProjectSet.c"]
+acceptance = ["Check two-level function and attribute syntax, duplicates, excluded unmatched inputs and reordered target lists.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/nested_row_functions.py","make lint"]
+evidence = ["docs/NESTED-ROW-FUNCTIONS.md"]

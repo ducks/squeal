@@ -16,7 +16,8 @@ pub(super) fn expand<'a>(
     if !context.search_path.public_visible(None) {
         return Ok(());
     }
-    let mut projected = false;
+    let first = plans.len();
+    let mut levels: Vec<String> = Vec::new();
     for item in &mut query.items {
         let Item::Expr(expr, _) = item else { continue };
         normalize(expr, columns, aliases, catalog, 0)?;
@@ -25,47 +26,85 @@ pub(super) fn expand<'a>(
             ExprKind::Call(field, args) if args.len() == 1 => (field, &args[0]),
             _ => continue,
         };
-        let ExprKind::Call(name, args) = &inner.kind else {
-            continue;
-        };
-        if args.len() != 1
-            || !catalog
+        let mut chain = Vec::new();
+        let mut base = inner;
+        loop {
+            let (name, arg) = match &base.kind {
+                ExprKind::Call(name, args) if args.len() == 1 => (name, &args[0]),
+                ExprKind::Field(arg, name) => (name, arg.as_ref()),
+                _ => break,
+            };
+            if !catalog
                 .routines
                 .named("public", name)
                 .any(|(_, d)| d.sql.as_ref().is_some_and(row_filter::eligible))
-        {
+            {
+                break;
+            }
+            chain.push(name);
+            base = arg;
+        }
+        if chain.is_empty() {
             continue;
         }
-        if projected
-            || !query.group_by.is_empty()
-            || query.having.is_some()
-            || query.filter.is_some()
-        {
+        if !query.group_by.is_empty() || query.having.is_some() || query.filter.is_some() {
             return Err(SqlError::new(
                 "0A000",
                 "unsupported row function projection",
             ));
         }
-        let alias = "\0row_function".to_string();
-        let plan = table_function::plan(
-            TableFunction::Routine(name.clone()),
-            args.clone(),
-            alias.clone(),
-            vec![],
-            columns,
-            context,
-            catalog,
-        )?;
-        let (slot, column) = plan
-            .columns
+        let depth = chain.len();
+        let mut argument = base.clone();
+        for (level, name) in chain.into_iter().rev().enumerate() {
+            let alias = format!("\0row_function{level}");
+            let plan = table_function::plan(
+                TableFunction::Routine(name.clone()),
+                vec![argument],
+                alias.clone(),
+                vec![],
+                columns,
+                context,
+                catalog,
+            )?;
+            if let Some(previous) = levels.get(level) {
+                let (SourceKind::TableFunction(old), SourceKind::TableFunction(new)) =
+                    (&plans[first + level].kind, &plan.kind)
+                else {
+                    unreachable!()
+                };
+                if previous != name || old.args != new.args || new.args.iter().any(bind::volatile) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "independent row function targets are unsupported",
+                    ));
+                }
+            } else {
+                levels.push(name.clone());
+                columns.extend(plan.columns.clone());
+                plans.push(plan);
+            }
+            let output = &plans[first + level].columns;
+            argument = Expr {
+                position: expr.position,
+                kind: ExprKind::Row(
+                    output
+                        .iter()
+                        .enumerate()
+                        .map(|(slot, c)| Expr {
+                            position: expr.position,
+                            kind: ExprKind::Attribute(alias.clone(), slot, c.ty),
+                        })
+                        .collect(),
+                ),
+            };
+        }
+        let output = &plans[first + depth - 1].columns;
+        let (slot, column) = output
             .iter()
             .enumerate()
             .find(|(_, c)| &c.name == field)
             .ok_or_else(|| SqlError::new("42703", format!("unknown composite field {field}")))?;
-        expr.kind = ExprKind::Attribute(alias, slot, column.ty);
-        columns.extend(plan.columns.clone());
-        plans.push(plan);
-        projected = true;
+        expr.kind = ExprKind::Attribute(column.qualifier.clone().unwrap(), slot, column.ty);
     }
     Ok(())
 }
