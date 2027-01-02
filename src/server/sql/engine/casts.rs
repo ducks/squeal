@@ -9,37 +9,76 @@ fn dependent() -> SqlError {
 }
 
 impl Catalog {
-    pub(super) fn base_dependency(&self, id: u32, function: Option<u32>) -> SqlError {
+    fn base_dependents(&self, id: u32) -> BTreeMap<u32, String> {
         let types = self.enum_types();
         let target = Type::Base(id);
-        let type_label = format!("type {}", base::name(target, types));
-        let label = |oid: u32| {
-            let f = &self.routines.definitions[&oid];
-            let args = f
-                .types()
-                .into_iter()
-                .map(|ty| base::name(ty, types))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("function {}({args})", crate::sql::regclass::quote(&f.name))
-        };
+        let mut objects = BTreeMap::new();
+        for (&oid, f) in &self.routines.definitions {
+            if f.sql
+                .as_ref()
+                .is_some_and(|sig| sig.result == target || sig.types().contains(&target))
+            {
+                let args = f
+                    .types()
+                    .into_iter()
+                    .map(|ty| base::name(ty, types))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                objects.insert(
+                    oid,
+                    format!("function {}({args})", crate::sql::regclass::quote(&f.name)),
+                );
+            }
+        }
+        for (&oid, d) in &types.definitions {
+            if d.scalar_domain == Some(target) {
+                objects.insert(
+                    oid,
+                    format!("type {}", crate::sql::regclass::quote(&d.name)),
+                );
+            }
+        }
+        objects
+    }
+
+    pub(super) fn base_dependency(&self, id: u32, function: Option<u32>) -> SqlError {
+        let types = self.enum_types();
+        let type_label = format!("type {}", base::name(Type::Base(id), types));
+        let mut objects = self.base_dependents(id);
         let mut details = Vec::new();
+        let mut domain_edges = Vec::new();
         let object = if let Some(oid) = function {
-            let name = label(oid);
+            let Some(name) = objects.remove(&oid) else {
+                return dependent();
+            };
             details.push(format!("{type_label} depends on {name}"));
+            if types
+                .base
+                .types
+                .get(&id)
+                .and_then(Option::as_ref)
+                .is_some_and(|d| d.output == oid || d.support.send == Some(oid))
+            {
+                // Domain output and send are direct dependencies on the codec.
+                objects.retain(|child, label| {
+                    if types.definitions.contains_key(child) {
+                        domain_edges.push(format!("{label} depends on {name}"));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
             name
         } else {
             type_label.clone()
         };
-        for (&oid, f) in &self.routines.definitions {
-            if Some(oid) != function
-                && f.sql
-                    .as_ref()
-                    .is_some_and(|sig| sig.result == target || sig.types().contains(&target))
-            {
-                details.push(format!("{} depends on {type_label}", label(oid)));
-            }
-        }
+        details.extend(
+            objects
+                .into_values()
+                .map(|label| format!("{label} depends on {type_label}")),
+        );
+        details.extend(domain_edges);
         SqlError::new(
             "2BP01",
             format!("cannot drop {object} because other objects depend on it"),
@@ -557,23 +596,19 @@ impl Catalog {
                 let types = staged.enums.as_mut().ok_or_else(unsupported)?;
                 types.base.types.remove(&id).ok_or_else(unsupported)?;
                 types.definitions.remove(&id);
-                for (&oid, f) in &self.routines.definitions {
-                    if let Some(sig) = &f.sql {
-                        if sig.result == Type::Base(id) || sig.types().contains(&Type::Base(id)) {
-                            if !cascade {
-                                return Err(self.base_dependency(id, None));
-                            }
-                            if !sig.internal {
-                                return Err(dependent());
-                            }
-                            dropped.push(format!(
-                                "function {}({})",
-                                f.name,
-                                base::name(sig.types()[0], self.enum_types())
-                            ));
-                            staged.routines.definitions.remove(&oid);
-                        }
+                for (oid, label) in self.base_dependents(id) {
+                    if !cascade {
+                        return Err(self.base_dependency(id, None));
                     }
+                    if let Some(f) = staged.routines.definitions.remove(&oid) {
+                        if !f.sql.as_ref().is_some_and(|sig| sig.internal) {
+                            return Err(dependent());
+                        }
+                    } else {
+                        types.definitions.remove(&oid).ok_or_else(dependent)?;
+                        staged.namespaces.acls.remove_rights(oid);
+                    }
+                    dropped.push(label);
                 }
                 types.base.casts.retain(|_, cast| {
                     if cast.source == Type::Base(id) || cast.target == Type::Base(id) {
