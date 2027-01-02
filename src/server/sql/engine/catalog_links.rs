@@ -82,6 +82,16 @@ pub(super) fn bootstrap(name: &str) -> &'static Table {
     &BOOTSTRAP[name]
 }
 
+pub(in crate::sql) fn procedure_oid(name: &str, args: &str) -> Option<u32> {
+    bootstrap("pg_proc").rows.iter().find_map(|row| {
+        let (Value::Integer(id), Value::Text(label), Value::Scalar(Kind::OidVector, signature)) =
+            (&row[0], &row[1], &row[13])
+        else {
+            return None;
+        };
+        (label == name && signature == args).then_some(*id as u32)
+    })
+}
 pub(in crate::sql) fn procedure_name(oid: u32) -> Option<&'static str> {
     static NAMES: LazyLock<BTreeMap<u32, &'static str>> = LazyLock::new(|| {
         bootstrap("pg_proc")
