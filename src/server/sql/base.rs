@@ -389,11 +389,36 @@ pub fn describe(class: i64, obj: i64, sub: i64, context: EvaluationContext) -> R
     let err = || SqlError::new("0A000", "unsupported object description");
     let types = context.enums.ok_or_else(err)?;
     let id = obj as u32;
+    if class == 1259 {
+        let r = context.relations.ok_or_else(err)?;
+        let name = super::regclass::output_with_path(id, Some(r), context.search_path);
+        if let Some(columns) = r.table_columns.get(&id) {
+            return Ok(Value::Text(if sub == 0 {
+                format!("table {name}")
+            } else {
+                let col = columns.get(&(sub as usize)).ok_or_else(err)?;
+                format!("column {} of table {name}", super::regclass::quote(col))
+            }));
+        }
+        if sub == 0 && r.indexes.entries.contains_key(&id) {
+            return Ok(Value::Text(format!("index {name}")));
+        }
+    }
     if sub != 0 {
         return Err(err());
     }
     Ok(Value::Text(match class {
         2615 if id == 2200 => "schema public".to_string(),
+        2615 => {
+            let (name, _) = context
+                .relations
+                .ok_or_else(err)?
+                .schema_oids
+                .iter()
+                .find(|(_, n)| **n == id)
+                .ok_or_else(err)?;
+            format!("schema {}", super::regclass::quote(name))
+        }
         2617 => format!(
             "operator {}",
             context
