@@ -1,0 +1,15 @@
+what = "Check scalar fields in composite columns."
+why = "CHECK constraints can reference individual fields of a stored table row."
+how = "Bind direct composite field references against the current validated descriptor on DDL, reads during recovery and writes."
+backup = "Keep the immutable scalar expression restrictions and reject arbitrary user code."
+[context]
+id = "1356-composite-checks"
+status = "complete"
+branch = "feat/composite-checks-1356"
+depends_on = ["1355-rowtype-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/composite_checks.py","make lint"]
+evidence = ["docs/COMPOSITE-CHECKS.md"]

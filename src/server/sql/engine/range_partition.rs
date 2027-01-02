@@ -822,7 +822,7 @@ impl Catalog {
                     let plan = match plans.entry(name) {
                         std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                         std::collections::btree_map::Entry::Vacant(e) => {
-                            e.insert(checks::active(leaf)?)
+                            e.insert(checks::active(leaf, self)?)
                         }
                     };
                     checks::enforce(plan, &row, name).err()

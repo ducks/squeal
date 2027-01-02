@@ -1227,7 +1227,7 @@ impl Catalog {
             }
             table.validate_replica()?;
             let generated = generated::Plan::compile(&table.columns, &table.defaults)?;
-            let mut check_plan = checks::active(table)?;
+            let mut check_plan = checks::active(table, self)?;
             check_plan.retain(|(label, _)| {
                 !table
                     .constraint_oids
@@ -3018,7 +3018,7 @@ pub(super) fn execute_from(
                     "constraints or inheritance with virtual columns are unsupported",
                 ));
             }
-            checks::compile(&checks, &columns)?;
+            checks::compile(&checks, &columns, catalog)?;
             if bytes
                 .checked_add(checks::bytes(&checks))
                 .is_none_or(|bytes| bytes > MAX_CATALOG_BYTES)

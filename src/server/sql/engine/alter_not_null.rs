@@ -181,7 +181,7 @@ pub(super) fn validate(
                 "cannot validate an unenforced constraint",
             ));
         }
-        checks::validate(t, &label, key)?;
+        checks::validate(t, &label, key, catalog)?;
         t.constraint_oids.get_mut(&label).unwrap().unvalidated = false;
         staged.column_catalogs = Default::default();
         staged.validate()?;
