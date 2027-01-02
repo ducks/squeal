@@ -795,6 +795,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/reindex_btree_storage.py
 	python3 tests/format_array_aggregates.py
 	python3 tests/column_compression_query.py
+	python3 tests/like_compression.py
 	python3 tests/column_compression.py
 	python3 tests/wide_heap_columns.py
 	python3 tests/alter_compression.py

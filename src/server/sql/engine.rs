@@ -2491,6 +2491,7 @@ pub(super) fn execute_from(
                             options.like,
                             &mut checks,
                             &mut copied_defaults,
+                            &mut compression,
                             context.search_path,
                         )?;
                         if !options.parents.is_empty() {
