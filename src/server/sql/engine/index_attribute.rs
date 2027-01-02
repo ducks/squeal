@@ -296,6 +296,7 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
         };
         if let Some(i) = t.gist_indexes.iter().find(|i| i.name == index) {
             return match (i.partitioned, oid) {
+                (false, 3614) => Some(10072),
                 (false, 3904) => Some(10078),
                 (false, 4451) => Some(10082),
                 (false, _) if matches!(ty, Type::Range(_)) => Some(10078),
