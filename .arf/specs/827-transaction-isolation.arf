@@ -1,0 +1,15 @@
+what = "Honor explicit transaction isolation modes while retaining the existing catalog lock."
+why = "Explicit read committed and repeatable read transactions must own a stable transaction state and report the requested setting."
+how = "Track the isolation mode on the active transaction and expose it through SHOW and current_setting. Only serializable uses predicate read tracking."
+backup = "Preserve the transaction-wide lock and document stronger blocking than PostgreSQL."
+[context]
+id = "827-transaction-isolation"
+status = "complete"
+branch = "feat/transaction-isolation-827"
+depends_on = ["826-view-check-option"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/access/transam/xact.c"]
+acceptance = ["Compare all isolation modes, commit, rollback, savepoint recovery and multi-row conflicts.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/transaction_isolation.py","make lint"]
+evidence = ["docs/TRANSACTION-ISOLATION.md"]

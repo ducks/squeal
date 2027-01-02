@@ -419,6 +419,25 @@ pub struct ViewOptions {
     pub check: Option<CheckOption>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Isolation {
+    ReadUncommitted,
+    #[default]
+    ReadCommitted,
+    RepeatableRead,
+    Serializable,
+}
+impl Isolation {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::ReadUncommitted => "read uncommitted",
+            Self::ReadCommitted => "read committed",
+            Self::RepeatableRead => "repeatable read",
+            Self::Serializable => "serializable",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ConflictTarget {
     Keys(Vec<ConflictKey>, Option<Box<(Expr, Option<String>)>>),
@@ -744,8 +763,7 @@ pub enum Statement {
     Setting(super::settings::SettingsCommand),
     Load(String),
     Notify(super::notify::Command),
-    Begin,
-    Serializable,
+    Begin(Isolation, &'static str),
     Savepoint(String),
     Release(String),
     RollbackTo(String),
@@ -5255,6 +5273,28 @@ impl Parser<'_> {
         self.eat("where").then(|| self.expr(0)).transpose()
     }
 
+    fn begin_transaction(&mut self, tag: &'static str) -> Result<Statement> {
+        if !self.eat("isolation") {
+            return Ok(Statement::Begin(Isolation::default(), tag));
+        }
+        self.expect("level")?;
+        let mode = if self.eat("serializable") {
+            Isolation::Serializable
+        } else if self.eat("repeatable") {
+            self.expect("read")?;
+            Isolation::RepeatableRead
+        } else {
+            self.expect("read")?;
+            if self.eat("committed") {
+                Isolation::ReadCommitted
+            } else {
+                self.expect("uncommitted")?;
+                Isolation::ReadUncommitted
+            }
+        };
+        Ok(Statement::Begin(mode, tag))
+    }
+
     fn conflict(&mut self, target: &str, alias: Option<&str>) -> Result<Option<Box<Conflict>>> {
         if !self.eat("on") {
             return Ok(None);
@@ -6838,7 +6878,11 @@ impl Parser<'_> {
             }));
         }
         if self.eat("show") {
-            let name = if self.eat("time") {
+            let name = if self.eat("transaction") {
+                self.expect("isolation")?;
+                self.expect("level")?;
+                "transaction_isolation".into()
+            } else if self.eat("time") {
                 self.expect("zone")?;
                 "timezone".into()
             } else {
@@ -6866,7 +6910,7 @@ impl Parser<'_> {
         }
         if self.eat("start") {
             self.expect("transaction")?;
-            return Ok(Statement::Begin);
+            return self.begin_transaction("START TRANSACTION");
         }
         if self.eat("savepoint") {
             return Ok(Statement::Savepoint(self.identifier()?));
@@ -6875,9 +6919,13 @@ impl Parser<'_> {
             self.eat("savepoint");
             return Ok(Statement::Release(self.identifier()?));
         }
-        let control = if self.eat("begin") {
-            Some(Statement::Begin)
-        } else if self.eat("commit") || self.eat("end") {
+        if self.eat("begin") {
+            if !self.eat("work") {
+                self.eat("transaction");
+            }
+            return self.begin_transaction("BEGIN");
+        }
+        let control = if self.eat("commit") || self.eat("end") {
             Some(Statement::Commit)
         } else if self.eat("rollback") || self.eat("abort") {
             Some(Statement::Rollback)
@@ -6887,24 +6935,6 @@ impl Parser<'_> {
         if let Some(control) = control {
             if !self.eat("work") {
                 self.eat("transaction");
-            }
-            if matches!(control, Statement::Begin) && self.eat("isolation") {
-                self.expect("level")?;
-                if self.eat("serializable") {
-                    return Ok(Statement::Serializable);
-                }
-                if self.eat("repeatable") {
-                    self.expect("read")?;
-                } else {
-                    self.expect("read")?;
-                    if !self.eat("committed") {
-                        self.expect("uncommitted")?;
-                    }
-                }
-                return Err(SqlError::new(
-                    "0A000",
-                    "unsupported transaction isolation level",
-                ));
             }
             if matches!(control, Statement::Rollback) && self.eat("to") {
                 self.eat("savepoint");
@@ -10471,8 +10501,7 @@ pub(super) fn validate_enum_references(
         | Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
-        | Statement::Serializable
-        | Statement::Begin
+        | Statement::Begin(..)
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty

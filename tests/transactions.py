@@ -112,14 +112,24 @@ class TransactionTest(unittest.TestCase):
 
     def test_unsupported_transaction_forms_fail_explicitly(self):
         sock = self.client()
-        for statement in ['BEGIN ISOLATION LEVEL READ COMMITTED',
-                          'BEGIN ISOLATION LEVEL READ UNCOMMITTED',
-                          'BEGIN ISOLATION LEVEL REPEATABLE READ', 'BEGIN READ ONLY',
-                          'COMMIT AND CHAIN']:
+        for statement in ['BEGIN READ ONLY', 'COMMIT AND CHAIN']:
             self.query(sock, statement, error='0A000')
         for level in ['READ', 'REPEATABLE WRITE', 'BOGUS']:
             self.query(sock, 'BEGIN ISOLATION LEVEL ' + level, error='42601')
         self.query(sock, 'SAVEPOINT x', error='25P01')
+
+    def test_transaction_isolation_blocks_concurrent_publication(self):
+        owner, waiter = self.client(), self.client()
+        self.query(owner, 'CREATE TABLE isolated(n int)')
+        for level in ('READ COMMITTED', 'READ UNCOMMITTED', 'REPEATABLE READ', 'SERIALIZABLE'):
+            self.query(owner, 'BEGIN ISOLATION LEVEL ' + level, b'T')
+            self.query(owner, 'INSERT INTO isolated VALUES (1)', b'T')
+            waiter.sendall(packet(b'Q', b'SELECT * FROM isolated\0'))
+            self.blocked(waiter)
+            self.query(owner, 'ROLLBACK')
+            messages = until_ready(waiter)
+            self.assertEqual(messages[-1], (b'Z', b'I'))
+            self.assertFalse([body for tag, body in messages if tag in (b'E', b'D')])
 
     def test_savepoint_recovery(self):
         sock = self.client()

@@ -214,6 +214,7 @@ impl Settings {
             _ => Order::Mdy,
         };
         super::types::EvaluationContext {
+            isolation: Default::default(),
             backend_pid: 0,
             resolver: None,
             role_oid: self
