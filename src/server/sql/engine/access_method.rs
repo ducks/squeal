@@ -57,6 +57,22 @@ impl Catalog {
                 )
             })
             .collect::<Vec<_>>();
+        if let Some((class, _)) = &self.methods[name].box_class {
+            for key in self
+                .tables
+                .values()
+                .flat_map(|t| &t.gist_indexes)
+                .filter(|i| i.alias == Some(method))
+            {
+                dependents.push((
+                    self.relation_oids[&key.name],
+                    format!(
+                        "index {} depends on operator class {class} for access method {name}",
+                        key.name
+                    ),
+                ));
+            }
+        }
         if !dependents.is_empty() {
             dependents.sort_by_key(|(oid, _)| *oid);
             let detail = dependents
@@ -72,6 +88,7 @@ impl Catalog {
             .hint("Use DROP ... CASCADE to drop the dependent objects too."));
         }
         self.methods.remove(name);
+        self.column_catalogs = Default::default();
         Ok("DROP ACCESS METHOD")
     }
 
@@ -146,6 +163,23 @@ impl Catalog {
                 || !ACCESS_METHODS.iter().any(|m| m.2 == method.handler)
             {
                 return Err(limit("invalid access method definition"));
+            }
+        }
+        for table in self.tables.values() {
+            for index in &table.gist_indexes {
+                if let Some(id) = index.alias
+                    && (index.partitioned
+                        || table
+                            .columns
+                            .get(index.column)
+                            .is_none_or(|c| c.ty != crate::sql::geometry::spatial::BOX)
+                        || !self
+                            .methods
+                            .values()
+                            .any(|m| m.oid == id && m.box_class.is_some()))
+                {
+                    return Err(limit("invalid registered GiST index"));
+                }
             }
         }
         Ok(())

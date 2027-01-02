@@ -341,7 +341,7 @@ pub(super) fn create_one(
     let target = table(catalog, &relation)?;
     target.reject_virtual()?;
     let mut columns = columns;
-    let circle = if let IndexKind::Gist(n, _, Some(expr), _) = &kind {
+    let circle = if let IndexKind::Gist(n, _, Some(expr), _, _) = &kind {
         if *n != 2 {
             return Err(SqlError::new(
                 "0A000",
@@ -395,6 +395,28 @@ pub(super) fn create_one(
                 .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
         })
         .collect::<Result<Vec<_>>>()?;
+    let alias = if let IndexKind::Gist(_, _, _, _, Some(method)) = &kind {
+        let method = method.as_ref();
+        let registered = catalog.methods.get(method).ok_or_else(|| {
+            SqlError::new(
+                "42704",
+                format!(r#"access method "{method}" does not exist"#),
+            )
+        })?;
+        if registered.heap() {
+            return Err(SqlError::new(
+                "55000",
+                format!(r#"access method "{method}" is not of type INDEX"#),
+            ));
+        }
+        let ty = target.columns[columns[0]].ty;
+        if ty != crate::sql::geometry::spatial::BOX || registered.box_class.is_none() {
+            return Err(SqlError::new("42704",format!(r#"data type {} has no default operator class for access method "{method}""#,ty.display_name())).hint("You must specify an operator class for the index or define a default operator class for the data type."));
+        }
+        Some(registered.oid)
+    } else {
+        None
+    };
     if matches!(kind, IndexKind::Gist(..) | IndexKind::InetGist) {
         let inet = columns
             .first()
@@ -464,7 +486,7 @@ pub(super) fn create_one(
                 } else {
                     None
                 },
-                if let IndexKind::Gist(keys, options, _, lengths) = kind {
+                if let IndexKind::Gist(keys, options, _, lengths, _) = kind {
                     (keys - usize::from(circle.is_some()), options, lengths)
                 } else if matches!(kind, IndexKind::InetGist) {
                     (columns.len(), vec![], Vec::new())
@@ -472,6 +494,7 @@ pub(super) fn create_one(
                     (1, Vec::new(), Vec::new())
                 },
             )?;
+            idx.alias = alias;
             idx.circle_radius = circle.map(|(_, r)| r);
             owner.gist_indexes.push(idx)
         }

@@ -295,6 +295,15 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
             ty.oid()
         };
         if let Some(i) = t.gist_indexes.iter().find(|i| i.name == index) {
+            if let Some(id) = i.alias {
+                return catalog
+                    .methods
+                    .values()
+                    .find(|m| m.oid == id)?
+                    .box_class
+                    .as_ref()
+                    .map(|(_, oid)| i64::from(*oid));
+            }
             return match (i.partitioned, oid) {
                 (false, 3614) => Some(10072),
                 (false, 3904) => Some(10078),

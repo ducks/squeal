@@ -1,0 +1,15 @@
+what = "Use a registered GiST box method for index storage and scans."
+why = "Preserve the selected class in index metadata and protect dependent indexes."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1321-gist-alias"
+status = "complete"
+branch = "feat/gist-alias-1321"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Use a registered GiST box method for index storage and scans.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/gist_alias.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/GIST-ALIAS.md"]

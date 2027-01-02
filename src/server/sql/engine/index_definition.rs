@@ -286,8 +286,16 @@ impl Catalog {
                         format!("({}){tail}", formatted.join(", ")),
                     ));
                 }
+                let alias = table
+                    .gist_indexes
+                    .iter()
+                    .find(|i| i.name == index)
+                    .and_then(|i| i.alias)
+                    .and_then(|id| self.methods.iter().find(|(_, m)| m.oid == id))
+                    .map(|(name, _)| quote(name));
+                let display = alias.as_deref().unwrap_or(method);
                 let sql = format!(
-                    "{prefix}public.{} USING {method} ({}){suffix}",
+                    "{prefix}public.{} USING {display} ({}){suffix}",
                     quote(name),
                     keys.join(", ")
                 );
@@ -309,8 +317,8 @@ impl Catalog {
                 {
                     use crate::sql::discovery::Kind::{Box as BoxType, Circle, Point, Polygon};
                     let ty = table.columns[idx.column].ty;
-                    properties.distance =
-                        matches!(ty, Type::Scalar(Point | Polygon | BoxType | Circle));
+                    properties.distance = idx.alias.is_none()
+                        && matches!(ty, Type::Scalar(Point | Polygon | BoxType | Circle));
                     // Compressed geometry and multiranges cannot reproduce the original key.
                     properties.returnable =
                         !matches!(ty, Type::Scalar(Polygon | Circle) | Type::Int4MultiRange);

@@ -437,6 +437,7 @@ pub enum IndexKind {
         Vec<(String, String)>,
         Option<Box<Expr>>,
         Vec<Option<u16>>,
+        Option<Box<str>>,
     ),
     Rtree,
     InetGist,
@@ -8437,6 +8438,19 @@ impl Parser<'_> {
                             format!("{method} does not support unique indexes"),
                         ));
                     }
+                    _ if !unique => {
+                        self.expect("(")?;
+                        let column = self.identifier()?;
+                        self.expect(")")?;
+                        return Ok(Statement::CreateIndex(
+                            name,
+                            table,
+                            vec![column],
+                            IndexKind::Gist(1, vec![], None, vec![], Some(method.into_boxed_str())),
+                            concurrent,
+                            if_not_exists,
+                        ));
+                    }
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
                 let mut inet_ops = false;
@@ -8990,6 +9004,7 @@ impl Parser<'_> {
                                 },
                                 circle_expression,
                                 vector_ops,
+                                None,
                             )
                         }
                     } else if method == "brin" {
