@@ -6,6 +6,7 @@ use crate::sql::parser::TableFunction;
 pub(super) struct Plan {
     function: TableFunction,
     dynamic: Option<Box<crate::sql::parser::function::Dynamic>>,
+    values: Option<(Vec<Bound>, bool)>,
     pub(super) args: Vec<Bound>,
     pub(super) input_filter: Option<Bound>,
     width: usize,
@@ -42,6 +43,48 @@ pub(super) fn scalar_sources<'a>(
     result
 }
 
+fn integer_function<'a>(
+    name: &str,
+    context: BindingContext<'a>,
+) -> Option<&'a crate::sql::routines::Definition> {
+    if !context.search_path.public_visible(None) {
+        return None;
+    }
+    let registry = context.routines?;
+    let oid = registry.resolve_signature("public", name, &[Type::Int4])?;
+    let def = &registry.definitions[&oid];
+    if !def.sql.as_ref()?.integer_values() || registry.named("public", name).count() != 1 {
+        return None;
+    }
+    Some(def)
+}
+
+pub(super) fn expand_integer_target(query: &mut Select, context: BindingContext) {
+    use crate::sql::parser::ExprKind;
+    let [Item::Expr(expr, _)] = query.items.as_mut_slice() else {
+        return;
+    };
+    let ExprKind::Call(name, args) = &mut expr.kind else {
+        return;
+    };
+    if !query.sources.is_empty()
+        || query.filter.is_some()
+        || args.len() != 1
+        || integer_function(name, context).is_none()
+    {
+        return;
+    }
+    // The source owns the call and evaluates its argument once. Projection,
+    // ORDER BY and LIMIT then operate on the emitted rows.
+    query.sources.push(Source::TableFunction(
+        TableFunction::Routine(name.clone()),
+        std::mem::take(args),
+        name.clone(),
+        vec![],
+    ));
+    expr.kind = ExprKind::Column(Some(name.clone()), name.clone());
+}
+
 pub(super) fn plan<'a>(
     function: TableFunction,
     args: Vec<Expr>,
@@ -60,6 +103,7 @@ pub(super) fn plan<'a>(
     };
     let mut setof = false;
     let mut dynamic = None;
+    let mut values = None;
     let (mut columns, args) = match (&function, args.as_slice()) {
         (TableFunction::CatalogForeignKeys, []) => {
             let names = Type::Array(crate::sql::array::Element::Text);
@@ -74,6 +118,24 @@ pub(super) fn plan<'a>(
                 ],
                 vec![],
             )
+        }
+        (TableFunction::Routine(name), [expr])
+            if let Some(def) = integer_function(name, context) =>
+        {
+            let arg = bind::bind_with_context(expr, preceding, context)?;
+            if !matches!(arg.ty, Type::Int4 | Type::Int2 | Type::Unknown) {
+                return Err(SqlError::new(
+                    "42883",
+                    "integer function requires an integer argument",
+                ));
+            }
+            let arg = bind::coerce_with_context(arg, Type::Int4, context)?;
+            values = Some((
+                crate::sql::parser::function::integer_values(&def.body)?,
+                def.sql.as_ref().unwrap().strict,
+            ));
+            setof = true;
+            (vec![column(&alias, Type::Int4)], vec![arg])
         }
         (TableFunction::Routine(name), [expr])
             if context.search_path.public_visible(None)
@@ -175,6 +237,7 @@ pub(super) fn plan<'a>(
         kind: SourceKind::TableFunction(Plan {
             function,
             dynamic,
+            values,
             input_filter: None,
             width,
             setof,
@@ -218,6 +281,7 @@ pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Resu
         kind: SourceKind::TableFunction(Plan {
             function: TableFunction::Unnest,
             dynamic: None,
+            values: None,
             width: args.len(),
             args,
             lateral: true,
@@ -380,6 +444,23 @@ impl Plan {
         }
         if matches!(self.function, TableFunction::Routine(_)) {
             let value = bind::evaluate(&args[0], input, parameters, context)?;
+            if let Some((expressions, strict)) = &self.values {
+                if *strict && value == Value::Null {
+                    return Ok(Vec::new());
+                }
+                return expressions
+                    .iter()
+                    .map(|expr| {
+                        context.check_timeout()?;
+                        Ok(vec![bind::evaluate(
+                            expr,
+                            &[],
+                            std::slice::from_ref(&value),
+                            context,
+                        )?])
+                    })
+                    .collect();
+            }
             if let Some(body) = &self.dynamic {
                 return dynamic::execute(body, value, context);
             }

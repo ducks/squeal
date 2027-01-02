@@ -463,6 +463,9 @@ impl Parser<'_> {
         };
         if setof
             && !table
+            && !(language.as_deref() == Some("sql")
+                && matches!(args.as_slice(), [(_, Type::Int4)])
+                && result == Some(Type::Int4))
             && !(language.as_deref() == Some("plpgsql")
                 && matches!(args.as_slice(), [(Some(_), Type::Text)])
                 && result == Some(Type::Text))
@@ -750,6 +753,51 @@ pub(in crate::sql) fn scalar_body(
         value: result,
         notice,
     })
+}
+
+pub(in crate::sql) fn integer_values(source: &str) -> Result<Vec<crate::sql::bind::Bound>> {
+    use crate::sql::bind::{self, Kind};
+    fn supported(expr: &crate::sql::bind::Bound) -> bool {
+        match &expr.kind {
+            Kind::Literal(Value::Integer(_) | Value::Null) | Kind::Parameter(0) => true,
+            Kind::UnaryMinus(arg) | Kind::UnaryPlus(arg) => supported(arg),
+            Kind::Binary(op, a, b) if matches!(op.as_str(), "+" | "-" | "*") => {
+                supported(a) && supported(b)
+            }
+            _ => false,
+        }
+    }
+    let mut p = statement_parser(source, None, crate::sql::SearchPath::Public)?;
+    let mut rows = Vec::new();
+    p.expect("values")?;
+    loop {
+        if rows.len() >= 512 {
+            return Err(SqlError::new(
+                "54000",
+                "SQL function VALUES row limit exceeded",
+            ));
+        }
+        p.expect("(")?;
+        let mut args = vec![p.expr(0)?];
+        p.expect(")")?;
+        crate::sql::parameters::resolve_rows(std::slice::from_mut(&mut args), &[Type::Int4])?;
+        let bound = bind::bind(&args[0], &[])?;
+        if bound.ty != Type::Int4 || !supported(&bound) {
+            return Err(SqlError::new(
+                "0A000",
+                "SQL function VALUES requires integer expressions",
+            ));
+        }
+        rows.push(bound);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.syntax());
+    }
+    Ok(rows)
 }
 
 pub(in crate::sql) fn return_query(

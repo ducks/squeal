@@ -430,7 +430,9 @@ impl Registry {
                     parser::function::return_query(&definition.body, enums)?;
                     continue;
                 }
-                if sql.setof && sql.outputs.is_empty() {
+                if sql.integer_values() {
+                    parser::function::integer_values(&definition.body)?;
+                } else if sql.setof && sql.outputs.is_empty() {
                     sql.set_source(&definition.body, enums)?;
                 } else if sql.internal {
                     if !super::operator::support(definition) {
@@ -735,6 +737,19 @@ impl Signature {
             );
         }
         args
+    }
+
+    pub(super) fn integer_values(&self) -> bool {
+        self.setof
+            && self.result == Type::Int4
+            && self.types() == [Type::Int4]
+            && self.outputs.is_empty()
+            && !self.internal
+            && !self.plpgsql
+            && self.module.is_none()
+            && !self.procedure
+            && !self.variadic
+            && self.defaults.is_empty()
     }
 
     pub(super) fn set_source(
