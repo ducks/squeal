@@ -470,6 +470,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
             vec!["test_setup".into()],
         );
     }
+    if name == "largeobject" {
+        return (
+            "requires test_setup for fipshash(bytea)",
+            vec!["test_setup".into()],
+        );
+    }
     if name == "misc" {
         return (
             "requires test_setup for onek, onek2, person, emp and stud_emp",
@@ -1235,6 +1241,31 @@ mod tests {
         apply_results("not ok 1 - tsdicts 1 ms", &mut report).unwrap();
         qualify_results(&mut report);
         assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
+    fn largeobject_requires_setup_but_no_later_fixture() {
+        let prior = vec![
+            "test_setup".to_owned(),
+            "insert".to_owned(),
+            "create_index".to_owned(),
+        ];
+        let required = dependencies("largeobject", &prior).1;
+        assert_eq!(required, ["test_setup"]);
+        let mut report = test_report(&[("largeobject", &[])]);
+        report.tests[0].prerequisite_tests = required;
+        apply_results("ok 1 - largeobject 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+        let mut report = test_report(&[("test_setup", &[]), ("largeobject", &["test_setup"])]);
+        apply_results(
+            "ok 1 - test_setup 1 ms\nok 2 - largeobject 1 ms",
+            &mut report,
+        )
+        .unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.squeal_upstream_passes, 2);
     }
 
     #[test]
