@@ -10,6 +10,7 @@ pub enum Foreign {
     DropWrapper(String, bool),
     DropServer(String, bool),
     DropTable(RelationName),
+    DefaultPartition(RelationName, RelationName, String),
 }
 
 #[derive(Clone, Debug)]
@@ -168,7 +169,13 @@ impl Parser<'_> {
                     self.drop_condition(conditional, "DROP FOREIGN TABLE")?;
                 }
                 let name = self.relation_name()?;
-                if create {
+                if create && self.eat("partition") {
+                    self.expect("of")?;
+                    let parent = self.relation_name()?;
+                    self.expect("default")?;
+                    self.expect("server")?;
+                    Foreign::DefaultPartition(name, parent, self.identifier()?)
+                } else if create {
                     self.expect("(")?;
                     if self.eat("like") {
                         let mut clause = self.like_clause(0)?;

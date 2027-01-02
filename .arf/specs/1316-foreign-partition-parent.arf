@@ -1,0 +1,15 @@
+what = "Validate parent before binding a foreign default partition."
+why = "Diagnose nonpartitioned relations before looking up the server."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1316-foreign-partition-parent"
+status = "complete"
+branch = "feat/foreign-partition-parent-1316"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Validate parent before binding a foreign default partition.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/foreign_partition_parent.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/FOREIGN-PARTITION-PARENT.md"]
