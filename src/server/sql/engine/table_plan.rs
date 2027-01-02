@@ -63,7 +63,7 @@ pub(super) struct Plan<'a> {
     filters: Vec<&'a Bound>,
 }
 
-fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
+pub(super) fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
     if let Kind::Binary(op, a, b) = &expr.kind {
         if op == "and" {
             clauses(a, terms);

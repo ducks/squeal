@@ -31,8 +31,10 @@ RUST_MIN_STACK=8388608 make test
 ## Evidence
 
 Both append and preallocated WAL matched 20 PostgreSQL observations each,
-including rollback, restart, metadata, containment and overlap. All four
-related suites passed, including the 30-script btree_gin run.
+including rollback, restart, metadata, containment and overlap. The four related test
+commands exited successfully. The btree_gin harness reported 28/30
+unchanged contrib scripts passing on Squeal. The timetz and enum
+scripts still differed from PostgreSQL.
 The new Rust unit verifies separate postings and detects changed column
 references after validation. The suite passed 523 Rust and 26 Python
 tests with six Rust tests ignored.
