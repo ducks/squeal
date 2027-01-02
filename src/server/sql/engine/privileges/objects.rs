@@ -74,6 +74,15 @@ impl Privileges {
             || (mode == "AccessShareLock"
                 && self.objects.get(&oid).is_some_and(|g| g.public_select))
     }
+    pub(in crate::sql::engine) fn may_execute(&self, actor: u32, id: u32) -> bool {
+        actor == 10
+            || self.superusers().contains(&actor)
+            || self.inherits(actor, self.owner_id(id))
+            || self
+                .rights
+                .get(&id)
+                .is_none_or(|r| r.contains(&0) || r.iter().any(|role| self.inherits(actor, *role)))
+    }
     fn check(&self, id: u32, role: u32, object: &str, name: &str) -> Result<()> {
         if self
             .rights
@@ -157,10 +166,21 @@ impl Catalog {
                     "only enum and composite usage rights supported",
                 ));
             }
-            Target::Function(n, types) => {
+            Target::Routine(n, types, procedure) => {
                 let schema = self.function_schema(&n, path)?;
-                self.function_oid(&schema, &n.name, &types)
-                    .ok_or_else(|| SqlError::new("42883", format!("function {n} does not exist")))?
+                let kind = if procedure { "procedure" } else { "function" };
+                let id = self
+                    .function_oid(&schema, &n.name, &types)
+                    .ok_or_else(|| SqlError::new("42883", format!("{kind} {n} does not exist")))?;
+                if self.routines.definitions[&id]
+                    .sql
+                    .as_ref()
+                    .is_some_and(|s| s.procedure)
+                    != procedure
+                {
+                    return Err(SqlError::new("42809", format!("{n} is not a {kind}")));
+                }
+                id
             }
         };
         // Both USAGE on user types and EXECUTE on functions default to PUBLIC.

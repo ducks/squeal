@@ -47,6 +47,16 @@ impl Privileges {
         }
         Ok(())
     }
+    pub(in crate::sql::engine) fn may_insert(&self, actor: u32, oid: u32) -> bool {
+        actor == 10
+            || self.superusers().contains(&actor)
+            || self.inherits(actor, self.owner_id(oid))
+            || self.table_rights.get(&oid).is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.rights & INSERT != 0 && self.inherits(actor, entry.grantee))
+            })
+    }
     pub(super) fn table_lock(&self, actor: u32, oid: u32, mode: &str) -> bool {
         let permitted = MAINTAIN
             | UPDATE

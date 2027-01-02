@@ -12,6 +12,7 @@ pub(super) fn execute(
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
+    let actor = context.role_oid.unwrap_or(10);
     let mut pending = vec![first];
     let mut remaining = plpgsql::MAX_STATEMENTS;
     let mut bytes = 16 * 1024 * 1024usize;
@@ -19,6 +20,9 @@ pub(super) fn execute(
     let mut output = Output::command("CALL");
     while let Some(command) = pending.pop() {
         let Statement::Call(name, args, labels) = command else {
+            if actor != 10 {
+                staged.authorize_body(&command, actor)?;
+            }
             if output.is_query && pending.is_empty() {
                 let Statement::Select(query) = command else {
                     return Err(SqlError::new("42P13", "expected final result query"));
@@ -47,6 +51,14 @@ pub(super) fn execute(
             }
             continue;
         };
+        if actor != 10
+            && (!name.public_visible()
+                || args
+                    .iter()
+                    .any(|arg| !matches!(arg.kind, ExprKind::Literal(..))))
+        {
+            return Err(SqlError::new("0A000", "unsupported CALL under SET ROLE"));
+        }
         let schema = staged.function_schema(&name, context.search_path)?;
         let binding = EvaluationContext {
             enums: Some(staged.enum_types()),
@@ -93,6 +105,12 @@ pub(super) fn execute(
             binding.into(),
         )
         .map_err(|e| e.at(position))?;
+        if !staged.namespaces.acls.may_execute(actor, oid) {
+            return Err(SqlError::new(
+                "42501",
+                format!("permission denied for procedure {}", name.name),
+            ));
+        }
         if !columns.is_empty() {
             if remaining != plpgsql::MAX_STATEMENTS {
                 return Err(SqlError::new(
@@ -105,7 +123,7 @@ pub(super) fn execute(
         }
         let def = &staged.routines.definitions[&oid];
         let sig = def.sql.as_ref().expect("bound procedure");
-        if !sig.plpgsql && (context.role_oid.is_some_and(|id| id != 10) || context.restricted) {
+        if !sig.plpgsql && (actor != 10 && output.is_query || context.restricted) {
             return Err(SqlError::new(
                 "0A000",
                 "SQL procedure privileges are unsupported",
@@ -183,6 +201,36 @@ pub(super) fn execute(
 }
 
 impl Catalog {
+    // A procedure runs as its invoker. Check every expanded statement,
+    // including writes reached from a nested CALL, on the staged catalog.
+    fn authorize_body(&self, cmd: &Statement, actor: u32) -> Result<()> {
+        let unsupported =
+            || SqlError::new("0A000", "unsupported procedure statement under SET ROLE");
+        let Statement::Insert(name, None, rows, _, None, _) = cmd else {
+            return Err(unsupported());
+        };
+        let table = self.tables.get(&name.name).ok_or_else(unsupported)?;
+        if !name.public_visible()
+            || !table.triggers.is_empty()
+            || !table.rules.is_empty()
+            || !table.checks.is_empty()
+            || rows.iter().any(|row| {
+                row.len() != table.columns.len()
+                    || row.iter().any(|e| !matches!(e.kind, ExprKind::Literal(..)))
+            })
+        {
+            return Err(unsupported());
+        }
+        let oid = *self.relation_oids.get(&name.name).ok_or_else(unsupported)?;
+        if !self.namespaces.acls.may_insert(actor, oid) {
+            return Err(SqlError::new(
+                "42501",
+                format!("permission denied for table {}", name.name),
+            ));
+        }
+        Ok(())
+    }
+
     // Bind plain public heap targets during CREATE. Repeat on replay so
     // dropping and recreating a table cannot silently retarget a body.
     pub(super) fn atomic_inserts(
