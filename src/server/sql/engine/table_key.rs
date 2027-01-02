@@ -16,6 +16,12 @@ pub(super) fn add(
     require_writable_with_path(&name, context.search_path, "table")?;
     let t = table(catalog, &name)?;
     let owner = &name.name;
+    if catalog.partitioned(owner) && spec.using_index.is_some() {
+        return Err(SqlError::new(
+            "0A000",
+            "ALTER TABLE / ADD CONSTRAINT USING INDEX is not supported on partitioned tables",
+        ));
+    }
     if catalog.partitioned(owner) || catalog.partitions.children.contains_key(owner) {
         if spec.primary
             || spec.exclusion
@@ -63,6 +69,12 @@ pub(super) fn add(
             .iter()
             .find(|i| &i.name == existing)
             .ok_or_else(|| SqlError::new("42809", "expected a unique index on this table"))?;
+        if spec.primary && index.nulls_not_distinct {
+            return Err(SqlError::new(
+                "42P16",
+                "primary keys cannot use NULLS NOT DISTINCT indexes",
+            ));
+        }
         if index.constraint.is_some()
             || !index.matches_key(&index.columns)
             || index.nulls_not_distinct
@@ -73,14 +85,18 @@ pub(super) fn add(
             keys.iter()
                 .position(|key| key.descending || key.nulls_first)
         }) {
-            return Err(SqlError::new(
+            let error = SqlError::new(
                 "42809",
                 format!(
                     r#"index "{existing}" column number {} does not have default sorting behavior"#,
                     pos + 1
                 ),
             )
-            .detail("Cannot create a primary key or unique constraint using such an index."));
+            .detail("Cannot create a primary key or unique constraint using such an index.");
+            return Err(match spec.position {
+                Some(position) => error.at(position),
+                None => error,
+            });
         }
         let names = |cols: &[usize]| cols.iter().map(|&i| t.columns[i].name.clone()).collect();
         spec.name = Some(existing.clone());

@@ -499,6 +499,7 @@ pub struct TableKey {
     pub columns: Vec<String>,
     pub include: Vec<String>,
     pub using_index: Option<String>,
+    pub position: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -8391,6 +8392,7 @@ impl Parser<'_> {
                             deferrable: false,
                             exclusion: false,
                             using_index: None,
+                            position: None,
                             include: Vec::new(),
                         });
                         if self.eat(")") {
@@ -8737,6 +8739,7 @@ impl Parser<'_> {
                             columns: vec![column.clone()],
                             include: Vec::new(),
                             using_index: None,
+                            position: None,
                         });
                         continue;
                     }
@@ -9272,6 +9275,7 @@ impl Parser<'_> {
     }
 
     fn table_key(&mut self, name: Option<String>, alter: bool) -> Result<TableKey> {
+        let position = self.tokens.get(self.cursor).map(|t| t.position);
         let exclusion = self.eat("exclude");
         let primary = if exclusion {
             self.expect("using")?;
@@ -9292,10 +9296,12 @@ impl Parser<'_> {
             columns: Vec::new(),
             include: Vec::new(),
             using_index: None,
+            position: None,
         };
         if alter && !exclusion && self.eat("using") {
             self.expect("index")?;
             spec.using_index = Some(self.identifier()?);
+            spec.position = position;
             return Ok(spec);
         }
         self.expect("(")?;
