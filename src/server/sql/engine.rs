@@ -2040,6 +2040,7 @@ pub(super) fn execute_from(
                     return Err(SqlError::new("0A000", "cannot cluster on partial index"));
                 }
                 order.rebuild_with_context(&table, context)?;
+                table.options.get_or_insert_with(Default::default).clustered = Some(index.into());
                 table.rows = rows::Rows::from(
                     order
                         .positions
@@ -2059,6 +2060,7 @@ pub(super) fn execute_from(
                 .relation_estimates
                 .remove(&catalog.relation_oids[&name.name]);
             catalog.tables.insert(name.name, table);
+            catalog.column_catalogs = Default::default();
             catalog.class_catalog.take();
             catalog.validate()?;
             Ok(Output::command(tag))

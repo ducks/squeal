@@ -434,7 +434,9 @@ impl Session {
             AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
                 sources.table(self, name)
             }
-            ChangeColumn(name, _, None, _, None)
+            Rewrite(name, Some(_))
+            | ClusterMark(name, _)
+            | ChangeColumn(name, _, None, _, None)
             | ColumnStorage(name, ..)
             | StorageOptions(name, ..)
                 if self.is_temporary(name) =>
@@ -451,7 +453,6 @@ impl Session {
             | ChangeColumn(name, ..)
             | CommentRelation(name, ..)
             | NullConstraint(name, ..)
-            | ClusterMark(name, ..)
             | ReplicaIdentity(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
