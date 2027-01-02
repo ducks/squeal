@@ -548,6 +548,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/invalid_unique.py
 	python3 tests/absolute_integer_index.py
 	python3 tests/constant_predicate.py
+	python3 tests/collated_predicate.py
 	python3 tests/reindex_catalog.py
 	python3 tests/index_comments.py
 	python3 tests/name_predicates.py

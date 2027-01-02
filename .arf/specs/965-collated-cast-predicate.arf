@@ -1,0 +1,15 @@
+what = "Bind and render C-collated text casts in partial index predicates."
+why = "Integer and Boolean text predicates use byte ordering during partial index maintenance."
+how = "Allow explicit casts of supported types to text under C collation and deparse stored predicates from parsed expressions."
+backup = "Reject unsupported collation combinations."
+[context]
+id = "965-collated-cast-predicate"
+status = "complete"
+branch = "feat/collated-cast-predicate-965"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/ruleutils.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Bind and render C-collated text casts in partial index predicates.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/collated_predicate.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/COLLATED-CAST-PREDICATE.md"]

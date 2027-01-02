@@ -249,13 +249,14 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize, context: BindingCont
                 "char_length index predicates require a text or varchar column",
             )),
         },
+        ExprKind::Call(name, args) if name == "\0collate_c" && args.len() == 1 => child(&args[0]),
         ExprKind::Cast(inner, Type::Text, ..)
             if matches!(
                 inner.kind,
-                ExprKind::Column(..) | ExprKind::Literal(_, Type::Unknown)
+                ExprKind::Column(..) | ExprKind::Literal(_, Type::Unknown | Type::Int4)
             ) && matches!(
                 bind::bind(inner, columns)?.ty,
-                Type::Text | Type::Varchar(_) | Type::Unknown
+                Type::Text | Type::Varchar(_) | Type::Unknown | Type::Int4 | Type::Bool
             ) =>
         {
             child(inner)
@@ -342,7 +343,7 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize, context: BindingCont
 }
 
 #[test]
-fn text_casts_require_direct_text_inputs() {
+fn text_casts_require_direct_immutable_inputs() {
     use crate::sql::run;
     let mut catalog = Catalog::default();
     run(
@@ -352,7 +353,7 @@ fn text_casts_require_direct_text_inputs() {
     .unwrap();
     let before = serde_json::to_vec(&catalog).unwrap();
     for predicate in [
-        "id::text = '1'",
+        "(id+1)::text = '1'",
         "added::text = 'today'",
         "name::varchar(1) = 'x'",
         "(id::varchar)::text = '1'",
