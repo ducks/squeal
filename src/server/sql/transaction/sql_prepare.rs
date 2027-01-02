@@ -14,7 +14,19 @@ pub(super) struct Entry {
     sequence_path: String,
     local: bool,
     time: i64,
-    executions: i64,
+    generic: i64,
+    custom: i64,
+    custom_cost: f64,
+}
+impl Entry {
+    fn record(&mut self, custom_cost: Option<f64>) {
+        if let Some(cost) = custom_cost {
+            self.custom = self.custom.saturating_add(1);
+            self.custom_cost += cost;
+        } else {
+            self.generic = self.generic.saturating_add(1);
+        }
+    }
 }
 fn types(items: impl Iterator<Item = Type>, context: EvaluationContext) -> Value {
     let values: Vec<_> = items
@@ -58,11 +70,7 @@ pub(super) fn view(
         .map(|(name, e)| {
             let params = e.plan.parameter_types();
             let results = e.plan.describe();
-            let (generic, custom) = if params.is_empty() {
-                (e.executions, 0)
-            } else {
-                (0, e.executions)
-            };
+
             vec![
                 Value::Text(name.clone()),
                 Value::Text(e.sql.clone()),
@@ -74,8 +82,8 @@ pub(super) fn view(
                     Value::Null
                 },
                 Value::Bool(true),
-                Value::Integer(generic),
-                Value::Integer(custom),
+                Value::Integer(e.generic),
+                Value::Integer(e.custom),
             ]
         })
         .collect();
@@ -142,6 +150,42 @@ impl Session {
             return Err(SqlError::new("42809", "prepared statement is not a SELECT"));
         };
         Ok(syntax.clone())
+    }
+
+    // Keep costs in sequential tuple visits. The optimizer charge per
+    // custom plan approximates 1000 operator evaluations per relation
+    // plus the query itself, allowing for page and tuple scan costs.
+    async fn choose_custom(
+        &mut self,
+        name: &str,
+        plan: &mut PreparedStatement,
+        values: &[Value],
+        local: bool,
+    ) -> Result<Option<f64>> {
+        let mode = self.settings.plan_cache_mode();
+        if values.is_empty() || mode == "force_generic_plan" {
+            return Ok(None);
+        }
+        let entry = &self.prepared[name];
+        let compare = mode == "auto" && entry.custom >= 5;
+        let average = entry.custom_cost / (entry.custom.max(1) as f64);
+        if !matches!(plan.plan, Plan::Select { .. }) {
+            return Ok(if compare { None } else { Some(1.) });
+        }
+        let context = self.command_context();
+        let mut choose = |catalog: &Catalog| -> Result<Option<f64>> {
+            if compare && plan.rebind_select(catalog)?.cached_cost(context) < average {
+                return Ok(None);
+            }
+            plan.specialize(values);
+            let cost = plan.rebind_select(catalog)?.cached_cost(context);
+            Ok(Some(cost + 300.0))
+        };
+        if local {
+            choose(self.local_catalog().unwrap_or(&Catalog::default()))
+        } else {
+            self.prepare_extended(choose).await
+        }
     }
 
     // Keep the published descriptor from PREPARE. Re-resolving syntax on
@@ -315,7 +359,9 @@ impl Session {
                         sequence_path: path,
                         local,
                         time: clock::MessageTime::now()?.micros(),
-                        executions: 0,
+                        generic: 0,
+                        custom: 0,
+                        custom_cost: 0.,
                     },
                 );
                 (Output::command("PREPARE"), None)
@@ -333,24 +379,34 @@ impl Session {
                 let relations = self.relation_names().await?;
                 let context = self.command_context().with_relations(&relations);
                 let values = arguments(&name, plan.parameter_types(), &args, context)?;
-                plan.specialize(&values);
+                let custom = self.choose_custom(&name, &mut plan, &values, local).await?;
                 let Plan::Select { syntax: query, .. } = &plan.plan else {
                     return Err(SqlError::new("42809", "prepared statement is not a SELECT"));
                 };
-                if local {
-                    plan.revalidate(self.local_catalog().unwrap_or(&Catalog::default()))?;
+                let output = if !values.is_empty() {
+                    let explain =
+                        |catalog: &Catalog| plan.rebind_select(catalog)?.explain_cached(context);
+                    let out = if local {
+                        explain(self.local_catalog().unwrap_or(&Catalog::default()))?
+                    } else {
+                        self.prepare_extended(explain).await?
+                    };
+                    (out, None)
                 } else {
-                    self.revalidate_statement(&plan).await?;
-                }
-                let output = self
-                    .execute_statement(Statement::Explain(
+                    if local {
+                        plan.revalidate(self.local_catalog().unwrap_or(&Catalog::default()))?;
+                    } else {
+                        self.revalidate_statement(&plan).await?;
+                    }
+                    self.execute_statement(Statement::Explain(
                         query.clone(),
                         false,
                         crate::sql::parser::ExplainMode::Plan,
                     ))
-                    .await?;
+                    .await?
+                };
                 let entry = self.prepared.get_mut(&name).unwrap();
-                entry.executions = entry.executions.saturating_add(1);
+                entry.record(custom);
                 output
             }
             SqlPrepared::Execute(name, args, into) => {
@@ -358,7 +414,7 @@ impl Session {
                 let relations = self.relation_names().await?;
                 let context = self.command_context().with_relations(&relations);
                 let values = arguments(&name, plan.parameter_types(), &args, context)?;
-                plan.specialize(&values);
+                let custom = self.choose_custom(&name, &mut plan, &values, local).await?;
                 let output = if local {
                     if into.is_some() {
                         return Err(temporary::unsupported());
@@ -393,7 +449,7 @@ impl Session {
                     self.execute_bound(&plan, &values, None).await?
                 };
                 let entry = self.prepared.get_mut(&name).unwrap();
-                entry.executions = entry.executions.saturating_add(1);
+                entry.record(custom);
                 output
             }
         };

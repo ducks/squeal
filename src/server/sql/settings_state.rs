@@ -16,6 +16,9 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn plan_cache_mode(&self) -> &'static str {
+        self.current.plan_cache_mode
+    }
     pub fn legacy_strings(&self) -> bool {
         self.current.standard_conforming_strings == "off"
     }

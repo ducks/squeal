@@ -267,7 +267,7 @@ impl PreparedStatement {
         }
     }
 
-    fn rebind_select<'a>(
+    pub(super) fn rebind_select<'a>(
         &self,
         catalog: &'a Catalog,
     ) -> Result<engine::PreparedSelect<'a>, SqlError> {
