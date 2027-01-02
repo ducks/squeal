@@ -842,7 +842,7 @@ impl<'a> Plan<'a> {
             plan.covering = !plan.bitmap
                 && scans.indexonlyscan
                 && (matches!(index.access, Access::Primary)
-                    || matches!(index.access, Access::Ordinary(def) if def.intervals().is_some()))
+                    || matches!(index.access, Access::Ordinary(def) if def.intervals().is_some() || def.predicate.is_some() && def.groups().is_some()))
                 && plan.filters.is_empty()
                 && (query.order.is_empty() || plan.direction.is_some())
                 && query
@@ -1083,6 +1083,31 @@ impl<'a> Plan<'a> {
         };
         if self.covering {
             if let Access::Ordinary(def) = index.access {
+                if let Some(groups) = def.groups() {
+                    // Group boundaries count duplicates even if deduplication
+                    // is disabled and adjacent groups hold the same key.
+                    let boundary = |bound| {
+                        groups.partition_point(|&(n, _)| (Scalar::Integer(n), false) < bound)
+                    };
+                    let mut selected = boundary(self.bounds.0)..boundary(self.bounds.1);
+                    while let Some(i) = if self.direction == Some(true) {
+                        selected.next_back()
+                    } else {
+                        selected.next()
+                    } {
+                        let (n, start) = groups[i];
+                        let end = groups
+                            .get(i + 1)
+                            .map_or(def.positions.len(), |&(_, end)| end);
+                        key_row[index.column] = Value::Integer(n);
+                        for _ in start..end {
+                            if !emit(&key_row)? {
+                                return Ok(());
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
                 let keys = def.intervals().expect("covering interval index");
                 return self.walk(
                     keys,
