@@ -333,7 +333,11 @@ impl<'a> Probe<'a> {
                     && (left.ty.oid() == right.ty.oid()
                         || matches!(
                             (left.ty, right.ty),
-                            (Type::Timestamp(_), Type::Timestamptz(_))
+                            // Integer widths share Value::Integer and have a common total order.
+                            (
+                                Type::Int2 | Type::Int4 | Type::Int8,
+                                Type::Int2 | Type::Int4 | Type::Int8
+                            ) | (Type::Timestamp(_), Type::Timestamptz(_))
                                 | (Type::Timestamptz(_), Type::Timestamp(_))
                         )) =>
             {

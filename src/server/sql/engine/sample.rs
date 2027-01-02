@@ -14,7 +14,6 @@ pub(super) struct Plan<'a> {
     pub(super) method: SampleMethod,
     pub(super) percent: Bound,
     pub(super) repeat: Option<Bound>,
-    partitioned: bool,
 }
 
 pub(super) fn bind<'a>(
@@ -47,7 +46,6 @@ pub(super) fn bind<'a>(
         method,
         percent: argument(&args[0], Type::Float4)?,
         repeat: args.get(1).map(|e| argument(e, Type::Float8)).transpose()?,
-        partitioned: catalog.partitioned(&name.name),
     })))
 }
 
@@ -243,11 +241,11 @@ pub(super) fn explain(
         SourceKind::Table(_, name) => scan(&mut lines, name, qualifier, depth),
         SourceKind::Inherited(parts) => {
             node(&mut lines, depth, "Append");
-            for (index, part) in parts.iter().enumerate().skip(usize::from(plan.partitioned)) {
+            for (index, part) in parts.iter().enumerate() {
                 scan(
                     &mut lines,
                     &part.name,
-                    &format!("{qualifier}_{}", index + usize::from(!plan.partitioned)),
+                    &format!("{qualifier}_{}", index + 1),
                     depth + 1,
                 );
             }
