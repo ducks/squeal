@@ -22,6 +22,9 @@ def observe(port, restart=False):
         if not restart:
             check("CREATE TABLE base(k int NOT NULL, tag text DEFAULT 'x')")
             check("INSERT INTO base VALUES(1)")
+            check("CREATE TABLE original(k text COMPRESSION pglz)")
+        check("CREATE TEMP TABLE compressed (LIKE public.original INCLUDING COMPRESSION)")
+        check("SELECT attcompression FROM pg_attribute WHERE attrelid='compressed'::regclass AND attnum=1")
         check("CREATE TEMP TABLE shadow (LIKE base)")
         check("SELECT * FROM shadow")
         check("INSERT INTO shadow(k) VALUES(3)")
