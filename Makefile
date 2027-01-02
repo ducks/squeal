@@ -463,6 +463,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/routine_discovery.py
 	python3 tests/procedure_outputs.py
 	python3 tests/procedure_arguments.py
+	python3 tests/atomic_procedures.py
 	python3 tests/catalog_drops.py
 	python3 tests/search_drops.py
 	python3 tests/search_config.py

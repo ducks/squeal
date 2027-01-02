@@ -344,6 +344,17 @@ impl Catalog {
             }
         }
         for (oid, definition) in &self.routines.definitions {
+            if let Some(sig) = definition
+                .sql
+                .as_ref()
+                .filter(|s| s.atomic_targets.is_some())
+            {
+                let (source, targets) =
+                    self.atomic_inserts(&definition.name, sig, &definition.body)?;
+                if source != definition.body || sig.atomic_targets.as_ref() != Some(&targets) {
+                    return Err(SqlError::new("2BP01", "SQL procedure target changed"));
+                }
+            }
             if !self.available_user_oid(oid)
                 || definition.schema == "pg_catalog"
                 || definition.schema == "public" && conflicts_with_public_function(&definition.name)
@@ -358,11 +369,16 @@ impl Catalog {
     pub(super) fn create_function(
         &mut self,
         name: RelationName,
-        body: super::super::routines::Body,
+        mut body: super::super::routines::Body,
         replace: bool,
         context: EvaluationContext<'_>,
     ) -> Result<()> {
         let schema = self.function_schema(&name, context.search_path)?;
+        if let Some(sig) = body.sql.as_mut().filter(|s| s.atomic_targets.is_some()) {
+            let (source, targets) = self.atomic_inserts(&name.name, sig, &body.source)?;
+            sig.atomic_targets = Some(targets);
+            body.source = source;
+        }
         // Keep public routines separate from builtin and extension signatures.
         if schema == "public" && conflicts_with_public_function(&name.name) {
             return Err(SqlError::new(
@@ -753,11 +769,16 @@ impl Catalog {
                                 }),
                         ),
                         Value::Integer(d.sql.as_ref().map_or(0, |s| s.args.len() as i64)),
-                        Value::Text(if d.sql.as_ref().is_some_and(|s| s.return_body) {
-                            String::new()
-                        } else {
-                            d.body.clone()
-                        }),
+                        Value::Text(
+                            if d.sql
+                                .as_ref()
+                                .is_some_and(|s| s.return_body || s.atomic_targets.is_some())
+                            {
+                                String::new()
+                            } else {
+                                d.body.clone()
+                            },
+                        ),
                         Value::Byte(d.sql.as_ref().map_or(b'v', |s| s.volatility)),
                         Value::Bool(d.sql.as_ref().is_some_and(|s| s.strict)),
                         Value::Bool(false),

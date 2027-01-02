@@ -221,10 +221,47 @@ impl Parser<'_> {
         let (mut language, mut body, mut strict, mut volatility, mut parallel) =
             (None, None, None, None, None);
         let mut leakproof = None;
+        let mut atomic_targets = None;
         let mut return_body = false;
         let mut symbol = None;
         while self.cursor < self.tokens.len() && !self.is(";") {
-            if self.eat("language") {
+            if procedure && self.eat("begin") {
+                self.expect("atomic")?;
+                let start = self.tokens[self.cursor - 1].end;
+                while !self.is("end") {
+                    if self.eat("create") && self.is("table") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "CREATE TABLE is not yet supported in unquoted SQL function body",
+                        ));
+                    }
+                    if !self.is("insert") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported SQL-standard procedure statement",
+                        ));
+                    }
+                    self.statement()?;
+                    self.expect(";")?;
+                }
+                let end = self.tokens[self.cursor].position - 1;
+                self.expect("end")?;
+                unique(
+                    &mut body,
+                    self.source[start..end].iter().collect::<String>(),
+                )?;
+                if language.is_none() {
+                    language = Some("sql".into());
+                }
+                if language.as_deref() != Some("sql") {
+                    return Err(SqlError::new(
+                        "42P13",
+                        "SQL function body requires language SQL",
+                    ));
+                }
+                atomic_targets = Some(Vec::new());
+                break;
+            } else if self.eat("language") {
                 unique(&mut language, self.identifier()?)?;
             } else if self.eat("as") {
                 let Some(TokenKind::String(s)) = self.tokens.get(self.cursor).map(|t| &t.kind)
@@ -352,6 +389,7 @@ impl Parser<'_> {
         }
         let sql = match (language.as_deref(), result) {
             (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
+                atomic_targets,
                 defaults,
                 procedure,
                 variadic,

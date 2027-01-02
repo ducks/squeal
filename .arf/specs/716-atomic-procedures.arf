@@ -1,0 +1,15 @@
+what = "Support SQL-standard procedure blocks with bound INSERT targets."
+why = "BEGIN ATOMIC forms one procedure body whose target columns must survive catalog replay."
+how = "Keep internal semicolons in the command, resolve columns when creating procedures and validate relation identities on recovery."
+backup = "Reject unsupported SQL-standard utility statements and target changes."
+[context]
+id = "716-atomic-procedures"
+status = "complete"
+branch = "feat/atomic-procedures-716"
+depends_on = ["690-procedure-arguments"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/backend/commands/functioncmds.c"]
+acceptance = ["Compare SQL-standard procedure calls and definition rendering including restart.","Rerun unchanged create_procedure."]
+validation = ["python3 tests/atomic_procedures.py","make lint"]
+evidence = ["docs/ATOMIC-PROCEDURES.md"]

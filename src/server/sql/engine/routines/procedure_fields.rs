@@ -105,7 +105,7 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
         879 => Value::Text("SELECT lpad($1, $2, ' ')".into()),
         880 => Value::Text("SELECT rpad($1, $2, ' ')".into()),
         _ => definition
-            .filter(|_| sig.is_some_and(|s| s.return_body))
+            .filter(|_| sig.is_some_and(|s| s.return_body || s.atomic_targets.is_some()))
             .map_or(Value::Null, |d| Value::Text(d.body.clone())),
     };
     // Like function bodies, parsed defaults are represented by SQL source.
