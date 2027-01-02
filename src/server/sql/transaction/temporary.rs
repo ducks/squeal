@@ -242,6 +242,10 @@ impl Session {
         self.local_catalog().is_some_and(|c| !c.tables_empty())
     }
 
+    pub(super) fn mixed_drop(&self, statement: &Statement) -> bool {
+        matches!(statement,Statement::Drop(names,_) if names.len()>1 && names.iter().any(|n|self.is_temporary(n)) && names.iter().any(|n|!self.is_temporary(n)))
+    }
+
     pub(super) fn is_temporary(&self, name: &RelationName) -> bool {
         let catalog = self.local_catalog();
         match name.schema.as_deref() {
