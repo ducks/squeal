@@ -1,0 +1,15 @@
+what = "Collect two-column statistics over text and integer inputs."
+why = "Mixed text and integer keys appear in LIKE statistics sources."
+how = "Preserve typed sample values and bound retained text while preserving integer sample serialization."
+backup = "Keep unsupported field types explicit."
+[context]
+id = "1115-text-statistics"
+status = "complete"
+branch = "feat/text-statistics-1115"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/statistics/mcv.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Collect two-column statistics over text and integer inputs.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/text_statistics.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/TEXT-STATISTICS.md"]
