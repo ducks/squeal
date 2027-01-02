@@ -26,7 +26,7 @@ struct CopyPlan {
 struct InsertState {
     progress: Option<(CopyProgress, usize)>,
     // Plain inserts append and conflict updates retain their original slot.
-    affected: BTreeSet<usize>,
+    affected: BTreeSet<(u32, usize)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1259,10 +1259,10 @@ impl PreparedInsert {
         let context = context.with_relations(&relations);
         effects::preflight(&self.rows, values, context)?;
         if self.conflict.is_some() && self.rows.len() > 1 {
-            if !target.triggers.is_empty() || catalog.partitioned(&self.target.name) {
+            if !target.triggers.is_empty() {
                 return Err(SqlError::new(
                     "0A000",
-                    "multi-row ON CONFLICT requires an ordinary table without triggers",
+                    "multi-row ON CONFLICT requires a table without triggers",
                 ));
             }
             // Each input can require rebuilding the target indexes.
@@ -1561,6 +1561,65 @@ impl PreparedInsert {
                 catalog
                     .check_partition_leaf(&self.target.name, &row)
                     .map_err(describe_failure)?;
+                if catalog.partitioned(&self.target.name) {
+                    if let Some(conflict) = &self.conflict {
+                        // The parent determines whether the requested arbiter is legal.
+                        // Probe and modify only the selected leaf, preserving the target
+                        // qualifier and logical RETURNING order across layout changes.
+                        let (name, physical) = catalog.conflict_destination(
+                            &self.target.name,
+                            row,
+                            context.role_oid,
+                        )?;
+                        let leaf = &catalog.tables[&name];
+                        let inputs = physical
+                            .into_iter()
+                            .zip(&leaf.columns)
+                            .map(|(value, col)| Expr {
+                                kind: ExprKind::Literal(value, col.ty),
+                                position: 1,
+                            })
+                            .collect();
+                        let mut conflict = conflict.clone();
+                        if let Conflict::Update(.., alias) = conflict.as_mut() {
+                            alias.get_or_insert_with(|| self.target.name.clone());
+                        }
+                        let mut plan = prepare_insert_with_context(
+                            RelationName {
+                                name: name.clone(),
+                                ..self.target.clone()
+                            },
+                            None,
+                            vec![inputs],
+                            catalog,
+                            &[],
+                            context.into(),
+                        )?
+                        .with_conflict(Some(conflict));
+                        for field in &self.returning {
+                            plan.returning.push(match field {
+                                Returned::Column(i) => Returned::Column(
+                                    leaf.columns
+                                        .iter()
+                                        .position(|col| col.name == self.schema[*i].0)
+                                        .ok_or_else(|| {
+                                            limit("missing partition RETURNING column")
+                                        })?,
+                                ),
+                                Returned::Whole(_) => {
+                                    return Err(SqlError::new(
+                                        "0A000",
+                                        "whole-row projection on routed ON CONFLICT is unsupported",
+                                    ));
+                                }
+                                _ => field.clone(),
+                            });
+                        }
+                        return plan
+                            .execute_validated(catalog, &[], context, allocate, state)
+                            .map(Some);
+                    }
+                }
                 if let Some((key, nulls_equal)) = &arbiter {
                     let target = table(catalog, &self.target)?;
                     if let Some(i) = target.rows.iter().position(|old| {
@@ -1571,7 +1630,10 @@ impl PreparedInsert {
                             bytes = before_row;
                             continue;
                         };
-                        if state.affected.contains(&i) {
+                        if state
+                            .affected
+                            .contains(&(self.target_oid.unwrap_or_default(), i))
+                        {
                             return Err(SqlError::new("21000",
                                 "ON CONFLICT DO UPDATE command cannot affect row a second time")
                                 .hint("Ensure that no rows proposed for insertion within the same command have duplicate constrained values."));
@@ -1579,7 +1641,9 @@ impl PreparedInsert {
                         let (output, changed) =
                             update.execute_matching(catalog, values, context, Some((i, row)))?;
                         if changed != 0 {
-                            state.affected.insert(i);
+                            state
+                                .affected
+                                .insert((self.target_oid.unwrap_or_default(), i));
                         }
                         return Ok(Some(output));
                     }
@@ -1601,9 +1665,10 @@ impl PreparedInsert {
                     }
                 }
                 if self.conflict.is_some() {
-                    state
-                        .affected
-                        .insert(table(catalog, &self.target)?.rows.len());
+                    state.affected.insert((
+                        self.target_oid.unwrap_or_default(),
+                        table(catalog, &self.target)?.rows.len(),
+                    ));
                 }
                 table(catalog, &self.target)?.check_plain_width(&row)?;
                 staged.push(row);

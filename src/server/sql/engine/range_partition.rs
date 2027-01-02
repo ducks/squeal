@@ -535,23 +535,11 @@ impl Catalog {
         }
         Ok(())
     }
-    pub(super) fn route_rows(
-        &mut self,
-        target: (&str, &[usize]),
-        parent: &str,
-        rows: Vec<Vec<Value>>,
-        context: EvaluationContext,
-        returning: bool,
-        reads_row: bool,
-    ) -> Result<(usize, Vec<u32>)> {
-        let mut inserted = 0;
-        // Rows are grouped by child for writes. Remember the original order
-        // for RETURNING, including when the destination is several edges away.
-        let mut destinations = if returning {
-            vec![0; rows.len()]
-        } else {
-            Vec::new()
-        };
+    fn router<'a>(
+        &'a self,
+        parent: &'a str,
+        role: Option<u32>,
+    ) -> Result<impl Fn(&[Value]) -> Result<&'a String>> {
         let tuple = self
             .tuple_range(parent)
             .then(|| self.tuple_key(parent))
@@ -571,28 +559,20 @@ impl Catalog {
                     .then_some((*start, (*end, name)))
             })
             .collect::<BTreeMap<_, _>>();
-        let mut plans = BTreeMap::new();
-        let mut triggered_bytes = 0;
-        let mut batches = BTreeMap::<&String, (Vec<usize>, Vec<Vec<Value>>)>::new();
-        for (position, row) in rows.into_iter().enumerate() {
+        Ok(move |row: &[Value]| {
             let name = if let Some(hash) = &hash {
-                hash.child(&row)?.ok_or_else(|| {
-                    self.missing_partition(parent, &hash.values(&row), context.role_oid)
-                })?
+                hash.child(row)?
+                    .ok_or_else(|| self.missing_partition(parent, &hash.values(row), role))?
             } else if let Some(tuple) = &tuple {
-                let values = tuple.evaluate(&row)?;
+                let values = tuple.evaluate(row)?;
                 self.tuple_child(parent, &values)
-                    .ok_or_else(|| self.missing_partition(parent, &values, context.role_oid))?
+                    .ok_or_else(|| self.missing_partition(parent, &values, role))?
             } else {
                 let key = key.expect("scalar partition key");
                 if self.partitions.text_keys.contains_key(parent) {
                     self.text_child(parent, &row[key]).ok_or_else(|| {
                         let value = self.text_value(parent, &row[key]).map(Value::Text);
-                        self.missing_partition(
-                            parent,
-                            &[value.unwrap_or(Value::Null)],
-                            context.role_oid,
-                        )
+                        self.missing_partition(parent, &[value.unwrap_or(Value::Null)], role)
                     })?
                 } else {
                     let value = self.partition_value(parent, &row[key])?;
@@ -608,21 +588,74 @@ impl Catalog {
                             self.missing_partition(
                                 parent,
                                 &[value.map_or(Value::Null, Value::Integer)],
-                                context.role_oid,
+                                role,
                             )
                         })?
                 }
             };
+            Ok(name)
+        })
+    }
+
+    fn partition_row(leaf: &Table, row: Vec<Value>) -> Vec<Value> {
+        if leaf.inherited_slots.is_empty() {
+            row
+        } else {
+            let mut physical = vec![Value::Null; row.len()];
+            for (&slot, value) in leaf.inherited_slots.iter().zip(row) {
+                physical[usize::from(slot)] = value;
+            }
+            physical
+        }
+    }
+
+    pub(super) fn conflict_destination(
+        &self,
+        target: &str,
+        mut row: Vec<Value>,
+        role: Option<u32>,
+    ) -> Result<(String, Vec<Value>)> {
+        let mut parent = target;
+        while self.partitioned(parent) {
+            let name = self.router(parent, role)?(&row)?;
             let leaf = &self.tables[name];
-            let mut row = if leaf.inherited_slots.is_empty() {
-                row
-            } else {
-                let mut physical = vec![Value::Null; row.len()];
-                for (&slot, value) in leaf.inherited_slots.iter().zip(row) {
-                    physical[usize::from(slot)] = value;
-                }
-                physical
-            };
+            if !leaf.triggers.is_empty() || !leaf.rules.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "routed ON CONFLICT with partition triggers or rules is unsupported",
+                ));
+            }
+            row = Self::partition_row(leaf, row);
+            parent = name;
+        }
+        Ok((parent.to_owned(), row))
+    }
+
+    pub(super) fn route_rows(
+        &mut self,
+        target: (&str, &[usize]),
+        parent: &str,
+        rows: Vec<Vec<Value>>,
+        context: EvaluationContext,
+        returning: bool,
+        reads_row: bool,
+    ) -> Result<(usize, Vec<u32>)> {
+        let mut inserted = 0;
+        // Rows are grouped by child for writes. Remember the original order
+        // for RETURNING, including when the destination is several edges away.
+        let mut destinations = if returning {
+            vec![0; rows.len()]
+        } else {
+            Vec::new()
+        };
+        let route = self.router(parent, context.role_oid)?;
+        let mut plans = BTreeMap::new();
+        let mut triggered_bytes = 0;
+        let mut batches = BTreeMap::<&String, (Vec<usize>, Vec<Vec<Value>>)>::new();
+        for (position, row) in rows.into_iter().enumerate() {
+            let name = route(&row)?;
+            let leaf = &self.tables[name];
+            let mut row = Self::partition_row(leaf, row);
             if !leaf.triggers.is_empty() {
                 if reads_row || triggers::has_after(leaf) || self.partitioned(name) {
                     return Err(SqlError::new(
@@ -697,6 +730,7 @@ impl Catalog {
             }
             batch.push(row);
         }
+        drop(route);
         let mut candidate = self.clone();
         for (name, (positions, rows)) in batches {
             if candidate.partitioned(name) {

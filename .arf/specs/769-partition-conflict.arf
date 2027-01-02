@@ -1,0 +1,15 @@
+what = "Resolve partitioned INSERT conflicts on routed physical rows."
+why = "PostgreSQL honors target arbiters when inserting at an intermediate partition."
+how = "Project rows through target layout and apply existing conflict filtering and updates to destination rows."
+backup = "Reject unsupported routes before mutation and preserve statement atomicity."
+[context]
+id = "769-partition-conflict"
+status = "complete"
+branch = "feat/partition-conflict-769"
+depends_on = ["743-insert-visibility"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Verify partitioned primary key conflict updates, filters and recovery against PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/partition_conflict.py","make lint"]
+evidence = ["docs/PARTITION-CONFLICT.md"]
