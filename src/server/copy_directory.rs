@@ -109,7 +109,10 @@ impl Directories {
     fn scratch_file(&self, path: &str) -> Result<(&File, CString), SqlError> {
         let dir = self.scratch.as_ref().ok_or_else(denied)?;
         let name = path.strip_prefix(&dir.prefix).ok_or_else(denied)?;
-        if !name.ends_with(".csv") || name.starts_with('.') || name.contains('/') {
+        if !(name.ends_with(".csv") || name.ends_with(".data"))
+            || name.starts_with('.')
+            || name.contains('/')
+        {
             return Err(denied());
         }
         Ok((&dir.directory, CString::new(name).map_err(|_| denied())?))
