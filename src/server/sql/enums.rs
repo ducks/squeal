@@ -418,8 +418,11 @@ impl Registry {
                 .values()
                 .map(|definition| {
                     272 + definition.name.len()
-                        + definition.container_checks.len()
-                            * std::mem::size_of::<super::domains::ContainerCheck>()
+                        + definition
+                            .container_checks
+                            .iter()
+                            .map(|c| c.bytes())
+                            .sum::<usize>()
                         + definition.array_schema().map_or(0, String::len)
                         + definition.companion.as_ref().map_or(0, String::len)
                         + definition

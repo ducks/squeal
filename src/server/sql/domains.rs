@@ -277,7 +277,7 @@ impl Domain {
         value: &Value,
         enums: Option<&super::enums::Registry>,
     ) -> Result<()> {
-        if let UserIntArray(id) | UserComposite(id, _) | UserInt4(id) = self {
+        if let UserIntArray(id) | UserComposite(id, _) | UserInt4(id) | UserText(id) = self {
             let definition = enums
                 .and_then(|r| r.definitions.get(&id))
                 .ok_or_else(|| SqlError::new("42704", "missing domain definition"))?;

@@ -8234,7 +8234,10 @@ impl Parser<'_> {
                 }
                 if matches!(
                     base,
-                    Type::Int4 | Type::Composite(_) | Type::Array(super::array::Element::Int4)
+                    Type::Text
+                        | Type::Int4
+                        | Type::Composite(_)
+                        | Type::Array(super::array::Element::Int4)
                 ) {
                     if self.eat("check") {
                         self.expect("(")?;
