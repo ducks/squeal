@@ -126,6 +126,7 @@ pub(super) fn add(
             let kind = IndexKind::Unique {
                 classes: vec![],
                 include: spec.include.len(),
+                c_collation: vec![],
                 lower_keys: vec![],
                 md5_keys: vec![],
                 numeric_keys: vec![],

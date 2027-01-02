@@ -157,7 +157,18 @@ pub(super) fn collations(catalog: &Catalog, table: &Table, index: &str, keys: &[
         .contains(&0)
         .then(|| index_columns(catalog, table, index))
         .flatten();
+    let unique = table.unique_indexes.iter().find(|idx| idx.name == index);
     vector(keys.iter().enumerate().map(|(i, &num)| {
+        if let Some(idx) = unique {
+            let has =
+                |keys: &Option<Box<[usize]>>| keys.as_deref().is_some_and(|keys| keys.contains(&i));
+            if has(&idx.c_collation) {
+                return Some(950);
+            }
+            if has(&idx.lower_keys) || has(&idx.md5_keys) {
+                return Some(system_catalogs::collation(Type::Text).into());
+            }
+        }
         let column = if num == 0 {
             expressions.as_ref()?.get(i)?
         } else {

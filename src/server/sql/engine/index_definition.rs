@@ -303,6 +303,13 @@ impl Catalog {
                         .enumerate()
                         .map(|(pos, mut k)| {
                             if idx
+                                .c_collation
+                                .as_deref()
+                                .is_some_and(|keys| keys.contains(&pos))
+                            {
+                                k.sql.push_str(" COLLATE \"C\"");
+                            }
+                            if idx
                                 .pattern_keys
                                 .as_deref()
                                 .is_some_and(|keys| keys.contains(&pos))
