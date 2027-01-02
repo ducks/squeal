@@ -1,0 +1,15 @@
+what = "Use a bitmap path to count multiple hash equality candidates."
+why = "A count aggregate needs the full heap recheck and cannot terminate after the first matching row."
+how = "Detect repeated candidates in a hash bucket and use the existing bitmap executor when scans permit it."
+backup = "Keep ordinary probes when bitmap scans are disabled and retain heap equality checks for collisions."
+[context]
+id = "872-hash-aggregate-bitmap"
+status = "complete"
+branch = "feat/hash-aggregate-bitmap-872"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/hash/hash.c","src/backend/optimizer/path/costsize.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare hash count plans and results with PostgreSQL.","Verify hash collisions and scan settings."]
+validation = ["python3 tests/hash_indexes.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/HASH-AGGREGATE-BITMAP.md"]

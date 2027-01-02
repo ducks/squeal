@@ -69,6 +69,11 @@ def observe(port, restart=False):
         check('ALTER INDEX lookup SET (fillfactor=30)')
         check('REINDEX INDEX lookup')
         check('SELECT id FROM records WHERE k=9 ORDER BY id')
+        check('SET enable_bitmapscan=on')
+        check("EXPLAIN (COSTS OFF) SELECT count(*) FROM records WHERE n='red'")
+        check("SELECT count(*) FROM records WHERE n='red'")
+        check("SELECT count(*) FROM records WHERE note='liquid'")
+        check("SELECT count(*) FROM records WHERE note='costarring'")
     return records
 
 
