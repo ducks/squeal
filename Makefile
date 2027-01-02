@@ -404,6 +404,7 @@ test-numeric-ranges:
 	cargo build --bin squeal
 	python3 tests/width_bucket.py
 	python3 tests/table_union.py
+	python3 tests/values_subqueries.py
 	python3 tests/row_membership.py
 	python3 tests/lateral_stars.py
 	python3 tests/lateral_values.py

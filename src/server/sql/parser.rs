@@ -3639,7 +3639,16 @@ impl Parser<'_> {
                 return Err(SqlError::new("54000", "VALUES row limit exceeded"));
             }
             self.expect("(")?;
-            let args = self.arguments()?;
+            let (args, memberships) = if lateral {
+                (self.arguments()?, Vec::new())
+            } else {
+                // Each VALUES row is its own query arm, so a scalar subquery
+                // belongs to the arm rather than the surrounding SELECT.
+                let outer = self.memberships.replace(Vec::new());
+                let args = self.arguments()?;
+                let nested = std::mem::replace(&mut self.memberships, outer).unwrap();
+                (args, nested)
+            };
             if args.is_empty() || !rows.is_empty() && args.len() != types.len() {
                 return Err(self.fail("VALUES lists must all be the same length"));
             }
@@ -3677,6 +3686,7 @@ impl Parser<'_> {
                             break cast.unwrap_or(&Type::Int4Range);
                         }
                         ExprKind::Row(_) => break cast.unwrap_or(&Type::Record),
+                        ExprKind::ScalarSelect(_) => break cast.unwrap_or(&Type::Unknown),
                         _ => {
                             let bound = super::bind::bind_with_context(
                                 inner,
@@ -3745,7 +3755,7 @@ impl Parser<'_> {
                 unions: vec![],
                 exists_keys: None,
                 array_probe: false,
-                memberships: vec![],
+                memberships,
                 items,
                 sources: vec![],
                 filter: None,
