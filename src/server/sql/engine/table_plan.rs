@@ -3,6 +3,7 @@ mod analyze;
 mod bitmap;
 mod covering;
 pub(super) mod dependent;
+mod disjunction;
 mod ordered;
 mod regex;
 use crate::sql::{order::Key, regclass::quote};
@@ -62,6 +63,7 @@ pub(super) struct Plan<'a> {
     spatial_order: Option<&'a Bound>,
     brin: Option<brin::Probe<'a>>,
     pair: Option<bitmap::Pair<'a>>,
+    disjunction: Option<disjunction::Scan<'a>>,
     composite: Option<covering::Scan<'a>>,
     ordered_key: Option<&'a ordered_index::Definition>,
     disabled: bool,
@@ -519,6 +521,7 @@ impl<'a> Plan<'a> {
             spatial_order: None,
             brin: None,
             pair: None,
+            disjunction: None,
             composite: None,
             ordered_key: None,
             disabled: !scans.seqscan,
@@ -541,6 +544,15 @@ impl<'a> Plan<'a> {
             return None;
         }
         if query.order.is_empty() && query.window.is_none() && !count_rows {
+            if scans.indexscan
+                && !query.distinct
+                && !locking
+                && let Some(scan) = disjunction::Scan::build(table, &plan.filters)
+            {
+                plan.disjunction = Some(scan);
+                plan.disabled = false;
+                return Some(plan);
+            }
             plan.composite =
                 covering::Scan::resolve(table, &plan.filters, scans, query.count.is_some());
             if plan.composite.is_some() {
@@ -957,6 +969,7 @@ impl<'a> Plan<'a> {
                 || self.spatial_order.is_some()
                 || self.circle.is_some()
                 || self.dependent.is_some()
+                || self.disjunction.is_some()
             {
                 MAX_TABLE_ROWS
             } else {
@@ -1032,6 +1045,9 @@ impl<'a> Plan<'a> {
             return Ok(());
         }
         let rows = &self.table.rows;
+        if let Some(scan) = &self.disjunction {
+            return scan.scan(rows, context, visit);
+        }
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
@@ -1421,6 +1437,10 @@ impl<'a> Plan<'a> {
         {
             target.push(' ');
             target.push_str(&quote(alias));
+        }
+        if let Some(scan) = &self.disjunction {
+            scan.explain(self.table, &target, &mut lines, depth);
+            return Ok(explain::output(lines));
         }
         if let Some(scan) = &self.composite {
             scan.explain(query, &target, &mut lines, depth)?;
