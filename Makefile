@@ -497,6 +497,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
 	python3 tests/joint_bitmap.py
+	python3 tests/bitmap_cost.py
 	python3 tests/bitmap_input.py
 	python3 tests/parameter_or.py
 	python3 tests/mixed_drop.py
