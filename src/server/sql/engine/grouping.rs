@@ -202,6 +202,9 @@ pub(super) fn scan(
     if plan.cube {
         return cube::scan(plan, parameters, context, visit);
     }
+    if let Some(merge) = merge_counts::Plan::build(plan, context.scans.hashjoin) {
+        return merge.scan(plan, parameters, context, visit);
+    }
     if let Some(count) = distinct_count::Plan::build(plan, context.scans.hashagg) {
         return count.scan(context, visit);
     }
