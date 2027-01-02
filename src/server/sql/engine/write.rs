@@ -1839,7 +1839,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::LockTable(..)
         | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
-        | Statement::IndexStatistics(..)
+        | Statement::IndexColumn(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
         | Statement::ReindexTable(..)

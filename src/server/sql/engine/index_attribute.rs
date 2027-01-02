@@ -281,6 +281,41 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
     }))
 }
 
+pub(super) fn reject_set_options(
+    catalog: &Catalog,
+    name: RelationName,
+    context: EvaluationContext,
+) -> Result<Output> {
+    require_writable_with_path(&name, context.search_path, "index")?;
+    let key = name.name;
+    let Some((owner, _)) = catalog
+        .tables
+        .iter()
+        .find(|(_, t)| t.index_names().any(|n| n == key))
+    else {
+        if catalog.relation_oids.contains_key(&key) {
+            return Err(SqlError::new(
+                "42809",
+                format!(r#""{key}" is not an index"#),
+            ));
+        }
+        return Err(SqlError::new(
+            "42P01",
+            format!(r#"relation "{key}" does not exist"#),
+        ));
+    };
+    let kind = if catalog.partitioned(owner) {
+        "partitioned indexes"
+    } else {
+        "indexes"
+    };
+    Err(SqlError::new(
+        "42809",
+        format!(r#"ALTER action ALTER COLUMN ... SET cannot be performed on relation "{key}""#),
+    )
+    .detail(format!("This operation is not supported for {kind}.")))
+}
+
 pub(super) fn statistics(
     catalog: &mut Catalog,
     name: RelationName,

@@ -1,0 +1,15 @@
+what = "Diagnose ALTER INDEX ALTER COLUMN SET using the index owner's relation kind."
+why = "PostgreSQL parses named column options before rejecting them on ordinary and partitioned indexes."
+how = "Preserve the numeric statistics action and resolve named option requests against the catalog."
+backup = "Reject unsupported actions explicitly without modifying the index or its owning table."
+[context]
+id = "731-index-column-options"
+status = "complete"
+branch = "feat/index-column-options-731"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare SQLSTATE and diagnostics for ordinary and partitioned indexes and unknown relations.","Verify unchanged statistics and catalog metadata."]
+validation = ["python3 tests/index_column_options.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INDEX-COLUMN-OPTIONS.md"]
