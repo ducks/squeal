@@ -81,6 +81,8 @@ fn literal(value: &Datum, ty: Type) -> String {
         Datum::Text(s) => {
             let text = s.replace("'", "''");
             match ty {
+                Type::Bool => text,
+                Type::Scalar(crate::sql::discovery::Kind::Money) => format!("'{text}'::money"),
                 Type::Character(width) => format!("'{text}'::character({width})"),
                 _ => format!("'{text}'::text"),
             }
