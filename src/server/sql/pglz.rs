@@ -14,6 +14,26 @@ fn bucket(bytes: &[u8], mask: usize) -> usize {
 
 // PGLZ_strategy_always, with a ring of history links for the 12-bit distance.
 pub(super) fn compress(input: &[u8]) -> Result<Value> {
+    encode(input, false)
+}
+
+pub(super) fn compressed_size(input: &[u8]) -> Option<usize> {
+    if input.len() < 32 {
+        return None;
+    }
+    match encode(input, true).ok()? {
+        Value::Bytes(bytes) => Some(bytes.len() + 8),
+        _ => None,
+    }
+}
+
+fn encode(input: &[u8], toast: bool) -> Result<Value> {
+    let max = if toast {
+        input.len().saturating_mul(75) / 100
+    } else {
+        input.len()
+    };
+    let mut found = false;
     if input.len() > LIMIT {
         return Err(SqlError::new("54000", "compression input too large"));
     }
@@ -36,7 +56,7 @@ pub(super) fn compress(input: &[u8]) -> Result<Value> {
             if pos == input.len() {
                 break;
             }
-            if out.len() >= input.len() {
+            if out.len() >= max || (toast && !found && out.len() >= 1024) {
                 return Ok(Value::Null);
             }
             let mut prev = heads[bucket(&input[pos..], size - 1)];
@@ -60,13 +80,14 @@ pub(super) fn compress(input: &[u8]) -> Result<Value> {
                 if best >= good {
                     break;
                 }
-                good -= good * 6 / 100;
+                good -= good * if toast { 10 } else { 6 } / 100;
                 prev = links[prev % 4096];
             }
             let consumed = if best < 3 {
                 out.push(input[pos]);
                 1
             } else {
+                found = true;
                 out[control] |= 1 << bit;
                 out.push(((distance >> 8) << 4 | (best - 3).min(15)) as u8);
                 out.push(distance as u8);
@@ -83,7 +104,7 @@ pub(super) fn compress(input: &[u8]) -> Result<Value> {
             pos += consumed;
         }
     }
-    Ok(if out.len() < input.len() {
+    Ok(if out.len() < max {
         Value::Bytes(out)
     } else {
         Value::Null

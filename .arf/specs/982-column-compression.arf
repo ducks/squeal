@@ -1,0 +1,15 @@
+what = "Persist explicit PGLZ compression settings and size compressed heap text and bytea."
+why = "Large varlena fields can remain on-page after compression."
+how = "Use default PGLZ search and ratio thresholds for extended heap attributes."
+backup = "Reject unsupported codecs and non-toastable input types."
+[context]
+id = "982-column-compression"
+status = "complete"
+branch = "feat/column-compression-982"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/common/pg_lzcompress.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Persist explicit PGLZ compression settings and size compressed heap text and bytea.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/column_compression.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/COLUMN-COMPRESSION.md"]

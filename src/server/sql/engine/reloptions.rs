@@ -8,6 +8,8 @@ pub(super) struct Storage {
     pub(super) external: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) plain: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) pglz: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) clustered: Option<Box<str>>,
     pub(super) toast_oid: Option<u32>,
@@ -185,8 +187,11 @@ pub(super) fn apply(
         t.heap = Some(Box::new(t.layout().into_owned()));
     }
     t.autovacuum_disabled = false;
-    t.options = (!opts.main.is_empty() || opts.toast_oid.is_some() || opts.clustered.is_some())
-        .then(|| Box::new(opts));
+    t.options = (!opts.main.is_empty()
+        || !opts.pglz.is_empty()
+        || opts.toast_oid.is_some()
+        || opts.clustered.is_some())
+    .then(|| Box::new(opts));
     catalog.class_catalog.take();
     Ok(())
 }
