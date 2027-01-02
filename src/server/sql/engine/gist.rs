@@ -374,6 +374,21 @@ impl<'a> Probe<'a> {
         let (Kind::Column(column), Kind::Literal(key)) = (&left.kind, &right.kind) else {
             return None;
         };
+        if left.ty == POINT
+            && matches!(key, Value::Scalar(Point, _))
+            && matches!(op.as_str(), "<<" | ">>" | "<<|" | "|>>")
+        {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == *column)?;
+            return Some(Self {
+                index,
+                key,
+                op,
+                distance: None,
+            });
+        }
         if left.ty == Type::Inet
             && matches!(op.as_str(), "<<" | "<<=")
             && matches!(key, Value::Inet(_))
@@ -496,8 +511,10 @@ impl<'a> Probe<'a> {
                 // Use a conservative envelope. The executor rechecks the exact
                 // tolerance predicate on every surviving heap tuple.
                 let p = spatial::coordinates(s)?;
-                let eps = crate::sql::geometry::EPSILON * 2.0;
-                [p.map(|x| x - eps), p.map(|x| x + eps)]
+                // For a point the two corners coincide. Lower-coordinate
+                // minima and upper-coordinate maxima give the search box.
+                let [min, max] = space::search_range(self.op, [p, p]);
+                [[min[0], min[1]], [max[2], max[3]]]
             }
             Value::Scalar(BoxType, s) => spatial::bounds(s)?,
             Value::Scalar(Polygon | Circle, _) => crate::sql::geometry::polygon::bounds(self.key)?,

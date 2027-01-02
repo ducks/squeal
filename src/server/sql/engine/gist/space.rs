@@ -26,7 +26,7 @@ fn divide(entries: &mut [Entry], d: usize, leaf: usize) {
     divide(&mut right[1..], (d + 1) % 4, leaf);
 }
 
-fn search_range(op: &str, [lo, hi]: Rect) -> [[f64; 4]; 2] {
+pub(super) fn search_range(op: &str, [lo, hi]: Rect) -> [[f64; 4]; 2] {
     let mut min = [f64::NEG_INFINITY; 4];
     let mut max = [f64::INFINITY; 4];
     match op {
