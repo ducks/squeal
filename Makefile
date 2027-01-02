@@ -694,6 +694,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/float_values.py
 	python3 tests/planner_catalog.py
 	python3 tests/routine_indexes.py
+	python3 tests/btree_constant_functions.py
 	python3 tests/routine_maintenance.py
 	python3 tests/runtime_stats.py
 	python3 tests/timezone_views.py
