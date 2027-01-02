@@ -167,6 +167,14 @@ pub(super) fn explain(
         targets.push(format!("generate_series({})", args.join(", ")));
         start += size;
     }
+    if ordered.is_none()
+        && query
+            .projections
+            .iter()
+            .any(|e| matches!(e.kind, Kind::Binary(..)))
+    {
+        return scalar_plan(query, context, &targets).map(Some);
+    }
     let mut input = Vec::new();
     let mut outputs = Vec::new();
     let mut wrapped = Vec::new();
@@ -346,4 +354,72 @@ pub(super) fn bind_targets(
     }
     columns.extend(outputs);
     Ok(inputs)
+}
+
+fn scalar_plan(
+    query: &PreparedSelect<'_>,
+    context: EvaluationContext,
+    targets: &[String],
+) -> Result<Output> {
+    use explain::{detail, node, unsupported};
+    fn scalar(expr: &Bound, targets: &[String], context: EvaluationContext) -> Result<String> {
+        match &expr.kind {
+            Kind::Column(i) => Ok(format!("({})", targets.get(*i).ok_or_else(unsupported)?)),
+            Kind::Binary(op, a, b) if matches!(op.as_str(), "+" | "-" | "*" | "/") => Ok(format!(
+                "({} {op} {})",
+                scalar(a, targets, context)?,
+                scalar(b, targets, context)?
+            )),
+            Kind::Literal(..) => explain::typed_expression(expr, &[], false, context),
+            _ => Err(unsupported()),
+        }
+    }
+    let render = |expr: &Bound| -> Result<(String, String)> {
+        let value = scalar(expr, targets, context)?;
+        let reference = if matches!(expr.kind, Kind::Column(_)) {
+            value.clone()
+        } else {
+            format!("({value})")
+        };
+        Ok((value, reference))
+    };
+    let mut outputs = query
+        .projections
+        .iter()
+        .map(render)
+        .collect::<Result<Vec<_>>>()?;
+    let mut keys = Vec::new();
+    for (key, desc) in &query.order {
+        let reference = match key {
+            Key::Output(i) => outputs[*i].1.clone(),
+            Key::Expression(e) => {
+                let item = render(e)?;
+                if !outputs.contains(&item) {
+                    outputs.push(item.clone());
+                }
+                item.1
+            }
+        };
+        keys.push(format!("{reference}{}", if *desc { " DESC" } else { "" }));
+    }
+    let mut lines = Vec::new();
+    let mut depth = 0;
+    let (output, wrapped): (Vec<_>, Vec<_>) = outputs.into_iter().unzip();
+    if query.count.is_some() || query.offset.is_some() {
+        node(&mut lines, depth, "Limit");
+        detail(&mut lines, depth, "Output", &wrapped.join(", "));
+        depth += 1;
+    }
+    if !keys.is_empty() {
+        node(&mut lines, depth, "Sort");
+        detail(&mut lines, depth, "Output", &wrapped.join(", "));
+        detail(&mut lines, depth, "Sort Key", &keys.join(", "));
+        depth += 1;
+    }
+    node(&mut lines, depth, "Result");
+    detail(&mut lines, depth, "Output", &output.join(", "));
+    node(&mut lines, depth + 1, "ProjectSet");
+    detail(&mut lines, depth + 1, "Output", &targets.join(", "));
+    node(&mut lines, depth + 2, "Result");
+    Ok(explain::output(lines))
 }
