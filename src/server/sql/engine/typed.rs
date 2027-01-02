@@ -53,6 +53,97 @@ impl Catalog {
         Ok(())
     }
 
+    // cast_ddl validates the staged registry and rewritten rows before publication.
+    pub(super) fn append_attribute(
+        &mut self,
+        name: RelationName,
+        field: String,
+        ty: Type,
+    ) -> Result<()> {
+        let registry = self
+            .enums
+            .as_mut()
+            .ok_or_else(|| SqlError::new("42704", format!("type \"{name}\" does not exist")))?;
+        let id = registry
+            .resolve(name.schema.as_deref(), &name.name)
+            .ok_or_else(|| SqlError::new("42704", format!("type \"{name}\" does not exist")))?;
+        let fields =
+            registry.base.composites.get_mut(&id).ok_or_else(|| {
+                SqlError::new("42809", format!("\"{name}\" is not a composite type"))
+            })?;
+        if fields.iter().any(|(key, _)| key == &field) {
+            return Err(SqlError::new(
+                "42701",
+                format!(
+                    "column \"{field}\" of relation \"{}\" already exists",
+                    name.name
+                ),
+            ));
+        }
+        if !crate::sql::record::composite_field(ty) {
+            return Err(SqlError::new("0A000", "unsupported composite field type"));
+        }
+        crate::sql::record::check_width(fields.len() + 1)?;
+        if registry.base.tables.values().any(|t| *t == id) {
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot alter type \"{name}\" because it is the type of a typed table"),
+            )
+            .hint("Use ALTER ... CASCADE to alter the typed tables too."));
+        }
+        if registry.definitions.values().any(|definition| {
+            definition.scalar_domain == Some(Type::Composite(id))
+                || matches!(definition.range, Some(crate::sql::ranges::Definition::Int4Composite(parent, _)) if parent == id)
+        }) {
+            return Err(SqlError::new("0A000", "cannot extend composite with dependent types"));
+        }
+        fields.push((field, ty));
+        for table in self.tables.values_mut() {
+            let mut slots = Vec::new();
+            for (pos, col) in table.columns.iter().enumerate() {
+                if matches!(col.ty, Type::Array(crate::sql::array::Element::Composite(oid, _)) if oid == id)
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "cannot extend composite in stored arrays",
+                    ));
+                }
+                if col.ty == Type::Composite(id) {
+                    if table.defaults.contains_key(&pos) {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "cannot extend composite in stored defaults",
+                        ));
+                    }
+                    slots.push(pos);
+                }
+            }
+            if slots.is_empty() {
+                continue;
+            }
+            let mut rows = table.rows.to_vec();
+            for row in &mut rows {
+                for &pos in &slots {
+                    if row[pos] == Value::Null {
+                        continue;
+                    }
+                    let Value::Record(old) = std::mem::replace(&mut row[pos], Value::Null) else {
+                        return Err(limit("invalid stored composite"));
+                    };
+                    let mut fields = old.into_fields();
+                    fields.push((ty, Value::Null));
+                    row[pos] = crate::sql::record::build(
+                        fields.into_iter().map(Ok),
+                        EvaluationContext::default(),
+                    )?;
+                }
+            }
+            table.rows = rows.into();
+            table.rebuild_indexes()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn bind_row_types(
         &mut self,
         sig: &mut crate::sql::routines::Signature,

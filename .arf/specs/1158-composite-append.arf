@@ -1,0 +1,15 @@
+what = "Support ALTER TYPE ADD ATTRIBUTE on named composites."
+why = "Stored records from an earlier descriptor expose a newly appended field as NULL."
+how = "Stage a catalog change and expand affected direct values, preserving NULLs and rolling back on failure."
+backup = "Reject typed tables and unsupported dependent types. Existing cursor snapshots and attribute version metadata require separate work."
+[context]
+id = "1158-composite-append"
+status = "complete"
+branch = "feat/composite-append-1158"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/attribute_version.sql","src/test/regress/expected/attribute_version.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to attribute_version.out."]
+validation = ["python3 tests/composite_append.py","make lint"]
+evidence = ["docs/COMPOSITE-APPEND.md"]

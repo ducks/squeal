@@ -177,6 +177,10 @@ impl Catalog {
                 staged.set_comment(id, 0, text)?;
                 "COMMENT"
             }
+            Ddl::AddAttribute(name, field, ty) => {
+                staged.append_attribute(name, field, ty)?;
+                "ALTER TYPE"
+            }
             Ddl::Composite(name, fields) => {
                 staged.create_composite(name, fields, context.role_oid)?;
                 "CREATE TYPE"
