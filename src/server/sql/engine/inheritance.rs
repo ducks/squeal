@@ -46,7 +46,7 @@ pub(super) fn columns(
         let table = table_with_path(catalog, &parent, path)?;
         if !table.defaults.values().all(|d| {
             matches!(d.generation, Some(Generation::Stored(_)))
-                || (catalog.partitioned(&parent.name) && d.plain_random())
+                || (catalog.partitioned(&parent.name) && d.partition_default())
         }) {
             return Err(SqlError::new(
                 "0A000",
@@ -82,15 +82,7 @@ pub(super) fn columns(
                 }
                 existing.2 = existing.2.take().or(required);
             } else {
-                let default = table
-                    .defaults
-                    .get(&i)
-                    .filter(|d| d.plain_random())
-                    .map(|_| Expr {
-                        position: 1,
-                        kind: crate::sql::parser::ExprKind::Call("random".into(), vec![]),
-                    });
-                result.push((column.name.clone(), column.ty, required, default));
+                result.push((column.name.clone(), column.ty, required, None));
             }
         }
     }
@@ -150,7 +142,9 @@ pub(super) fn definitions(
     for name in parents {
         let table = &catalog.tables[name];
         for (&i, default) in &table.defaults {
-            if !matches!(default.generation, Some(Generation::Stored(_))) {
+            if !matches!(default.generation, Some(Generation::Stored(_)))
+                && !catalog.partitioned(name)
+            {
                 continue;
             }
             let column = &table.columns[i].name;
@@ -249,7 +243,7 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
                         .and_then(|j| child.defaults.get(&j))
                         .is_none_or(|other| other.generation != d.generation);
                 }
-                !catalog.partitioned(parent) || !d.plain_random()
+                !catalog.partitioned(parent) || !d.partition_default()
             }) || table.checks.iter().any(|(label, sql)| {
                 if table
                     .constraint_oids

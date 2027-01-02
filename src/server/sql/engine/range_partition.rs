@@ -923,7 +923,7 @@ impl Catalog {
             if !table
                 .defaults
                 .values()
-                .all(defaults::StoredDefault::plain_random)
+                .all(defaults::StoredDefault::partition_default)
             {
                 return Err(SqlError::new(
                     "0A000",

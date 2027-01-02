@@ -500,8 +500,10 @@ impl StoredDefault {
         Ok(sql)
     }
 
-    pub(super) fn plain_random(&self) -> bool {
-        self.source == Some(Source::Random) && self.steps.is_empty() && self.generation.is_none()
+    pub(super) fn partition_default(&self) -> bool {
+        self.generation.is_none()
+            && (self.source.is_none()
+                || self.source == Some(Source::Random) && self.steps.is_empty())
     }
 
     pub(super) fn validate_copy_planning(&self, context: EvaluationContext) -> Result<()> {
