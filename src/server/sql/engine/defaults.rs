@@ -579,6 +579,7 @@ impl StoredDefault {
                     having: None,
                     order: vec![],
                     limit: None,
+                    with_ties: false,
                     offset: None,
                 };
                 let call = super::super::sequence::call::Call::prepare(

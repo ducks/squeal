@@ -3121,6 +3121,23 @@ pub(super) fn execute_from(
     }
 }
 
+fn page_end<T>(
+    rows: &[T],
+    start: usize,
+    length: usize,
+    ties: bool,
+    peers: impl Fn(&T, &T) -> bool,
+) -> usize {
+    let mut end = start + length;
+    if ties && length != 0 {
+        let last = &rows[end - 1];
+        while end < rows.len() && peers(last, &rows[end]) {
+            end += 1;
+        }
+    }
+    end
+}
+
 fn page_count(
     bound: Option<&Bound>,
     clause: &str,
@@ -4184,6 +4201,7 @@ pub(super) struct PreparedSelect<'a> {
     order: Vec<(super::order::Key, bool)>,
     offset: Option<Bound>,
     count: Option<Bound>,
+    with_ties: bool,
     distinct: bool,
 }
 
@@ -5027,6 +5045,7 @@ fn prepare_select_arm<'a>(
         offset,
         count,
         distinct: select.distinct,
+        with_ties: select.with_ties,
     })?;
     if plan.scalar_result() {
         for projection in &mut plan.projections {
@@ -5300,6 +5319,7 @@ impl PreparedSelect<'_> {
             order,
             offset,
             count,
+            with_ties,
             distinct,
         } = self;
         let relations = context
@@ -5478,6 +5498,18 @@ impl PreparedSelect<'_> {
         let length = count
             .unwrap_or(u64::MAX)
             .min((results.len() - start) as u64) as usize;
+        let end = page_end(
+            &results,
+            start,
+            length,
+            *with_ties,
+            |(_, a, _), (_, b, _)| {
+                a.iter()
+                    .zip(b)
+                    .take(order.len())
+                    .all(|(left, right)| super::order::compare(left, right).is_eq())
+            },
+        );
         Ok(materialized_select::Rows {
             relations,
             projections,
@@ -5487,7 +5519,7 @@ impl PreparedSelect<'_> {
             input: results.into_iter(),
             position: 0,
             start,
-            end: start + length,
+            end,
             bytes,
             failure: None,
         })
