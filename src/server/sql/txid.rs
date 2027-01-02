@@ -91,6 +91,7 @@ pub struct Transaction {
     id: OnceLock<i64>,
     local_id: OnceLock<u64>,
     pub(super) copy_progress: OnceLock<Vec<Vec<Value>>>,
+    pub(super) large: Mutex<super::large_object::Handles>,
     notices: Mutex<Vec<SqlError>>,
     copy_boundaries: Mutex<Option<Vec<usize>>>,
 }
