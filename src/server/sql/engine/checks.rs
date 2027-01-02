@@ -253,6 +253,7 @@ pub(super) fn add(
     sql: String,
     skip: bool,
     path: crate::sql::SearchPath,
+    notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
     table_with_path(catalog, &name, path)?;
@@ -261,7 +262,28 @@ pub(super) fn add(
     for key in std::iter::once(name.name.as_str()).chain(catalog.descendants(&name.name)) {
         let table = &catalog.tables[key];
         table.reject_virtual()?;
-        if table.constraint_oids.contains_key(&constraint) {
+        if let Some(identity) = table.constraint_oids.get(&constraint) {
+            if key != name.name
+                && catalog.partitioned(&name.name)
+                && table.checks.get(&constraint) == Some(&sql)
+                && !identity.no_inherit
+                && !identity.unenforced
+                && identity.unvalidated == skip
+            {
+                staged
+                    .tables
+                    .get_mut(key)
+                    .unwrap()
+                    .constraint_oids
+                    .get_mut(&constraint)
+                    .unwrap()
+                    .local = false;
+                notices.push(SqlError::new(
+                    "00000",
+                    format!(r#"merging constraint "{constraint}" with inherited definition"#),
+                ));
+                continue;
+            }
             return Err(SqlError::new(
                 "42710",
                 format!(r#"constraint "{constraint}" for relation "{key}" already exists"#),
@@ -299,34 +321,55 @@ pub(super) fn add(
     Ok(Output::command("ALTER TABLE"))
 }
 
-pub(super) fn drop_check(
+pub(super) fn drop_checks(
     catalog: &mut Catalog,
     name: RelationName,
-    constraint: String,
+    constraints: Vec<String>,
     path: crate::sql::SearchPath,
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
     let table = table_with_path(catalog, &name, path)?;
-    if !table
-        .constraint_oids
-        .get(&constraint)
-        .is_some_and(|id| id.local)
-    {
-        return Err(SqlError::new(
-            "42P16",
-            format!(
-                r#"cannot drop inherited constraint "{constraint}" of relation "{}""#,
-                name.name
-            ),
-        ));
-    }
     let mut staged = catalog.clone();
-    for key in std::iter::once(name.name.as_str()).chain(catalog.descendants(&name.name)) {
-        let child = staged.tables.get_mut(key).unwrap();
-        if child.checks.remove(&constraint).is_none() {
-            return Err(limit("missing inherited check constraint"));
+    for constraint in constraints {
+        if !staged.tables[&name.name].checks.contains_key(&constraint) {
+            if staged.tables[&name.name]
+                .constraint_oids
+                .contains_key(&constraint)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "multiple constraint drops require CHECK constraints",
+                ));
+            }
+            return Err(SqlError::new(
+                "42704",
+                format!(
+                    r#"constraint "{constraint}" of relation "{}" does not exist"#,
+                    name.name
+                ),
+            ));
         }
-        staged.refresh_constraints(key)?;
+        if !table
+            .constraint_oids
+            .get(&constraint)
+            .is_some_and(|id| id.local)
+        {
+            return Err(SqlError::new(
+                "42P16",
+                format!(
+                    r#"cannot drop inherited constraint "{constraint}" of relation "{}""#,
+                    name.name
+                ),
+            ));
+        }
+
+        for key in std::iter::once(name.name.as_str()).chain(catalog.descendants(&name.name)) {
+            let child = staged.tables.get_mut(key).unwrap();
+            if child.checks.remove(&constraint).is_none() {
+                return Err(limit("missing inherited check constraint"));
+            }
+            staged.refresh_constraints(key)?;
+        }
     }
     staged.validate()?;
     *catalog = staged;

@@ -1033,7 +1033,7 @@ pub enum Statement {
         bool,
     ),
     DropIndex(Vec<RelationName>, bool),
-    DropConstraint(RelationName, String),
+    DropConstraint(RelationName, Vec<String>),
     CatalogOptions(Box<(Expr, Expr)>),
     DatabaseAcl(Box<(Expr, Expr)>),
     ColumnStorage(RelationName, String, StorageStrategy),
@@ -7500,6 +7500,19 @@ impl Parser<'_> {
                 let constraint = self.identifier()?;
                 self.eat("restrict");
                 if self.eat(",") {
+                    if self.is("drop") {
+                        let mut names = vec![constraint];
+                        loop {
+                            self.expect("drop")?;
+                            self.expect("constraint")?;
+                            names.push(self.identifier()?);
+                            self.eat("restrict");
+                            if !self.eat(",") {
+                                break;
+                            }
+                        }
+                        return Ok(Statement::DropConstraint(name, names));
+                    }
                     self.expect("add")?;
                     let label = if self.eat("constraint") {
                         Some(self.identifier()?)
@@ -7513,7 +7526,7 @@ impl Parser<'_> {
                     spec.drop_constraint = Some(constraint);
                     return Ok(Statement::AddKey(name, Box::new(spec)));
                 }
-                return Ok(Statement::DropConstraint(name, constraint));
+                return Ok(Statement::DropConstraint(name, vec![constraint]));
             }
             if self.eat("add") {
                 if self.eat("column")

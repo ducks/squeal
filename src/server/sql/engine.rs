@@ -2312,13 +2312,19 @@ pub(super) fn execute_from(
             *catalog = staged;
             Ok(Output::command("ALTER TABLE"))
         }
-        Statement::DropConstraint(name, constraint) => {
+        Statement::DropConstraint(name, mut constraints) => {
+            if constraints.len() > 1 {
+                return checks::drop_checks(catalog, name, constraints, context.search_path);
+            }
+            let constraint = constraints
+                .pop()
+                .ok_or_else(|| limit("missing constraint name"))?;
             if catalog
                 .tables
                 .get(&name.name)
                 .is_some_and(|t| t.checks.contains_key(&constraint))
             {
-                checks::drop_check(catalog, name, constraint, context.search_path)
+                checks::drop_checks(catalog, name, vec![constraint], context.search_path)
             } else if catalog.has_children(&name.name) {
                 Err(SqlError::new(
                     "0A000",
@@ -2328,9 +2334,15 @@ pub(super) fn execute_from(
                 primary_key::drop(catalog, name, constraint, context)
             }
         }
-        Statement::AddCheck(name, constraint, sql, skip) => {
-            checks::add(catalog, name, constraint, sql, skip, context.search_path)
-        }
+        Statement::AddCheck(name, constraint, sql, skip) => checks::add(
+            catalog,
+            name,
+            constraint,
+            sql,
+            skip,
+            context.search_path,
+            notices,
+        ),
         Statement::DatabaseAcl(exprs) => databases::replace_acl(catalog, *exprs, context),
         Statement::CatalogOptions(exprs) => reloptions::replace(catalog, *exprs, context),
         Statement::ColumnStorage(name, column, strategy) => {
