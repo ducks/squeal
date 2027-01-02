@@ -1,0 +1,15 @@
+what = "Bind scalar subquery offsets and counts to outer columns."
+why = "A nested non-lateral series can depend on the enclosing scalar input without seeing siblings."
+how = "Capture unshadowed outer variables as typed execution parameters and propagate them through derived plans."
+backup = "Retain errors for references to local row variables."
+[context]
+id = "905-correlated-page"
+status = "complete"
+branch = "feat/correlated-page-905"
+depends_on = ["904-fetch-view"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/parser/parse_clause.c"]
+acceptance = ["Check variable counts, offsets, shadowing and scalar cardinality across restart.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/correlated_page.py","make lint"]
+evidence = ["docs/CORRELATED-PAGE.md"]
