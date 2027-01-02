@@ -113,6 +113,24 @@ pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
     let child = |e: &Expr| render(e, pretty);
     Some(match &expr.kind {
         ExprKind::Column(None, name) => quote(name),
+        ExprKind::Call(name, args) if name == "\0collate_c" && args.len() == 1 => {
+            let arg = child(&args[0])?;
+            if pretty {
+                format!("{arg} COLLATE \"C\"")
+            } else {
+                format!("({arg} COLLATE \"C\")")
+            }
+        }
+        ExprKind::Cast(inner, Type::Text, ..)
+            if matches!(inner.kind, ExprKind::Literal(Value::Integer(_), Type::Int4)) =>
+        {
+            let arg = child(inner)?;
+            if pretty {
+                format!("{arg}::text")
+            } else {
+                format!("({arg})::text")
+            }
+        }
         ExprKind::Call(name, args) if name == "cardinality" => {
             format!("cardinality({})", render_list(args, pretty)?)
         }
@@ -208,6 +226,12 @@ impl Catalog {
                     let ExprKind::Binary(op, left, right) = &mut expr.kind else {
                         return None;
                     };
+                    if matches!(&right.kind,ExprKind::Call(name,_) if name=="\0collate_c") {
+                        return Some((
+                            format!("{head} WHERE {}", render(&expr, false)?),
+                            format!("{head} WHERE {}", render(&expr, true)?),
+                        ));
+                    }
                     let ExprKind::Column(None, key) = &left.kind else {
                         return None;
                     };

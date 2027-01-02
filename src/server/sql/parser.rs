@@ -3024,7 +3024,10 @@ impl Parser<'_> {
                     })
                     .ok_or_else(unsupported)?;
                 if locale == super::collation::Locale::C
-                    && matches!(left.kind, ExprKind::Column(..))
+                    && matches!(
+                        left.kind,
+                        ExprKind::Column(..) | ExprKind::Cast(_, Type::Text, ..)
+                    )
                 {
                     left = Expr {
                         position,
