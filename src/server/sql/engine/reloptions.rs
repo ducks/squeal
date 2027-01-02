@@ -279,7 +279,16 @@ pub(super) fn replace(
 }
 
 impl Catalog {
-    pub(super) fn table_method(&self, name: &str) -> Result<u32> {
+    pub(in crate::sql) fn table_method(&self, name: &str) -> Result<u32> {
+        if let Some(method) = self.methods.get(name) {
+            if method.heap() {
+                return Ok(method.oid);
+            }
+            return Err(SqlError::new(
+                "55000",
+                format!("access method \"{name}\" is not of type TABLE"),
+            ));
+        }
         if let Some(&(id, _, _, kind)) = crate::sql::type_metadata::ACCESS_METHODS
             .iter()
             .find(|m| m.1 == name)

@@ -675,6 +675,11 @@ fn relation_dependencies(catalog: &Catalog, rows: &mut Vec<Vec<Value>>) {
         let Some(&id) = ids.get(name) else { continue };
         let schema = scoped::unpack(name).map_or(2200, |(oid, _)| oid);
         edge(id, 0, 2615, schema, 0, b'n');
+        if let Some(method) = t.options.as_ref().and_then(|o| o.method)
+            && method != 2
+        {
+            edge(id, 0, 2601, method, 0, b'n');
+        }
         if let Some((parent, ..)) = catalog.partitions.children.get(name)
             && let Some(&target) = ids.get(parent)
         {
