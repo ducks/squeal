@@ -139,6 +139,24 @@ pub(super) fn execute(
         }
     }
     for name in &targets {
+        if let Some((_, id)) = catalog.enum_types().base.row_types.get(*name) {
+            for (key, table) in &catalog.tables {
+                if !targets.contains(key.as_str())
+                    && let Some(column) =
+                        table.columns.iter().find(|c| c.ty == Type::Composite(*id))
+                {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!("cannot drop table {name} because other objects depend on it"),
+                    )
+                    .detail(format!(
+                        "column {} of table {key} depends on type {name}",
+                        column.name
+                    ))
+                    .hint("Use DROP ... CASCADE to drop the dependent objects too."));
+                }
+            }
+        }
         if let Some((_, id)) = catalog.enum_types().base.row_types.get(*name)
             && catalog
                 .routines

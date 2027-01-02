@@ -219,51 +219,54 @@ impl Catalog {
             .chain(sig.outputs.iter_mut().map(|out| &mut out.ty))
             .chain(std::iter::once(&mut sig.result))
         {
-            let Type::Composite(id) = arg else {
-                continue;
-            };
-            if self.enum_types().base.composites.contains_key(id) {
-                continue;
-            }
-            let unsupported = || SqlError::new("0A000", "unsupported table row type");
-            let name = self
-                .relation_oids
-                .iter()
-                .find_map(|(key, oid)| (oid == id).then(|| key.clone()))
-                .ok_or_else(unsupported)?;
-            if let Some((_, ty)) = self.enum_types().base.row_types.get(&name) {
-                *id = *ty;
-                continue;
-            }
-            let table = self.tables.get(&name).ok_or_else(unsupported)?;
-            if scoped::unpack(&name).is_some()
-                || self.temporary.is_some()
-                || self.materialized(&name)
-                || self.partitioned(&name)
-                || table.columns.is_empty()
-                || table
-                    .columns
-                    .iter()
-                    .any(|c| !crate::sql::record::composite_field(c.ty))
-            {
-                return Err(unsupported());
-            }
-            let descriptor = table
+            self.bind_row_type(arg)?;
+        }
+        Ok(())
+    }
+    pub(super) fn bind_row_type(&mut self, arg: &mut Type) -> Result<()> {
+        let Type::Composite(id) = arg else {
+            return Ok(());
+        };
+        if self.enum_types().base.composites.contains_key(id) {
+            return Ok(());
+        }
+        let unsupported = || SqlError::new("0A000", "unsupported table row type");
+        let name = self
+            .relation_oids
+            .iter()
+            .find_map(|(key, oid)| (oid == id).then(|| key.clone()))
+            .ok_or_else(unsupported)?;
+        if let Some((_, ty)) = self.enum_types().base.row_types.get(&name) {
+            *id = *ty;
+            return Ok(());
+        }
+        let table = self.tables.get(&name).ok_or_else(unsupported)?;
+        if scoped::unpack(&name).is_some()
+            || self.temporary.is_some()
+            || self.materialized(&name)
+            || table.columns.is_empty()
+            || table
                 .columns
                 .iter()
-                .map(|c| (c.name.clone(), c.ty))
-                .collect();
-            let oid = self.reserve_relation_oid()?;
-            let base = &mut self
-                .enums
-                .get_or_insert_with(|| crate::sql::enums::empty_registry().clone())
-                .base;
-            base.row_types.insert(name, (*id, oid));
-            base.composites.insert(oid, descriptor);
-            *id = oid;
-            self.class_catalog.take();
-            self.enum_type_catalog.take();
+                .any(|c| !crate::sql::record::composite_field(c.ty))
+        {
+            return Err(unsupported());
         }
+        let descriptor = table
+            .columns
+            .iter()
+            .map(|c| (c.name.clone(), c.ty))
+            .collect();
+        let oid = self.reserve_relation_oid()?;
+        let base = &mut self
+            .enums
+            .get_or_insert_with(|| crate::sql::enums::empty_registry().clone())
+            .base;
+        base.row_types.insert(name, (*id, oid));
+        base.composites.insert(oid, descriptor);
+        *id = oid;
+        self.class_catalog.take();
+        self.enum_type_catalog.take();
         Ok(())
     }
 
