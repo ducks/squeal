@@ -1,0 +1,15 @@
+what = "Prove literal name range guards for partial btree plans."
+why = "Queries constrained by name equality can imply a broader name bound."
+how = "Compare same-type constants and omit exact duplicate guards for regular scans."
+backup = "Use conservative scans when guard proof fails."
+[context]
+id = "847-name-index-guards"
+status = "complete"
+branch = "feat/name-index-guards-847"
+depends_on = ["846-partial-index-scan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/optimizer/util/predtest.c"]
+acceptance = ["Validate equality, strict bounds, nonimplication and post-recovery plans.","Rerun unchanged upstream select."]
+validation = ["python3 tests/name_index_guards.py","make lint"]
+evidence = ["docs/NAME-INDEX-GUARDS.md"]
