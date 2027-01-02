@@ -803,8 +803,9 @@ impl From<&str> for InsertColumn {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum StorageStrategy {
+    Compression(String, bool),
     Plain,
     External,
     Extended,
@@ -6892,6 +6893,20 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.eat("materialized") {
+                self.expect("view")?;
+                let name = self.relation_name()?;
+                self.expect("alter")?;
+                self.eat("column");
+                let column = self.identifier()?;
+                self.expect("set")?;
+                self.expect("compression")?;
+                return Ok(Statement::ColumnStorage(
+                    name,
+                    column,
+                    StorageStrategy::Compression(self.identifier()?, true),
+                ));
+            }
             if self.is("procedure") || self.is("function") || self.is("routine") {
                 return self.alter_routine();
             }
@@ -7325,6 +7340,13 @@ impl Parser<'_> {
             let set = self.eat("set");
             if !set {
                 self.expect("drop")?;
+            }
+            if set && self.eat("compression") {
+                return Ok(Statement::ColumnStorage(
+                    name,
+                    column,
+                    StorageStrategy::Compression(self.identifier()?, false),
+                ));
             }
             if set && self.eat("storage") {
                 let strategy = match self.identifier()?.as_str() {

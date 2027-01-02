@@ -1105,7 +1105,7 @@ impl Catalog {
                         || opts.external.iter().chain(&opts.plain).any(|&i| {
                             !matches!(
                                 table.columns.get(i).map(|c| c.ty),
-                                Some(Type::Text | Type::Bytea)
+                                Some(Type::Text | Type::Varchar(_) | Type::Bytea)
                             )
                         }))
                 {
@@ -2248,10 +2248,20 @@ pub(super) fn execute_from(
             require_writable_with_path(&name, context.search_path, "table")?;
             let table = table_with_path(catalog, &name, context.search_path)?;
             let key = &name.name;
-            if catalog.has_children(key)
-                || catalog.partitioned(key)
-                || catalog.materialized(key)
-                || !table.parents.is_empty()
+            let compression = matches!(strategy, StorageStrategy::Compression(..));
+            if let StorageStrategy::Compression(_, materialized) = &strategy
+                && catalog.materialized(key) != *materialized
+            {
+                return Err(SqlError::new(
+                    "42809",
+                    "relation kind does not match ALTER command",
+                ));
+            }
+            if !compression
+                && (catalog.has_children(key)
+                    || catalog.partitioned(key)
+                    || catalog.materialized(key)
+                    || !table.parents.is_empty())
             {
                 return Err(SqlError::new(
                     "0A000",
@@ -2268,7 +2278,12 @@ pub(super) fn execute_from(
                         format!("column \"{column}\" of relation \"{key}\" does not exist"),
                     )
                 })?;
-            if !matches!(table.columns[slot].ty, Type::Text | Type::Bytea) {
+            if !compression
+                && !matches!(
+                    table.columns[slot].ty,
+                    Type::Text | Type::Varchar(_) | Type::Bytea
+                )
+            {
                 return Err(SqlError::new(
                     "0A000",
                     "column storage requires text or bytea",
@@ -2280,6 +2295,25 @@ pub(super) fn execute_from(
             if !t.rows.is_empty() && t.heap.is_none() {
                 t.heap = Some(Box::new(t.layout().into_owned()));
             }
+            if let StorageStrategy::Compression(method, _) = strategy {
+                let explicit = toast::pglz(t.columns[slot].ty, &method)?;
+                if staged.has_children(key) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "recursive compression changes are unsupported",
+                    ));
+                }
+                let t = staged.tables.get_mut(key).unwrap();
+                let opts = t.options.get_or_insert_with(Default::default);
+                opts.pglz.retain(|&i| i != slot);
+                if explicit {
+                    opts.pglz.push(slot);
+                }
+                staged.column_catalogs = Default::default();
+                staged.validate()?;
+                *catalog = staged;
+                return Ok(Output::command("ALTER TABLE"));
+            }
             let opts = t
                 .options
                 .as_mut()
@@ -2290,6 +2324,7 @@ pub(super) fn execute_from(
                 StorageStrategy::External => opts.external.push(slot),
                 StorageStrategy::Plain => opts.plain.push(slot),
                 StorageStrategy::Extended => (),
+                StorageStrategy::Compression(..) => unreachable!(),
             }
             staged.validate()?;
             *catalog = staged;
