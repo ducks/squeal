@@ -84,11 +84,46 @@ fn integer_comparison(expr: &Bound) -> Option<(&Bound, &str, i64)> {
     Some((left, op, n))
 }
 
+pub(super) fn check_system_key(
+    kind: &parser::IndexKind,
+    position: usize,
+    name: &str,
+) -> Result<()> {
+    // Default operator class lookup precedes rejection of system keys.
+    if let parser::IndexKind::Ordinary { classes, order, .. }
+    | parser::IndexKind::Unique { classes, order, .. } = kind
+        && position < order.len()
+        && !classes.iter().any(|c| c.position == position)
+        && matches!(name, "xmin" | "xmax" | "cmin" | "cmax")
+    {
+        let ty = if name.starts_with('x') { "xid" } else { "cid" };
+        return Err(SqlError::new("42704", format!(r#"data type {ty} has no default operator class for access method "btree""#))
+            .hint("You must specify an operator class for the index or define a default operator class for the data type."));
+    }
+    check_column(name)
+}
+
+fn check_column(name: &str) -> Result<()> {
+    if inheritance::system_column(name) {
+        return Err(SqlError::new(
+            "0A000",
+            "index creation on system columns is not supported",
+        ));
+    }
+    Ok(())
+}
+
 fn compile(sql: &str, columns: &[Column], context: BindingContext, key: bool) -> Result<Bound> {
     if sql.is_empty() || sql.len() > 8192 || sql.contains('\0') {
         return Err(limit("invalid or oversized index expression"));
     }
-    let expr = parser::stored_expression(sql)?;
+    let mut expr = parser::stored_expression(sql)?;
+    view_query::expressions(&mut expr, &mut |part| {
+        if let ExprKind::Column(_, name) = &part.kind {
+            check_column(name)?;
+        }
+        Ok(())
+    })?;
     if key {
         match &expr.kind {
             ExprKind::Row(_) => {

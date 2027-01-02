@@ -681,7 +681,7 @@ impl Catalog {
     }
 }
 
-fn system_column(name: &str) -> bool {
+pub(super) fn system_column(name: &str) -> bool {
     matches!(
         name,
         "ctid" | "xmin" | "xmax" | "cmin" | "cmax" | "tableoid"

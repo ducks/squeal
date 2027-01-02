@@ -19,6 +19,12 @@ def observe(port, restart=False):
             results.append((sql, rows(events), details))
 
         if not restart:
+            check('CREATE TABLE positions(a int,"CTID" int)')
+            for key in ["ctid","tableoid","xmin","xmax","cmin","cmax"]:
+                check(f"CREATE INDEX point_key ON positions ({key})", "0A000" if key in ["ctid","tableoid"] else "42704")
+            check("CREATE INDEX point_key ON positions ((ctid >= '(7,3)'))", "0A000")
+            check("CREATE INDEX point_key ON positions(a) WHERE ctid >= '(7,3)'", "0A000")
+            check('CREATE INDEX point_key ON positions ("CTID")')
             check("CREATE TABLE words(a text,b text)")
             check("INSERT INTO words VALUES ('a','bc'),('ab','c'),(NULL,'d')")
             check("CREATE INDEX combined ON words ((a || b),(row(a,b)))", "42P16")
