@@ -1,0 +1,15 @@
+what = "Use a projection sort for unordered integer series DISTINCT when hash aggregation is disabled."
+why = "The pinned select_distinct file compares hashed and sorted series plans."
+how = "Plan duplicate elimination on projected values, sort before deduplication and render the sort keys in EXPLAIN."
+backup = "Leave complex joins and partially ordered DISTINCT lists on the existing fallback."
+[context]
+id = "702-series-distinct"
+status = "complete"
+branch = "feat/series-distinct-702"
+depends_on = ["103-explain-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare unordered DISTINCT plans, repeated nonadjacent keys, and hash setting transitions against PostgreSQL."]
+validation = ["python3 tests/explain_series.py","make lint"]
+evidence = ["docs/SERIES-DISTINCT.md"]

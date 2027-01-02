@@ -177,6 +177,15 @@ pub(super) fn unsupported() -> SqlError {
     SqlError::new("0A000", "EXPLAIN requires a supported scan plan")
 }
 
+pub(super) fn sort_key(expr: &Bound, query: &PreparedSelect<'_>) -> Result<String> {
+    let key = expression(expr, &query.plans, true)?;
+    Ok(if matches!(expr.kind, Kind::Column(_)) {
+        key
+    } else {
+        format!("({key})")
+    })
+}
+
 pub(super) fn sort(
     lines: &mut Vec<String>,
     depth: usize,
@@ -188,10 +197,7 @@ pub(super) fn sort(
             Key::Output(slot) => &query.projections[*slot],
             Key::Expression(expr) => expr,
         };
-        let mut key = expression(expr, &query.plans, true)?;
-        if !matches!(expr.kind, Kind::Column(_)) {
-            key = format!("({key})");
-        }
+        let mut key = sort_key(expr, query)?;
         if *descending {
             key.push_str(" DESC");
         }

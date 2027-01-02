@@ -42,6 +42,12 @@ def observe(port, native=False):
               "generate_series(1,10) b, generate_series(1,5) c "
               "WHERE a<=10 AND b>0 AND b<=10 ORDER BY addr")
         compare('EXPLAIN (COSTS OFF) SELECT DISTINCT i FROM generate_series(1,9) i')
+        compare('SET enable_hashagg = off')
+        check('DISTINCT i % 7 FROM generate_series(0,9999) i')
+        check('DISTINCT i FROM generate_series(9,1,-1) i')
+        check('DISTINCT i % 3, i % 5 FROM generate_series(0,49) i')
+        compare('RESET enable_hashagg')
+        compare('EXPLAIN (COSTS OFF) SELECT DISTINCT i % 7 FROM generate_series(0,9999) i')
         compare('EXPLAIN (COSTS OFF) SELECT * FROM generate_series(1,1000000)')
         if native:
             for sql in ['EXPLAIN SELECT 1', 'EXPLAIN (COSTS OFF) SELECT 1',
