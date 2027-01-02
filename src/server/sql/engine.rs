@@ -4909,6 +4909,30 @@ fn prepare_select_arm<'a>(
                         .label
                         .clone_from(&memberships[slot].projections[0].label);
                 }
+                if let Kind::Size(super::functions::Function::ColumnCompression, args) =
+                    &mut bound.kind
+                    && let Kind::Column(slot) = args[0].kind
+                {
+                    let [plan] = plans.as_slice() else {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "column compression requires a single heap",
+                        ));
+                    };
+                    let (SourceKind::Table(t, _) | SourceKind::Heap(t, ..)) = &plan.kind else {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "column compression requires a direct heap attribute",
+                        ));
+                    };
+                    let eligible =
+                        toast::compressible(args[0].ty) && !t.external(slot) && !t.plain(slot);
+                    args.push(Bound {
+                        kind: Kind::Literal(Value::Bool(eligible)),
+                        ty: Type::Bool,
+                        label: String::new(),
+                    });
+                }
                 projections.push(bound);
             }
         }

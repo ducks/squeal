@@ -79,6 +79,23 @@ pub(super) fn evaluate(
     if value == Value::Null || fork == Some(Value::Null) {
         return Ok(Value::Null);
     }
+    if function == Function::ColumnCompression {
+        let input = match value {
+            Value::Text(ref text) => text.as_bytes(),
+            Value::Bytes(ref bytes) => bytes.as_slice(),
+            _ => return Ok(Value::Null),
+        };
+        return Ok(
+            if fork == Some(Value::Bool(true))
+                && input.len() > 2000
+                && super::pglz::compressed_size(input).is_some()
+            {
+                Value::Text("pglz".into())
+            } else {
+                Value::Null
+            },
+        );
+    }
     if let Some(Value::Text(name)) = fork {
         match name.as_str() {
             "main" => (),

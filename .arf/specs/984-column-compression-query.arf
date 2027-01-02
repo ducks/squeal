@@ -1,0 +1,15 @@
+what = "Report the PGLZ method on large compressed heap attributes."
+why = "The column setting alone cannot tell whether data compressed successfully."
+how = "Use the PGLZ result and storage method when projecting direct heap columns."
+backup = "Treat new expression values as uncompressed."
+[context]
+id = "984-column-compression-query"
+status = "complete"
+branch = "feat/column-compression-query-984"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Report the PGLZ method on large compressed heap attributes.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/column_compression_query.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/COLUMN-COMPRESSION-QUERY.md"]
