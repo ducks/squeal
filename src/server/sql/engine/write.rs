@@ -239,6 +239,11 @@ pub(in super::super) fn prepare_insert_select(
                             | Type::Int8
                             | Type::Bool
                             | Type::Text
+                            | Type::Scalar(
+                                crate::sql::discovery::Kind::Point
+                                    | crate::sql::discovery::Kind::Box
+                                    | crate::sql::discovery::Kind::Circle
+                            )
                             | Type::Array(
                                 crate::sql::array::Element::Int4
                                     | crate::sql::array::Element::Int8

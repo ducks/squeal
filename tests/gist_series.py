@@ -1,0 +1,57 @@
+"""Compare spatial series projection and restart."""
+from contextlib import closing
+from pathlib import Path
+import tempfile
+
+from copy_cases import error_code, query
+from search_path_reference import NamedClient, rows
+from storage import Server
+from transaction_timeout_reference import reference
+
+
+def observe(port, restart=False):
+    records = []
+    with closing(NamedClient(port)) as client:
+        def check(sql, code=None):
+            events = query(client, sql)
+            assert error_code(events) == code, (sql, events)
+            notices = [(e['fields']['C'], e['fields']['M']) for e in events if e['tag'] == 'N']
+            fields = [(f['name'], f['oid']) for e in events if e['tag'] == 'T'
+                      for f in e['columns']]
+            records.append((sql, fields if code is None else [], rows(events), notices, [e['command'] for e in events if e['tag'] == 'C']))
+
+        if not restart:
+            check("CREATE TABLE marks(b box,p point,c circle)")
+            check("INSERT INTO marks SELECT box(point(i,i),point(i,i)), point(i,i), "
+                  "circle(point(i,i),1) FROM generate_series(0,10000) i")
+        check("SELECT count(*) FROM marks")
+        check("BEGIN")
+        check("INSERT INTO marks SELECT box(point(i,i),point(i,i)), point(i,i), "
+              "circle(point(i,i),1) FROM generate_series(0,10000) i")
+        check("SELECT count(*) FROM marks")
+        check("ROLLBACK")
+        check("SELECT count(*) FROM marks")
+        if restart:
+            check("DROP TABLE marks")
+    return records
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pg = reference(root)
+        try:
+            expected = observe(pg.port) + observe(pg.port, True)
+        finally:
+            pg.kill()
+        for layout, checkpoint in [('append', 1), ('preallocated', 1000)]:
+            actual = []
+            for restart in (False, True):
+                server = Server(root / layout, root, layout=layout, checkpoint=checkpoint)
+                try:
+                    actual.extend(observe(server.port, restart))
+                finally:
+                    server.kill()
+            for left, right in zip(expected, actual, strict=True):
+                assert left == right, (left, right)
+            print(layout, len(actual), 'spatial series observations matched PostgreSQL')
