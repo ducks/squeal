@@ -9282,7 +9282,9 @@ impl Parser<'_> {
                 }
             }
             if self.eat("with") {
-                options.reloptions = self.storage_options(false)?;
+                options.reloptions = self.relation_options(false, true)?;
+            } else if self.eat("without") {
+                self.expect("oids")?;
             }
             if self.eat("on") {
                 self.expect("commit")?;
@@ -9716,6 +9718,14 @@ impl Parser<'_> {
     }
 
     fn storage_options(&mut self, reset: bool) -> Result<Vec<(String, String)>> {
+        self.relation_options(reset, false)
+    }
+
+    fn relation_options(
+        &mut self,
+        reset: bool,
+        accept_oids_off: bool,
+    ) -> Result<Vec<(String, String)>> {
         self.expect("(")?;
         let mut options = Vec::new();
         loop {
@@ -9758,7 +9768,23 @@ impl Parser<'_> {
             if options.len() >= 64 || val.len() > 1024 {
                 return Err(SqlError::new("54000", "storage options too large"));
             }
-            options.push((key, val));
+            if accept_oids_off && key == "oids" {
+                let integer = matches!(self.tokens[self.cursor - 1].kind, TokenKind::Number(_));
+                let enabled = match val.to_ascii_lowercase().as_str() {
+                    "false" | "off" => false,
+                    "true" | "on" => true,
+                    "0" | "1" if integer => val == "1",
+                    _ => return Err(SqlError::new("42601", "oids requires a Boolean value")),
+                };
+                if enabled {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "tables declared WITH OIDS are not supported",
+                    ));
+                }
+            } else {
+                options.push((key, val));
+            }
             if self.eat(")") {
                 break;
             }
