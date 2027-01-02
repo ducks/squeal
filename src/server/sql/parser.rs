@@ -386,6 +386,7 @@ pub enum InsertReturn {
 
 #[derive(Clone, Debug)]
 pub struct ConflictKey {
+    pub lower: bool,
     pub name: String,
     pub pattern: bool,
     pub c_collation: bool,
@@ -5134,7 +5135,12 @@ impl Parser<'_> {
         self.expect("(")?;
         let mut keys = Vec::new();
         loop {
-            let name = self.identifier()?;
+            let mut name = self.identifier()?;
+            let lower = name == "lower" && self.eat("(");
+            if lower {
+                name = self.identifier()?;
+                self.expect(")")?;
+            }
             let c_collation = self.eat("collate");
             if c_collation {
                 let locale = self.relation_name()?;
@@ -5144,6 +5150,7 @@ impl Parser<'_> {
             }
             let pattern = self.eat("text_pattern_ops");
             keys.push(ConflictKey {
+                lower,
                 name,
                 pattern,
                 c_collation,

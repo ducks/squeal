@@ -42,6 +42,15 @@ def observe(port, restart=False):
             check("EXPLAIN (COSTS OFF) " + stmt)
             check(stmt)
         check("INSERT INTO stock VALUES(1,'Berry') ON CONFLICT (fruit text_pattern_ops) DO NOTHING", "42P10")
+        for target in ('lower(fruit),id,lower(fruit),id', 'lower(fruit) collate "C",id',
+                       'id,lower(fruit) text_pattern_ops', 'lower(fruit) collate "C" text_pattern_ops,id'):
+            stmt = f"INSERT INTO stock VALUES(1,'BERRY') ON CONFLICT ({target}) DO NOTHING"
+            check("EXPLAIN (COSTS OFF) " + stmt)
+            check(stmt)
+        check("INSERT INTO stock VALUES(1,'BERRY') ON CONFLICT (id,lower(fruit)) DO UPDATE SET fruit=excluded.fruit RETURNING fruit")
+        check("INSERT INTO stock VALUES(1,'Berry') ON CONFLICT (id,lower(fruit)) DO UPDATE SET fruit=excluded.fruit RETURNING fruit")
+        check("INSERT INTO stock VALUES(2,NULL) ON CONFLICT (id,lower(fruit)) DO NOTHING")
+        check("INSERT INTO stock VALUES(1,'berry') ON CONFLICT (lower(fruit)) DO NOTHING","42P10")
         check("SELECT id,fruit FROM stock ORDER BY id,fruit")
     return records
 

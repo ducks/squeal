@@ -1,0 +1,15 @@
+what = "Infer unique lower(text) expression indexes in INSERT conflict targets."
+why = "Conflict handling must compare the transformed keys used by the inferred index."
+how = "Match bound column and transformation pairs with optional collation and operator class restrictions. Reuse this plan for EXPLAIN, ignore and update."
+backup = "Reject other expressions and partial predicates."
+[context]
+id = "779-conflict-lower"
+status = "complete"
+branch = "feat/conflict-lower-779"
+depends_on = ["767-conflict-classes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/optimizer/util/plancat.c"]
+acceptance = ["Compare expression targets and writes with repeated terms, case differences, nulls and nonmatching targets."]
+validation = ["python3 tests/unique_pattern.py","make lint"]
+evidence = ["docs/CONFLICT-LOWER.md"]
