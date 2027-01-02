@@ -1,6 +1,7 @@
 use super::*;
 mod analyze;
 mod bitmap;
+mod boolean;
 mod correlated_integer;
 mod covering;
 pub(super) mod dependent;
@@ -71,6 +72,7 @@ pub(super) struct Plan<'a> {
     pair: Option<bitmap::Pair<'a>>,
     disjunction: Option<disjunction::Scan<'a>>,
     composite: Option<covering::Scan<'a>>,
+    boolean: Option<boolean::Scan<'a>>,
     ordered_key: Option<&'a ordered_index::Definition>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
@@ -451,7 +453,7 @@ fn simple(expr: &Bound) -> bool {
         {
             simple(a) && simple(b)
         }
-        Kind::Is(arg, None, _) => simple(arg),
+        Kind::Is(arg, _, _) | Kind::Not(arg) => simple(arg),
         Kind::FloatMath(crate::sql::float_math::Op::Round, args) => args.iter().all(simple),
         Kind::Similar(args) if expr.ty == Type::Bool => args.iter().all(simple),
         // Zone conversion can be evaluated as a row filter. Only a bare
@@ -643,6 +645,7 @@ impl<'a> Plan<'a> {
             pair: None,
             disjunction,
             composite: None,
+            boolean: None,
             ordered_key: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
@@ -662,6 +665,15 @@ impl<'a> Plan<'a> {
             return Some(plan);
         }
         if count_rows && scans.bitmapscan && plan.mixed_pattern() {
+            return Some(plan);
+        }
+        if scans.indexscan
+            && !locking
+            && let Some(scan) = boolean::Scan::build(query, table)
+        {
+            plan.direction = Some(scan.backward);
+            plan.boolean = Some(scan);
+            plan.disabled = false;
             return Some(plan);
         }
         if scans.indexscan && scans.indexonlyscan && plan.use_ordered_key(query) {
@@ -1190,6 +1202,9 @@ impl<'a> Plan<'a> {
         if self.empty() {
             return Ok(());
         }
+        if let Some(scan) = &self.boolean {
+            return scan.scan(self.table, context, visit);
+        }
         if let Some(scan) = &self.correlated_integer {
             return scan.scan(self.table, parameters, context, visit);
         }
@@ -1608,6 +1623,10 @@ impl<'a> Plan<'a> {
         }
         if let Some(scan) = &self.composite {
             scan.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
+        if let Some(scan) = &self.boolean {
+            scan.explain(self.table, &target, &mut lines, depth);
             return Ok(explain::output(lines));
         }
         if let Some(scan) = &self.correlated_integer {
