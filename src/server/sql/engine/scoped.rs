@@ -361,6 +361,7 @@ impl Scope<'_> {
             | Statement::ReindexTable(n, ..)
             | Statement::Vacuum(Some(n), ..)
             | Statement::Analyze(Some(n))
+            | Statement::CommentIndex(n, _)
             | Statement::DropIndex(n) => {
                 self.relation(n, false)?;
             }

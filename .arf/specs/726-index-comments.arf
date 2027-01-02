@@ -1,0 +1,15 @@
+what = "Attach comments to index identities and remove them on DROP."
+why = "create_index checks missing names, description lookup and removal by empty strings."
+how = "Resolve the index, require the owning table's permissions and store relation descriptions by OID."
+backup = "Reject unsupported relation kinds and column targets."
+[context]
+id = "726-index-comments"
+status = "complete"
+branch = "feat/index-comments-726"
+depends_on = ["658-drop-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/backend/commands/comment.c"]
+acceptance = ["Compare index descriptions, wrong kinds, rollback, restart and deletion with PostgreSQL."]
+validation = ["python3 tests/index_comments.py","make lint"]
+evidence = ["docs/INDEX-COMMENTS.md"]

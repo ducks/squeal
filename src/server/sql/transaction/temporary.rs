@@ -315,7 +315,7 @@ impl Session {
                     return Err(unsupported());
                 }
             }
-            DropIndex(name)
+            CommentIndex(name, _) | DropIndex(name)
                 if name.schema.as_deref() == Some("pg_temp")
                     || name.schema.is_none()
                         && self

@@ -180,7 +180,7 @@ impl Catalog {
             CreateIndex(_, table, ..) | Rewrite(table, _) => {
                 self.check_relation_owner(actor, &table.name, "table")?
             }
-            DropIndex(index) => {
+            CommentIndex(index, _) | DropIndex(index) => {
                 if let Some((table, _)) = self
                     .tables
                     .iter()
