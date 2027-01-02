@@ -1,0 +1,15 @@
+what = "Expand LIKE sources in foreign table creation."
+why = "Foreign columns inherit names and types without local indexes."
+how = "Compare foreign definitions and constraints across restart."
+backup = "Fail explicitly for unsupported copied clauses."
+[context]
+id = "1120-foreign-like"
+status = "complete"
+branch = "feat/foreign-like-1120"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Expand LIKE sources in foreign table creation.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/foreign_like.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/FOREIGN-LIKE.md"]

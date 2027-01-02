@@ -684,7 +684,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 &RelationName::new(None, name.into()),
             )?)
         } else {
-            catalog.tables.get(name)
+            catalog.descriptor(name)
         };
         let view;
         let index;
@@ -874,7 +874,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
 fn defaults(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
-    for (name, table) in &catalog.tables {
+    for (name, table) in catalog.descriptors() {
         let oid = catalog
             .relation_oids
             .get(name)

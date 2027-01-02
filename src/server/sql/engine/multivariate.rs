@@ -177,8 +177,7 @@ impl Catalog {
         for (&id, s) in &self.statistics {
             let invalid = || limit("invalid multivariate statistics");
             let t = self
-                .tables
-                .iter()
+                .descriptors()
                 .find(|(n, _)| self.relation_oids.get(*n) == Some(&s.table))
                 .map(|(_, t)| t)
                 .ok_or_else(invalid)?;
@@ -423,8 +422,7 @@ impl Catalog {
             .iter()
             .filter_map(|(&id, s)| {
                 let (_, t) = self
-                    .tables
-                    .iter()
+                    .descriptors()
                     .find(|(n, _)| self.relation_oids.get(*n) == Some(&s.table))?;
                 let cols = s
                     .positions(t)
