@@ -773,6 +773,7 @@ impl<'a> Plan<'a> {
             if let Some(key) = query
                 .window
                 .as_ref()
+                .filter(|_| query.order.is_empty())
                 .and_then(|w| w.spatial_key(&query.projections))
                 .or(match query.order.as_slice() {
                     [(Key::Expression(e), false)] if matches!(e.ty, Type::Float8) => Some(e),

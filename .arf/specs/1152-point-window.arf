@@ -1,0 +1,15 @@
+what = "Feed large point heaps through row-number window scans."
+why = "The SP-GiST comparison derives sequential and index-ordered distance windows over the full heap."
+how = "Route projected point distances to bounded table scans before assigning row numbers, including large CTAS sources."
+backup = "Reject unsupported window expressions."
+[context]
+id = "1152-point-window"
+status = "complete"
+branch = "feat/point-window-1152"
+depends_on = ["1018-heap-copy"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
+validation = ["python3 tests/point_window.py","make lint"]
+evidence = ["docs/POINT-WINDOW.md"]

@@ -5790,7 +5790,11 @@ impl PreparedSelect<'_> {
         let plain = distinct_on::plain_order(self, context.scans);
         let unique = distinct_on::Plan::choose(self, context.scans.execution(), &plain);
         let order = unique.as_ref().map_or(order.as_slice(), |p| p.order);
-        let table = if window.as_ref().is_none_or(|w| w.rank) && unique.is_none() {
+        let table = if window
+            .as_ref()
+            .is_none_or(|w| w.rank || order.is_empty() && w.spatial_key(projections).is_some())
+            && unique.is_none()
+        {
             table_plan::Plan::build(self, context.scans)
         } else {
             None
