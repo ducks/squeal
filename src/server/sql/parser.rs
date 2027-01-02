@@ -714,6 +714,7 @@ impl RoutineKind {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ExplainMode {
+    LockRows,
     AnalyzeJson,
     Costs,
     Plan,
@@ -4965,6 +4966,39 @@ impl Parser<'_> {
         })
     }
 
+    fn for_update(&mut self, select: &Select) -> Result<bool> {
+        if !self.eat("for") {
+            return Ok(false);
+        }
+        self.expect("update")?;
+
+        if !matches!(
+            select.sources.as_slice(),
+            [Source::Table(..) | Source::Only(..)]
+        ) || select.distinct
+            || !select.unions.is_empty()
+            || !select.group_by.is_empty()
+            || select.having.is_some()
+            || !select.items.iter().all(|i| {
+                matches!(
+                    i,
+                    Item::Star(_)
+                        | Item::Expr(
+                            Expr {
+                                kind: ExprKind::Column(..),
+                                ..
+                            },
+                            _
+                        )
+                )
+            })
+        {
+            return Err(SqlError::new("0A000", "unsupported locking read"));
+        }
+
+        Ok(true)
+    }
+
     fn select(&mut self) -> Result<Select> {
         let query = self.select_arm()?;
         self.select_tail(query)
@@ -7096,9 +7130,13 @@ impl Parser<'_> {
             }
             if self.eat("select") {
                 let q = self.project(Some(&mut None))?;
-                return self
-                    .select_tail(q)
-                    .map(|q| Statement::Explain(q, verbose, ExplainMode::Plan));
+                let select = self.select_tail(q)?;
+                let mode = if !verbose && self.for_update(&select)? {
+                    ExplainMode::LockRows
+                } else {
+                    ExplainMode::Plan
+                };
+                return Ok(Statement::Explain(select, verbose, mode));
             }
             if self.is("insert") {
                 let insert = self.statement()?;
@@ -7159,31 +7197,7 @@ impl Parser<'_> {
                     Vec::new(),
                 ));
             }
-            if self.eat("for") {
-                self.expect("update")?;
-                if !matches!(
-                    select.sources.as_slice(),
-                    [Source::Table(..) | Source::Only(..)]
-                ) || select.distinct
-                    || !select.unions.is_empty()
-                    || !select.group_by.is_empty()
-                    || select.having.is_some()
-                    || !select.items.iter().all(|i| {
-                        matches!(
-                            i,
-                            Item::Star(_)
-                                | Item::Expr(
-                                    Expr {
-                                        kind: ExprKind::Column(..),
-                                        ..
-                                    },
-                                    _
-                                )
-                        )
-                    })
-                {
-                    return Err(SqlError::new("0A000", "unsupported locking read"));
-                }
+            if self.for_update(&select)? {
                 return Ok(Statement::LockRows(Box::new(select)));
             }
             return Ok(Statement::Select(select));
