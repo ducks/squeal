@@ -4589,7 +4589,7 @@ fn prepare_select_arm<'a>(
             &aliases,
             binding,
         )?;
-        plans.push(table_function::targets(lower, None)?);
+        plans.push(table_function::targets(lower, None, false)?);
     }
     let expansions = project_set::bind_targets(
         false,
@@ -4914,10 +4914,11 @@ fn prepare_select_arm<'a>(
             return Err(limit("unnest column limit exceeded"));
         }
         let grouped = !aggregates.is_empty() || !group_by.is_empty() || having.is_some();
+        let slots = project_set::grouping_slots(&group_by, columns.len(), expansions.len());
+        let after_group = grouped && slots == 0;
         if plans.len() > 1
-            || grouped
-                && project_set::grouping_slots(&group_by, columns.len(), expansions.len())
-                    != expansions.len()
+            || grouped && slots != 0 && slots != expansions.len()
+            || having.is_some() && aggregates.is_empty() && group_by.is_empty()
             || window.is_some()
             || distinct_on.is_some()
             || projections
@@ -4929,7 +4930,12 @@ fn prepare_select_arm<'a>(
                 "unsupported unnest projection context",
             ));
         }
-        plans.push(table_function::targets(expansions, filter.take())?);
+        let input_filter = if after_group { None } else { filter.take() };
+        plans.push(table_function::targets(
+            expansions,
+            input_filter,
+            after_group,
+        )?);
     }
     let parameter_count = parameter_types.len();
     let parameter_types = if let Some(context) = inference.filter(|_| !union_arm) {
@@ -5370,6 +5376,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
+        let post_group = grouping::post_group(plans).is_some();
         let routine = distinct_routines::Plan::build(self, context);
         let parallel = parallel_distinct::Plan::build(self, context.scans);
         let plain = distinct_on::plain_order(self, context.scans);
@@ -5391,7 +5398,7 @@ impl PreparedSelect<'_> {
             .map(|_| std::collections::HashSet::new());
         let mut visit = |row: &[Value]| -> Result<bool> {
             if let Some(filter) = if grouped {
-                having.as_ref()
+                having.as_ref().filter(|_| !post_group)
             } else {
                 filter
                     .as_ref()
