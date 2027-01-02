@@ -1,0 +1,15 @@
+what = "Resolve circle_center(circle) with its own routine identity."
+why = "GiST searches project centers using the unambiguous circle function."
+how = "Bind OID 1472 to the circle property implementation, retaining the distinct overload rules for center."
+backup = "Reject non-circle typed arguments."
+[context]
+id = "745-circle-center"
+status = "complete"
+branch = "feat/circle-center-745"
+depends_on = ["027-upstream-circle"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/include/catalog/pg_proc.dat"]
+acceptance = ["Compare result types, strict nulls, literal inference, catalog identity and ordered projections."]
+validation = ["python3 tests/geometry_circles.py","make lint"]
+evidence = ["docs/CIRCLE-CENTER.md"]

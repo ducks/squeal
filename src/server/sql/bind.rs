@@ -3744,6 +3744,7 @@ fn bind_scalar(
             if let Some(
                 function @ (Function::CircleArea
                 | Function::Center
+                | Function::CircleCenter
                 | Function::Diameter
                 | Function::Radius),
             ) = named(name)
