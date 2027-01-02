@@ -206,6 +206,12 @@ impl Catalog {
     pub(in super::super) fn relation_names(&self) -> super::super::regclass::RelationNames {
         let schema_grants = self.namespaces.grants();
         super::super::regclass::RelationNames {
+            access_methods: std::sync::Arc::new(
+                self.methods
+                    .iter()
+                    .map(|(name, method)| (method.oid, name.clone()))
+                    .collect(),
+            ),
             table_columns: std::sync::Arc::new(
                 self.tables
                     .iter()

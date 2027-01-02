@@ -210,6 +210,7 @@ pub(crate) type StorageMap = std::sync::Arc<BTreeMap<u32, Storage>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) access_methods: std::sync::Arc<BTreeMap<u32, String>>,
     pub(crate) output_path: Option<String>,
     pub(crate) statistics_columns: BTreeMap<u32, String>,
     pub(crate) constraint_owners: std::sync::Arc<BTreeMap<u32, (String, u32)>>,
