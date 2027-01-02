@@ -29,6 +29,7 @@ pub(crate) struct ScanSettings {
     jit_above_cost: u64,
     pub maintenance_workers: u16,
     pub min_index_blocks: u32,
+    pub temp_buffers: u32,
     pub work_mem_kb: u32,
     pub maintenance_work_mem_kb: u32,
     pub gin_fuzzy_search_limit: u32,
@@ -69,6 +70,8 @@ impl ScanSettings {
             }
             "min_parallel_index_scan_size" => u64::from(self.min_index_blocks) * 8,
             "gin_fuzzy_search_limit" => return Some(self.gin_fuzzy_search_limit.to_string()),
+            "block_size" => return Some("8192".into()),
+            "temp_buffers" => u64::from(self.temp_buffers) * 8,
             "work_mem" => u64::from(self.work_mem_kb),
             "maintenance_work_mem" => u64::from(self.maintenance_work_mem_kb),
             _ => return None,
@@ -97,6 +100,7 @@ impl Default for ScanSettings {
             jit_above_cost: 100000f64.to_bits(),
             maintenance_workers: 2,
             min_index_blocks: 64,
+            temp_buffers: 1024,
             work_mem_kb: 4096,
             maintenance_work_mem_kb: 65536,
             gin_fuzzy_search_limit: 0,
@@ -114,7 +118,7 @@ impl Default for ScanSettings {
 pub struct Settings {
     pub(super) authorization: Option<(String, u32)>,
     pub(super) role: Option<(String, u32)>,
-    scans: ScanSettings,
+    pub(super) scans: ScanSettings,
     preferences: std::collections::BTreeMap<&'static str, bool>,
     synchronous_commit: String,
     default_tablespace: String,
@@ -325,6 +329,8 @@ impl Settings {
             "max_parallel_maintenance_workers" => Ok("max_parallel_maintenance_workers"),
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
             "gin_fuzzy_search_limit" => Ok("gin_fuzzy_search_limit"),
+            "block_size" => Ok("block_size"),
+            "temp_buffers" => Ok("temp_buffers"),
             "work_mem" => Ok("work_mem"),
             "maintenance_work_mem" => Ok("maintenance_work_mem"),
             key if planner::preference(key).is_some() => Ok(planner::preference(key).unwrap().0),
@@ -386,6 +392,8 @@ impl Settings {
             | "min_parallel_index_scan_size"
             | "gin_fuzzy_search_limit"
             | "maintenance_work_mem"
+            | "block_size"
+            | "temp_buffers"
             | "work_mem" => {
                 return Ok((
                     canonical,
@@ -571,12 +579,19 @@ impl Settings {
                     self.scans.maintenance_workers = workers as u16;
                 }
             }
+            "block_size" => {
+                return Err(SqlError::new(
+                    "55P02",
+                    "parameter \"block_size\" cannot be changed",
+                ));
+            }
             "min_parallel_table_scan_size"
             | "min_parallel_index_scan_size"
             | "maintenance_work_mem"
+            | "temp_buffers"
             | "work_mem" => {
                 let value = value.trim();
-                let blocks = name.starts_with("min_parallel_");
+                let blocks = name.starts_with("min_parallel_") || name == "temp_buffers";
                 let (digits, multiplier) = if let Some(n) = value.strip_suffix("MB") {
                     (n, 1024)
                 } else if let Some(n) = value.strip_suffix("GB") {
@@ -595,6 +610,19 @@ impl Settings {
                     .and_then(|n| n.checked_mul(multiplier))
                     .ok_or_else(invalid)?;
                 if blocks {
+                    if name == "temp_buffers" {
+                        let pages = (kb as f64 / 8.0).round_ties_even() as i64;
+                        if !(100..=1073741823).contains(&pages) {
+                            return Err(SqlError::new(
+                                "22023",
+                                format!(
+                                    "{pages} 8kB is outside the valid range for parameter \"{name}\" (100 8kB .. 1073741823 8kB)"
+                                ),
+                            ));
+                        }
+                        self.scans.temp_buffers = pages as u32;
+                        return Ok(());
+                    }
                     if !(0..=2147483647i64 * 8).contains(&kb) {
                         return Err(invalid());
                     }

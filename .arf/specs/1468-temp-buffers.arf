@@ -1,0 +1,15 @@
+what = "Manage temporary buffer settings."
+why = "Temporary storage uses a fixed block budget after first access."
+how = "Validate blocks and lock configuration at first use."
+backup = "Reject unsupported resource limits."
+[context]
+id = "1468-temp-buffers"
+status = "complete"
+branch = "feat/temp-buffers-1468"
+depends_on = ["1454-temp-partitions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare accepted units, lock behavior and diagnostics."]
+validation = ["python3 tests/temp_buffers.py","make lint"]
+evidence = ["docs/TEMP-BUFFERS.md"]
