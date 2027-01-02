@@ -836,19 +836,29 @@ pub(in crate::sql) fn validate_assignment(
     Ok(())
 }
 
+use crate::sql::parser::ConflictExpression;
+
 struct Arbiter {
-    keys: Vec<(usize, bool)>,
+    keys: Vec<(usize, ConflictExpression)>,
     nulls_equal: bool,
 }
 impl Arbiter {
     fn matches(&self, old: &[Value], row: &[Value]) -> bool {
-        self.keys
-            .iter()
-            .all(|&(i, lower)| match (&old[i], &row[i]) {
-                (Value::Null, Value::Null) => self.nulls_equal,
-                (Value::Text(a), Value::Text(b)) if lower => a.eq_ignore_ascii_case(b),
-                (a, b) => a == b,
-            })
+        self.keys.iter().all(|&(i, expression)| {
+            let (a, b) = (&old[i], &row[i]);
+            match (expression, a, b) {
+                (ConflictExpression::Coalesce(_), Value::Null, Value::Null) => true,
+                (ConflictExpression::Coalesce(fallback), Value::Null, Value::Integer(n))
+                | (ConflictExpression::Coalesce(fallback), Value::Integer(n), Value::Null) => {
+                    i64::from(fallback) == *n
+                }
+                (_, Value::Null, Value::Null) => self.nulls_equal,
+                (ConflictExpression::Lower, Value::Text(a), Value::Text(b)) => {
+                    a.eq_ignore_ascii_case(b)
+                }
+                _ => a == b,
+            }
+        })
     }
 }
 
@@ -894,11 +904,20 @@ impl PreparedInsert {
                         .ok_or_else(|| {
                             SqlError::new("42703", format!("column \"{name}\" does not exist"))
                         })?;
-                    if term.lower && !matches!(target.columns[i].ty, Type::Text | Type::Varchar(_))
+                    if term.expression == ConflictExpression::Lower
+                        && !matches!(target.columns[i].ty, Type::Text | Type::Varchar(_))
                     {
                         return Err(SqlError::new("42883", "lower requires a text argument"));
                     }
-                    let item = (i, term.lower);
+                    if matches!(term.expression, ConflictExpression::Coalesce(_))
+                        && !matches!(target.columns[i].ty, Type::Int4 | Type::Int8)
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported COALESCE inference type",
+                        ));
+                    }
+                    let item = (i, term.expression);
                     if !key.contains(&item) {
                         key.push(item);
                     }
@@ -910,29 +929,47 @@ impl PreparedInsert {
                 if let Some(pk) = &target.primary_key
                     && requirements.is_empty()
                     && pk.columns.len() == key.len()
-                    && pk.columns.iter().all(|&i| key.contains(&(i, false)))
+                    && pk
+                        .columns
+                        .iter()
+                        .all(|&i| key.contains(&(i, ConflictExpression::Column)))
                 {
                     record(&pk.name);
                     matched = true;
                 }
                 let mut nulls_equal = false;
                 for index in &target.unique_indexes {
+                    let expression = |pos| {
+                        if let Some((_, n)) = index
+                            .coalesce_keys
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .find(|(p, _)| *p == pos)
+                        {
+                            ConflictExpression::Coalesce(*n)
+                        } else if index
+                            .lower_keys
+                            .as_deref()
+                            .is_some_and(|v| v.contains(&pos))
+                        {
+                            ConflictExpression::Lower
+                        } else {
+                            ConflictExpression::Column
+                        }
+                    };
                     if index.constraint != Some(table_key::Kind::Exclusion)
                         && index.predicate.is_none()
                         && index.md5_keys.is_none()
                         && index.date_keys.is_none()
                         && index.numeric_keys.is_none()
-                        && index.coalesce_keys.is_none()
                         && index.columns.len() == key.len()
-                        && key.iter().all(|&(column, lower)| {
-                            index.columns.iter().enumerate().any(|(pos, &c)| {
-                                column == c
-                                    && lower
-                                        == index
-                                            .lower_keys
-                                            .as_deref()
-                                            .is_some_and(|v| v.contains(&pos))
-                            })
+                        && key.iter().all(|&(column, expr)| {
+                            index
+                                .columns
+                                .iter()
+                                .enumerate()
+                                .any(|(pos, &c)| column == c && expression(pos) == expr)
                         })
                         && requirements.iter().all(|(column, term)| {
                             index.columns.iter().enumerate().any(|(pos, c)| {
@@ -940,7 +977,7 @@ impl PreparedInsert {
                                     keys.as_deref().is_some_and(|keys| keys.contains(&pos))
                                 };
                                 c == column
-                                    && term.lower == has(&index.lower_keys)
+                                    && term.expression == expression(pos)
                                     && (!term.c_collation || has(&index.c_collation))
                                     && (!term.pattern || has(&index.pattern_keys))
                             })
