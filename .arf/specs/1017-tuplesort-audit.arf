@@ -1,0 +1,15 @@
+what = "Audit standalone TUPLESORT regression dependencies."
+why = "The TUPLESORT regression creates its own fixtures and indexes so prior scheduled tests are unnecessary."
+how = "Run tuplesort alone on fresh PostgreSQL and Squeal instances through the pinned harness and classify it as standalone."
+backup = "Do not count mismatched, missing, skipped or reference-only results."
+[context]
+id = "1017-tuplesort-audit"
+status = "complete"
+branch = "feat/tuplesort-audit-1017"
+depends_on = ["1014-array-prefix","1015-merge-counts","1016-cluster-ties"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Run tuplesort alone with Postgres and Squeal.","Verify the harness records all executed commands and an exact Squeal pass."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/TUPLESORT-AUDIT.md"]
