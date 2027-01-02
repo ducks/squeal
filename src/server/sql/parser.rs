@@ -8,6 +8,7 @@ pub(super) use drop_statement::{missing_signature, missing_target};
 pub(super) mod administration;
 mod anonymous;
 mod casts;
+pub(super) mod local_sql;
 mod number;
 pub(super) mod portal;
 pub(super) mod scalar_block;

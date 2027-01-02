@@ -456,7 +456,10 @@ impl Registry {
                     {
                         continue;
                     }
-                    if definition.return_from()?.is_some() || definition.ddl_block()?.is_some() {
+                    if parser::local_sql::compile(definition)?.is_some()
+                        || definition.return_from()?.is_some()
+                        || definition.ddl_block()?.is_some()
+                    {
                         continue;
                     }
                     if let Some(program) = parser::portal::compile(&definition.body, sql)? {
@@ -1559,7 +1562,9 @@ impl Call {
             .and_then(|programs| programs.get(&self.oid))
         {
             program
-        } else if definition.return_from()?.is_some() {
+        } else if parser::local_sql::compile(definition)?.is_some()
+            || definition.return_from()?.is_some()
+        {
             return Err(SqlError::new(
                 "0A000",
                 "a relation-reading RETURN requires a standalone function call",
