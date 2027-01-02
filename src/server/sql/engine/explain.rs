@@ -47,7 +47,7 @@ fn result_expression(expr: &Bound, context: EvaluationContext) -> Result<String>
         {
             format!("({})::{}", render(inner)?, expr.ty.display_name())
         }
-        Kind::In(plan) => scalar_membership(plan, context)?,
+        Kind::In(plan) => scalar_membership(plan, context, render(&plan.left)?)?,
         Kind::ClockTimestamp => "clock_timestamp()".into(),
         Kind::TransactionTimestamp(None) if expr.label == "now" => "now()".into(),
         Kind::TransactionTimestamp(None) if expr.label == "current_timestamp" => {
@@ -80,6 +80,7 @@ fn result_expression(expr: &Bound, context: EvaluationContext) -> Result<String>
 fn scalar_membership(
     plan: &crate::sql::in_list::Plan,
     context: EvaluationContext,
+    mut left: String,
 ) -> Result<String> {
     use crate::sql::array::{Array, Dimension, Element};
     fn literal(e: &Bound) -> bool {
@@ -95,7 +96,13 @@ fn scalar_membership(
     if group.values.len() < 2
         || !matches!(
             group.left_type,
-            Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Numeric
+            Type::Int2
+                | Type::Int4
+                | Type::Int8
+                | Type::Float8
+                | Type::Numeric
+                | Type::Oid
+                | Type::Scalar(crate::sql::discovery::Kind::OidVector)
         )
         || !group.values.iter().all(literal)
     {
@@ -115,7 +122,6 @@ fn scalar_membership(
             .collect::<Result<_>>()?,
     };
     let values = crate::sql::array::output(&array, context);
-    let mut left = result_expression(&plan.left, context)?;
     if plan.left.ty != group.left_type {
         left = format!("({left})::{}", group.left_type.display_name());
     }
@@ -499,6 +505,18 @@ pub(super) fn typed_expression(
             render(arg)?,
             if *negate { "NOT " } else { "" }
         ),
+        Kind::In(list)
+            if matches!(
+                list.left.ty,
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Oid
+                    | Type::Scalar(crate::sql::discovery::Kind::OidVector)
+            ) =>
+        {
+            scalar_membership(list, context, render(&list.left)?)?
+        }
         Kind::In(_) | Kind::ScalarArray(_) => {
             let (left, op, values) = super::tid_plan::alternatives(expr).ok_or_else(unsupported)?;
             let elements = values

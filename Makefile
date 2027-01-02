@@ -752,6 +752,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/typed_tables.py
 	python3 tests/covering_scan.py
 	python3 tests/btree_ordered_scan.py
+	python3 tests/btree_in.py
 	python3 tests/index_attribute.py
 	python3 tests/index_statistics.py
 	python3 tests/index_column_options.py
