@@ -511,6 +511,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/sql_prepare.py
 	python3 tests/worker_cap.py
 	python3 tests/uuid_series.py
+	python3 tests/temp_cluster.py
 	python3 tests/trigger_description.py
 	python3 tests/index_ddl.py
 	python3 tests/index_effects.py

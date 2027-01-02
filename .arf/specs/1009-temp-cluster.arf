@@ -1,0 +1,15 @@
+what = "Cluster session-local tables with ordinary B-tree indexes."
+why = "Temporary heap rewrites should use session-local indexes and support rollback."
+how = "Route named CLUSTER operations to the temporary catalog and preserve prepared transaction state and clustering preferences."
+backup = "Retain existing restrictions on partial and unsupported index methods."
+[context]
+id = "1009-temp-cluster"
+status = "complete"
+branch = "feat/temp-cluster-1009"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to tuplesort.out."]
+validation = ["python3 tests/temp_cluster.py","make lint"]
+evidence = ["docs/TEMP-CLUSTER.md"]
