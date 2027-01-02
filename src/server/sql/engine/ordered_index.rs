@@ -264,6 +264,19 @@ impl Definition {
         Arc::new(Directory::Integers(groups))
     }
 
+    pub(super) fn integer_hits(&self, n: i64) -> Option<usize> {
+        let groups = self.groups()?;
+        let start = |i: usize| {
+            groups
+                .get(i)
+                .map_or(self.positions.len(), |&(_, offset)| offset)
+        };
+        Some(
+            start(groups.partition_point(|&(x, _)| x <= n))
+                - start(groups.partition_point(|&(x, _)| x < n)),
+        )
+    }
+
     pub(super) fn groups(&self) -> Option<&[(i64, usize)]> {
         match self.directory.get()?.as_ref() {
             Directory::Integers(g) if !g.is_empty() => Some(g),

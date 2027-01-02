@@ -328,34 +328,37 @@ impl Session {
                 }
                 (Output::command("DEALLOCATE"), None)
             }
-            SqlPrepared::Explain(name) => {
-                let (plan, local) = self.current_plan(&name).await?;
+            SqlPrepared::Explain(name, args) => {
+                let (mut plan, local) = self.current_plan(&name).await?;
+                let relations = self.relation_names().await?;
+                let context = self.command_context().with_relations(&relations);
+                let values = arguments(&name, plan.parameter_types(), &args, context)?;
+                plan.specialize(&values);
                 let Plan::Select { syntax: query, .. } = &plan.plan else {
                     return Err(SqlError::new("42809", "prepared statement is not a SELECT"));
                 };
-                if !plan.parameter_types().is_empty() {
-                    return Err(SqlError::new(
-                        "42601",
-                        "wrong number of parameters for prepared statement",
-                    ));
-                }
                 if local {
                     plan.revalidate(self.local_catalog().unwrap_or(&Catalog::default()))?;
                 } else {
                     self.revalidate_statement(&plan).await?;
                 }
-                self.execute_statement(Statement::Explain(
-                    query.clone(),
-                    false,
-                    crate::sql::parser::ExplainMode::Plan,
-                ))
-                .await?
+                let output = self
+                    .execute_statement(Statement::Explain(
+                        query.clone(),
+                        false,
+                        crate::sql::parser::ExplainMode::Plan,
+                    ))
+                    .await?;
+                let entry = self.prepared.get_mut(&name).unwrap();
+                entry.executions = entry.executions.saturating_add(1);
+                output
             }
             SqlPrepared::Execute(name, args, into) => {
-                let (plan, local) = self.current_plan(&name).await?;
+                let (mut plan, local) = self.current_plan(&name).await?;
                 let relations = self.relation_names().await?;
                 let context = self.command_context().with_relations(&relations);
                 let values = arguments(&name, plan.parameter_types(), &args, context)?;
+                plan.specialize(&values);
                 let output = if local {
                     if into.is_some() {
                         return Err(temporary::unsupported());

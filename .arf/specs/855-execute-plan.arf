@@ -1,0 +1,15 @@
+what = "Plan and explain bound SQL EXECUTE statements."
+why = "A selective equality parameter can use a covering scan while common values favor scanning the relation."
+how = "Bind SQL EXECUTE arguments, substitute the outer equality parameter and use integer directory cardinality to cost and scan count predicates."
+backup = "Retain the generic predicate for unsupported specialization shapes."
+[context]
+id = "855-execute-plan"
+status = "complete"
+branch = "feat/execute-plan-855"
+depends_on = ["815-prepared-sequence"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/execute_plan.py","make lint"]
+evidence = ["docs/EXECUTE-PLAN.md"]

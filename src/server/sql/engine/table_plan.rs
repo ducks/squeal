@@ -807,6 +807,21 @@ impl<'a> Plan<'a> {
             }
         }
         if let Some(index) = &plan.index {
+            // Use the integer directory to cost equality scans without fetching any rows.
+            if count_rows
+                && scans.seqscan
+                && table.estimated_rows.is_some()
+                && let [term] = plan.filters.as_slice()
+                && let Access::Ordinary(def) = index.access
+                && let Some(((Scalar::Integer(n), false), (Scalar::Integer(end), true))) =
+                    range(term, index)
+                && n == end
+                && let Some(hits) = def.integer_hits(n)
+                && hits * 3 + table.rows.len().max(1).ilog2() as usize >= table.rows.len()
+            {
+                plan.index = None;
+                return Some(plan);
+            }
             let unordered_range = order.is_none()
                 && matches!(index.access, Access::Ordinary(_))
                 && crate::sql::ranges::btree(table.columns[index.column].ty);
@@ -870,6 +885,14 @@ impl<'a> Plan<'a> {
                     .projections
                     .iter()
                     .all(|expr| matches!(expr.kind,Kind::Column(col) if col==index.column));
+            if count_rows
+                && !plan.bitmap
+                && scans.indexonlyscan
+                && plan.filters.is_empty()
+                && matches!(index.access,Access::Ordinary(def) if def.groups().is_some())
+            {
+                plan.covering = true;
+            }
         }
         Some(plan)
     }

@@ -24,6 +24,25 @@ pub(super) enum Plan {
 }
 
 impl PreparedStatement {
+    pub(super) fn specialize(&mut self, values: &[Value]) {
+        use super::parser::ExprKind;
+        if let Plan::Select {
+            syntax,
+            initial_types,
+            ..
+        } = &mut self.plan
+            && let Some(filter) = &mut syntax.filter
+            && let ExprKind::Binary(op, left, right) = &mut filter.kind
+            && op == "="
+            && matches!(left.kind, ExprKind::Column(..))
+            && let ExprKind::Parameter(n, _) = right.kind
+            && let Some(value @ Value::Integer(_)) = values.get(n.wrapping_sub(1))
+        {
+            right.kind = ExprKind::Literal(value.clone(), self.parameter_types[n - 1]);
+            initial_types.clone_from(&self.parameter_types);
+        }
+    }
+
     pub(super) fn from_sequence(call: super::sequence::call::Call) -> Self {
         Self {
             parameter_types: vec![],

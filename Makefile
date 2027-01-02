@@ -472,14 +472,15 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
 	python3 tests/temp_cascade.py
+	python3 tests/execute_plan.py
 	python3 tests/prepared_path.py
 	python3 tests/temp_replan.py
 	python3 tests/list_detach.py
 	python3 tests/scoped_columns.py
+	python3 tests/prepared_sequence.py
 	python3 tests/temp_sequence.py
 	python3 tests/local_sql.py
 	python3 tests/return_from.py
-	python3 tests/prepared_sequence.py
 	python3 tests/temp_view_inputs.py
 	python3 tests/text_spgist.py
 	python3 tests/tid_join.py

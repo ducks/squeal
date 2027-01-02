@@ -633,7 +633,7 @@ impl Ctas {
 
 #[derive(Clone, Debug)]
 pub enum SqlPrepared {
-    Explain(String),
+    Explain(String, Vec<Expr>),
     Prepare(String, Vec<Type>, Box<Statement>),
     Execute(String, Vec<Expr>, Option<(RelationName, Vec<String>, Ctas)>),
     Deallocate(Option<String>),
@@ -7088,6 +7088,12 @@ impl Parser<'_> {
                 self.expect("cursor")?;
                 self.expect("for")?;
             }
+            if !json && self.eat("execute") {
+                let (name, args) = self.execution()?;
+                return Ok(Statement::Prepared(Box::new(SqlPrepared::Explain(
+                    name, args,
+                ))));
+            }
             if self.eat("select") {
                 let q = self.project(Some(&mut None))?;
                 return self
@@ -7113,7 +7119,7 @@ impl Parser<'_> {
                         if let SqlPrepared::Execute(name, args, Some(_)) = *cmd {
                             if args.is_empty() {
                                 return Ok(Statement::Prepared(Box::new(SqlPrepared::Explain(
-                                    name,
+                                    name, args,
                                 ))));
                             }
                         }
