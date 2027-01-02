@@ -1,0 +1,15 @@
+what = "Plan locking SELECT with a LockRows node and heap access."
+why = "Locking reads need heap tuples and partial guard rechecks."
+how = "Share FOR UPDATE validation and select a noncovering plan with explicit filters."
+backup = "Keep unsupported locking and verbose explain forms explicit."
+[context]
+id = "900-lock-rows-plan"
+status = "complete"
+branch = "feat/lock-rows-plan-900"
+depends_on = ["849-partial-bitmap"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/executor/nodeLockRows.c"]
+acceptance = ["Verify partial guard rechecks and compare actual locking reads in explicit transactions.","Rerun unchanged upstream select."]
+validation = ["python3 tests/lock_rows_plan.py","make lint"]
+evidence = ["docs/LOCK-ROWS-PLAN.md"]

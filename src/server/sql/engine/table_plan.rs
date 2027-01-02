@@ -47,6 +47,7 @@ pub(super) struct Plan<'a> {
     network: Option<(usize, bool, crate::sql::inet::Inet)>,
     direction: Option<bool>,
     covering: bool,
+    locking: bool,
     bitmap: bool,
     count_rows: bool,
     distinct_limit: bool,
@@ -400,6 +401,28 @@ impl<'a> Plan<'a> {
         query: &'a PreparedSelect<'_>,
         scans: crate::sql::settings::ScanSettings,
     ) -> Option<Self> {
+        Self::build_scan(query, scans, false)
+    }
+
+    pub(super) fn locking(
+        query: &'a PreparedSelect<'_>,
+        mut scans: crate::sql::settings::ScanSettings,
+    ) -> Option<Self> {
+        scans.indexonlyscan = false;
+        let plan = Self::build_scan(query, scans, true)?;
+        (!plan.covering
+            && plan.composite.is_none()
+            && plan.spatial.is_none()
+            && plan.range.is_none()
+            && plan.circle.is_none())
+        .then_some(plan)
+    }
+
+    fn build_scan(
+        query: &'a PreparedSelect<'_>,
+        scans: crate::sql::settings::ScanSettings,
+        locking: bool,
+    ) -> Option<Self> {
         let [
             SourcePlan {
                 kind: SourceKind::Table(table, name),
@@ -469,6 +492,7 @@ impl<'a> Plan<'a> {
             network: None,
             direction: None,
             covering: false,
+            locking,
             bitmap: false,
             count_rows,
             distinct_limit: query.distinct && !ordered_unique,
@@ -833,7 +857,8 @@ impl<'a> Plan<'a> {
                     true
                 }
             });
-            if let Access::Ordinary(def) = index.access
+            if !locking
+                && let Access::Ordinary(def) = index.access
                 && let Some(sql) = def.predicate.as_deref()
                 && let Ok(predicate) =
                     index_predicate::Predicate::compile(Some(sql), &table.columns)
@@ -1315,6 +1340,10 @@ impl<'a> Plan<'a> {
         let mut depth = 0;
         if self.distinct_limit || query.count.is_some() || query.offset.is_some() {
             explain::node(&mut lines, depth, "Limit");
+            depth += 1;
+        }
+        if self.locking {
+            explain::node(&mut lines, depth, "LockRows");
             depth += 1;
         }
         if self.ordered_unique {
