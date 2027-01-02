@@ -43,7 +43,7 @@ impl Catalog {
                             .get(name)
                             .and_then(|m| m.get(&i))
                         {
-                            format!("({} + {})", quote(key), integer(i64::from(*n), Type::Int4))
+                            n.sql(key, false)
                         } else {
                             quote(key)
                         };

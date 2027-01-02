@@ -434,10 +434,23 @@ pub enum PartitionBound {
     Tuple(TupleBound),
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub enum PartitionFunction {
+    Abs,
+}
+
+// Integer offsets predate function expressions and serialize as plain numbers.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PartitionExpression {
+    Offset(i32),
+    Function(PartitionFunction),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub tuple_bound: Option<TupleBound>,
-    pub range_offsets: std::collections::BTreeMap<usize, i32>,
+    pub range_offsets: std::collections::BTreeMap<usize, PartitionExpression>,
     pub keys: Vec<TableKey>,
     pub exclusions: Vec<GistExclusion>,
     pub hash_ops: Vec<Option<String>>,
@@ -8331,15 +8344,31 @@ impl Parser<'_> {
                         }
                         options.list_divisor = Some(divisor as i32);
                         self.expect(")")?;
+                    } else if !hash
+                        && !options.list_key
+                        && self.is("abs")
+                        && self
+                            .tokens
+                            .get(self.cursor + 1)
+                            .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(op) if op=="("))
+                    {
+                        self.cursor += 2;
+                        options.range_offsets.insert(
+                            options.range_keys.len(),
+                            PartitionExpression::Function(PartitionFunction::Abs),
+                        );
+                        options.range_keys.push(self.identifier()?);
+                        self.expect(")")?;
                     } else if !hash && !options.list_key && self.eat("(") {
                         let key = self.identifier()?;
                         self.expect("+")?;
                         let offset = i32::try_from(self.sequence_integer()?)
                             .map_err(|_| SqlError::new("22003", "integer out of range"))?;
                         self.expect(")")?;
-                        options
-                            .range_offsets
-                            .insert(options.range_keys.len(), offset);
+                        options.range_offsets.insert(
+                            options.range_keys.len(),
+                            PartitionExpression::Offset(offset),
+                        );
                         options.range_keys.push(key);
                     } else {
                         options.range_keys.push(self.identifier()?);
@@ -8836,6 +8865,20 @@ impl Parser<'_> {
         loop {
             if values.len() >= 32 {
                 return Err(SqlError::new("54000", "too many range values"));
+            }
+            if let Some(kind) = match values.last() {
+                Some(RangeDatum::Min) if !self.is("minvalue") => Some("MINVALUE"),
+                Some(RangeDatum::Max) if !self.is("maxvalue") => Some("MAXVALUE"),
+                _ => None,
+            } {
+                return Err(SqlError::new(
+                    "42804",
+                    format!("every bound following {kind} must also be {kind}"),
+                )
+                .at(self
+                    .tokens
+                    .get(self.cursor)
+                    .map_or(self.source.len() + 1, |t| t.position)));
             }
             values.push(if self.eat("minvalue") {
                 RangeDatum::Min

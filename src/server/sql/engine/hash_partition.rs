@@ -5,7 +5,8 @@ type Key = (Type, Option<u32>);
 #[serde(deny_unknown_fields)]
 pub(super) struct Partitions {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) range_offsets: BTreeMap<String, BTreeMap<usize, i32>>,
+    pub(super) range_offsets:
+        BTreeMap<String, BTreeMap<usize, crate::sql::parser::PartitionExpression>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) tuple_bounds: BTreeMap<String, crate::sql::parser::TupleBound>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

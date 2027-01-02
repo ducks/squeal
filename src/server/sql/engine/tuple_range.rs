@@ -1,6 +1,6 @@
 use super::*;
 use crate::sql::{
-    parser::{RangeDatum as Datum, TupleBound},
+    parser::{PartitionExpression, PartitionFunction, RangeDatum as Datum, TupleBound},
     regclass::quote,
 };
 
@@ -42,8 +42,36 @@ impl TupleBound {
     }
 }
 
+impl PartitionExpression {
+    pub(super) fn evaluate(self, value: i64) -> Result<i64> {
+        i32::try_from(value)
+            .ok()
+            .and_then(|n| match self {
+                Self::Offset(delta) => n.checked_add(delta),
+                Self::Function(PartitionFunction::Abs) => n.checked_abs(),
+            })
+            .map(i64::from)
+            .ok_or_else(|| SqlError::new("22003", "integer out of range"))
+    }
+    pub(super) fn sql(self, key: &str, definition: bool) -> String {
+        let key = quote(key);
+        match self {
+            Self::Offset(delta) => {
+                let n = partition_constraint::integer(i64::from(delta), Type::Int4);
+                let expr = format!("({key} + {n})");
+                if definition {
+                    format!("({expr})")
+                } else {
+                    expr
+                }
+            }
+            Self::Function(PartitionFunction::Abs) => format!("abs({key})"),
+        }
+    }
+}
+
 pub(super) struct TupleKey {
-    columns: Vec<(usize, Type, Option<i32>)>,
+    columns: Vec<(usize, Type, Option<PartitionExpression>)>,
 }
 
 impl TupleKey {
@@ -92,11 +120,7 @@ impl TupleKey {
                 (Some(v @ Value::Text(_)), Type::Text) => Ok(v.clone()),
                 (Some(Value::Integer(n)), Type::Int2 | Type::Int4 | Type::Int8) => {
                     if let Some(offset) = offset {
-                        let sum = i32::try_from(*n)
-                            .ok()
-                            .and_then(|x| x.checked_add(*offset))
-                            .ok_or_else(|| SqlError::new("22003", "integer out of range"))?;
-                        Ok(Value::Integer(sum.into()))
+                        Ok(Value::Integer(offset.evaluate(*n)?))
                     } else {
                         Ok(Value::Integer(*n))
                     }
@@ -190,19 +214,9 @@ impl Catalog {
         keys.iter()
             .enumerate()
             .map(|(i, name)| {
-                let key = quote(name);
-                match offsets.and_then(|m| m.get(&i)) {
-                    Some(offset) => {
-                        let n = partition_constraint::integer(i64::from(*offset), Type::Int4);
-                        let expr = format!("({key} + {n})");
-                        if definition {
-                            format!("({expr})")
-                        } else {
-                            expr
-                        }
-                    }
-                    None => key,
-                }
+                offsets
+                    .and_then(|m| m.get(&i))
+                    .map_or_else(|| quote(name), |expr| expr.sql(name, definition))
             })
             .collect::<Vec<_>>()
             .join(", ")
