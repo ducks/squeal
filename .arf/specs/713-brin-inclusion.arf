@@ -1,0 +1,15 @@
+what = "Support BRIN inclusion classes on network, range and box values."
+why = "The ordinary BRIN suite mixes inclusion keys with ordered page summaries."
+how = "Keep a bounded set of distinct values per page range for inclusion tests and use a conservative full-range fallback after saturation."
+backup = "Confirm every candidate against the original row and use a sequential path for unsupported expressions."
+[context]
+id = "713-brin-inclusion"
+status = "complete"
+branch = "feat/brin-inclusion-713"
+depends_on = ["711-brin-minmax"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin_inclusion.c","src/include/catalog/pg_amop.dat","src/test/regress/sql/brin.sql"]
+acceptance = ["Compare forced inclusion plans and query results for all three families.","Test pending ranges, saturation, recovery, NULL and empty values."]
+validation = ["python3 tests/brin_inclusion.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-INCLUSION.md"]

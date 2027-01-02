@@ -1,6 +1,7 @@
 use super::*;
 mod bloom;
 mod heap_aggregate;
+mod inclusion;
 mod minmax;
 use crate::sql::parser::BrinClass;
 pub(super) use heap_aggregate::HeapAggregate;
@@ -89,9 +90,11 @@ impl Definition {
         if legacy {
             classes.clear();
         } else if classes.is_empty()
-            || classes
-                .iter()
-                .any(|class| class.name.is_empty() || class.name.ends_with("_minmax_ops"))
+            || classes.iter().any(|class| {
+                class.name.is_empty()
+                    || class.name.ends_with("_minmax_ops")
+                    || class.name.ends_with("_inclusion_ops")
+            })
         {
             for (i, &column) in columns.iter().enumerate() {
                 minmax.push(minmax::Key::resolve(table, column, classes.get(i))?);
@@ -436,6 +439,9 @@ pub(super) struct Probe<'a> {
 
 impl<'a> Probe<'a> {
     pub(super) fn resolve(table: &'a Table, predicate: &Bound, seqscan: bool) -> Option<Self> {
+        if let Some(probe) = Self::inclusion(table, predicate, seqscan) {
+            return Some(probe);
+        }
         if let Some(probe) = Self::minmax(table, predicate, seqscan) {
             return Some(probe);
         }
