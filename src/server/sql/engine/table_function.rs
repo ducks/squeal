@@ -3,7 +3,16 @@
 use super::*;
 use crate::sql::parser::TableFunction;
 
+use crate::sql::routines::row_filter;
+
+struct Lookup {
+    filter: row_filter::Filter,
+    rows: rows::Rows,
+    strict: bool,
+}
+
 pub(super) struct Plan {
+    lookup: Option<Box<Lookup>>,
     function: TableFunction,
     dynamic: Option<Box<crate::sql::parser::function::Dynamic>>,
     values: Option<(Vec<Bound>, bool)>,
@@ -172,6 +181,7 @@ pub(super) fn plan<'a>(
     labels: Vec<String>,
     preceding: &[Column],
     context: BindingContext,
+    catalog: &Catalog,
 ) -> Result<SourcePlan<'a>> {
     let lateral = args
         .iter()
@@ -182,6 +192,7 @@ pub(super) fn plan<'a>(
         ty,
     };
     let mut setof = false;
+    let mut lookup = None;
     let mut dynamic = None;
     let mut values = None;
     let (mut columns, args) = match (&function, args.as_slice()) {
@@ -197,6 +208,56 @@ pub(super) fn plan<'a>(
                     column("is_opt", Type::Bool),
                 ],
                 vec![],
+            )
+        }
+        (TableFunction::Routine(name), [expr])
+            if context.search_path.public_visible(None)
+                && let Some((_, def)) = catalog
+                    .routines
+                    .named("public", name)
+                    .find(|(_, d)| d.sql.as_ref().is_some_and(row_filter::eligible))
+                && let Some(sig) = &def.sql =>
+        {
+            if catalog.routines.named("public", name).count() != 1 {
+                return Err(SqlError::new(
+                    "0A000",
+                    "overloaded row functions are unsupported",
+                ));
+            }
+            let filter = row_filter::compile(def, sig, catalog.enum_types())?;
+            let table = catalog
+                .tables
+                .get(&filter.table)
+                .ok_or_else(|| SqlError::new("42P01", "unknown SQL function source"))?;
+            if catalog
+                .tables
+                .values()
+                .any(|t| t.parents.contains(&filter.table))
+                || catalog.is_foreign_table(&filter.table)
+                || catalog.materialized(&filter.table)
+                || catalog.partitioned(&filter.table)
+            {
+                return Err(SqlError::new("0A000", "unsupported row function source"));
+            }
+            let arg = bind::bind_with_context(expr, preceding, context)?;
+            let target = sig.args[0].1;
+            if !matches!(target, Type::Text | Type::Composite(_)) {
+                return Err(SqlError::new("0A000", "unsupported row function argument"));
+            }
+            let arg = bind::coerce_with_context(arg, target, context)?;
+            lookup = Some(Box::new(Lookup {
+                filter,
+                rows: table.rows.clone(),
+                strict: sig.strict,
+            }));
+            setof = true;
+            (
+                table
+                    .columns
+                    .iter()
+                    .map(|c| column(&c.name, c.ty))
+                    .collect(),
+                vec![arg],
             )
         }
         (TableFunction::Routine(name), [expr])
@@ -316,6 +377,7 @@ pub(super) fn plan<'a>(
         columns,
         kind: SourceKind::TableFunction(Plan {
             function,
+            lookup,
             dynamic,
             values,
             input_filter: None,
@@ -377,6 +439,7 @@ pub(super) fn targets<'a>(
         columns,
         kind: SourceKind::TableFunction(Plan {
             function: TableFunction::Unnest,
+            lookup: None,
             dynamic: None,
             values: None,
             width: target_widths.len(),
@@ -562,6 +625,43 @@ impl Plan {
         }
         if matches!(self.function, TableFunction::Routine(_)) {
             let value = bind::evaluate(&args[0], input, parameters, context)?;
+            if let Some(plan) = &self.lookup {
+                if context.role_oid.is_some_and(|oid| oid != 10) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "row function role switching is unsupported",
+                    ));
+                }
+                if plan.strict && value == Value::Null {
+                    return Ok(Vec::new());
+                }
+                let mut result = Vec::new();
+                let mut bytes = 0;
+                for row in plan.rows.iter() {
+                    context.check_timeout()?;
+                    let other = match (&plan.filter.operand, &value) {
+                        (row_filter::Operand::Column(i), _) => &row[*i],
+                        (row_filter::Operand::Input, _) => &value,
+                        (row_filter::Operand::Field(i), Value::Record(r)) => {
+                            r.field(*i + 1)
+                                .ok_or_else(|| {
+                                    SqlError::new("42804", "missing function argument field")
+                                })?
+                                .1
+                        }
+                        (row_filter::Operand::Field(_), Value::Null) => continue,
+                        _ => return Err(SqlError::new("42804", "expected a row argument")),
+                    };
+                    if *other != Value::Null && *other == row[plan.filter.key] {
+                        if result.len() == MAX_ROWS {
+                            return Err(limit("row function result limit exceeded"));
+                        }
+                        bytes = write::budget(bytes, row.iter().map(Value::bytes).sum())?;
+                        result.push(row.clone());
+                    }
+                }
+                return Ok(result);
+            }
             if let Some((expressions, strict)) = &self.values {
                 if *strict && value == Value::Null {
                     return Ok(Vec::new());

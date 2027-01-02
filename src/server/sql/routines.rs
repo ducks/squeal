@@ -2,6 +2,7 @@ pub(super) use super::parser::function::{DdlAction, DdlBlock};
 mod describe;
 mod outputs;
 mod polymorphic;
+pub(super) mod row_filter;
 mod subscript_fold;
 mod variadic;
 use super::{
@@ -470,6 +471,8 @@ impl Registry {
                 }
                 if sql.integer_values() {
                     parser::function::integer_values(&definition.body)?;
+                } else if row_filter::eligible(sql) {
+                    row_filter::compile(definition, sql, enums)?;
                 } else if sql.setof && sql.outputs.is_empty() {
                     sql.set_source(&definition.body, enums)?;
                 } else if sql.internal {

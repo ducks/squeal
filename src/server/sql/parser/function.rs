@@ -524,7 +524,7 @@ impl Parser<'_> {
             && !(language.as_deref() == Some("plpgsql") && args.is_empty() && !outputs.is_empty())
             && (!matches!(result, Some(Type::Composite(_)))
                 || language.as_deref() != Some("sql")
-                || !args.is_empty())
+                || args.len() > 1)
         {
             return Err(SqlError::new(
                 "0A000",

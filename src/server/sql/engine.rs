@@ -3502,7 +3502,7 @@ fn bind_source_columns<'a>(
         }
         Source::TableFunction(function, args, alias, labels) => {
             add_qualifier(qualifiers, &alias)?;
-            table_function::plan(function, args, alias, labels, &[], context)
+            table_function::plan(function, args, alias, labels, &[], context, catalog)
         }
         Source::Function(name, _) => Err(SqlError::new(
             "42883",
@@ -4376,7 +4376,9 @@ fn prepare_select_arm<'a>(
             }
             Source::TableFunction(function, args, alias, labels) => {
                 add_qualifier(&mut qualifiers, &alias)?;
-                let plan = table_function::plan(function, args, alias, labels, &columns, binding)?;
+                let plan = table_function::plan(
+                    function, args, alias, labels, &columns, binding, catalog,
+                )?;
                 let indices = (0..plan.columns.len()).collect();
                 (plan, indices)
             }
