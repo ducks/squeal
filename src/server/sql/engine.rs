@@ -50,7 +50,7 @@ pub(super) mod replica;
 mod sample;
 mod sample_group;
 mod search_config;
-mod series;
+pub(super) mod series;
 mod series_plan;
 mod server_views;
 pub(super) mod subscripts;
