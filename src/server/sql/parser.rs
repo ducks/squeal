@@ -407,7 +407,7 @@ pub struct ConflictKey {
 
 #[derive(Clone, Debug)]
 pub enum ConflictTarget {
-    Keys(Vec<ConflictKey>),
+    Keys(Vec<ConflictKey>, Option<Box<(Expr, Option<String>)>>),
     Constraint(String),
 }
 
@@ -5211,7 +5211,11 @@ impl Parser<'_> {
             self.expect("constraint")?;
             ConflictTarget::Constraint(self.identifier()?)
         } else {
-            ConflictTarget::Keys(self.conflict_keys()?)
+            ConflictTarget::Keys(
+                self.conflict_keys()?,
+                self.mutation_filter()?
+                    .map(|predicate| Box::new((predicate, alias.map(str::to_owned)))),
+            )
         };
         self.expect("do")?;
         if self.eat("nothing") {
