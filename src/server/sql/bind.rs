@@ -922,9 +922,10 @@ pub fn pagination_with_aliases(
 
 pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
-        ExprKind::WholeRow(_) | ExprKind::Column(..) | ExprKind::Attribute(..) => {
-            Some(expr.position)
-        }
+        ExprKind::ExpandedField(..)
+        | ExprKind::WholeRow(_)
+        | ExprKind::Column(..)
+        | ExprKind::Attribute(..) => Some(expr.position),
         ExprKind::ArrayProbe(inner, _)
         | ExprKind::InSelect(inner, ..)
         | ExprKind::Cast(inner, ..)
@@ -1617,8 +1618,10 @@ fn bind_scalar(
             }
             (Kind::Column(index), column.ty, column.name.clone())
         }
-        ExprKind::Column(_, name) | ExprKind::WholeRow(name) => {
-            let whole = matches!(expr.kind, ExprKind::WholeRow(_));
+        ExprKind::Column(_, name)
+        | ExprKind::WholeRow(name)
+        | ExprKind::ExpandedField(name, ..) => {
+            let whole = !matches!(expr.kind, ExprKind::Column(..));
             let qualifier = match &expr.kind {
                 ExprKind::Column(q, _) => q.as_ref(),
                 _ => Some(name),
@@ -1709,6 +1712,16 @@ fn bind_scalar(
                             kind: Kind::Column(index),
                         })
                         .collect();
+                    if let ExprKind::ExpandedField(_, index, width) = expr.kind {
+                        if fields.len() != width {
+                            return Err(SqlError::new(
+                                "42601",
+                                "number of columns does not match number of values",
+                            )
+                            .at(expr.position));
+                        }
+                        return Ok(fields[index].clone());
+                    }
                     if let [
                         Bound {
                             kind: Kind::Column(i),

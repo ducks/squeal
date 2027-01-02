@@ -42,6 +42,11 @@ def observe(port):
         run(nullable+"a=NULL,c=NULL WHERE dst.* <> excluded.* RETURNING *")
         run(nullable+"c='equal' WHERE dst.* = excluded.* RETURNING *")
         run(prefix+"a=1 WHERE missing.* = excluded.*", "42P01")
+        run(prefix+"(id,a,b,c)=ROW(excluded.*) RETURNING *")
+        run(nullable+"(id,a,b,c)=ROW(excluded.*) RETURNING *")
+        run(prefix+"(id,a,b,c)=ROW(dst.*) RETURNING *")
+        run(prefix+"(a,b,c)=ROW(excluded.*)", "42601")
+        run("UPDATE offers AS src SET (id,b,a,c)=ROW(src.*) RETURNING id,a,b,c")
     return results
 
 

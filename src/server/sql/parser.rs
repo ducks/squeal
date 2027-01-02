@@ -42,6 +42,8 @@ pub enum ExprKind {
     Literal(Value, Type),
     Column(Option<String>, String),
     WholeRow(String),
+    // Source qualifier, field position and expected arity for SET (...) = ROW(q.*).
+    ExpandedField(String, usize, usize),
     Attribute(String, usize, Type),
     Cast(Box<Expr>, Type, Option<usize>, Option<String>),
     ExtractEpoch(Box<Expr>),
@@ -5123,6 +5125,31 @@ impl Parser<'_> {
                 let row = self.expr(0)?;
                 let ExprKind::Row(fields) = row.kind else {
                     return Err(SqlError::new("0A000","source for a multiple-column UPDATE item must be a sub-SELECT or ROW() expression").at(row.position));
+                };
+                let fields = if let [
+                    Expr {
+                        kind: ExprKind::WholeRow(source),
+                        ..
+                    },
+                ] = fields.as_slice()
+                {
+                    (0..columns.len())
+                        .map(|i| Expr {
+                            kind: ExprKind::ExpandedField(source.clone(), i, columns.len()),
+                            position: row.position,
+                        })
+                        .collect()
+                } else if fields
+                    .iter()
+                    .any(|field| matches!(field.kind, ExprKind::WholeRow(_)))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "mixed star expansion in row assignments is unsupported",
+                    )
+                    .at(row.position));
+                } else {
+                    fields
                 };
                 if fields.len() != columns.len() {
                     return Err(SqlError::new(
@@ -10489,6 +10516,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         | ExprKind::Default
         | ExprKind::InferredParameter(_, _)
         | ExprKind::Parameter(_, None)
+        | ExprKind::ExpandedField(..)
         | ExprKind::WholeRow(_)
         | ExprKind::Column(_, _) => Ok(()),
     }
