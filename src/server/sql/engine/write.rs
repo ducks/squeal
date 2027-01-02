@@ -1128,6 +1128,7 @@ impl PreparedInsert {
     ) -> Result<Output> {
         use crate::sql::regclass::quote;
         let target = table(catalog, &self.target)?;
+        let update = self.conflict_update(catalog, context)?;
         let mut names = Vec::new();
         self.conflict_key(&self.conflict_target(catalog, target), |name| {
             names.push(quote(name))
@@ -1138,7 +1139,6 @@ impl PreparedInsert {
             0,
             &format!("Insert on {}", quote(&self.target.name)),
         );
-        let update = self.conflict_update(catalog, context)?;
         explain::detail(
             &mut lines,
             0,
@@ -1726,8 +1726,8 @@ impl PreparedInsert {
                 "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
             ));
         }
-        let arbiter = self.conflict_key(&self.conflict_target(catalog, target), |_| {})?;
         let conflict_update = self.conflict_update(catalog, context)?;
+        let arbiter = self.conflict_key(&self.conflict_target(catalog, target), |_| {})?;
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
         let mut keys = UniqueKeys::new(target, false)?;
         let columns = self.describe();
