@@ -71,6 +71,68 @@ pub(super) fn composite_field(ty: Type) -> bool {
     )
 }
 
+pub(super) fn input(text: &str, oid: u32, context: EvaluationContext) -> Result<Value> {
+    if text.len() > MAX_BYTES {
+        return Err(size_error());
+    }
+    let descriptor = context
+        .enums
+        .and_then(|r| r.base.composites.get(&oid))
+        .ok_or_else(|| SqlError::new("42704", "unknown composite type"))?;
+    let malformed = |detail: &str| {
+        SqlError::new("22P02", format!("malformed record literal: \"{text}\"")).detail(detail)
+    };
+    let mut chars = text.trim_ascii_start().chars().peekable();
+    if chars.next() != Some('(') {
+        return Err(malformed("Missing left parenthesis."));
+    }
+    let mut fields = Vec::with_capacity(descriptor.len());
+    for (index, (_, ty)) in descriptor.iter().enumerate() {
+        if index != 0 && chars.next() != Some(',') {
+            return Err(malformed("Too few columns."));
+        }
+        if matches!(chars.peek(), Some(',' | ')')) {
+            fields.push((*ty, Value::Null));
+            continue;
+        }
+        let mut quoted = false;
+        let mut field = String::new();
+        let end = || malformed("Unexpected end of input.");
+        loop {
+            match chars.peek().copied().ok_or_else(end)? {
+                ',' | ')' if !quoted => break,
+                '\\' => {
+                    chars.next();
+                    field.push(chars.next().ok_or_else(end)?);
+                }
+                '"' => {
+                    chars.next();
+                    if quoted && chars.next_if_eq(&'"').is_some() {
+                        field.push('"');
+                    } else {
+                        quoted = !quoted;
+                    }
+                }
+                ch => {
+                    chars.next();
+                    field.push(ch);
+                }
+            }
+        }
+        fields.push((
+            *ty,
+            cast_context(Value::Text(field), Type::Unknown, *ty, false, context)?,
+        ));
+    }
+    if chars.next() != Some(')') {
+        return Err(malformed("Too many columns."));
+    }
+    if chars.any(|c| !c.is_ascii_whitespace()) {
+        return Err(malformed("Junk after right parenthesis."));
+    }
+    build(fields.into_iter().map(Ok), context)
+}
+
 fn field_oid(ty: Type) -> i32 {
     // An untyped string or NULL in a RowExpr retains UNKNOWNOID.
     if ty == Type::Unknown { 705 } else { ty.oid() }
