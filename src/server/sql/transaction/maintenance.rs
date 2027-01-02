@@ -22,7 +22,9 @@ impl Session {
             Statement::ReindexScope(ReindexScope::Schema(_), _) => "REINDEX SCHEMA",
             Statement::ReindexScope(ReindexScope::System(_), _) => "REINDEX SYSTEM",
             Statement::ReindexScope(ReindexScope::Database(_), _) => "REINDEX DATABASE",
-            Statement::ReindexTable(_, true) | Statement::ReindexIndex(_) => "REINDEX CONCURRENTLY",
+            Statement::ReindexTable(_, true, _) | Statement::ReindexIndex(_) => {
+                "REINDEX CONCURRENTLY"
+            }
             Statement::DropIndex(_, true) => "DROP INDEX CONCURRENTLY",
             Statement::CreateIndex(_, _, _, _, true, _) => "CREATE INDEX CONCURRENTLY",
             _ => unreachable!(),
@@ -45,7 +47,7 @@ impl Session {
         let mut db = self.lock().await?;
         let forbidden = || SqlError::new("0A000", "cannot reindex system catalogs concurrently");
         match &statement {
-            Statement::ReindexTable(name, true) | Statement::ReindexIndex(name)
+            Statement::ReindexTable(name, true, _) | Statement::ReindexIndex(name)
                 if system_relation(name) =>
             {
                 return Err(forbidden());
@@ -102,7 +104,7 @@ impl Session {
                 for target in targets {
                     context.check_timeout()?;
                     engine::execute_with_notices(
-                        Statement::ReindexTable(target, concurrent),
+                        Statement::ReindexTable(target, concurrent, false),
                         &mut working,
                         context,
                         &mut staged,
@@ -149,7 +151,7 @@ impl Session {
             // Stage index changes off-lock. Never replace a newer catalog with our snapshot.
             let name = match &statement {
                 Statement::DropIndex(names, true) => names[0].clone(),
-                Statement::ReindexTable(name, _)
+                Statement::ReindexTable(name, _, _)
                 | Statement::ReindexIndex(name)
                 | Statement::CreateIndex(_, name, ..) => name.clone(),
                 _ => unreachable!(),

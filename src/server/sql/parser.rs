@@ -751,7 +751,7 @@ pub enum Statement {
     SchemaGrant(String, u8, bool),
     GrantSelect(RelationName, Vec<String>, bool, bool, String),
     LoginEvent(login::Command, String),
-    ReindexTable(RelationName, bool),
+    ReindexTable(RelationName, bool, bool),
     ReindexIndex(RelationName),
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
@@ -6465,6 +6465,17 @@ impl Parser<'_> {
         if self.eat("reindex") {
             let concurrent = self.eat("(");
             if concurrent {
+                if self.eat("verbose") {
+                    self.expect(")")?;
+                    self.expect("table")?;
+                    if self.is("concurrently") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "verbose concurrent reindex is unsupported",
+                        ));
+                    }
+                    return Ok(Statement::ReindexTable(self.relation_name()?, false, true));
+                }
                 self.expect("concurrently")?;
                 self.expect(")")?;
             }
@@ -6501,7 +6512,11 @@ impl Parser<'_> {
             }
             self.expect("table")?;
             let concurrent = self.eat("concurrently") || concurrent;
-            return Ok(Statement::ReindexTable(self.relation_name()?, concurrent));
+            return Ok(Statement::ReindexTable(
+                self.relation_name()?,
+                concurrent,
+                false,
+            ));
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");

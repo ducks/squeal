@@ -2054,8 +2054,8 @@ pub(super) fn execute_from(
             "scope-wide reindex requires a session",
         )),
         Statement::ReindexIndex(name) => catalog.reindex_index(name, true, context),
-        Statement::ReindexTable(name, concurrent) => {
-            catalog.reindex_table(name, concurrent, context, notices)
+        Statement::ReindexTable(name, concurrent, verbose) => {
+            catalog.reindex_table(name, concurrent, verbose, context, notices)
         }
         statement @ (Statement::Vacuum(..) | Statement::Analyze(_)) => {
             let (target, vacuum, analyze, parallel) = match statement {

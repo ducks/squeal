@@ -202,7 +202,7 @@ impl Catalog {
     ) -> Result<()> {
         let (kind, name) = match statement {
             Statement::HashMaintenance(n, None) if self.partitioned_index(&n.name) => ("index", n),
-            Statement::ReindexTable(n, false) if self.partitioned(&n.name) => ("table", n),
+            Statement::ReindexTable(n, false, _) if self.partitioned(&n.name) => ("table", n),
             _ => return Ok(()),
         };
         if !name.public_visible() {

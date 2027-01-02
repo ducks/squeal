@@ -1840,7 +1840,7 @@ impl Session {
             || matches!(self.ownership, Ownership::Explicit(_))
             || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
         if in_block
-            && matches!(&statement,Statement::HashMaintenance(name,None)|Statement::ReindexTable(name,false) if !self.is_temporary(name))
+            && matches!(&statement,Statement::HashMaintenance(name,None)|Statement::ReindexTable(name,false,_) if !self.is_temporary(name))
         {
             self.prepare_extended(|c| c.check_partition_reindex_block(&statement))
                 .await?;
@@ -1873,7 +1873,7 @@ impl Session {
             Statement::Vacuum(..)
                 | Statement::Rewrite(_, None)
                 | Statement::ReindexScope(..)
-                | Statement::ReindexTable(_, true)
+                | Statement::ReindexTable(_, true, _)
                 | Statement::ReindexIndex(_)
                 | Statement::DropIndex(_, true)
                 | Statement::CreateIndex(_, _, _, _, true, _)
