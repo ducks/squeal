@@ -164,6 +164,9 @@ pub(super) fn scan(
     context: EvaluationContext,
     visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
 ) -> Result<()> {
+    if let Some(count) = distinct_count::Plan::build(plan, context.scans.hashagg) {
+        return count.scan(context, visit);
+    }
     if let Some(workers) = parallel_group::workers(plan, context.scans) {
         return parallel_group::scan(plan, workers, parameters, context, visit);
     }
