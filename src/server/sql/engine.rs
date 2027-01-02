@@ -2060,6 +2060,14 @@ pub(super) fn execute_from(
                         .iter()
                         .any(|idx| idx.invalid && idx.name == index)
                     {
+                        let schema = name.schema.as_deref().unwrap_or("public");
+                        let mut warning = SqlError::new(
+                            "55000",
+                            format!("skipping reindex of invalid index \"{schema}.{index}\""),
+                        )
+                        .hint("Use DROP INDEX or REINDEX INDEX.");
+                        warning.warning = true;
+                        notices.push(warning);
                         continue;
                     }
                     catalog.replace_index_identity(index)?;

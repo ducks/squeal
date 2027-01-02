@@ -16,7 +16,9 @@ def observe(port, restart=False):
             events = query(client, sql)
             assert error_code(events) == code, (sql, events)
             details = [(e['fields']['M'], e['fields'].get('D')) for e in events if e['tag'] == 'E']
-            results.append((sql, rows(events), details))
+            warnings = [tuple(e["fields"].get(k) for k in ("S", "C", "M", "H"))
+                        for e in events if e["tag"] == "N"]
+            results.append((sql, rows(events), details, warnings))
 
         state = ("SELECT indisunique,indisvalid,indisready,indislive FROM pg_index "
                  "WHERE indexrelid='failed_key'::regclass")
@@ -36,6 +38,11 @@ def observe(port, restart=False):
             check("DELETE FROM samples WHERE id>1")
             check("VACUUM FULL samples")
             check(state)
+            for level in ["notice", "warning", "error"]:
+                check(f"SET client_min_messages = {level}")
+                check("REINDEX TABLE CONCURRENTLY samples")
+                check(state)
+            check("RESET client_min_messages")
             check("REINDEX TABLE samples")
             check(state)
             check("INSERT INTO samples VALUES ('a',4)", "23505")
