@@ -234,6 +234,7 @@ impl Catalog {
                 columns: vec![key],
                 include: vec![],
                 using_index: None,
+                position: None,
             });
         }
         execute_with_notices(

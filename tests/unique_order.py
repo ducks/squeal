@@ -15,10 +15,16 @@ def observe(port, restart=False):
         def check(sql, code=None):
             events = query(client, sql)
             assert error_code(events) == code, (sql, events)
-            details = [(e['fields']['M'], e['fields'].get('D')) for e in events if e['tag'] == 'E']
+            details = [(e['fields']['M'], e['fields'].get('D'),e['fields'].get('P')) for e in events if e['tag'] == 'E']
             results.append((sql, rows(events), details))
 
         if not restart:
+            check("CREATE TABLE parted(a int) PARTITION BY hash(a)")
+            check("CREATE UNIQUE INDEX parted_idx ON parted(a)")
+            check("ALTER TABLE parted ADD PRIMARY KEY USING INDEX parted_idx", "0A000")
+            check("CREATE TABLE individual(a int)")
+            check("CREATE UNIQUE INDEX unique_a ON individual(a) NULLS NOT DISTINCT")
+            check("ALTER TABLE individual ADD PRIMARY KEY USING INDEX unique_a", "42P16")
             check("CREATE TABLE pairs(a int,b int)")
             check("INSERT INTO pairs VALUES (1,1),(1,2),(NULL,1),(NULL,1)")
             check("CREATE UNIQUE INDEX pair_sort ON pairs (a DESC NULLS LAST,b ASC NULLS FIRST)")
