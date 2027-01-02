@@ -5,6 +5,8 @@ type Key = (Type, Option<u32>);
 #[serde(deny_unknown_fields)]
 pub(super) struct Partitions {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) orders: BTreeMap<String, BTreeMap<usize, partition_order::Order>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) range_offsets:
         BTreeMap<String, BTreeMap<usize, crate::sql::parser::PartitionExpression>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -31,6 +33,7 @@ pub(super) struct Partitions {
 impl Partitions {
     pub(super) fn empty(&self) -> bool {
         self.indexes.is_empty()
+            && self.orders.is_empty()
             && self.range_offsets.is_empty()
             && self.tuple_bounds.is_empty()
             && self.lists.is_empty()

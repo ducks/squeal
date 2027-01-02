@@ -207,7 +207,11 @@ fn partitions(c: &Catalog) -> Result<Table> {
                     .get(name)
                     .is_some_and(|m| m.contains_key(&i));
             attrs.push(if expr { 0 } else { 1 + j as u32 });
-            let class = if let Some(keys) = hash {
+            use super::partition_order::Order;
+            let order = c.partitions.order(name, i);
+            let class = if order == Some(Order::Oid) {
+                Some(1981)
+            } else if let Some(keys) = hash {
                 if let Some(proc) = keys[i].1 {
                     c.hash_class_for(proc, col.ty)
                 } else {
@@ -225,7 +229,11 @@ fn partitions(c: &Catalog) -> Result<Table> {
                     SqlError::new("0A000", "unsupported partition operator class")
                 })?,
             );
-            collations.push(system_catalogs::collation(col.ty));
+            collations.push(match order {
+                Some(Order::C) => 950,
+                Some(Order::Posix) => 951,
+                _ => system_catalogs::collation(col.ty),
+            });
         }
         let default = c.default_child(name).map_or(0, |n| c.relation_oids[n]);
         rows.push(vec![

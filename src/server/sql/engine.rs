@@ -101,6 +101,7 @@ mod operator_data;
 mod ordered_index;
 pub(super) mod partition_constraint;
 mod partition_lookup;
+mod partition_order;
 mod primary_key;
 mod range_partition;
 mod reindex;
@@ -2551,6 +2552,7 @@ pub(super) fn execute_from(
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut key_positions = Vec::new();
+            let mut key_collations = BTreeMap::new();
             let mut key_classes = BTreeMap::new();
             let mut key_calls = Vec::new();
             let mut unlogged = false;
@@ -2593,6 +2595,7 @@ pub(super) fn execute_from(
                         }
                         range_keys = options.range_keys;
                         key_positions = options.key_positions;
+                        key_collations = options.key_collations;
                         key_classes = options.key_classes;
                         key_calls = options.key_calls;
                         unlogged = options.unlogged;
@@ -3079,7 +3082,25 @@ pub(super) fn execute_from(
                         .at(position));
                     };
                     if hash_ops.is_empty() {
-                        btree_class::partition(catalog, key_classes.get(&index), column.ty)?;
+                        if let Some(order) = partition_order::resolve(
+                            catalog,
+                            key_classes.get(&index),
+                            key_collations.get(&index).map(String::as_str),
+                            column.ty,
+                        )? {
+                            if list_key {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "custom LIST ordering is unsupported",
+                                ));
+                            }
+                            catalog
+                                .partitions
+                                .orders
+                                .entry(name.clone())
+                                .or_default()
+                                .insert(index, order);
+                        }
                     }
                 }
                 if !hash_ops.is_empty() {

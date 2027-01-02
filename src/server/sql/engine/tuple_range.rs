@@ -38,8 +38,9 @@ impl TupleBound {
         )
     }
 
-    fn contains(&self, key: &[Datum]) -> bool {
-        self.lower.as_slice() <= key && key < self.upper.as_slice()
+    fn contains(&self, key: &[Datum], parent: &str, parts: &hash_partition::Partitions) -> bool {
+        parts.compare(parent, &self.lower, key).is_le()
+            && parts.compare(parent, key, &self.upper).is_lt()
     }
 }
 
@@ -164,7 +165,7 @@ impl Catalog {
     pub(super) fn tuple_range(&self, parent: &str) -> bool {
         // Text and expression keys retain typed bounds, even for a single key.
         self.range_keys.get(parent).is_some_and(|keys| {
-            keys.len() > 1 || self.partitions.range_offsets.contains_key(parent) ||
+            keys.len() > 1 || self.partitions.orders.contains_key(parent) || self.partitions.range_offsets.contains_key(parent) ||
             matches!(keys.as_slice(),[key] if self.tables.get(parent).is_some_and(|t| t.columns.iter().any(|c| c.name==*key && c.ty==Type::Text)))
         }) && !self.partitions.roots.contains_key(parent)
             && !self.partitions.lists.contains(parent)
@@ -238,9 +239,13 @@ impl Catalog {
         keys.iter()
             .enumerate()
             .map(|(i, name)| {
-                offsets
+                let mut key = offsets
                     .and_then(|m| m.get(&i))
-                    .map_or_else(|| quote(name), |expr| expr.sql(name, definition))
+                    .map_or_else(|| quote(name), |expr| expr.sql(name, definition));
+                if definition && let Some(order) = self.partitions.order(parent, i) {
+                    key.push_str(order.suffix());
+                }
+                key
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -285,7 +290,7 @@ impl Catalog {
         if let Some(tuple) = TupleKey::tuple(values) {
             if let Some((child, _)) = self
                 .tuple_bounds(parent)
-                .find(|(_, bound)| bound.contains(&tuple))
+                .find(|(_, bound)| bound.contains(&tuple, parent, &self.partitions))
             {
                 return Some(child);
             }
@@ -302,14 +307,27 @@ impl Catalog {
     ) -> Result<()> {
         key.check(&bound.lower, "FROM")?;
         key.check(&bound.upper, "TO")?;
-        if bound.lower >= bound.upper {
+        if self
+            .partitions
+            .compare(parent, &bound.lower, &bound.upper)
+            .is_ge()
+        {
             return Err(SqlError::new(
                 "42P17",
                 "empty range bound specified for partition",
             ));
         }
         for (other, b) in self.tuple_bounds(parent) {
-            if other != name && b.lower < bound.upper && bound.lower < b.upper {
+            if other != name
+                && self
+                    .partitions
+                    .compare(parent, &b.lower, &bound.upper)
+                    .is_lt()
+                && self
+                    .partitions
+                    .compare(parent, &bound.lower, &b.upper)
+                    .is_lt()
+            {
                 return Err(SqlError::new(
                     "42P17",
                     format!(r#"partition "{name}" would overlap partition "{other}""#),
@@ -334,7 +352,9 @@ impl Catalog {
             for name in std::iter::once(default.as_str()).chain(self.descendants(default)) {
                 let layout = self.tuple_key_for(parent, name)?;
                 for row in self.tables[name].rows.iter() {
-                    if TupleKey::tuple(&layout.evaluate(row)?).is_some_and(|t| bound.contains(&t)) {
+                    if TupleKey::tuple(&layout.evaluate(row)?)
+                        .is_some_and(|t| bound.contains(&t, parent, &self.partitions))
+                    {
                         return Err(SqlError::new(
                             "23514",
                             format!(
@@ -353,6 +373,18 @@ impl Catalog {
     }
 
     pub(super) fn validate_tuple_metadata(&self) -> Result<()> {
+        for (parent, orders) in &self.partitions.orders {
+            let key = self.tuple_key(parent)?;
+            if orders.is_empty()
+                || orders.iter().any(|(i, order)| {
+                    !key.columns
+                        .get(*i)
+                        .is_some_and(|(_, ty, _)| order.valid(*ty))
+                })
+            {
+                return Err(limit("invalid range key ordering"));
+            }
+        }
         for (parent, expressions) in &self.partitions.range_offsets {
             if self.partitions.lists.contains(parent) {
                 let slot = self.range_key(parent)?;

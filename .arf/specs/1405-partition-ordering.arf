@@ -1,0 +1,15 @@
+what = "Preserve per-key range collations and unsigned oid_ops ordering."
+why = "Plain integer comparison misroutes negative values in an unsigned OID partition range."
+how = "Record supported ordering choices, compare tuples with each key comparator and expose class and collation OIDs in catalog rows."
+backup = "Reject unsupported combinations, locales and custom comparisons."
+[context]
+id = "1405-partition-ordering"
+status = "complete"
+branch = "feat/partition-ordering-1405"
+depends_on = ["1404-range-substring"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare unsigned mixed tuple boundaries, invalid collations, catalog rows, definitions and restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_ordering.py"]
+evidence = ["docs/PARTITION-ORDERING.md"]
