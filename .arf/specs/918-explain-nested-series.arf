@@ -1,0 +1,15 @@
+what = "Explain nested target expansion."
+why = "Verbose plans show which values each set layer supplies."
+how = "Render lower outputs as parenthesized references at the second ProjectSet node."
+backup = "Reject non-series plans with unsupported projections."
+[context]
+id = "918-explain-nested-series"
+status = "complete"
+branch = "feat/explain-nested-series-918"
+depends_on = ["917-nested-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/optimizer/util/tlist.c"]
+acceptance = ["Compare verbose plans with two levels of series targets.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/explain_nested_series.py","make lint"]
+evidence = ["docs/EXPLAIN-NESTED-SERIES.md"]

@@ -154,21 +154,31 @@ pub(super) fn explain(
         return Ok(None);
     }
     let ordered = Ordered::build(query, context.scans);
-    if ordered.is_none() && query.plans.len() != 1 {
-        return Ok(None);
-    }
-    let width = ordered.as_ref().map_or(0, |plan| plan.table.columns.len());
-    let mut targets = Vec::new();
-    let mut start = 0;
-    for &size in &function.target_widths {
-        let args = function.args[start..start + size]
-            .iter()
-            .map(|arg| explain::typed_expression(arg, &query.plans, false, context))
-            .collect::<Result<Vec<_>>>()?;
-        targets.push(format!("generate_series({})", args.join(", ")));
-        start += size;
-    }
+
+    let lower = match &query.plans[..] {
+        [
+            SourcePlan {
+                kind: SourceKind::TableFunction(f),
+                ..
+            },
+            _,
+        ] if !f.target_widths.is_empty()
+            && !f.target_widths.contains(&1)
+            && f.input_filter.is_none() =>
+        {
+            Some(series_targets(f, query, None, context)?)
+        }
+        [_] => None,
+        _ if ordered.is_some() => None,
+        _ => return Ok(None),
+    };
+    let width = ordered.as_ref().map_or_else(
+        || lower.as_ref().map_or(0, Vec::len),
+        |plan| plan.table.columns.len(),
+    );
+    let targets = series_targets(function, query, lower.as_deref(), context)?;
     if ordered.is_none()
+        && lower.is_none()
         && query
             .projections
             .iter()
@@ -184,6 +194,12 @@ pub(super) fn explain(
             return Err(unsupported());
         };
         if slot < width {
+            if let Some(lower) = &lower {
+                let reference = format!("({})", lower[slot]);
+                outputs.push(reference.clone());
+                wrapped.push(reference);
+                continue;
+            }
             let column = quote(&query.plans[0].columns[slot].name);
             if !input.contains(&column) {
                 input.push(column.clone());
@@ -271,6 +287,11 @@ pub(super) fn explain(
             detail(&mut lines, depth, "Output", &input.join(", "));
         }
     } else {
+        if let Some(lower) = lower {
+            node(&mut lines, depth, "ProjectSet");
+            detail(&mut lines, depth, "Output", &lower.join(", "));
+            depth += 1;
+        }
         node(&mut lines, depth, "Result");
     }
     Ok(Some(explain::output(lines)))
@@ -439,4 +460,29 @@ fn scalar_plan(
     detail(&mut lines, depth + 1, "Output", &targets.join(", "));
     node(&mut lines, depth + 2, "Result");
     Ok(explain::output(lines))
+}
+
+fn series_targets(
+    function: &table_function::Plan,
+    query: &PreparedSelect<'_>,
+    lower: Option<&[String]>,
+    context: EvaluationContext,
+) -> Result<Vec<String>> {
+    let mut targets = Vec::new();
+    let mut start = 0;
+    for &size in &function.target_widths {
+        let args = function.args[start..start + size]
+            .iter()
+            .map(|arg| match (&arg.kind, lower) {
+                (Kind::Column(index), Some(values)) => Ok(format!(
+                    "({})",
+                    values.get(*index).ok_or_else(explain::unsupported)?
+                )),
+                _ => explain::typed_expression(arg, &query.plans, false, context),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        targets.push(format!("generate_series({})", args.join(", ")));
+        start += size;
+    }
+    Ok(targets)
 }
