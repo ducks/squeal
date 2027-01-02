@@ -9760,7 +9760,7 @@ impl Parser<'_> {
         }
         if self.eat("insert") {
             self.expect("into")?;
-            let name = self.relation_name()?;
+            let name = self.query_relation()?;
             let alias = self.eat("as").then(|| self.identifier()).transpose()?;
             let target = name.name.clone();
             let select_source = |parser: &Self| {

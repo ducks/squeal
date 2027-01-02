@@ -805,6 +805,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/alter_compression.py
 	python3 tests/materialized_column_aliases.py
 	python3 tests/attach_hash_bound.py
+	python3 tests/insert_target_location.py
 	python3 tests/insert_set_targets.py
 	python3 tests/table_oid_options.py
 	python3 tests/ctas_storage_options.py
