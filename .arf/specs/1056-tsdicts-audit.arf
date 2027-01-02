@@ -1,0 +1,15 @@
+what = "Verify the standalone prerequisite audit for tsdicts."
+why = "The script defines all of its own text search dictionaries and configurations."
+how = "Run the unmodified script against fresh databases on both engines and test schedule eligibility."
+backup = "A failed or missing Squeal result earns no credit."
+[context]
+id = "1056-tsdicts-audit"
+status = "complete"
+branch = "feat/tsdicts-audit-1056"
+depends_on = ["1055-phrase-conversion"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/test/regress/expected/tsdicts.out"]
+acceptance = ["Verify the unchanged file in fresh databases and test independent eligibility."]
+validation = ["make lint","cargo test --bin squeal-regress"]
+evidence = ["docs/TSDICTS-AUDIT.md"]
