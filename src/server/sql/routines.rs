@@ -456,7 +456,7 @@ impl Registry {
                     {
                         continue;
                     }
-                    if definition.ddl_block()?.is_some() {
+                    if definition.return_from()?.is_some() || definition.ddl_block()?.is_some() {
                         continue;
                     }
                     if let Some(program) = parser::portal::compile(&definition.body, sql)? {
@@ -1559,6 +1559,11 @@ impl Call {
             .and_then(|programs| programs.get(&self.oid))
         {
             program
+        } else if definition.return_from()?.is_some() {
+            return Err(SqlError::new(
+                "0A000",
+                "a relation-reading RETURN requires a standalone function call",
+            ));
         } else if definition.ddl_block()?.is_some() {
             return Err(SqlError::new(
                 "0A000",
@@ -1704,6 +1709,26 @@ impl Definition {
             }
         }
         Ok(block)
+    }
+
+    pub(super) fn return_from(&self) -> Result<Option<(parser::Select, Type)>> {
+        let Some(sig) = &self.sql else {
+            return Ok(None);
+        };
+        if !sig.plpgsql
+            || sig.procedure
+            || sig.setof
+            || !sig.args.is_empty()
+            || !sig.outputs.is_empty()
+            || sig.volatility != b'v'
+            || !matches!(
+                sig.result,
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Float8 | Type::Bool
+            )
+        {
+            return Ok(None);
+        }
+        Ok(parser::function::return_from(&self.body)?.map(|q| (q, sig.result)))
     }
 
     pub(super) fn table_commands(

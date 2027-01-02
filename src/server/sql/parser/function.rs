@@ -888,6 +888,36 @@ pub(in crate::sql) fn dynamic_select(source: &str, path: crate::sql::SearchPath)
     Ok(expr)
 }
 
+pub(in crate::sql) fn return_from(body: &str) -> Result<Option<Select>> {
+    let mut p = statement_parser(body, None, crate::sql::SearchPath::Public)?;
+    if !p.eat("begin")
+        || !p.eat("return")
+        || !p
+            .tokens
+            .iter()
+            .any(|t| matches!(&t.kind,TokenKind::Word(w) if w=="from"))
+    {
+        return Ok(None);
+    }
+    let query = p.nested_select()?;
+    if query.sources.is_empty() {
+        return Ok(None);
+    }
+    if !matches!(query.items.as_slice(), [Item::Expr(_, _)]) {
+        return Err(SqlError::new(
+            "0A000",
+            "scalar RETURN requires one expression",
+        ));
+    }
+    p.expect(";")?;
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.fail("trailing function body clauses"));
+    }
+    Ok(Some(query))
+}
+
 pub(in crate::sql) fn insert_block(
     source: &str,
     enums: Option<&crate::sql::enums::Registry>,

@@ -1212,12 +1212,34 @@ impl Session {
 
     async fn execute_table_call(
         &mut self,
-        call: TableCall,
+        mut call: TableCall,
         idle: bool,
         failure: &mut Option<SqlError>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         for command in call.commands {
-            if let Err(error) = Box::pin(self.execute_statement(command)).await {
+            let is_return = matches!(command, Statement::Select(_));
+            let result = Box::pin(self.execute_statement(command)).await;
+            if let Ok((out, _)) = &result
+                && is_return
+            {
+                let [column] = out.columns.as_slice() else {
+                    return Err(SqlError::new("42601", "expected one RETURN column"));
+                };
+                let value = out
+                    .rows
+                    .first()
+                    .and_then(|r| r.first())
+                    .cloned()
+                    .unwrap_or(super::Value::Null);
+                call.value = super::types::cast_context(
+                    value,
+                    column.ty,
+                    call.ty,
+                    false,
+                    self.command_context(),
+                )?;
+            }
+            if let Err(error) = result {
                 *failure = Some(match &call.ddl {
                     Some(block) => block.with_context(error),
                     None => error,
@@ -2684,6 +2706,15 @@ fn table_call(
         return Ok(None);
     };
     let routine = &registry.definitions[&oid];
+    if let Some((query, ty)) = routine.return_from()? {
+        return Ok(Some(TableCall {
+            commands: vec![Statement::Select(query)],
+            label: alias.clone().unwrap_or_else(|| name.clone()),
+            ty,
+            value: super::Value::Null,
+            ddl: None,
+        }));
+    }
     let commands = routine.table_commands(Some(catalog.enum_types()), context.search_path)?;
     Ok(commands.map(|commands| TableCall {
         commands,
