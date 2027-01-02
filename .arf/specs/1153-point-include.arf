@@ -1,0 +1,15 @@
+what = "Store floating-point values in SP-GiST point payloads."
+why = "Covering nearest-point scans can retrieve a precomputed distance with the key."
+how = "Capture supported payload columns by heap slot and reconstruct covered fields from partition data."
+backup = "Reject unsupported payload types and oversized INCLUDE lists."
+[context]
+id = "1153-point-include"
+status = "complete"
+branch = "feat/point-include-1153"
+depends_on = ["1150-point-spgist"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
+validation = ["python3 tests/point_include.py","make lint"]
+evidence = ["docs/POINT-INCLUDE.md"]

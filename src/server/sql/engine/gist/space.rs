@@ -227,6 +227,7 @@ impl Probe<'_> {
             if cover {
                 row[self.index.column] =
                     point.map_or(Value::Null, crate::sql::geometry::point_value);
+                self.index.include_values(&mut row, &p.payload, slot);
                 if !emit(&row)? {
                     break;
                 }
