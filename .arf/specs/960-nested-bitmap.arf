@@ -1,0 +1,15 @@
+what = "Combine nested bitmap scans across composite and independent B-tree predicates."
+why = "Two-leaf plans cannot represent grouped scalar-array alternatives nested inside OR and AND."
+how = "Build a bounded Boolean tree of index probes and combine exact row masks before predicate rechecks."
+backup = "Retain ordinary evaluation when any branch lacks a supporting index or memory for masks."
+[context]
+id = "960-nested-bitmap"
+status = "complete"
+branch = "feat/nested-bitmap-960"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Combine nested bitmap scans across composite and independent B-tree predicates.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/bitmap_array.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/NESTED-BITMAP.md"]

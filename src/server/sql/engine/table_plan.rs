@@ -68,6 +68,7 @@ pub(super) struct Plan<'a> {
     brin: Option<brin::Probe<'a>>,
     pair: Option<bitmap::Pair<'a>>,
     disjunction: Option<disjunction::Scan<'a>>,
+    nested_bitmap: Option<bitmap::tree::Tree<'a>>,
     composite: Option<covering::Scan<'a>>,
     ordered_key: Option<&'a ordered_index::Definition>,
     disabled: bool,
@@ -639,6 +640,7 @@ impl<'a> Plan<'a> {
             brin: None,
             pair: None,
             disjunction,
+            nested_bitmap: None,
             composite: None,
             ordered_key: None,
             disabled: !scans.seqscan,
@@ -820,6 +822,17 @@ impl<'a> Plan<'a> {
             && let Some(pair) = bitmap::Pair::partial(table, filter)
         {
             plan.pair = Some(pair);
+            plan.disabled = false;
+            return Some(plan);
+        }
+        if scans.bitmapscan
+            && count_rows
+            && let Some(tree) = query
+                .filter
+                .as_ref()
+                .and_then(|term| bitmap::tree::Tree::build(table, term, scans.work_mem_kb as usize))
+        {
+            plan.nested_bitmap = Some(tree);
             plan.disabled = false;
             return Some(plan);
         }
@@ -1185,6 +1198,9 @@ impl<'a> Plan<'a> {
         let rows = &self.table.rows;
         if let Some(scan) = &self.disjunction {
             return scan.scan(rows, parameters, context, visit);
+        }
+        if let Some(tree) = &self.nested_bitmap {
+            return tree.scan(self.table, context, visit);
         }
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
@@ -1598,6 +1614,10 @@ impl<'a> Plan<'a> {
         }
         if let Some(scan) = &self.correlated_integer {
             scan.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
+        if let Some(tree) = &self.nested_bitmap {
+            tree.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
         if let Some(pair) = &self.pair {
