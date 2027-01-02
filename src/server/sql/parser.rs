@@ -209,6 +209,8 @@ pub enum Source {
     Series(String, Vec<Expr>),
     Function(String, Vec<Expr>),
     #[serde(skip)]
+    PartitionOrdinal(String, Vec<Expr>, String, Vec<String>),
+    #[serde(skip)]
     TableFunction(TableFunction, Vec<Expr>, String, Vec<String>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
     #[serde(skip)]
@@ -4090,7 +4092,19 @@ impl Parser<'_> {
                     "pg_partition_ancestors" | "pg_partition_tree"
                 )
             {
-                let source = Source::Function(name.name, self.table_arguments()?);
+                let args = self.table_arguments()?;
+                if self.eat("with") {
+                    self.expect("ordinality")?;
+                    let alias = self.optional_relation_alias()?;
+                    let labels = self.column_aliases(alias.is_some())?;
+                    return Ok(Source::PartitionOrdinal(
+                        name.name.clone(),
+                        args,
+                        alias.unwrap_or(name.name),
+                        labels,
+                    ));
+                }
+                let source = Source::Function(name.name, args);
                 if let Some(alias) = self.optional_relation_alias()? {
                     return self.derived_source(Self::all_columns(source), Some(alias));
                 }
@@ -11040,6 +11054,7 @@ fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Resu
         }
         Source::Sample(_, _, _, args)
         | Source::TableFunction(_, args, ..)
+        | Source::PartitionOrdinal(_, args, ..)
         | Source::Function(_, args)
         | Source::Series(_, args)
         | Source::Subscripts(_, args) => {

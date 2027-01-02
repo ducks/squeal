@@ -496,6 +496,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/partition_ordinality.py
 	python3 tests/bitmap_input.py
 	python3 tests/parameter_or.py
 	python3 tests/mixed_drop.py
