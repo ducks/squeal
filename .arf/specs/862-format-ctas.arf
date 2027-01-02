@@ -1,0 +1,15 @@
+what = "Execute formatted CREATE TABLE AS from volatile PL/pgSQL functions."
+why = "A caller can request a catalog snapshot under a supplied SQL identifier."
+how = "Compile the arguments to format, render the command with SQL quoting, parse one CTAS and run it in the caller transaction."
+backup = "Reject other dynamic statement kinds, unsupported variables and compound commands."
+[context]
+id = "862-format-ctas"
+status = "complete"
+branch = "feat/format-ctas-862"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/format_ctas.py","make lint"]
+evidence = ["docs/FORMAT-CTAS.md"]

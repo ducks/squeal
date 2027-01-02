@@ -2692,7 +2692,9 @@ fn table_call(
             .sql
             .as_ref()
             .is_some_and(|sig| sig.args.len() == args.len())
-            && (routine.ddl_block()?.is_some() || parser::local_sql::compile(routine)?.is_some())
+            && (routine.ddl_block()?.is_some()
+                || parser::local_sql::compile(routine)?.is_some()
+                || parser::local_sql::Formatted::parse(routine)?.is_some())
         {
             has_ddl = true;
             break;
@@ -2710,6 +2712,27 @@ fn table_call(
             return Ok(None);
         };
         let definition = &registry.definitions[&call.oid];
+        if let Some(format) = parser::local_sql::Formatted::parse(definition)? {
+            let mut inputs = Vec::new();
+            for value in values {
+                if !super::routines::scalar(&value) {
+                    return Err(SqlError::new("0A000", "unsupported dynamic SQL argument"));
+                }
+                inputs.push(bind::evaluate(&value, &[], &[], context)?);
+            }
+            let statement = format.render(&inputs, context)?;
+            if !matches!(statement, Statement::CreateAs(..)) {
+                return Err(SqlError::new("0A000", "expected dynamic CREATE TABLE AS"));
+            }
+            return Ok(Some(TableCall {
+                commands: vec![statement],
+                label: alias.clone().unwrap_or(bound.label),
+                ty: super::Type::Void,
+                value: super::Value::Text(String::new()),
+                ddl: None,
+                notice_loop: None,
+            }));
+        }
         if let Some(block) = parser::local_sql::compile(definition)? {
             let mut inputs = Vec::new();
             for value in values {

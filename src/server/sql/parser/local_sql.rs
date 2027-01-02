@@ -221,3 +221,68 @@ pub(in crate::sql) fn notice_loop(def: &Definition) -> Result<Option<NoticeLoop>
         format,
     }))
 }
+
+pub(in crate::sql) struct Formatted {
+    pattern: String,
+    slots: Vec<usize>,
+}
+
+impl Formatted {
+    pub(in crate::sql) fn parse(def: &Definition) -> Result<Option<Self>> {
+        let Some(sig) = &def.sql else { return Ok(None) };
+        if !sig.plpgsql
+            || sig.procedure
+            || sig.volatility != b'v'
+            || sig.variadic
+            || sig.args.is_empty()
+            || !sig
+                .args
+                .iter()
+                .all(|(name, ty)| name.is_some() && *ty == Type::Text)
+            || sig.strict
+            || sig.setof
+            || sig.result != Type::Void
+            || !sig.outputs.is_empty()
+        {
+            return Ok(None);
+        }
+        let mut p = statement_parser(&def.body, None, crate::sql::SearchPath::Public)?;
+        if !(p.eat("begin") && p.eat("execute") && p.eat("format")) {
+            return Ok(None);
+        }
+        p.expect("(")?;
+        let pattern = p.string_literal()?;
+        let mut slots = Vec::new();
+        while p.eat(",") {
+            let name = p.identifier()?;
+            slots.push(
+                sig.args
+                    .iter()
+                    .position(|(n, _)| n.as_ref() == Some(&name))
+                    .ok_or_else(unsupported)?,
+            );
+        }
+        p.expect(")")?;
+        p.expect(";")?;
+        p.expect("end")?;
+        p.eat(";");
+        if p.cursor != p.tokens.len() {
+            return Err(unsupported());
+        }
+        Ok(Some(Self { pattern, slots }))
+    }
+
+    pub(in crate::sql) fn render(
+        &self,
+        args: &[Value],
+        context: crate::sql::EvaluationContext,
+    ) -> Result<Statement> {
+        let args = self
+            .slots
+            .iter()
+            .map(|&i| args.get(i).cloned().ok_or_else(unsupported))
+            .collect::<Result<Vec<_>>>()?;
+        let command = crate::sql::identifiers::formatting::render(&self.pattern, &args, context)?;
+        parse_with_path(&command, context.enums, context.search_path)
+    }
+}
