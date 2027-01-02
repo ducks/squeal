@@ -1,0 +1,15 @@
+what = "Allow integer and varchar type changes on empty heaps."
+why = "Empty heaps still validate assignment and explicit USING expressions."
+how = "Support automatic integer formatting and explicit conversion back to int4."
+backup = "Retain row rewrite and dependency barriers for populated heaps."
+[context]
+id = "985-empty-integer-varchar"
+status = "complete"
+branch = "feat/empty-integer-varchar-985"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Allow integer and varchar type changes on empty heaps.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/empty_integer_varchar.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/EMPTY-INTEGER-VARCHAR.md"]
