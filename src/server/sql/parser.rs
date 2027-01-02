@@ -7150,8 +7150,8 @@ impl Parser<'_> {
                     return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
                 }
                 if self.eat("attribute") {
-                    self.identifier()?;
-                    let ty = self.datatype()?;
+                    let field = self.identifier()?;
+                    let ty = self.column_datatype(&field)?;
                     let component = match ty {
                         Type::MultiRange(kind) => Type::Range(kind.range()),
                         other => other,
@@ -7172,10 +7172,9 @@ impl Parser<'_> {
                             ));
                         }
                     }
-                    return Err(SqlError::new(
-                        "0A000",
-                        "unsupported ALTER TYPE ADD ATTRIBUTE",
-                    ));
+                    return Ok(Statement::CastDdl(Box::new(
+                        super::base::Ddl::AddAttribute(name, field, ty),
+                    )));
                 }
                 if !self.eat("value") {
                     return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
