@@ -1,0 +1,15 @@
+what = "Validate partitioned INSERT requirements on the final leaf."
+why = "Parent validation before routing reports the wrong failing relation and can precede leaf triggers."
+how = "Defer parent NOT NULL checks to existing leaf validation after routing and row transformation."
+backup = "Keep ordinary heap and direct leaf checks active."
+[context]
+id = "1420-partition-leaf-requirements"
+status = "complete"
+branch = "feat/partition-leaf-requirements-1420"
+depends_on = ["1419-partition-check-merge"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare leaf errors, parent defaults and statement rollback.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_leaf_requirements.py"]
+evidence = ["docs/PARTITION-LEAF-REQUIREMENTS.md"]

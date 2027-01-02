@@ -2006,18 +2006,18 @@ impl PreparedInsert {
                     }
                     error
                 };
-                for index in &not_null {
-                    if row[*index] == Value::Null {
-                        return Err(describe_failure(SqlError::new(
-                            "23502",
-                            format!(
-                                r#"null value in column "{}" of relation "{}" violates not-null constraint"#,
-                                self.schema[*index].0, self.target.name
-                            ),
-                        )));
-                    }
-                }
                 if !catalog.partitioned(&self.target.name) {
+                    for index in &not_null {
+                        if row[*index] == Value::Null {
+                            return Err(describe_failure(SqlError::new(
+                                "23502",
+                                format!(
+                                    r#"null value in column "{}" of relation "{}" violates not-null constraint"#,
+                                    self.schema[*index].0, self.target.name
+                                ),
+                            )));
+                        }
+                    }
                     checks::enforce(&self.check_plan, &row, &self.target.name)
                         .map_err(describe_failure)?;
                 }
