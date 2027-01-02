@@ -46,12 +46,21 @@ pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, position: usize) -> 
     } else {
         "?column?".into()
     };
+    let mut a = bind::coerce(a, left)?;
+    let mut b = bind::coerce(b, right)?;
+    if op == "<->" && polygon::constant(&a) && matches!(b.kind, bind::Kind::Column(_)) {
+        std::mem::swap(&mut a, &mut b);
+    }
+    if matches!(op, "<->" | "<@") && polygon::constant(&b) && matches!(b.ty, POINT | BOX) {
+        b.kind = bind::Kind::Literal(bind::evaluate(
+            &b,
+            &[],
+            &[],
+            crate::sql::EvaluationContext::default(),
+        )?);
+    }
     Ok(Bound {
-        kind: bind::Kind::Binary(
-            op.into(),
-            Box::new(bind::coerce(a, left)?),
-            Box::new(bind::coerce(b, right)?),
-        ),
+        kind: bind::Kind::Binary(op.into(), Box::new(a), Box::new(b)),
         ty,
         label,
     })

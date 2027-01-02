@@ -772,6 +772,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/portal_startup.py
 	python3 tests/gist_include.py
 	python3 tests/gist_series.py
+	python3 tests/gist_nearest.py
 	python3 tests/index_maintenance.py
 	python3 tests/column_rewrite.py
 	python3 tests/comma_joins.py

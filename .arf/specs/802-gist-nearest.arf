@@ -1,0 +1,15 @@
+what = "Use GiST index keys for point and box containment and nearest-neighbor scans."
+why = "Large spatial tables need bounded indexed paths and index-only projections for exact geometric keys."
+how = "Fold constant spatial search arguments, retain exact point and box keys and traverse R-tree bounds by distance."
+backup = "Recheck spatial predicates and fall back to heap values when a projection requires unindexed columns."
+[context]
+id = "802-gist-nearest"
+status = "complete"
+branch = "feat/gist-nearest-802"
+depends_on = ["801-gist-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql","src/backend/access/gist/gistget.c"]
+acceptance = ["Check ordinary and commuted point/box distance, containment and EXPLAIN against PostgreSQL.","Rerun unchanged gist."]
+validation = ["python3 tests/gist_nearest.py","make lint"]
+evidence = ["docs/GIST-NEAREST.md"]
