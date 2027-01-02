@@ -16,6 +16,7 @@ pub enum Ddl {
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
     Shell(RelationName),
+    Incomplete(RelationName, Option<RelationName>, bool),
     Complete(
         RelationName,
         RelationName,

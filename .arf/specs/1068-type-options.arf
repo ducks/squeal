@@ -1,0 +1,15 @@
+what = "Validate option names and input contracts on new base types."
+why = "Quoted identifiers preserve case and unrecognized attributes issue warnings."
+how = "Defer missing input and incompatible I/O errors until after collecting diagnostics."
+backup = "Keep unsupported executable layouts explicit."
+[context]
+id = "1068-type-options"
+status = "complete"
+branch = "feat/type-options-1068"
+depends_on = ["1066-result-column-type"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare details, positions and failed shell completion."]
+validation = ["python3 tests/type_options.py","make lint"]
+evidence = ["docs/TYPE-OPTIONS.md"]
