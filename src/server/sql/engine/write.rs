@@ -937,7 +937,56 @@ impl PreparedInsert {
         })
     }
 
-    pub(super) fn explain_conflict(&self, catalog: &Catalog) -> Result<Output> {
+    fn conflict_update(
+        &self,
+        catalog: &Catalog,
+        context: EvaluationContext,
+    ) -> Result<Option<Mutation>> {
+        Ok(match self.conflict.as_deref() {
+            Some(Conflict::Update(_, assignments, filter, alias)) => {
+                let returning = self
+                    .returning
+                    .iter()
+                    .map(|field| {
+                        let Returned::Column(i) = *field else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "system columns and records with conflict updates is unsupported",
+                            ));
+                        };
+                        Ok((
+                            Expr {
+                                kind: ExprKind::Column(None, self.schema[i].0.clone()),
+                                position: 1,
+                            },
+                            None,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let stmt = Statement::Mutation(
+                    self.target.clone(),
+                    Some(assignments.clone()),
+                    filter.clone(),
+                    Box::new(MutationScope {
+                        alias: alias.clone(),
+                        returning,
+                        ..Default::default()
+                    }),
+                    vec![],
+                );
+                super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
+                let update = Mutation::prepare_conflict(stmt, catalog, context.into())?;
+                Some(update)
+            }
+            _ => None,
+        })
+    }
+
+    pub(super) fn explain_conflict(
+        &self,
+        catalog: &Catalog,
+        context: EvaluationContext,
+    ) -> Result<Output> {
         use crate::sql::regclass::quote;
         let target = table(catalog, &self.target)?;
         let mut names = Vec::new();
@@ -948,9 +997,24 @@ impl PreparedInsert {
             0,
             &format!("Insert on {}", quote(&self.target.name)),
         );
-        explain::detail(&mut lines, 0, "Conflict Resolution", "NOTHING");
+        let update = self.conflict_update(catalog, context)?;
+        explain::detail(
+            &mut lines,
+            0,
+            "Conflict Resolution",
+            if update.is_some() {
+                "UPDATE"
+            } else {
+                "NOTHING"
+            },
+        );
         if !names.is_empty() {
             explain::detail(&mut lines, 0, "Conflict Arbiter Indexes", &names.join(", "));
+        }
+        if let Some(update) = update
+            && let Some(filter) = update.conflict_filter()?
+        {
+            explain::detail(&mut lines, 0, "Conflict Filter", &filter);
         }
         explain::node(
             &mut lines,
@@ -1494,44 +1558,7 @@ impl PreparedInsert {
             ));
         }
         let arbiter = self.conflict_key(target, |_| {})?;
-        let conflict_update = match self.conflict.as_deref() {
-            Some(Conflict::Update(_, assignments, filter, alias)) => {
-                let returning = self
-                    .returning
-                    .iter()
-                    .map(|field| {
-                        let Returned::Column(i) = *field else {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "system columns and records with conflict updates is unsupported",
-                            ));
-                        };
-                        Ok((
-                            Expr {
-                                kind: ExprKind::Column(None, self.schema[i].0.clone()),
-                                position: 1,
-                            },
-                            None,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let stmt = Statement::Mutation(
-                    self.target.clone(),
-                    Some(assignments.clone()),
-                    filter.clone(),
-                    Box::new(MutationScope {
-                        alias: alias.clone(),
-                        returning,
-                        ..Default::default()
-                    }),
-                    vec![],
-                );
-                super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
-                let update = Mutation::prepare_conflict(stmt, catalog, context.into())?;
-                Some(update)
-            }
-            _ => None,
-        };
+        let conflict_update = self.conflict_update(catalog, context)?;
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
         let mut keys = UniqueKeys::new(target, false)?;
         let columns = self.describe();

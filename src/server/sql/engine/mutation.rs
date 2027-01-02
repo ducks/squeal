@@ -108,6 +108,47 @@ impl WriteQueries {
 }
 
 impl Mutation {
+    pub(super) fn conflict_filter(&self) -> Result<Option<String>> {
+        let Some(filter) = &self.filter else {
+            return Ok(None);
+        };
+        let Kind::Binary(op, left, right) = &filter.kind else {
+            return Err(explain::unsupported());
+        };
+        let op = match op.as_str() {
+            "!=" => "<>",
+            "=" | "<>" | "<" | ">" | "<=" | ">=" => op.as_str(),
+            _ => return Err(explain::unsupported()),
+        };
+        let operand = |expr: &Bound| -> Result<String> {
+            Ok(match &expr.kind {
+                Kind::Column(slot) => {
+                    let (qualifier, i) = if *slot >= self.target_len {
+                        ("excluded", *slot - self.target_len)
+                    } else {
+                        (self.target.name.as_str(), *slot)
+                    };
+                    let column = self.schema.get(i).ok_or_else(explain::unsupported)?;
+                    format!(
+                        "{}.{}",
+                        regclass::quote(qualifier),
+                        regclass::quote(&column.name)
+                    )
+                }
+                Kind::Literal(Value::Text(value)) if expr.ty == Type::Text => {
+                    format!("'{}'::text", value.replace("'", "''"))
+                }
+                Kind::Literal(Value::Integer(value)) if expr.ty == Type::Int4 => value.to_string(),
+                _ => return Err(explain::unsupported()),
+            })
+        };
+        Ok(Some(format!(
+            "({} {op} {})",
+            operand(left)?,
+            operand(right)?
+        )))
+    }
+
     pub(in super::super) fn prepare(
         statement: Statement,
         catalog: &Catalog,

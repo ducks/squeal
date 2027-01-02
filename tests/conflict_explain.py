@@ -32,6 +32,16 @@ def observe(port):
         run("EXPLAIN (COSTS OFF) INSERT INTO stock VALUES(1,2,3),(2,3,4) "
             "ON CONFLICT (id) DO NOTHING")
         run("SELECT * FROM stock")
+        run("CREATE TABLE labels (id int primary key, item text)")
+        update = ("EXPLAIN (COSTS OFF) INSERT INTO labels VALUES (1,'pear') "
+                  "ON CONFLICT (id) DO UPDATE SET item=excluded.item")
+        run(update)
+        run(update.replace("item=excluded.item", "item=excluded.itemx"), "42703")
+        run(update + " WHERE excluded.item <> 'a''b'")
+        run(update + " WHERE labels.item <> 'lime'")
+        run(update + " WHERE excluded.id = 2")
+        run(update + " WHERE labels.item = excluded.item")
+        run("SELECT * FROM labels")
         run("INSERT INTO stock VALUES(1,2,3) ON CONFLICT(id) DO NOTHING")
         run("INSERT INTO stock VALUES(2,2,3) ON CONFLICT(price,qty) DO NOTHING")
         run("SELECT * FROM stock")
