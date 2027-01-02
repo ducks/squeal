@@ -830,12 +830,28 @@ pub(in crate::sql) fn validate_assignment(
     Ok(())
 }
 
+struct Arbiter {
+    keys: Vec<(usize, bool)>,
+    nulls_equal: bool,
+}
+impl Arbiter {
+    fn matches(&self, old: &[Value], row: &[Value]) -> bool {
+        self.keys
+            .iter()
+            .all(|&(i, lower)| match (&old[i], &row[i]) {
+                (Value::Null, Value::Null) => self.nulls_equal,
+                (Value::Text(a), Value::Text(b)) if lower => a.eq_ignore_ascii_case(b),
+                (a, b) => a == b,
+            })
+    }
+}
+
 impl PreparedInsert {
     fn conflict_key(
         &self,
         target: &Table,
         mut record: impl FnMut(&str),
-    ) -> Result<Option<(Vec<usize>, bool)>> {
+    ) -> Result<Option<Arbiter>> {
         Ok(match self.conflict.as_deref() {
             Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
                 let mut key = Vec::new();
@@ -849,8 +865,13 @@ impl PreparedInsert {
                         .ok_or_else(|| {
                             SqlError::new("42703", format!("column \"{name}\" does not exist"))
                         })?;
-                    if !key.contains(&i) {
-                        key.push(i);
+                    if term.lower && !matches!(target.columns[i].ty, Type::Text | Type::Varchar(_))
+                    {
+                        return Err(SqlError::new("42883", "lower requires a text argument"));
+                    }
+                    let item = (i, term.lower);
+                    if !key.contains(&item) {
+                        key.push(item);
                     }
                     if term.c_collation || term.pattern {
                         requirements.push((i, term));
@@ -860,7 +881,7 @@ impl PreparedInsert {
                 if let Some(pk) = &target.primary_key
                     && requirements.is_empty()
                     && pk.columns.len() == key.len()
-                    && pk.columns.iter().all(|i| key.contains(i))
+                    && pk.columns.iter().all(|&i| key.contains(&(i, false)))
                 {
                     record(&pk.name);
                     matched = true;
@@ -868,13 +889,29 @@ impl PreparedInsert {
                 let mut nulls_equal = false;
                 for index in &target.unique_indexes {
                     if index.constraint != Some(table_key::Kind::Exclusion)
-                        && index.matches_key(&key)
+                        && index.predicate.is_none()
+                        && index.md5_keys.is_none()
+                        && index.date_keys.is_none()
+                        && index.numeric_keys.is_none()
+                        && index.coalesce_keys.is_none()
+                        && index.columns.len() == key.len()
+                        && key.iter().all(|&(column, lower)| {
+                            index.columns.iter().enumerate().any(|(pos, &c)| {
+                                column == c
+                                    && lower
+                                        == index
+                                            .lower_keys
+                                            .as_deref()
+                                            .is_some_and(|v| v.contains(&pos))
+                            })
+                        })
                         && requirements.iter().all(|(column, term)| {
                             index.columns.iter().enumerate().any(|(pos, c)| {
                                 let has = |keys: &Option<Box<[usize]>>| {
                                     keys.as_deref().is_some_and(|keys| keys.contains(&pos))
                                 };
                                 c == column
+                                    && term.lower == has(&index.lower_keys)
                                     && (!term.c_collation || has(&index.c_collation))
                                     && (!term.pattern || has(&index.pattern_keys))
                             })
@@ -891,7 +928,10 @@ impl PreparedInsert {
                         "there is no unique or exclusion constraint matching the ON CONFLICT specification",
                     ));
                 }
-                Some((key, nulls_equal))
+                Some(Arbiter {
+                    keys: key,
+                    nulls_equal,
+                })
             }
             _ => None,
         })
@@ -1577,12 +1617,13 @@ impl PreparedInsert {
                 catalog
                     .check_partition_leaf(&self.target.name, &row)
                     .map_err(describe_failure)?;
-                if let Some((key, nulls_equal)) = &arbiter {
+                if let Some(arbiter) = &arbiter {
                     let target = table(catalog, &self.target)?;
-                    if let Some(i) = target.rows.iter().position(|old| {
-                        key.iter()
-                            .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
-                    }) {
+                    if let Some(i) = target
+                        .rows
+                        .iter()
+                        .position(|old| arbiter.matches(old, &row))
+                    {
                         let Some(update) = &conflict_update else {
                             bytes = before_row;
                             continue;
