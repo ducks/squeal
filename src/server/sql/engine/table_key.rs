@@ -56,6 +56,18 @@ pub(super) fn add(
         ));
     }
     let mut staged = catalog.clone();
+    if let Some(previous) = spec.drop_constraint.take() {
+        if t.primary_key
+            .as_ref()
+            .is_none_or(|key| key.name != previous)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "only replacement of an existing primary key is supported",
+            ));
+        }
+        primary_key::drop(&mut staged, name.clone(), previous, context)?;
+    }
     let mut adopted = None;
     if let Some(existing) = &spec.using_index {
         let index = t
@@ -95,7 +107,7 @@ pub(super) fn add(
         let names = |cols: &[usize]| cols.iter().map(|&i| t.columns[i].name.clone()).collect();
         let requested = spec.name.get_or_insert_with(|| existing.clone());
         if requested != existing {
-            if catalog.relation_name_in_use(requested) {
+            if staged.relation_name_in_use(requested) {
                 return Err(SqlError::new(
                     "42P07",
                     format!(r#"relation "{requested}" already exists"#),

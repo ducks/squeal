@@ -19,6 +19,19 @@ def observe(port, restart=False):
             records.append((sql, rows(events), [e['fields']['M'] for e in events if e['tag'] == 'E' and code == '42P17'], notices, [e['command'] for e in events if e['tag'] == 'C']))
 
         if not restart:
+            check("CREATE TABLE swaps(a int PRIMARY KEY, b int)")
+            check("INSERT INTO swaps VALUES (1,2)")
+            check("CREATE UNIQUE INDEX backward_key ON swaps (b DESC)")
+            check("CREATE UNIQUE INDEX new_key ON swaps (b,a)")
+            change = "ALTER TABLE swaps DROP CONSTRAINT swaps_pkey, ADD CONSTRAINT changed PRIMARY KEY USING INDEX "
+            check(change+"backward_key","42809")
+            check("INSERT INTO swaps VALUES (1,3)", "23505")
+            check("BEGIN")
+            check(change+"new_key")
+            check("ROLLBACK")
+            check("INSERT INTO swaps VALUES (1,3)", "23505")
+            check(change+"new_key")
+            check("INSERT INTO swaps VALUES (1,3)")
             check("CREATE TABLE samples(a int,b int)")
             check("INSERT INTO samples VALUES (1,2)")
             for key, kind in [("a","PRIMARY KEY"),("b","UNIQUE")]:
@@ -31,7 +44,9 @@ def observe(port, restart=False):
                 before = probe(old)
                 check(f"ALTER TABLE samples ADD CONSTRAINT {new} {kind} USING INDEX {old}")
                 assert before and before == probe(new) and not probe(old)
-        for label in ["named_a", "named_b"]:
+        check("INSERT INTO swaps VALUES (1,3)", "23505")
+        check("INSERT INTO swaps VALUES (3,NULL)", "23502")
+        for label in ["named_a", "named_b","changed"]:
             check(f"SELECT pg_get_indexdef('{label}'::regclass)")
         check("INSERT INTO samples VALUES (1,3)", "23505")
         check("INSERT INTO samples VALUES (3,2)", "23505")
