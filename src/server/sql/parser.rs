@@ -8031,6 +8031,19 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("access") {
+                self.expect("method")?;
+                let name = self.identifier()?;
+                self.expect("type")?;
+                let table = self.eat("table");
+                if !table {
+                    self.expect("index")?;
+                }
+                self.expect("handler")?;
+                return Ok(
+                    Administration::CreateMethod(name, table, self.relation_name()?).statement(),
+                );
+            }
             if self.eat("statistics") {
                 let name = self.relation_name()?;
                 let defaults = !self.eat("(");

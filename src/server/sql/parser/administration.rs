@@ -69,6 +69,7 @@ pub enum Administration {
     AlterRoutine(Box<function::Alter>),
     DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),
+    CreateMethod(String, bool, RelationName),
     DefaultInsert(String, bool),
     Grant(Box<crate::sql::operator::Grant>),
     Schema(Box<SchemaCommand>),

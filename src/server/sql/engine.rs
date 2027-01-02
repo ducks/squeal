@@ -1,3 +1,4 @@
+mod access_method;
 mod alter_default;
 mod alter_not_null;
 mod attribute_stats;
@@ -198,6 +199,8 @@ pub struct Catalog {
     databases: BTreeMap<String, databases::Entry>,
     #[serde(skip_serializing_if = "foreign::Registry::empty")]
     foreign: Box<foreign::Registry>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    methods: BTreeMap<String, access_method::Method>,
     #[serde(skip_serializing_if = "login::Events::empty")]
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -278,6 +281,7 @@ impl Default for Catalog {
             database_oid: 5,
             databases: Default::default(),
             foreign: Default::default(),
+            methods: Default::default(),
             events: Default::default(),
             partitions: Default::default(),
             range_keys: BTreeMap::new(),
@@ -333,6 +337,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             databases: BTreeMap<String, databases::Entry>,
             #[serde(default)]
             foreign: Box<foreign::Registry>,
+            #[serde(default)]
+            methods: BTreeMap<String, access_method::Method>,
             #[serde(default)]
             partitions: Box<hash_partition::Partitions>,
             #[serde(default)]
@@ -411,6 +417,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             database_oid: 5,
             databases: stored.databases,
             foreign: stored.foreign,
+            methods: stored.methods,
             events: stored.events,
             partitions: stored.partitions,
             range_keys: stored.range_keys,
@@ -744,6 +751,7 @@ impl Catalog {
             "pg_opclass",
             "pg_opfamily",
             "pg_operator",
+            "pg_am",
             "pg_amproc",
             "pg_amop",
             "pg_tablespace",
@@ -1013,6 +1021,7 @@ impl Catalog {
         self.spaces.validate()?;
         self.validate_databases()?;
         self.foreign.validate()?;
+        self.validate_methods()?;
         self.validate_casts()?;
         self.validate_routines()?;
         self.validate_events()?;
