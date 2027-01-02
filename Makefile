@@ -78,6 +78,7 @@ test-brin:
 	python3 tests/brin.py
 	python3 tests/brin_integer.py
 	python3 tests/composite_or.py
+	python3 tests/row_filter_membership.py
 	python3 tests/brin_maintenance.py
 	python3 tests/brin_reindex.py
 	python3 tests/reindex_btree.py
