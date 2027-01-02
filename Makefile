@@ -410,6 +410,7 @@ test-numeric-ranges:
 	python3 tests/partial_index_only.py
 	python3 tests/partial_bitmap.py
 	python3 tests/lock_rows_plan.py
+	python3 tests/btree_analyze.py
 	python3 tests/values_subqueries.py
 	python3 tests/row_membership.py
 	python3 tests/lateral_stars.py
