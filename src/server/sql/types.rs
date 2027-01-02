@@ -939,11 +939,7 @@ impl Value {
             Self::Registered(k, v) => Some(k.output(*v, context)),
             Self::Namespace(v) => Some(super::regtype::namespace_output(*v, context)),
             Self::TypeOid(v) => Some(super::regtype::output(*v, context)),
-            Self::Relation(v) => Some(super::regclass::output_with_path(
-                *v,
-                context.relations,
-                context.search_path,
-            )),
+            Self::Relation(v) => Some(super::regclass::output_with_context(*v, context)),
             Self::Timestamp(v) => Some(super::timestamp::output(*v, context.date_style)),
             Self::Timestamptz(v) => Some(super::timestamptz::output(
                 *v,
@@ -1489,9 +1485,7 @@ pub fn cast_context(
                 Value::Registered(k, v) => k.output(v, context),
                 Value::Namespace(value) => super::regtype::namespace_output(value, context),
                 Value::TypeOid(value) => super::regtype::output(value, context),
-                Value::Relation(value) => {
-                    super::regclass::output_with_path(value, context.relations, context.search_path)
-                }
+                Value::Relation(value) => super::regclass::output_with_context(value, context),
                 Value::Timestamp(value) => super::timestamp::output(value, context.date_style),
                 Value::Timetz(value) => value.output(),
                 Value::Timestamptz(value) => {

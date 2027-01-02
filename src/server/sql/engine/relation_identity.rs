@@ -251,6 +251,7 @@ impl Catalog {
             restricted: self.namespaces.acls.restricted(),
             role_comments: self.namespaces.acls.comments(),
             role_oids: self.namespaces.acls.role_oids(),
+            output_path: None,
             schema_oids: schema_grants
                 .keys()
                 .filter_map(|n| self.namespaces.oid(n).map(|id| (n.clone(), id)))

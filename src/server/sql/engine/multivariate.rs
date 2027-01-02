@@ -447,8 +447,8 @@ impl Catalog {
                 vec![
                     Value::Integer(oid.into()),
                     Value::Integer(s.table.into()),
-                    Value::Text(s.name.clone()),
-                    Value::Integer(2200),
+                    Value::Text(crate::sql::relation::unqualified(&s.name).to_owned()),
+                    Value::Integer(scoped::unpack(&s.name).map_or(2200, |(oid, _)| oid.into())),
                     Value::Integer(s.owner.into()),
                     Value::Scalar(
                         crate::sql::discovery::Kind::Int2Vector,
