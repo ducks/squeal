@@ -76,6 +76,16 @@ pub(super) fn execute(
         .hint("Do not specify the ONLY keyword."));
     }
     let mut staged = catalog.clone();
+    if target.is_none()
+        && let Some(t) = catalog.tables.get(&name.name)
+        && let Some(&id) = catalog.relation_oids.get(&name.name)
+        && let Some(i) = t.columns.iter().position(|c| c.name == column)
+    {
+        let key = t.physical_slot(i);
+        staged
+            .statistics
+            .retain(|_, s| s.table != id || !s.keys.contains(&key));
+    }
     let children = if tree {
         catalog.descendants(&name.name)
     } else {

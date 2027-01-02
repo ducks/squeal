@@ -1,0 +1,15 @@
+what = "Create multivariate MCV statistics for integer table columns."
+why = "Related columns can have common combinations that are not reflected in univariate estimates."
+how = "Store validated public statistics definitions, update observed frequencies during ANALYZE and project statistics catalog metadata."
+backup = "Only explicitly requested MCV statistics over supported integer columns are included."
+[context]
+id = "996-mcv-statistics"
+status = "complete"
+branch = "feat/mcv-statistics-996"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/mcv_statistics.py","make lint"]
+evidence = ["docs/MCV-STATISTICS.md"]

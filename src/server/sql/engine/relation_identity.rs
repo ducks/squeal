@@ -174,6 +174,7 @@ impl Catalog {
                     .filter_map(|n| self.relation_oids.get(n).copied())
                     .collect(),
             ),
+            statistics_columns: self.stats_columns(),
             sizes: self.sizes(),
             publishable: self.publishable(),
             indexes: self.index_definitions(),
@@ -248,6 +249,11 @@ impl Catalog {
             .map(|name| entry_bytes(name))
             .sum::<usize>()
             + (self.relation_estimates.len() + self.index_nodes.len()) * 64
+            + self
+                .statistics
+                .values()
+                .map(multivariate::Entry::bytes)
+                .sum::<usize>()
     }
 
     pub(in super::super) fn relation_identity(

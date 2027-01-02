@@ -243,6 +243,7 @@ impl Database {
                 statement,
                 Statement::CastDdl(_)
                     | Statement::LoginEvent(super::parser::login::Command::Create(..), _)
+                    | Statement::Statistics(..)
                     | Statement::CreateHashClass(..)
                     | Statement::Administration(
                         super::parser::Administration::CreateDomain(..)
@@ -2420,6 +2421,7 @@ impl Session {
                 | Statement::CommentView(..)
                 | Statement::Administration(..)
                 | Statement::CreateSchema(..)
+                | Statement::Statistics(..)
                 | Statement::CreateHashClass(..)
                 | Statement::CreateFunction(..)
                 | Statement::AggregateDdl(..)

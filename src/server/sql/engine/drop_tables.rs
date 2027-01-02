@@ -187,6 +187,7 @@ pub(super) fn execute(
         }
         catalog.tables.remove(name);
         if let Some(oid) = catalog.relation_oids.remove(name) {
+            catalog.statistics.retain(|_, s| s.table != oid);
             catalog.namespaces.acls.remove(oid);
             catalog.relation_comments.remove(&oid);
             catalog.relation_estimates.remove(&oid);
