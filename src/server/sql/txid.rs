@@ -91,14 +91,19 @@ pub struct Transaction {
     id: OnceLock<i64>,
     local_id: OnceLock<u64>,
     pub(super) copy_progress: OnceLock<Vec<Vec<Value>>>,
+    pub(super) file_roots: std::sync::Arc<crate::copy_directory::Directories>,
     pub(super) read_only: bool,
     pub(super) large: Mutex<super::large_object::Handles>,
     notices: Mutex<Vec<SqlError>>,
     copy_boundaries: Mutex<Option<Vec<usize>>>,
 }
 impl Transaction {
-    pub(super) fn for_session(random: &std::sync::Arc<super::random_stream::Stream>) -> Self {
+    pub(super) fn for_session(
+        random: &std::sync::Arc<super::random_stream::Stream>,
+        roots: &std::sync::Arc<crate::copy_directory::Directories>,
+    ) -> Self {
         let mut tx = Self::default();
+        tx.file_roots = roots.clone();
         tx.random = Some(std::sync::Arc::clone(random));
         tx
     }

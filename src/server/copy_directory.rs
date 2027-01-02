@@ -9,6 +9,7 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+#[derive(Debug)]
 pub struct CopyDirectory {
     prefix: String,
     directory: File,
@@ -94,7 +95,7 @@ impl CopyDirectory {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct Directories {
     pub source: Option<CopyDirectory>,
     pub scratch: Option<CopyDirectory>,
@@ -106,10 +107,21 @@ fn io_error() -> SqlError {
 }
 
 impl Directories {
-    fn scratch_file(&self, path: &str) -> Result<(&File, CString), SqlError> {
+    fn scratch_file(&self, path: &str, object: bool) -> Result<(&File, CString), SqlError> {
         let dir = self.scratch.as_ref().ok_or_else(denied)?;
         let name = path.strip_prefix(&dir.prefix).ok_or_else(denied)?;
-        if !(name.ends_with(".csv") || name.ends_with(".data"))
+        if object
+            && let Some((dir_name, _)) = name.split_once('/')
+            && !dir_name.starts_with('.')
+            && child(&dir.directory, dir_name, libc::O_DIRECTORY)
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Err(SqlError::new(
+                "58P01",
+                format!("could not create server file \"{path}\": No such file or directory"),
+            ));
+        }
+        if !(name.ends_with(".csv") || name.ends_with(".data") || object && name.ends_with(".txt"))
             || name.starts_with('.')
             || name.contains('/')
         {
@@ -118,8 +130,11 @@ impl Directories {
         Ok((&dir.directory, CString::new(name).map_err(|_| denied())?))
     }
 
-    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), SqlError> {
-        let (dir, name) = self.scratch_file(path)?;
+    pub(crate) fn export_object(&self, path: &str, bytes: &[u8]) -> Result<(), SqlError> {
+        self.write(path, bytes, true)
+    }
+    fn write(&self, path: &str, bytes: &[u8], object: bool) -> Result<(), SqlError> {
+        let (dir, name) = self.scratch_file(path, object)?;
         if bytes.len() > MAX_BYTES {
             return Err(SqlError::new("54000", "COPY output exceeds 8 MiB limit"));
         }
@@ -182,7 +197,7 @@ impl Directories {
                 return source.read(path);
             }
         }
-        let (dir, name) = self.scratch_file(path)?;
+        let (dir, name) = self.scratch_file(path, false)?;
         let files = self.files.lock().map_err(|_| io_error())?;
         let file = files.get(path).ok_or_else(denied)?;
         Self::verify(dir, &name, file)?;
@@ -195,6 +210,9 @@ impl Directories {
         Ok(bytes)
     }
 
+    pub(crate) fn import_object(&self, path: &str) -> Result<Vec<u8>, SqlError> {
+        self.source.as_ref().ok_or_else(denied)?.read(path)
+    }
     pub async fn load(self: Arc<Self>, path: String) -> Result<Vec<u8>, SqlError> {
         tokio::task::spawn_blocking(move || self.read(&path))
             .await
@@ -202,7 +220,7 @@ impl Directories {
     }
 
     pub async fn save(self: Arc<Self>, path: String, bytes: Vec<u8>) -> Result<(), SqlError> {
-        tokio::task::spawn_blocking(move || self.write(&path, &bytes))
+        tokio::task::spawn_blocking(move || self.write(&path, &bytes, false))
             .await
             .map_err(|_| io_error())?
     }

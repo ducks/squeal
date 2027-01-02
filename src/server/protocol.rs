@@ -690,6 +690,7 @@ pub async fn session(
     let Some(mut session) = startup(&mut stream, &databases).await? else {
         return Ok(());
     };
+    session.file_roots = copy_directory.clone();
     let mut extended = extended::State::default();
     let mut idle = idle::Timer::default();
     loop {
