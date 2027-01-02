@@ -1,0 +1,15 @@
+what = "Verify upstream INSERT and procedure progress in full schedule order."
+why = "The prior release passed 128 files but INSERT and INSERT ON CONFLICT directly failed."
+how = "Rebuild the locked release and rerun core, standalone, setup, contrib and fresh insert checks with identical upstream inputs."
+backup = "Report remaining direct failures and unmet dependencies without promoting focused matches."
+[context]
+id = "766-upstream-inserts"
+status = "complete"
+branch = "feat/upstream-inserts-766"
+depends_on = ["737-upstream-recovery","736-procedure-dependency","709-partition-privileges"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/test/regress/sql/insert_conflict.sql","src/test/regress/sql/create_procedure.sql","src/test/regress/parallel_schedule"]
+acceptance = ["Compare the complete qualified list, remaining gaps, hashes, commands and linked documentation."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["evidence/milestones/766-upstream-inserts.json","docs/COMPATIBILITY-REPORTING.md"]
