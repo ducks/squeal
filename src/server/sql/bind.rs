@@ -2133,6 +2133,18 @@ fn bind_scalar(
                 {
                     a = coerce_with_context(a, array, context)?;
                     b = coerce_with_context(b, array, context)?;
+                    for arg in [&mut a, &mut b] {
+                        if let Kind::ArrayConstructor(_, items, false) = &arg.kind
+                            && items.iter().all(|i| matches!(i.kind, Kind::Literal(..)))
+                        {
+                            arg.kind = Kind::Literal(evaluate(
+                                arg,
+                                &[],
+                                &[],
+                                EvaluationContext::default(),
+                            )?);
+                        }
+                    }
                     return Ok(Bound {
                         ty: Type::Bool,
                         kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
