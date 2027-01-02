@@ -42,7 +42,46 @@ fn implies(filter: &Bound, stored: &Bound) -> bool {
     {
         return implies(a, stored) || implies(b, stored);
     }
-    false
+    let Some((left, op, n)) = integer_comparison(filter) else {
+        return false;
+    };
+    let Some((right, required, k)) = integer_comparison(stored) else {
+        return false;
+    };
+    if left != right {
+        return false;
+    }
+    match (op, required) {
+        (">", ">") | (">" | ">=" | "=", ">=") => n >= k,
+        (">=" | "=", ">") => n > k,
+        ("<", "<") | ("<" | "<=" | "=", "<=") => n <= k,
+        ("<=" | "=", "<") => n < k,
+        _ => false,
+    }
+}
+
+fn integer_comparison(expr: &Bound) -> Option<(&Bound, &str, i64)> {
+    let bind::Kind::Binary(op, left, right) = &expr.kind else {
+        return None;
+    };
+    let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+    if !integer(left.ty) || !integer(right.ty) {
+        return None;
+    }
+    let mut value = right.as_ref();
+    while let bind::Kind::Cast(inner, _) = &value.kind {
+        if !matches!(
+            (inner.ty, value.ty),
+            (Type::Int2, Type::Int4 | Type::Int8) | (Type::Int4, Type::Int8)
+        ) {
+            return None;
+        }
+        value = inner;
+    }
+    let bind::Kind::Literal(Value::Integer(n)) = value.kind else {
+        return None;
+    };
+    Some((left, op, n))
 }
 
 fn compile(sql: &str, columns: &[Column], context: BindingContext) -> Result<Bound> {
