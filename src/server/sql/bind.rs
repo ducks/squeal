@@ -1889,11 +1889,17 @@ fn bind_scalar(
             let composite = matches!(lhs.kind, ExprKind::WholeRow(_))
                 || matches!(b.kind, ExprKind::WholeRow(_));
             let mut a = left.expect("binary left operand bound at entry");
-            if let Some(registry) = context
-                .routines
-                .filter(|_| op.starts_with("public.") || context.search_path.public_visible(None))
-            {
-                let name = op.strip_prefix("public.").unwrap_or(op);
+            if let Some(registry) = context.routines.filter(|r| {
+                if r.temporary_operators {
+                    op.starts_with("pg_temp.")
+                } else {
+                    op.starts_with("public.") || context.search_path.public_visible(None)
+                }
+            }) {
+                let name = op
+                    .strip_prefix("public.")
+                    .or_else(|| op.strip_prefix("pg_temp."))
+                    .unwrap_or(op);
                 if !matches!(op.as_str(), "=" | "<>" | "!=")
                     && registry
                         .operators

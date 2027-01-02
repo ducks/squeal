@@ -1,0 +1,15 @@
+what = "Allow explicit temporary binary operators backed by integer arithmetic."
+why = "Session-local operator creation must not affect other sessions or survive failed preparation."
+how = "Bind pg_temp operator calls through the session operator registry."
+backup = "Reject unsupported targets and keep automatic resolution independent of the public registry."
+[context]
+id = "1467-temp-operators"
+status = "complete"
+branch = "feat/temp-operators-1467"
+depends_on = ["1457-temp-routines"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare private operator calls, drop and rollback."]
+validation = ["python3 tests/temp_operators.py","make lint"]
+evidence = ["docs/TEMP-OPERATORS.md"]

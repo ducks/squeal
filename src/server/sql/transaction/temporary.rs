@@ -294,6 +294,12 @@ impl Session {
             return Ok(true);
         }
         match statement {
+            Administration(parser::Administration::Operator(op), _)
+                if op.schema.as_deref() == Some("pg_temp") =>
+            {
+                op.schema = None;
+                return Ok(true);
+            }
             Administration(
                 parser::Administration::CreateDomain(name, super::super::Type::Text, ..)
                 | parser::Administration::DropDomain(name, _),
@@ -311,6 +317,9 @@ impl Session {
                 if let parser::Item::Expr(expr, _) = &mut query.items[0] {
                     let local = self.local_catalog().map(Catalog::enum_types);
                     match &mut expr.kind {
+                        parser::ExprKind::Binary(op, ..) if op.starts_with("pg_temp.") => {
+                            return Ok(true);
+                        }
                         parser::ExprKind::Cast(_, super::super::Type::Domain(domain), ..)
                             if local.is_some_and(|r| {
                                 r.domain(domain.oid() as u32) == Some(*domain)
@@ -758,6 +767,7 @@ impl Session {
                 statement,
                 Statement::Create(..)
                     | Statement::CreateFunction(..)
+                    | Statement::Administration(parser::Administration::Operator(_), _)
                     | Statement::Administration(parser::Administration::CreateDomain(..), _)
                     | Statement::CreateSequence(..)
                     | Statement::ReindexTable(..)
