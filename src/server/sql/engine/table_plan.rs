@@ -5,6 +5,7 @@ mod correlated_integer;
 mod covering;
 pub(super) mod dependent;
 mod disjunction;
+mod grouped_or;
 pub(super) mod ordered;
 mod pattern;
 mod regex;
@@ -66,6 +67,7 @@ pub(super) struct Plan<'a> {
     window: bool,
     spatial_order: Option<&'a Bound>,
     brin: Option<brin::Probe<'a>>,
+    grouped_or: Option<grouped_or::Scan<'a>>,
     pair: Option<bitmap::Pair<'a>>,
     disjunction: Option<disjunction::Scan<'a>>,
     composite: Option<covering::Scan<'a>>,
@@ -637,6 +639,7 @@ impl<'a> Plan<'a> {
             window: query.window.is_some(),
             spatial_order: None,
             brin: None,
+            grouped_or: None,
             pair: None,
             disjunction,
             composite: None,
@@ -820,6 +823,14 @@ impl<'a> Plan<'a> {
             && let Some(pair) = bitmap::Pair::partial(table, filter)
         {
             plan.pair = Some(pair);
+            plan.disabled = false;
+            return Some(plan);
+        }
+        if scans.bitmapscan
+            && !locking
+            && let Some(scan) = grouped_or::Scan::build(table, &plan.filters)
+        {
+            plan.grouped_or = Some(scan);
             plan.disabled = false;
             return Some(plan);
         }
@@ -1185,6 +1196,9 @@ impl<'a> Plan<'a> {
         let rows = &self.table.rows;
         if let Some(scan) = &self.disjunction {
             return scan.scan(rows, parameters, context, visit);
+        }
+        if let Some(scan) = &self.grouped_or {
+            return scan.scan(self.table, parameters, context, visit);
         }
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
@@ -1598,6 +1612,10 @@ impl<'a> Plan<'a> {
         }
         if let Some(scan) = &self.correlated_integer {
             scan.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
+        if let Some(scan) = &self.grouped_or {
+            scan.explain(query, context, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
         if let Some(pair) = &self.pair {
