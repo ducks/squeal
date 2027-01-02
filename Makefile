@@ -407,6 +407,7 @@ test-numeric-ranges:
 	python3 tests/table_union.py
 	python3 tests/values_functions.py
 	python3 tests/partial_index_scan.py
+	python3 tests/name_index_guards.py
 	python3 tests/values_subqueries.py
 	python3 tests/row_membership.py
 	python3 tests/lateral_stars.py

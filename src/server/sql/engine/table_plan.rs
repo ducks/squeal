@@ -821,6 +821,14 @@ impl<'a> Plan<'a> {
                     true
                 }
             });
+            if !plan.bitmap
+                && let Access::Ordinary(def) = index.access
+                && let Some(sql) = def.predicate.as_deref()
+                && let Ok(predicate) =
+                    index_predicate::Predicate::compile(Some(sql), &table.columns)
+            {
+                plan.filters.retain(|term| !predicate.guarantees(term));
+            }
             // A count must consume every candidate. When a hash bucket has
             // multiple hits, group heap visits and preserve collision checks.
             if count_rows

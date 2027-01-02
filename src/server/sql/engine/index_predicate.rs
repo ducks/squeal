@@ -18,6 +18,10 @@ impl Predicate {
             .is_none_or(|stored| inference.is_some_and(|filter| implies(filter, stored)))
     }
 
+    pub(super) fn guarantees(&self, term: &Bound) -> bool {
+        self.0.as_ref().is_some_and(|stored| implies(stored, term))
+    }
+
     pub(super) fn matches(&self, row: &[Value]) -> Result<bool> {
         let Some(predicate) = &self.0 else {
             return Ok(true);
@@ -52,15 +56,31 @@ fn implies(filter: &Bound, stored: &Bound) -> bool {
     {
         return implies(filter, a) || implies(filter, b);
     }
+    if let (Some((left, op, n)), Some((right, required, k))) =
+        (name_comparison(filter), name_comparison(stored))
+    {
+        return left == right && stronger(op, required, n, k);
+    }
     let Some((left, op, n)) = integer_comparison(filter) else {
         return false;
     };
     let Some((right, required, k)) = integer_comparison(stored) else {
         return false;
     };
-    if left != right {
-        return false;
-    }
+    left == right && stronger(op, required, n, k)
+}
+
+fn name_comparison(expr: &Bound) -> Option<(&Bound, &str, &str)> {
+    let bind::Kind::Binary(op, left, right) = &expr.kind else {
+        return None;
+    };
+    let bind::Kind::Literal(Value::Text(s)) = &right.kind else {
+        return None;
+    };
+    (left.ty == Type::Name && right.ty == Type::Name).then_some((left, op, s))
+}
+
+fn stronger<T: Ord>(op: &str, required: &str, n: T, k: T) -> bool {
     match (op, required) {
         (">", ">") | (">" | ">=" | "=", ">=") => n >= k,
         (">=" | "=", ">") => n > k,
