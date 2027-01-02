@@ -69,6 +69,19 @@ pub(super) fn add(
         {
             return Err(SqlError::new("0A000", "cannot adopt this index"));
         }
+        if let Some(pos) = index.order.as_ref().and_then(|keys| {
+            keys.iter()
+                .position(|key| key.descending || key.nulls_first)
+        }) {
+            return Err(SqlError::new(
+                "42809",
+                format!(
+                    r#"index "{existing}" column number {} does not have default sorting behavior"#,
+                    pos + 1
+                ),
+            )
+            .detail("Cannot create a primary key or unique constraint using such an index."));
+        }
         let names = |cols: &[usize]| cols.iter().map(|&i| t.columns[i].name.clone()).collect();
         spec.name = Some(existing.clone());
         spec.columns = names(&index.columns);
@@ -205,6 +218,7 @@ pub(super) fn include(table: &Table, columns: &[usize]) -> String {
 
 pub(super) fn unique_index(include: usize) -> IndexKind {
     IndexKind::Unique {
+        order: vec![],
         dedup: None,
         only: false,
         classes: vec![],

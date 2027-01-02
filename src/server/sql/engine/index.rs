@@ -410,6 +410,7 @@ fn create_one(
             )?);
         }
         IndexKind::Unique {
+            order,
             dedup,
             only: _,
             include,
@@ -451,6 +452,10 @@ fn create_one(
             let mut columns = columns;
             let payload = columns.split_off(columns.len() - include);
             let definition = Definition {
+                order: order
+                    .iter()
+                    .any(|o| o.descending || o.nulls_first)
+                    .then(|| order.into_boxed_slice()),
                 dedup,
                 name,
                 columns,
@@ -610,6 +615,18 @@ pub(super) fn drop(
 }
 
 impl Table {
+    pub(super) fn index_order(&self, name: &str) -> Option<&[crate::sql::parser::IndexOrder]> {
+        self.ordered_indexes
+            .iter()
+            .find(|i| i.name.as_ref() == name)
+            .and_then(|i| i.order.as_deref())
+            .or_else(|| {
+                self.unique_indexes
+                    .iter()
+                    .find(|i| i.name == name)
+                    .and_then(|i| i.order.as_deref())
+            })
+    }
     pub(super) fn index_names(&self) -> impl Iterator<Item = &str> {
         self.primary_key
             .iter()
@@ -631,6 +648,8 @@ impl Table {
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) order: Option<Box<[crate::sql::parser::IndexOrder]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) dedup: Option<Box<crate::sql::parser::BtreeDedup>>,
     pub(super) name: String,
@@ -749,6 +768,7 @@ impl Definition {
                 .dedup
                 .as_deref()
                 .map_or(0, |d| std::mem::size_of_val(d) + d.value.len())
+            + self.order.as_deref().map_or(0, std::mem::size_of_val)
             + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
             + 64
             + [
@@ -777,6 +797,11 @@ impl Definition {
         &self,
         table: &Table,
     ) -> Result<(index_predicate::Predicate, primary_key::Keys)> {
+        if self.order.as_ref().is_some_and(|keys| {
+            keys.len() != self.columns.len() || keys.iter().any(|o| o.lower || o.class.is_some())
+        }) {
+            return Err(limit("invalid stored unique index ordering"));
+        }
         if let Some(config) = &self.dedup {
             config.enabled()?;
         }
@@ -1068,6 +1093,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             nulls_not_distinct: false,
             c_collation: None,
             pattern_keys: None,
+            order: None,
             dedup: None,
             lower_keys: None,
             md5_keys: None,
@@ -1156,6 +1182,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 nulls_not_distinct: false,
                 c_collation: None,
                 pattern_keys: None,
+                order: None,
                 dedup: None,
                 lower_keys: None,
                 md5_keys: None,

@@ -1,0 +1,15 @@
+what = "Preserve descending and null placement flags for unique B-tree index keys."
+why = "Unique indexes can specify independent ordering per key without changing equality."
+how = "Persist optional order flags, expose them through the catalog and deparser and retain uniqueness validation."
+backup = "Reject invalid key metadata on recovery."
+[context]
+id = "821-unique-order"
+status = "complete"
+branch = "feat/unique-order-821"
+depends_on = ["754-btree-dedup","774-unique-only"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/include/catalog/pg_index.h"]
+acceptance = ["Compare nulls, repeated values, index options, deparse and restart."]
+validation = ["python3 tests/unique_order.py","make lint"]
+evidence = ["docs/UNIQUE-ORDER.md"]

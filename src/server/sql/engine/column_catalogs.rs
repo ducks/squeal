@@ -997,14 +997,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     index_attribute::predicate(table, index),
                     index_attribute::classes(catalog, table, index, &attributes[..keys]),
                     index_attribute::collations(catalog, table, index, &attributes[..keys]),
-                    index_attribute::options(
-                        table
-                            .ordered_indexes
-                            .iter()
-                            .find(|i| i.name.as_ref() == index)
-                            .and_then(|i| i.order.as_deref()),
-                        keys,
-                    ),
+                    index_attribute::options(table.index_order(index), keys),
                 ],
             )
         };
