@@ -351,6 +351,7 @@ impl TriggerWhen {
 
 #[derive(Clone, Debug)]
 pub enum InsertReturn {
+    Target(String),
     All,
     Column(String),
     TableOid(Type),
@@ -5113,7 +5114,8 @@ impl Parser<'_> {
                 )
                 .at(position));
             }
-            let field = if parser.eat(".") {
+            let qualified = parser.eat(".");
+            let field = if qualified {
                 if column != alias.unwrap_or(target) {
                     let error = if column == target {
                         SqlError::new(
@@ -5149,6 +5151,8 @@ impl Parser<'_> {
                     Type::Oid
                 };
                 Ok(InsertReturn::TableOid(ty))
+            } else if !qualified && field == alias.unwrap_or(target) && field != "ctid" {
+                Ok(InsertReturn::Target(field))
             } else {
                 Ok(InsertReturn::Column(field))
             }

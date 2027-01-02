@@ -1,0 +1,15 @@
+what = "Project target rows as typed records in INSERT RETURNING."
+why = "PostgreSQL returns a parent row even when the leaf has a different layout."
+how = "Resolve columns first and build returned records from generated logical target values."
+backup = "Keep unsupported conflict updates explicit and reject hidden table references."
+[context]
+id = "739-returning-whole"
+status = "complete"
+branch = "feat/returning-whole-739"
+depends_on = ["709-partition-privileges"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare reordered partitions, aliases, NULLs, restart and rollback against PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/returning_whole.py","make lint"]
+evidence = ["docs/RETURNING-WHOLE.md"]
