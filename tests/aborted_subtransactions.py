@@ -64,9 +64,27 @@ def observe(port, restart=False, native=False):
             END LOOP; END $$""", 'XX001')
             check("SELECT * FROM nested WHERE id>50")
             check("DO $$ BEGIN FOR n IN 5..1 LOOP RAISE EXCEPTION 'wrong order'; END LOOP; END $$")
+            check("CREATE TABLE churn(id int PRIMARY KEY)")
+            check("CREATE UNIQUE INDEX churn_unique ON churn(id)")
+            check("""DO $$BEGIN FOR n IN 1..2048 LOOP
+                DELETE FROM churn;
+                INSERT INTO churn SELECT 1;
+            END LOOP; END$$""")
+            check("SELECT id FROM churn ORDER BY id")
+            check("INSERT INTO churn VALUES(2),(3),(4)")
+            check("""DO $$BEGIN FOR n IN 1..2 LOOP
+                DELETE FROM churn WHERE id=n;
+                BEGIN
+                    DELETE FROM churn WHERE id=4;
+                    RAISE EXCEPTION 'restore';
+                EXCEPTION WHEN raise_exception THEN NULL; END;
+            END LOOP; END$$""")
+            check("""DO $$BEGIN FOR n IN 1..2 LOOP
+                DELETE FROM churn RETURNING id;
+            END LOOP; END$$""", "42601")
             if native:
                 for sql in [
-                    "DO $$BEGIN FOR n IN 1..1025 LOOP NULL; END LOOP; END$$",
+                    "DO $$BEGIN FOR n IN 1..2049 LOOP NULL; END LOOP; END$$",
                     "DO $$BEGIN FOR n IN 1..1000 LOOP " +
                     "INSERT INTO log_rows VALUES(99); " * 5 + "END LOOP; END$$",
                 ]:
@@ -77,6 +95,7 @@ def observe(port, restart=False, native=False):
             check("SELECT id FROM log_rows WHERE id<0 ORDER BY id")
             check('ROLLBACK')
             check("RESET ALL")
+        check('SELECT id FROM churn ORDER BY id')
         check('SELECT * FROM log_rows ORDER BY id')
         check('SELECT * FROM nested ORDER BY id')
     return records
