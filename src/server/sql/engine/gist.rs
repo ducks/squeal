@@ -80,6 +80,7 @@ impl Definition {
 
 struct Tree {
     slots: Vec<usize>,
+    nulls: Vec<usize>,
     levels: Vec<Vec<Rect>>,
     keys: Vec<Rect>,
     payload: Vec<Payload>,
@@ -104,6 +105,7 @@ fn union(rects: impl Iterator<Item = Rect>) -> Rect {
 impl Tree {
     fn build(table: &Table, column: usize, include: &[usize]) -> Result<Self> {
         let mut entries = Vec::new();
+        let mut nulls = Vec::new();
         let size =
             if include.is_empty() && !matches!(table.columns[column].ty, POINT | spatial::BOX) {
                 0
@@ -124,6 +126,8 @@ impl Tree {
             };
             if let Some(rect) = key {
                 entries.push((rect, slot));
+            } else {
+                nulls.push(slot);
             }
             if size > 0 {
                 keys.push(key.unwrap_or_default());
@@ -153,6 +157,7 @@ impl Tree {
         let slots = entries.into_iter().map(|(_, slot)| slot).collect();
         Ok(Self {
             slots,
+            nulls,
             levels,
             keys,
             payload,
@@ -365,6 +370,21 @@ pub(super) struct Probe<'a> {
 
 impl<'a> Probe<'a> {
     pub(super) fn resolve(table: &'a Table, condition: &'a Bound) -> Option<Self> {
+        if let Kind::Is(arg, None, negate) = &condition.kind
+            && matches!(arg.ty, POINT | spatial::BOX)
+            && let Kind::Column(column) = arg.kind
+        {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == column)?;
+            return Some(Self {
+                index,
+                key: &Value::Null,
+                op: if *negate { "IS NOT NULL" } else { "IS NULL" },
+                distance: None,
+            });
+        }
         let Kind::Binary(op, left, right) = &condition.kind else {
             return None;
         };
@@ -490,6 +510,9 @@ impl<'a> Probe<'a> {
                 return self.text_scan(table, key, bitmap, emit);
             }
             return self.space_scan(table, bitmap, emit);
+        }
+        if self.key == &Value::Null {
+            return self.key_scan(table, false, emit);
         }
         let query = match self.key {
             Value::Scalar(Point, s) => {
