@@ -1,0 +1,15 @@
+what = "Expose stable file identities for heap, sequence and materialized storage."
+why = "Null storage identifiers make unchanged relations appear rewritten after REINDEX."
+how = "Use the persistent relation OID for original storage and retain separate index generations."
+backup = "Keep storage-free objects at zero and mapped catalogs separate."
+[context]
+id = "945-schema-storage"
+status = "complete"
+branch = "feat/schema-storage-945"
+depends_on = ["859-reindex-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare storage equality before and after reindex."]
+validation = ["python3 tests/reindex_catalog.py","make lint"]
+evidence = ["docs/SCHEMA-STORAGE.md"]

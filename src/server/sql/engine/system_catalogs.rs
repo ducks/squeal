@@ -114,6 +114,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             // rebuild replaces storage while preserving logical identity.
             if kind == b'i' && namespace != 11 {
                 Value::Integer(catalog.index_nodes.get(&oid).copied().unwrap_or(oid).into())
+            } else if namespace != 11 && matches!(kind, b'r' | b'm' | b'S' | b't') {
+                Value::Integer(oid.into())
             } else if matches!(kind, b'v' | b'f' | b'I' | b'p')
                 || matches!(
                     oid,
