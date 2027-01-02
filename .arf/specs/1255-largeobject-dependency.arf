@@ -1,0 +1,15 @@
+what = "Audit largeobject against its test_setup prerequisite."
+why = "The script compares imported large objects through fipshash(bytea) from test_setup."
+how = "Run both unchanged scripts on fresh PostgreSQL and Squeal databases. Require test_setup when qualifying largeobject."
+backup = "Keep the pass blocked whenever setup fails or an unchanged output differs."
+[context]
+id = "1255-largeobject-dependency"
+status = "complete"
+branch = "feat/largeobject-dependency-1255"
+depends_on = ["1254-anonymous-file-errors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Verify unchanged test_setup and largeobject in each engine.","Check dependency eligibility with missing setup."]
+validation = ["make lint","cargo test --bin squeal-regress"]
+evidence = ["docs/LARGEOBJECT-DEPENDENCY.md"]
