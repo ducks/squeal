@@ -1,0 +1,15 @@
+what = "Expand set outputs after unordered windows."
+why = "Input rows contribute once to a window regardless of the number of generated values."
+how = "Isolate scalar window outputs in an inner relation and bind outer set projections over it."
+backup = "Keep grouped and complex target-list windows unsupported."
+[context]
+id = "1023-window-set-output"
+status = "complete"
+branch = "feat/window-set-output-1023"
+depends_on = ["929-unordered-windows"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Match unordered counts and lag values repeated across multiple generated outputs.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/window_set_output.py","make lint"]
+evidence = ["docs/WINDOW-SET-OUTPUT.md"]
