@@ -1,0 +1,15 @@
+what = "Detach integer LIST leaves and route NULL bounds."
+why = "Default partition predicates must be recalculated when sibling bounds appear or disappear."
+how = "Use explicit NULL-only bounds in scalar list routing and atomically detach simple heap leaves with data retained."
+backup = "Reject unsupported indexed, nested or constrained partition detach operations."
+[context]
+id = "811-list-detach"
+status = "complete"
+branch = "feat/list-detach-811"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/list_detach.py","make lint"]
+evidence = ["docs/LIST-DETACH.md"]

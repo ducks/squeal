@@ -2254,6 +2254,7 @@ impl Session {
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
+                | Statement::DetachPartition(..)
                 | Statement::AttachPartition(..)
                 | Statement::AttachIndex(..)
                 | Statement::IndexColumn(..)

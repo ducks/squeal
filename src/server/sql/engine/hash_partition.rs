@@ -153,7 +153,7 @@ impl Catalog {
         }
         for child in self.partitions.text_bounds.keys() {
             if self.partitions.defaults.contains(child)
-                || !matches!(self.partitions.children.get(child),Some((p,0,0)) if self.partitions.text_keys.contains_key(p))
+                || !matches!(self.partitions.children.get(child),Some((p,0,0)) if self.partitions.lists.contains(p))
             {
                 return Err(limit("invalid text bound"));
             }
