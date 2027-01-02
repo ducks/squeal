@@ -1,0 +1,15 @@
+what = "Render JSON conflict plans with bound arbiter names and filters."
+why = "Clients need a real JSON value with an array of matching indexes."
+how = "Build the ModifyTable and child nodes from a validated single-row INSERT plan and escape JSON strings."
+backup = "Reject unsupported multi-row JSON plans and nested queries."
+[context]
+id = "830-conflict-json"
+status = "complete"
+branch = "feat/conflict-json-830"
+depends_on = ["822-conflict-alias-plan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare complete JSON text, multiple arbiters, filter, alias, escaping, errors and absence of writes."]
+validation = ["python3 tests/conflict_explain.py","make lint"]
+evidence = ["docs/CONFLICT-JSON.md"]

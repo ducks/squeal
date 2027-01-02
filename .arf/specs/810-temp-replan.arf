@@ -1,0 +1,15 @@
+what = "Invalidate prepared results after temporary column DDL."
+why = "A session can drop and restore a temporary table and change the shape of a cached SELECT."
+how = "Route column DDL through the private catalog and rebind local projections even when the last temporary table disappears."
+backup = "Keep unsupported temporary operations explicit."
+[context]
+id = "810-temp-replan"
+status = "complete"
+branch = "feat/temp-replan-810"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/temp_replan.py","make lint"]
+evidence = ["docs/TEMP-REPLAN.md"]

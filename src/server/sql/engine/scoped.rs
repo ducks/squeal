@@ -261,7 +261,7 @@ impl Scope<'_> {
     }
     fn statement(&self, s: &mut Statement) -> Result<()> {
         match s {
-            Statement::ExplainInsert(inner) | Statement::ConditionalDrop(inner, _) => {
+            Statement::ExplainInsert(inner, _) | Statement::ConditionalDrop(inner, _) => {
                 self.statement(inner)?
             }
             Statement::Select(q) | Statement::Explain(q, ..) => self.select(q)?,
@@ -372,7 +372,8 @@ impl Scope<'_> {
                     self.relation(n, false)?;
                 }
             }
-            Statement::AttachPartition(parent, child, _)
+            Statement::DetachPartition(parent, child)
+            | Statement::AttachPartition(parent, child, _)
             | Statement::AttachIndex(parent, child) => {
                 self.relation(parent, false)?;
                 self.relation(child, false)?;
@@ -412,6 +413,15 @@ impl Scope<'_> {
                 }
             }
             Statement::Administration(Administration::RoleCommand(cmd), _) => {
+                if let crate::sql::parser::RoleCommand::AddColumn(name, ..) = cmd.as_mut() {
+                    let mut scoped = name.clone();
+                    if self.relation(&mut scoped, false)?
+                        && self.catalog.tables.contains_key(&scoped.name)
+                    {
+                        scoped.schema = Some("public".into());
+                        *name = scoped;
+                    }
+                }
                 if let crate::sql::parser::RoleCommand::TableGrant(g) = cmd.as_mut() {
                     self.relation(&mut g.name, false)?;
                 }
@@ -462,6 +472,7 @@ impl Catalog {
         schema: &str,
         oid: u32,
         cascade: bool,
+        path: &str,
         notices: &mut Vec<SqlError>,
     ) -> Result<()> {
         let names = self
@@ -557,11 +568,24 @@ impl Catalog {
             {
                 continue;
             }
+            let mut unqualified = RelationName::new(None, raw.clone());
+            let search = path.split(',').map(str::trim).collect::<Vec<_>>();
+            let visible = Scope {
+                catalog: self,
+                path: &search,
+            }
+            .relation(&mut unqualified, false)
+            .is_ok()
+                && unqualified.name == *key;
+            let prefix = if visible {
+                String::new()
+            } else {
+                format!("{}.", crate::sql::regclass::quote(schema))
+            };
             dropped.insert(
                 id,
                 format!(
-                    "drop cascades to {kind} {}.{}",
-                    crate::sql::regclass::quote(schema),
+                    "drop cascades to {kind} {prefix}{}",
                     crate::sql::regclass::quote(raw)
                 ),
             );

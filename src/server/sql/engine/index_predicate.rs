@@ -8,8 +8,14 @@ impl Predicate {
         let Some(sql) = sql else {
             return Ok(Self(None));
         };
-        let predicate = bind::boolean_expr(compile(sql, columns, Default::default())?)?;
+        let predicate = bind::boolean_expr(compile(sql, columns, Default::default(), false)?)?;
         Ok(Self(Some(predicate)))
+    }
+
+    pub(super) fn implied_by(&self, inference: Option<&Bound>) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|stored| inference.is_some_and(|filter| implies(filter, stored)))
     }
 
     pub(super) fn matches(&self, row: &[Value]) -> Result<bool> {
@@ -20,11 +26,94 @@ impl Predicate {
     }
 }
 
-fn compile(sql: &str, columns: &[Column], context: BindingContext) -> Result<Bound> {
+// A conjunction implies each of its terms. For a compound
+// index predicate all required terms must follow from the filter.
+fn implies(filter: &Bound, stored: &Bound) -> bool {
+    if filter == stored {
+        return true;
+    }
+    if let bind::Kind::Binary(op, a, b) = &stored.kind
+        && op == "and"
+    {
+        return implies(filter, a) && implies(filter, b);
+    }
+    if let bind::Kind::Binary(op, a, b) = &filter.kind
+        && op == "and"
+    {
+        return implies(a, stored) || implies(b, stored);
+    }
+    let Some((left, op, n)) = integer_comparison(filter) else {
+        return false;
+    };
+    let Some((right, required, k)) = integer_comparison(stored) else {
+        return false;
+    };
+    if left != right {
+        return false;
+    }
+    match (op, required) {
+        (">", ">") | (">" | ">=" | "=", ">=") => n >= k,
+        (">=" | "=", ">") => n > k,
+        ("<", "<") | ("<" | "<=" | "=", "<=") => n <= k,
+        ("<=" | "=", "<") => n < k,
+        _ => false,
+    }
+}
+
+fn integer_comparison(expr: &Bound) -> Option<(&Bound, &str, i64)> {
+    let bind::Kind::Binary(op, left, right) = &expr.kind else {
+        return None;
+    };
+    let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+    if !integer(left.ty) || !integer(right.ty) {
+        return None;
+    }
+    let mut value = right.as_ref();
+    while let bind::Kind::Cast(inner, _) = &value.kind {
+        if !matches!(
+            (inner.ty, value.ty),
+            (Type::Int2, Type::Int4 | Type::Int8) | (Type::Int4, Type::Int8)
+        ) {
+            return None;
+        }
+        value = inner;
+    }
+    let bind::Kind::Literal(Value::Integer(n)) = value.kind else {
+        return None;
+    };
+    Some((left, op, n))
+}
+
+fn compile(sql: &str, columns: &[Column], context: BindingContext, key: bool) -> Result<Bound> {
     if sql.is_empty() || sql.len() > 8192 || sql.contains('\0') {
         return Err(limit("invalid or oversized index expression"));
     }
     let expr = parser::stored_expression(sql)?;
+    if key {
+        match &expr.kind {
+            ExprKind::Row(_) => {
+                let bound = bind::bind_with_context(&expr, columns, context)?;
+                return Err(SqlError::new(
+                    "42P16",
+                    format!(
+                        "column \"{}\" has pseudo-type {}",
+                        bound.label,
+                        bound.ty.name()
+                    ),
+                ));
+            }
+            ExprKind::Binary(op, left, right)
+                if op == "||"
+                    && matches!(left.kind, ExprKind::Column(..))
+                    && matches!(right.kind, ExprKind::Column(..))
+                    && bind::bind(left, columns)?.ty == Type::Text
+                    && bind::bind(right, columns)?.ty == Type::Text =>
+            {
+                return bind::bind_with_context(&expr, columns, context);
+            }
+            _ => {}
+        }
+    }
     supported(&expr, columns, 0, context)?;
     bind::bind_with_context(&expr, columns, context)
 }
@@ -41,6 +130,7 @@ pub(super) fn key(
             enums,
             ..Default::default()
         },
+        true,
     )?;
     if !matches!(
         bound.ty,

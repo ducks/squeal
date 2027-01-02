@@ -1,0 +1,15 @@
+what = "Preserve DO NOTHING target aliases when rewriting a view insert."
+why = "View rewrite and JSON INSERT plans now share the conflict alias."
+how = "Keep view names in predicate scope and preserve base relation names in the plan."
+backup = "Retain the existing rejection of unsupported view forms."
+[context]
+id = "833-view-alias"
+status = "complete"
+branch = "feat/view-alias-833"
+depends_on = ["825-view-insert","830-conflict-json"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/rewrite/rewriteHandler.c"]
+acceptance = ["Check view inserts, aliased conflicts and JSON plans after composing rewrites."]
+validation = ["python3 tests/view_insert.py","python3 tests/conflict_explain.py","make lint"]
+evidence = ["docs/VIEW-ALIAS.md"]

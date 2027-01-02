@@ -2,6 +2,7 @@ use super::*;
 mod analyze;
 mod bitmap;
 mod covering;
+pub(super) mod dependent;
 mod ordered;
 mod regex;
 use crate::sql::{order::Key, regclass::quote};
@@ -51,7 +52,9 @@ pub(super) struct Plan<'a> {
     distinct_limit: bool,
     ordered_unique: bool,
     dependent_exists: bool,
+    circle: Option<gist::expression::Scan<'a>>,
     spatial: Option<gist::Probe<'a>>,
+    dependent: Option<dependent::Target<'a>>,
     regex: Option<regex::Probe<'a>>,
     range: Option<gist::range::Scan<'a>>,
     window: bool,
@@ -268,21 +271,35 @@ fn simple(expr: &Bound) -> bool {
     }
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
+        Kind::RangeCall(
+            crate::sql::ranges::calls::Op::Lower | crate::sql::ranges::calls::Op::Upper,
+            args,
+        )
+        | Kind::Identifier(crate::sql::functions::Function::Repeat, args, _) => {
+            args.iter().all(simple)
+        }
+        Kind::Cast(input, _) if expr.ty == Type::Numeric && input.ty == Type::Text => simple(input),
         Kind::GeometryProperty(
-            crate::sql::geometry::Property::Circle(crate::sql::functions::Function::CircleArea)
+            crate::sql::geometry::Property::Circle(
+                crate::sql::functions::Function::CircleArea
+                | crate::sql::functions::Function::CircleCenter
+                | crate::sql::functions::Function::Radius,
+            )
             | crate::sql::geometry::Property::Center,
             arg,
         ) => simple(arg),
         Kind::Binary(op, a, b)
-            if op == "[]"
-                && matches!(
-                    a.ty,
-                    crate::sql::geometry::spatial::POINT | crate::sql::geometry::spatial::BOX
-                ) =>
+            if op == "circle"
+                || op == "[]"
+                    && matches!(
+                        a.ty,
+                        crate::sql::geometry::spatial::POINT | crate::sql::geometry::spatial::BOX
+                    ) =>
         {
             simple(a) && simple(b)
         }
         Kind::Is(arg, None, _) => simple(arg),
+        Kind::FloatMath(crate::sql::float_math::Op::Round, args) => args.iter().all(simple),
         Kind::Similar(args) if expr.ty == Type::Bool => args.iter().all(simple),
         // Zone conversion can be evaluated as a row filter. Only a bare
         // column comparison qualifies as an ordinary index bound below.
@@ -427,7 +444,9 @@ impl<'a> Plan<'a> {
             distinct_limit: query.distinct && !ordered_unique,
             ordered_unique,
             dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
+            circle: None,
             spatial: None,
+            dependent: None,
             regex: None,
             range: None,
             window: query.window.is_some(),
@@ -441,6 +460,13 @@ impl<'a> Plan<'a> {
             conditions: Vec::new(),
             filters: terms,
         };
+        if scans.indexscan
+            && let Some(target) = dependent::Target::build(table, query)
+        {
+            plan.dependent = Some(target);
+            plan.disabled = false;
+            return Some(plan);
+        }
         if scans.indexscan && scans.indexonlyscan && plan.use_ordered_key(query) {
             return Some(plan);
         }
@@ -482,6 +508,20 @@ impl<'a> Plan<'a> {
                 return Some(plan);
             }
         }
+        if scans.indexscan
+            && scans.indexonlyscan
+            && query.window.is_none()
+            && let Some(scan) = gist::expression::Scan::resolve(table, query, count_rows)
+        {
+            if let [(Key::Expression(e), false)] = query.order.as_slice() {
+                plan.spatial_order = Some(e);
+            }
+            plan.circle = Some(scan);
+            plan.covering = true;
+            plan.disabled = false;
+            plan.conditions = std::mem::take(&mut plan.filters);
+            return Some(plan);
+        }
         if scans.indexscan && query.window.is_none() {
             if let [term] = plan.filters.as_slice() {
                 if let Some(probe) = regex::Probe::build(table, term) {
@@ -492,6 +532,14 @@ impl<'a> Plan<'a> {
             }
         }
         if scans.indexscan && plan.filters.len() <= 1 {
+            if !query.outer_parameters.is_empty()
+                && let Some(path) = lateral_spatial::path(query)
+            {
+                plan.spatial_order = Some(path.key);
+                plan.covering = scans.indexonlyscan && path.covering;
+                plan.disabled = false;
+                return Some(plan);
+            }
             if let Some(key) = query
                 .window
                 .as_ref()
@@ -513,11 +561,30 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        if scans.indexscan
+            && plan.filters.len() > 1
+            && table
+                .gist_indexes
+                .iter()
+                .any(|idx| !idx.additional.is_empty())
+        {
+            for (i, term) in plan.filters.iter().enumerate() {
+                if let Some(probe) = gist::Probe::resolve(table, term) {
+                    plan.conditions.push(plan.filters.remove(i));
+                    plan.spatial = Some(probe);
+                    plan.disabled = false;
+                    return Some(plan);
+                }
+            }
+        }
         if scans.indexscan || scans.bitmapscan {
             if let [term] = plan.filters.as_slice() {
-                if let Some(scan) =
-                    gist::range::Scan::resolve(table, term, scans.indexscan && scans.indexonlyscan)
-                {
+                if let Some(scan) = gist::range::Scan::resolve(
+                    table,
+                    term,
+                    scans.indexscan && scans.indexonlyscan,
+                    query,
+                ) {
                     plan.range = Some(scan);
                     plan.disabled = false;
                     plan.bitmap = !scans.indexscan;
@@ -528,7 +595,7 @@ impl<'a> Plan<'a> {
                     if scans.seqscan && probe.single_region_leaf(table) {
                         return Some(plan);
                     }
-                    if !scans.indexscan && !probe.partitioned() {
+                    if !scans.indexscan && !probe.partitioned() && !probe.point_bitmap(table) {
                         return Some(plan);
                     }
                     if let Some(column) = probe.network_column() {
@@ -554,11 +621,12 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        if scans.bitmapscan && !scans.indexscan {
+        if scans.bitmapscan {
             if let Some(pair) = query
                 .filter
                 .as_ref()
                 .and_then(|filter| bitmap::Pair::build(table, filter))
+                .filter(|pair| !scans.indexscan || pair.hash_union())
             {
                 plan.pair = Some(pair);
                 plan.disabled = false;
@@ -723,6 +791,16 @@ impl<'a> Plan<'a> {
                     true
                 }
             });
+            // A count must consume every candidate. When a hash bucket has
+            // multiple hits, group heap visits and preserve collision checks.
+            if count_rows
+                && scans.bitmapscan
+                && let Access::Hash(hash) = index.access
+                && let Scalar::Hash(value) = plan.bounds.0.0
+                && hash.matches(value).nth(1).is_some()
+            {
+                plan.bitmap = true;
+            }
             plan.covering = !plan.bitmap
                 && scans.indexonlyscan
                 && (matches!(index.access, Access::Primary)
@@ -741,7 +819,7 @@ impl<'a> Plan<'a> {
         self.ordered_unique
     }
     pub(super) fn ordered(&self) -> bool {
-        self.direction.is_some() || self.spatial_order.is_some()
+        self.direction.is_some() || self.spatial_order.is_some() || self.dependent.is_some()
     }
 
     pub(super) fn scan(
@@ -752,7 +830,14 @@ impl<'a> Plan<'a> {
     ) -> Result<()> {
         let rows = &self.table.rows;
         if rows.len()
-            > if self.count_rows || self.window || self.dependent_exists || self.spatial.is_some() {
+            > if self.count_rows
+                || self.window
+                || self.dependent_exists
+                || self.spatial.is_some()
+                || self.spatial_order.is_some()
+                || self.circle.is_some()
+                || self.dependent.is_some()
+            {
                 MAX_TABLE_ROWS
             } else {
                 MAX_ROWS
@@ -831,6 +916,7 @@ impl<'a> Plan<'a> {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
         let recheck = self.ordered_key.is_some()
+            || self.circle.is_some()
             || self.spatial.is_some()
             || self.range.is_some()
             || self.bitmap
@@ -852,6 +938,9 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(target) = &self.dependent {
+            return target.scan(self.table, parameters, context, &mut emit);
+        }
         if let Some(key) = self.ordered_key {
             let mut positions = ordered::ranges(self.table, key, &self.conditions)
                 .into_iter()
@@ -866,6 +955,9 @@ impl<'a> Plan<'a> {
                 }
             }
             return Ok(());
+        }
+        if let Some(scan) = &self.circle {
+            return scan.scan(self.table, &mut emit);
         }
         if let Some(probe) = &self.brin {
             return probe.scan(self.table, context, &mut emit);
@@ -889,6 +981,15 @@ impl<'a> Plan<'a> {
             return probe.scan(self.table, self.bitmap, &mut emit);
         }
         if let Some(condition) = self.rescan_key(parameters, context)? {
+            if let Some(key) = self.spatial_order {
+                let mut key = key.clone();
+                if let Kind::Binary(_, _, rhs) = &mut key.kind {
+                    rhs.kind = Kind::Literal(bind::evaluate(rhs, &[], parameters, context)?);
+                }
+                if let Some(probe) = gist::Probe::ordered(self.table, Some(&condition), &key) {
+                    return probe.key_scan(self.table, self.covering, &mut emit);
+                }
+            }
             if let Some(probe) = gist::Probe::resolve(self.table, &condition) {
                 if !(context.scans.seqscan && probe.single_region_leaf(self.table))
                     && (context.scans.indexscan || probe.partitioned())
@@ -1064,6 +1165,9 @@ impl<'a> Plan<'a> {
         query: &PreparedSelect<'_>,
         context: EvaluationContext,
     ) -> Result<Output> {
+        if let Some(scan) = &self.circle {
+            return scan.explain(query, self.table, self.name, true, self.count_rows);
+        }
         if self.window
             || self.count_rows
             || self.bitmap
@@ -1120,6 +1224,9 @@ impl<'a> Plan<'a> {
         query: &PreparedSelect<'_>,
         context: EvaluationContext,
     ) -> Result<Output> {
+        if let Some(scan) = &self.circle {
+            return scan.explain(query, self.table, self.name, false, self.count_rows);
+        }
         let context = context.with_relations(&query.relations);
         let mut lines = Vec::new();
         let mut depth = 0;

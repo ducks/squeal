@@ -169,7 +169,7 @@ impl Catalog {
         query: Select,
         aliases: Vec<String>,
         replace: bool,
-        security_invoker: bool,
+        options: crate::sql::parser::ViewOptions,
         context: BindingContext,
     ) -> Result<()> {
         if name.schema.is_none() && context.search_path == super::super::SearchPath::Empty {
@@ -213,7 +213,8 @@ impl Catalog {
             ));
         }
         let mut stored = view_query::StoredQuery::capture(query, self, context)?;
-        stored.security_invoker = security_invoker;
+        stored.security_invoker = options.security_invoker;
+        stored.check = options.check;
         stored.set_column_names(&aliases)?;
         let mut names = BTreeSet::new();
         for column in stored.columns() {
@@ -386,6 +387,12 @@ impl Catalog {
                 return Err(limit("invalid stored view name"));
             }
             let query = view_query::StoredQuery::decode(definition.as_bytes())?;
+            if query.check.is_some() && query.insert_target(self)?.is_none() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "WITH CHECK OPTION requires an unfiltered view of one complete table",
+                ));
+            }
             let mut names = BTreeSet::new();
             if query.columns().is_empty() || query.columns().len() > MAX_COLUMNS {
                 return Err(limit("invalid stored view column count"));

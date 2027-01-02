@@ -9,6 +9,7 @@ mod login;
 mod maintenance;
 mod restore_stats;
 mod sql_prepare;
+mod temp_sequence;
 mod temporary;
 use super::notify;
 use super::parser::Statement;
@@ -356,6 +357,7 @@ struct Savepoint {
 
 type ReadLocks = std::collections::BTreeSet<(u32, Option<(u32, u16)>)>;
 struct Transaction {
+    isolation: parser::Isolation,
     reads: Option<ReadLocks>,
     identity: super::txid::Transaction,
     held: advisory::Held,
@@ -529,6 +531,19 @@ impl Session {
             }
         };
         tx.committed.available()?;
+        let identity = if call.operation == SequenceOperation::Last {
+            self.sequence_last
+        } else {
+            call.identity
+        };
+        if let Some(id) = identity
+            && tx
+                .temporary
+                .as_deref()
+                .is_some_and(|c| c.sequence(id).is_some())
+        {
+            return self.execute_local_sequence(call, id);
+        }
         call.validate(&tx.working)?;
         let value = if call.null {
             super::Value::Null
@@ -626,7 +641,7 @@ impl Session {
         if (named || sql.contains('.'))
             && !matches!(
                 statement,
-                Statement::Begin
+                Statement::Begin(..)
                     | Statement::Commit
                     | Statement::Rollback
                     | Statement::RollbackTo(_)
@@ -696,6 +711,9 @@ impl Session {
 
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         let mut context = self.settings.evaluation_context();
+        if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &self.ownership {
+            context.isolation = tx.isolation;
+        }
         context.backend_pid = self.endpoint.id;
         context.statement_deadline = self.statement_deadline;
         context.statement_timestamp = self.message_time.map(super::clock::MessageTime::micros);
@@ -1174,6 +1192,7 @@ impl Session {
         let working = committed.catalog.clone();
         self.settings.begin();
         self.ownership = Ownership::Implicit(Transaction {
+            isolation: parser::Isolation::default(),
             reads: None,
             identity: super::txid::Transaction::for_session(&self.random),
             held: Default::default(),
@@ -2114,26 +2133,39 @@ impl Session {
             if direct {
                 let idle = matches!(self.ownership, Ownership::Idle);
                 self.start_extended_command().await?;
-                let call = match &self.ownership {
-                    Ownership::Implicit(tx) | Ownership::Explicit(tx) => SequenceCall::prepare(
-                        select,
-                        &tx.working,
-                        self.evaluation_context().search_path,
-                    )?
-                    .ok_or_else(|| SqlError::new("XX000", "sequence call disappeared"))?,
-                    _ => unreachable!(),
+                let call = if let Some(call) = self.local_sequence_call(select)? {
+                    call
+                } else {
+                    match &self.ownership {
+                        Ownership::Implicit(tx) | Ownership::Explicit(tx) => SequenceCall::prepare(
+                            select,
+                            &tx.working,
+                            self.evaluation_context().search_path,
+                        )?
+                        .ok_or_else(|| SqlError::new("XX000", "sequence call disappeared"))?,
+                        _ => unreachable!(),
+                    }
                 };
-                let output = self.execute_sequence_call(&call)?;
+                let output = match self.execute_sequence_call(&call) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        *failure = Some(error);
+                        let mut result = Output::command("SELECT 0");
+                        result.is_query = true;
+                        result.columns = call.columns();
+                        return Ok((result, None));
+                    }
+                };
                 if idle {
                     self.sync().await?;
                 }
                 return Ok((output, None));
             }
         }
-        if matches!(statement, Statement::Begin | Statement::Serializable) {
+        if let Statement::Begin(mode, tag) = statement {
             if matches!(self.ownership, Ownership::Explicit(_)) {
                 return Ok((
-                    Output::command("BEGIN"),
+                    Output::command(tag),
                     self.settings.warning(SqlError::new(
                         "25001",
                         "there is already a transaction in progress",
@@ -2148,11 +2180,15 @@ impl Session {
             else {
                 unreachable!()
             };
-            if matches!(statement, Statement::Serializable) {
+            // The transaction owns the database lock until it ends. No other
+            // session can publish a newer committed snapshot during the block.
+            // Only serializable transactions need predicate read tracking.
+            tx.isolation = mode;
+            if mode == parser::Isolation::Serializable {
                 tx.reads = Some(Default::default())
             }
             self.ownership = Ownership::Explicit(tx);
-            return Ok((Output::command("BEGIN"), None));
+            return Ok((Output::command(tag), None));
         }
         if let Statement::Drop(names, _) | Statement::Truncate(names, _) = &statement {
             let command = if matches!(statement, Statement::Drop(..)) {
@@ -2197,7 +2233,19 @@ impl Session {
                 }
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             }
-            let result = if self.role_setting(&command).await? {
+            let result = if let super::settings::SettingsCommand::Show { name } = &command
+                && name == "transaction_isolation"
+            {
+                let mut output = command_result(
+                    name.clone(),
+                    super::Type::Text,
+                    Some(super::Value::Text(
+                        self.evaluation_context().isolation.name().into(),
+                    )),
+                );
+                output.tag = "SHOW".into();
+                (output, None)
+            } else if self.role_setting(&command).await? {
                 (
                     Output::command(
                         if matches!(command, super::settings::SettingsCommand::Reset { .. }) {
@@ -2254,6 +2302,7 @@ impl Session {
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
+                | Statement::DetachPartition(..)
                 | Statement::AttachPartition(..)
                 | Statement::AttachIndex(..)
                 | Statement::IndexColumn(..)

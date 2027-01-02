@@ -53,10 +53,11 @@ impl WriteQueries {
         inference: Option<&std::sync::Arc<inference::Context>>,
         binding: BindingContext,
         regclass_targets: &mut Vec<u32>,
+        conflict: bool,
     ) -> Result<Self> {
         let mut types = Vec::with_capacity(queries.len());
         for query in &mut queries {
-            if query.exists_keys.is_some() || query.array_probe {
+            if (query.exists_keys.is_some() && !conflict) || query.array_probe {
                 return Err(SqlError::new(
                     "0A000",
                     "EXISTS and correlated ARRAY subqueries in mutations are not supported",
@@ -75,6 +76,36 @@ impl WriteQueries {
             }
             let plan =
                 prepare_select_bound(syntax, catalog, initial.unwrap_or_default(), None, binding)?;
+            if let Some(count) = query.exists_keys {
+                if count != 1
+                    || !matches!(
+                        query.sources.as_slice(),
+                        [crate::sql::parser::Source::Table(..)]
+                    )
+                    || query.distinct
+                    || !query.order.is_empty()
+                    || !query.memberships.is_empty()
+                    || !plan.aggregates.is_empty()
+                    || plan.window.is_some()
+                    || plan.projections.is_empty()
+                    || !matches!(plan.projections.last().unwrap().kind, Kind::Column(_))
+                    || plan.filter.as_ref().is_some_and(bind::volatile)
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "conflict EXISTS requires a simple equality probe",
+                    ));
+                }
+                // Bind the complete SELECT for errors. Only the correlation
+                // column is evaluated when the mutation reads membership.
+                let Some(crate::sql::parser::Item::Expr(key, _)) = query.items.pop() else {
+                    return Err(SqlError::new("0A000", "missing conflict correlation key"));
+                };
+                query.items = vec![crate::sql::parser::Item::Expr(key, None)];
+                query.exists_keys = None;
+                types.push(vec![plan.projections.last().unwrap().ty]);
+                continue;
+            }
             // The outer expression validates width and reports its own position.
             types.push(plan.projections.iter().map(|p| p.ty).collect());
         }
@@ -108,10 +139,102 @@ impl WriteQueries {
 }
 
 impl Mutation {
-    pub(super) fn conflict_filter(&self) -> Result<Option<String>> {
+    pub(super) fn conflict_subplan(
+        &self,
+        catalog: &Catalog,
+        alias: &str,
+        context: EvaluationContext,
+    ) -> Result<Option<Vec<String>>> {
+        let Some(Bound {
+            kind: Kind::Exists(0, probes),
+            ..
+        }) = &self.filter
+        else {
+            return Ok(None);
+        };
+        let [
+            Bound {
+                kind: Kind::Column(outer),
+                ..
+            },
+        ] = probes.as_slice()
+        else {
+            return Err(explain::unsupported());
+        };
+        let query = &self.queries.queries[0];
+        let [Source::Table(relation, inner_alias)] = query.sources.as_slice() else {
+            return Err(explain::unsupported());
+        };
+        let plans = self.queries.plans(catalog, &self.parameter_types)?;
+        let [
+            Bound {
+                kind: Kind::Column(col),
+                ty,
+                ..
+            },
+        ] = plans[0].projections.as_slice()
+        else {
+            return Err(explain::unsupported());
+        };
+        if query.filter.is_some() || !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8) {
+            return Err(explain::unsupported());
+        }
+        let source = table(catalog, relation)?;
+        let key = source.columns.get(*col).ok_or_else(explain::unsupported)?;
+        let (q, i) = if *outer >= self.target_len {
+            ("excluded", *outer - self.target_len)
+        } else {
+            (alias, *outer)
+        };
+        let field = self.schema.get(i).ok_or_else(explain::unsupported)?;
+        let condition = format!(
+            "({} = {}.{})",
+            regclass::quote(&key.name),
+            regclass::quote(q),
+            regclass::quote(&field.name)
+        );
+        let mut label = regclass::quote(&relation.name);
+        if let Some(name) = inner_alias {
+            label.push(' ');
+            label.push_str(&regclass::quote(name));
+        }
+        let mut lines = vec!["  SubPlan 1".into()];
+        let path = conflict_probe_index(source, *col, catalog);
+        if let Some(index) = path {
+            if !(context.scans.indexscan && context.scans.indexonlyscan) {
+                return Err(explain::unsupported());
+            }
+            lines.push(format!(
+                "    ->  Index Only Scan using {} on {label}",
+                regclass::quote(index)
+            ));
+            lines.push(format!("          Index Cond: {condition}"));
+        } else {
+            lines.push(format!("    ->  Seq Scan on {label}"));
+            lines.push(format!("          Filter: {condition}"));
+        }
+        Ok(Some(lines))
+    }
+    pub(super) fn conflict_filter(&self, alias: &str) -> Result<Option<String>> {
         let Some(filter) = &self.filter else {
             return Ok(None);
         };
+        if let Kind::Is(inner, None, negate) = &filter.kind
+            && let Kind::Row(fields) = &inner.kind
+            && fields.len() == self.target_len
+        {
+            for (name, start) in [(alias, 0), ("excluded", self.target_len)] {
+                if inner.label == name
+                    && fields
+                        .iter()
+                        .enumerate()
+                        .all(|(i, f)| matches!(f.kind,Kind::Column(slot) if slot == i+start))
+                {
+                    let op = if *negate { "IS NOT NULL" } else { "IS NULL" };
+                    return Ok(Some(format!("({}.* {op})", regclass::quote(name))));
+                }
+            }
+        }
         let Kind::Binary(op, left, right) = &filter.kind else {
             return Err(explain::unsupported());
         };
@@ -126,7 +249,7 @@ impl Mutation {
                     let (qualifier, i) = if *slot >= self.target_len {
                         ("excluded", *slot - self.target_len)
                     } else {
-                        (self.target.name.as_str(), *slot)
+                        (alias, *slot)
                     };
                     let column = self.schema.get(i).ok_or_else(explain::unsupported)?;
                     format!(
@@ -242,6 +365,7 @@ impl Mutation {
             inference.as_ref(),
             binding,
             &mut regclass_targets,
+            conflict,
         )?;
         let mut binding = BindingContext {
             membership_types: &nested.types,
@@ -639,7 +763,7 @@ impl Mutation {
             for value in row {
                 retained = write::budget(retained, value.bytes())?;
             }
-            let append = self.from.is_some() && replacement.is_some();
+            let append = (self.from.is_some() || only.is_some()) && replacement.is_some();
             let tid = if let Some(new) = &replacement {
                 let tid = layout.replacement(
                     locations[position],
@@ -665,7 +789,7 @@ impl Mutation {
                 rows.push(stored);
             }
         }
-        // Unchanged heap tuples precede replacement tuples in UPDATE FROM scans.
+        // UPDATE FROM and ON CONFLICT scans encounter replacement tuples last.
         rows.append(&mut updated);
         drop(keys);
         let deleting = self.assignments.is_none();
@@ -761,4 +885,35 @@ impl Table {
         }
         Ok(())
     }
+}
+
+// Prefer the newest equally applicable bootstrap-cost B-tree path.
+fn conflict_probe_index<'a>(source: &'a Table, col: usize, catalog: &Catalog) -> Option<&'a str> {
+    let primary = source
+        .primary_key
+        .iter()
+        .filter(|p| p.columns.first() == Some(&col))
+        .map(|p| p.name.as_str());
+    let unique = source
+        .unique_indexes
+        .iter()
+        .filter(|k| {
+            k.predicate.is_none()
+                && k.constraint != Some(table_key::Kind::Exclusion)
+                && k.attributes().first() == Some(&(col + 1))
+        })
+        .map(|k| k.name.as_str());
+    let ordered = source
+        .ordered_indexes
+        .iter()
+        .filter(|k| {
+            k.predicate.is_none()
+                && k.columns.first() == Some(&col)
+                && !k.order.as_deref().is_some_and(|o| o[0].lower)
+        })
+        .map(|k| k.name.as_ref());
+    primary
+        .chain(unique)
+        .chain(ordered)
+        .max_by_key(|name| catalog.relation_oids.get(*name).copied())
 }

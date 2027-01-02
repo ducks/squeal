@@ -1,0 +1,15 @@
+what = "Parse and persist LOCAL and CASCADED view check options."
+why = "A check option on a direct view with no filter permits every otherwise valid row."
+how = "Record the option in the stored view and validate the identity projection on creation and recovery."
+backup = "Reject unsupported filters and nested views before publishing metadata."
+[context]
+id = "826-view-check-option"
+status = "complete"
+branch = "feat/view-check-option-826"
+depends_on = ["825-view-insert"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/view.c"]
+acceptance = ["Compare check option forms with conflict updates, replacement and recovery.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/view_check_option.py","make lint"]
+evidence = ["docs/VIEW-CHECK-OPTION.md"]

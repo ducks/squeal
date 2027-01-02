@@ -1,0 +1,15 @@
+what = "Support paired GiST circle expressions and exact points."
+why = "Lossy keys require rechecking through a returnable attribute in covering plans."
+how = "Represent circle(point_column, radius) metadata and derive rectangles from exact point keys."
+backup = "Reject unsupported expression shapes and lossy distance index-only execution."
+[context]
+id = "807-gist-circle"
+status = "complete"
+branch = "feat/gist-circle-807"
+depends_on = ["806-gist-multi"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql"]
+acceptance = ["Compare circle expression EXPLAIN, results and restart.","Rerun unchanged gist."]
+validation = ["python3 tests/gist_circle.py","make lint"]
+evidence = ["docs/GIST-CIRCLE.md"]

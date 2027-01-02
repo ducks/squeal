@@ -108,8 +108,7 @@ impl Session {
                 | crate::sql::parser::Administration::RenameRole(..),
                 _,
             ) => true,
-            Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
-            | Analyze(_) => true,
+            Setting(_) | Begin(..) | Savepoint(_) | Release(_) | RollbackTo(_) | Analyze(_) => true,
             Call(name, args, _) => {
                 name.public_visible()
                     && args
@@ -291,6 +290,20 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
+            CreateSequence(name, _) if name.schema.as_deref() == Some("pg_temp") => {
+                name.schema = None;
+                return Ok(true);
+            }
+            DropSequence(name)
+                if name.schema.as_deref() == Some("pg_temp")
+                    || name.schema.is_none()
+                        && self
+                            .local_catalog()
+                            .is_some_and(|c| c.has_temp_relation(&name.name)) =>
+            {
+                name.schema = None;
+                return Ok(true);
+            }
             Drop(names, _) | Truncate(names, _) => {
                 for name in names {
                     sources.table(self, name);
@@ -350,9 +363,14 @@ impl Session {
             }
             Administration(crate::sql::parser::Administration::RoleCommand(command), _) => {
                 use crate::sql::parser::RoleCommand;
+                if let RoleCommand::AddColumn(name, ..) = command.as_mut()
+                    && self.is_temporary(name)
+                {
+                    name.schema = None;
+                    return Ok(true);
+                }
                 if matches!(command.as_ref(), RoleCommand::RenameTable(name, ..)
-                | RoleCommand::RenameColumn(name, ..)
-                | RoleCommand::AddColumn(name, ..) if self.is_temporary(name))
+                | RoleCommand::RenameColumn(name, ..) if self.is_temporary(name))
                 {
                     return Err(unsupported());
                 }
@@ -389,7 +407,11 @@ impl Session {
             AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
                 sources.table(self, name)
             }
-            ColumnStorage(name, ..) | StorageOptions(name, ..) if self.is_temporary(name) => {
+            ChangeColumn(name, _, None, _, None)
+            | ColumnStorage(name, ..)
+            | StorageOptions(name, ..)
+                if self.is_temporary(name) =>
+            {
                 name.schema = None;
                 return Ok(true);
             }
@@ -553,6 +575,7 @@ impl Session {
         let allocating = matches!(
             statement,
             Statement::Create(..)
+                | Statement::CreateSequence(..)
                 | Statement::CreateView(..)
                 | Statement::AddKey(..)
                 | Statement::AddPrimaryKey(..)

@@ -1,0 +1,15 @@
+what = "Support upper(text) in unique index keys and conflict inference."
+why = "Distinct lower and upper expressions on one column must be matched independently."
+how = "Compile upper expressions into the unique key extractor and require matching inference terms and operator classes."
+backup = "Reject unsupported input types and expression shapes."
+[context]
+id = "824-upper-index"
+status = "complete"
+branch = "feat/upper-index-824"
+depends_on = ["795-coalesce-arbiter","779-conflict-lower"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/optimizer/util/plancat.c"]
+acceptance = ["Check repeated expression columns, deparse, key enforcement, collation matching and restart."]
+validation = ["python3 tests/unique_pattern.py","make lint"]
+evidence = ["docs/UPPER-INDEX.md"]

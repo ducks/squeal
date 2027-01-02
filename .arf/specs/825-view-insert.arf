@@ -1,0 +1,15 @@
+what = "Route literal INSERT statements through direct unfiltered table views."
+why = "Simple views can expose base-table conflict arbiters and support writes."
+how = "Verify every output projects the matching column of a single table, resolve its current name and preserve view qualifiers."
+backup = "Reject complex views, switched roles, prepared view writes and system-column returns."
+[context]
+id = "825-view-insert"
+status = "complete"
+branch = "feat/view-insert-825"
+depends_on = ["800-integer-implication"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/rewrite/rewriteHandler.c"]
+acceptance = ["Compare INSERT, ON CONFLICT, target aliases, RETURNING, EXPLAIN and recovery against PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/view_insert.py","make lint"]
+evidence = ["docs/VIEW-INSERT.md"]

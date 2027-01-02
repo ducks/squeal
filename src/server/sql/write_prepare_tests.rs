@@ -533,7 +533,7 @@ fn utility_description_has_no_catalog_or_transaction_side_effects() {
         assert!(control.describe().is_empty());
         assert!(matches!(
             control.into_statement(),
-            Statement::Begin | Statement::Commit | Statement::Rollback
+            Statement::Begin(..) | Statement::Commit | Statement::Rollback
         ));
     }
 }

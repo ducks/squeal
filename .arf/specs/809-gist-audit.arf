@@ -1,0 +1,15 @@
+what = "Audit standalone GiST regression dependencies."
+why = "The GiST regression creates its own fixtures so prior scheduled tests are unnecessary."
+how = "Run gist alone on fresh PostgreSQL and Squeal instances through the pinned harness and classify it as standalone."
+backup = "Do not count mismatched, missing, skipped or reference-only results."
+[context]
+id = "809-gist-audit"
+status = "complete"
+branch = "feat/gist-audit-809"
+depends_on = ["803-gist-options","804-drop-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql","src/test/regress/expected/gist.out"]
+acceptance = ["Run gist alone with Postgres and Squeal.","Verify the harness records all executed commands and an exact Squeal pass."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/GIST-AUDIT.md"]

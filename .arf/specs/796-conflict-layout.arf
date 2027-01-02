@@ -1,0 +1,15 @@
+what = "Bind conflict record expressions against the logical INSERT target layout."
+why = "Reordered partition leaves store columns in a different order from the target and EXCLUDED records."
+how = "Pass the logical order to conflict expression binding when routing to a leaf."
+backup = "Keep ordinary and direct-leaf writes in their declared order."
+[context]
+id = "796-conflict-layout"
+status = "complete"
+branch = "feat/conflict-layout-796"
+depends_on = ["795-coalesce-arbiter","820-row-expansion"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/executor/execPartition.c"]
+acceptance = ["Compare parent versus direct leaf records, dropped fields, row assignments and filtered updates after restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/conflict_layout.py","make lint"]
+evidence = ["docs/CONFLICT-LAYOUT.md"]

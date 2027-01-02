@@ -5,7 +5,10 @@ use crate::sql::discovery::Kind::{Box as BoxType, Circle, Point, Polygon};
 use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
+mod distance_queue;
 mod exclusion;
+pub(super) mod expression;
+mod multi;
 mod nearest;
 mod network;
 mod options;
@@ -21,8 +24,14 @@ type Rect = [[f64; 2]; 2];
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) additional: Vec<usize>,
+    #[serde(skip)]
+    other: OnceLock<Arc<Vec<Definition>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) range_offset: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) circle_radius: Option<crate::sql::float8::Float8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) include: Vec<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -44,6 +53,8 @@ pub(super) struct Definition {
     text: OnceLock<Arc<Vec<usize>>>,
     #[serde(skip)]
     network: OnceLock<Arc<network::Network>>,
+    #[serde(skip)]
+    numeric: OnceLock<Arc<range::Numeric>>,
 }
 
 enum Payload {
@@ -150,7 +161,9 @@ impl Tree {
                 .then(a[0][1].total_cmp(&b[0][1]))
                 .then(x.cmp(y))
         };
-        if buffered {
+        if table.columns[column].ty == POINT && !buffered {
+            entries.sort_by_cached_key(|(r, slot)| (distance_queue::morton(r[0]), *slot));
+        } else if buffered {
             // Presort batches of leaf entries and merge the ordered runs.
             for batch in entries.chunks_mut(fanout * fanout) {
                 batch.sort_unstable_by(compare);
@@ -225,17 +238,24 @@ impl Definition {
         partitioned: bool,
         range_offset: Option<i32>,
         fillfactor: Option<u8>,
-        options: Vec<(String, String)>,
+        (keys, options): (usize, Vec<(String, String)>),
     ) -> Result<Self> {
         let (&column, include) = columns
             .split_first()
             .ok_or_else(|| limit("missing spatial key"))?;
         let mut index = Self {
             buffering: None,
+            other: OnceLock::new(),
+            additional: if keys > 1 { include.to_vec() } else { vec![] },
             name,
             column,
             range_offset,
-            include: include.to_vec(),
+            circle_radius: None,
+            include: if keys > 1 {
+                Vec::new()
+            } else {
+                include.to_vec()
+            },
             exclusion: false,
             overlap: None,
             tree: OnceLock::new(),
@@ -244,6 +264,7 @@ impl Definition {
             space: OnceLock::new(),
             text: OnceLock::new(),
             network: OnceLock::new(),
+            numeric: OnceLock::new(),
         };
         index.apply_options(options)?;
         index.validate(table)?;
@@ -251,6 +272,18 @@ impl Definition {
     }
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
+        if let Some(r) = self.circle_radius
+            && (!r.get().is_finite()
+                || r.get() < 0.
+                || self.partitioned
+                || self.exclusion
+                || !self.additional.is_empty()
+                || !self.include.is_empty()
+                || self.range_offset.is_some()
+                || table.columns.get(self.column).is_none_or(|c| c.ty != POINT))
+        {
+            return Err(limit("invalid circle expression index"));
+        }
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid GiST index name"));
         }
@@ -264,6 +297,25 @@ impl Definition {
             return Err(limit("invalid spatial index options"));
         }
         self.validate_exclusion(table)?;
+        self.validate_extra(table)?;
+        if !self.partitioned
+            && table
+                .columns
+                .get(self.column)
+                .is_some_and(|c| c.ty == range::NUMERIC)
+        {
+            if !self.include.is_empty() || self.range_offset.is_some() || self.exclusion {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported numeric GiST definition",
+                ));
+            }
+            if self.numeric.get().is_none() {
+                let keys = range::Numeric::build(table, self.column)?;
+                self.numeric.get_or_init(|| Arc::new(keys));
+            }
+            return Ok(());
+        }
         if let Some(offset) = self.range_offset {
             if !self.partitioned
                 || offset < 0
@@ -339,14 +391,22 @@ impl Definition {
 
     pub(super) fn invalidate(&mut self) {
         self.tree.take();
+        self.other.take();
         self.space.take();
         self.text.take();
         self.network.take();
+        self.numeric.take();
     }
 
     pub(super) fn bytes(&self, rows: usize) -> usize {
+        if let Some(keys) = self.numeric.get() {
+            return std::mem::size_of::<Self>() + self.name.len() + keys.bytes;
+        }
         if self.network.get().is_some() {
-            return std::mem::size_of::<Self>() + self.name.len() + rows * 192;
+            return self.extra_bytes(rows)
+                + std::mem::size_of::<Self>()
+                + self.name.len()
+                + rows * 192;
         }
         if self.partitioned {
             return std::mem::size_of::<Self>()
@@ -355,7 +415,8 @@ impl Definition {
                 + self.include.len()
                     * (std::mem::size_of::<usize>() + rows * std::mem::size_of::<Payload>());
         }
-        let mut bytes = std::mem::size_of::<Self>()
+        let mut bytes = self.extra_bytes(rows)
+            + std::mem::size_of::<Self>()
             + self.name.len()
             + std::mem::size_of::<Tree>()
             + rows * std::mem::size_of::<usize>();
@@ -465,7 +526,11 @@ impl<'a> Probe<'a> {
             && matches!(op.as_str(), "<<" | "<<=")
             && matches!(key, Value::Inet(_))
         {
-            let index = table.gist_indexes.iter().find(|i| i.column == *column)?;
+            let index = table
+                .gist_indexes
+                .iter()
+                .flat_map(Definition::keys)
+                .find(|i| i.column == *column)?;
             return Some(Self {
                 index,
                 key,
@@ -491,9 +556,14 @@ impl<'a> Probe<'a> {
                     | "@>"
             )
         {
-            let index = table.gist_indexes.iter().find(|i| {
-                (i.partitioned || matches!(op.as_str(), "<@" | "&&" | "@>")) && i.column == *column
-            })?;
+            let index = table
+                .gist_indexes
+                .iter()
+                .flat_map(Definition::keys)
+                .find(|i| {
+                    (i.partitioned || matches!(op.as_str(), "<@" | "&&" | "@>"))
+                        && i.column == *column
+                })?;
             return Some(Self {
                 index,
                 key,
@@ -522,6 +592,7 @@ impl<'a> Probe<'a> {
         let index = table
             .gist_indexes
             .iter()
+            .flat_map(Definition::keys)
             .find(|idx| idx.column == *column)?;
         Some(Self {
             index,
@@ -546,9 +617,18 @@ impl<'a> Probe<'a> {
         if op != "<->" {
             return None;
         }
-        let index = table.gist_indexes.iter().find(|i| {
-            i.column == *column && (i.partitioned || matches!(left.ty, POINT | spatial::BOX))
-        })?;
+        let index = table
+            .gist_indexes
+            .iter()
+            .flat_map(Definition::keys)
+            .find(|i| {
+                i.column == *column
+                    && (i.partitioned
+                        || matches!(
+                            left.ty,
+                            POINT | spatial::BOX | Type::Scalar(Circle | Polygon)
+                        ))
+            })?;
         let mut probe = if let Some(condition) = condition {
             let p = Self::resolve(table, condition)?;
             if p.index.column != *column {
@@ -586,6 +666,12 @@ impl<'a> Probe<'a> {
             ..condition.clone()
         })
     }
+    pub(super) fn point_bitmap(&self, table: &Table) -> bool {
+        table.columns[self.index.column].ty == POINT
+            && self.op == "<@"
+            && matches!(self.key, Value::Scalar(BoxType, _))
+    }
+
     pub(super) fn name(&self) -> &str {
         &self.index.name
     }
@@ -625,6 +711,25 @@ impl<'a> Probe<'a> {
             _ => return Err(limit("invalid GiST scan key")),
         };
         let tree = self.index.tree(table)?;
+        if bitmap && self.point_bitmap(table) {
+            // Leaf envelopes can yield false positives. The executor checks
+            // containment against the original heap row before sorting.
+            let mut candidates = vec![0u64; table.rows.len().div_ceil(64)];
+            tree.walk(tree.levels.len() - 1, 0, &query, &mut |slot| {
+                candidates[slot / 64] |= 1u64 << (slot % 64);
+                Ok(true)
+            })?;
+            for (word, mut bits) in candidates.into_iter().enumerate() {
+                while bits != 0 {
+                    let slot = word * 64 + bits.trailing_zeros() as usize;
+                    if !emit(&table.rows[slot])? {
+                        return Ok(());
+                    }
+                    bits &= bits - 1;
+                }
+            }
+            return Ok(());
+        }
         tree.walk(tree.levels.len() - 1, 0, &query, &mut |pos| {
             if self.covers(table) {
                 let row =

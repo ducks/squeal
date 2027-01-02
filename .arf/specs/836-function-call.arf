@@ -1,0 +1,15 @@
+what = "Recover the session after unsupported frontend FunctionCall requests."
+why = "The psql large object client loses its connection when a function invocation is unsupported."
+how = "Consume bounded function call frames and return a statement error and ReadyForQuery with transaction status."
+backup = "Keep function invocation and large object storage explicitly unsupported."
+[context]
+id = "836-function-call"
+status = "complete"
+branch = "feat/function-call-836"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/backend/tcop/fastpath.c"]
+acceptance = ["Test recovery, explicit transaction failure, savepoint rollback and invalid messages."]
+validation = ["python3 tests/function_call.py","make lint"]
+evidence = ["docs/FUNCTION-CALL.md"]

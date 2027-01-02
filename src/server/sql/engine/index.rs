@@ -101,12 +101,24 @@ impl Catalog {
                 {
                     "expr"
                 }
+                IndexKind::Unique { concat_keys, .. }
+                    if concat_keys.iter().any(|(key, _, _)| *key == position) =>
+                {
+                    if concat_keys.iter().any(|(key, _, form)| {
+                        *key == position && *form == crate::sql::parser::ConcatForm::Function
+                    }) {
+                        "textcat"
+                    } else {
+                        "expr"
+                    }
+                }
                 IndexKind::Unique { coalesce_keys, .. }
                     if coalesce_keys.iter().any(|(key, _)| *key == position) =>
                 {
                     "coalesce"
                 }
                 IndexKind::Unique { lower_keys, .. } if lower_keys.contains(&position) => "lower",
+                IndexKind::Unique { upper_keys, .. } if upper_keys.contains(&position) => "upper",
                 IndexKind::Unique { md5_keys, .. } if md5_keys.contains(&position) => "md5",
                 _ => column.as_str(),
             };
@@ -272,6 +284,22 @@ fn create_one(
     require_writable(&RelationName::new(None, name.clone()))?;
     let target = table(catalog, &relation)?;
     target.reject_virtual()?;
+    let mut columns = columns;
+    let circle = if let IndexKind::Gist(n, _, Some(expr)) = &kind {
+        if *n != 2 {
+            return Err(SqlError::new(
+                "0A000",
+                "circle expression requires two GiST keys",
+            ));
+        }
+        columns.remove(0);
+        let key = bind::bind_with_context(expr, &target.columns, context.into())?;
+        Some(gist::expression::circle(&key).ok_or_else(|| {
+            SqlError::new("0A000", "expected circle(point column, constant radius)")
+        })?)
+    } else {
+        None
+    };
     let range_key = if let IndexKind::SpGist(_, Some(expression)) = &kind {
         let key = bind::bind_with_context(expression, &target.columns, context.into())?;
         Some(gist::range::expression(&key).ok_or_else(|| {
@@ -357,7 +385,13 @@ fn create_one(
         .expect("resolved table");
     match kind {
         IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist(..) | IndexKind::SpGist(..) => {
-            owner.gist_indexes.push(gist::Definition::build(
+            if circle.is_some_and(|(i, _)| columns.as_slice() != [i]) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "circle expression requires the same point as second key",
+                ));
+            }
+            let mut idx = gist::Definition::build(
                 name,
                 &columns,
                 target,
@@ -368,12 +402,16 @@ fn create_one(
                 } else {
                     None
                 },
-                if let IndexKind::Gist(options) = kind {
-                    options
+                if let IndexKind::Gist(keys, options, _) = kind {
+                    (keys - usize::from(circle.is_some()), options)
+                } else if matches!(kind, IndexKind::InetGist) {
+                    (columns.len(), vec![])
                 } else {
-                    Vec::new()
+                    (1, Vec::new())
                 },
-            )?)
+            )?;
+            idx.circle_radius = circle.map(|(_, r)| r);
+            owner.gist_indexes.push(idx)
         }
         IndexKind::Brin(pages, _, Some(sql)) => {
             owner.brin_indexes.push(brin::Definition::expression(
@@ -396,6 +434,7 @@ fn create_one(
                 &columns,
                 target,
                 catalog.enum_types().scalar_gin.as_ref(),
+                context.scans.maintenance_work_mem_kb,
             )?;
             if !options.is_empty() {
                 index.set_options(target, options)?;
@@ -411,29 +450,54 @@ fn create_one(
                 gin_array::resolve(catalog, &class, target.columns[columns[0]].ty)?;
             }
             owner.gin_indexes.push(gin_array::Definition::hash(
-                name, &columns, target, predicate, fillfactor,
+                name,
+                &columns,
+                target,
+                predicate,
+                fillfactor,
+                context.scans.maintenance_work_mem_kb,
             )?);
         }
         IndexKind::Unique {
+            order,
             dedup,
             only: _,
             include,
             classes,
             c_collation,
             lower_keys,
+            upper_keys,
             md5_keys,
             numeric_keys,
             date_keys,
+            concat_keys,
             coalesce_keys,
             nulls_not_distinct,
             predicate,
         } => {
+            let concat_keys = concat_keys
+                .into_iter()
+                .map(|(position, right, form)| {
+                    let slot = target
+                        .columns
+                        .iter()
+                        .position(|col| col.name == right)
+                        .ok_or_else(|| {
+                            SqlError::new("42703", format!("column \"{right}\" does not exist"))
+                        })?;
+                    Ok((position, slot, form))
+                })
+                .collect::<Result<Vec<_>>>()?;
             let mut pattern_keys = Vec::new();
             for class in classes {
                 let position = class.position;
                 let ty = if columns[position] == target.columns.len() {
                     Type::Int4
-                } else if lower_keys.contains(&position) || md5_keys.contains(&position) {
+                } else if lower_keys.contains(&position)
+                    || concat_keys.iter().any(|(i, _, _)| *i == position)
+                    || upper_keys.contains(&position)
+                    || md5_keys.contains(&position)
+                {
                     Type::Text
                 } else if date_keys.contains(&position) {
                     Type::Date
@@ -456,12 +520,17 @@ fn create_one(
             let mut columns = columns;
             let payload = columns.split_off(columns.len() - include);
             let definition = Definition {
+                order: order
+                    .iter()
+                    .any(|o| o.descending || o.nulls_first)
+                    .then(|| order.into_boxed_slice()),
                 dedup,
                 name,
                 columns,
                 include: payload,
                 constraint: None,
                 nulls_not_distinct,
+                concat_keys: (!concat_keys.is_empty()).then(|| concat_keys.into_boxed_slice()),
                 coalesce_keys: (!coalesce_keys.is_empty())
                     .then(|| coalesce_keys.into_boxed_slice()),
                 numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
@@ -470,6 +539,7 @@ fn create_one(
                 c_collation: (!c_collation.is_empty()).then(|| c_collation.into_boxed_slice()),
                 pattern_keys: (!pattern_keys.is_empty()).then(|| pattern_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
+                upper_keys: (!upper_keys.is_empty()).then(|| upper_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
             };
             definition
@@ -615,6 +685,18 @@ pub(super) fn drop(
 }
 
 impl Table {
+    pub(super) fn index_order(&self, name: &str) -> Option<&[crate::sql::parser::IndexOrder]> {
+        self.ordered_indexes
+            .iter()
+            .find(|i| i.name.as_ref() == name)
+            .and_then(|i| i.order.as_deref())
+            .or_else(|| {
+                self.unique_indexes
+                    .iter()
+                    .find(|i| i.name == name)
+                    .and_then(|i| i.order.as_deref())
+            })
+    }
     pub(super) fn index_names(&self) -> impl Iterator<Item = &str> {
         self.primary_key
             .iter()
@@ -637,6 +719,8 @@ impl Table {
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) order: Option<Box<[crate::sql::parser::IndexOrder]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) dedup: Option<Box<crate::sql::parser::BtreeDedup>>,
     pub(super) name: String,
     pub(super) columns: Vec<usize>,
@@ -654,11 +738,15 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lower_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) upper_keys: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) md5_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) date_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) numeric_keys: Option<Box<[(usize, crate::sql::parser::NumericKey)]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) concat_keys: Option<Box<[(usize, usize, crate::sql::parser::ConcatForm)]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) coalesce_keys: Option<Box<[(usize, i32)]>>,
 }
@@ -702,9 +790,14 @@ impl Definition {
     }
     pub(super) fn attributes(&self) -> Vec<usize> {
         let mut attributes: Vec<_> = self.columns.iter().map(|c| c + 1).collect();
-        for keys in [&self.lower_keys, &self.md5_keys, &self.date_keys]
-            .into_iter()
-            .flatten()
+        for keys in [
+            &self.lower_keys,
+            &self.upper_keys,
+            &self.md5_keys,
+            &self.date_keys,
+        ]
+        .into_iter()
+        .flatten()
         {
             for &position in keys.iter() {
                 attributes[position] = 0;
@@ -712,6 +805,11 @@ impl Definition {
         }
         if let Some(keys) = &self.numeric_keys {
             for &(position, _) in keys.iter() {
+                attributes[position] = 0;
+            }
+        }
+        if let Some(keys) = &self.concat_keys {
+            for &(position, _, _) in keys.iter() {
                 attributes[position] = 0;
             }
         }
@@ -742,9 +840,11 @@ impl Definition {
             && self.columns.iter().all(|k| key.contains(k))
             && self.predicate.is_none()
             && self.lower_keys.is_none()
+            && self.upper_keys.is_none()
             && self.md5_keys.is_none()
             && self.date_keys.is_none()
             && self.numeric_keys.is_none()
+            && self.concat_keys.is_none()
             && self.coalesce_keys.is_none()
     }
 
@@ -754,12 +854,14 @@ impl Definition {
                 .dedup
                 .as_deref()
                 .map_or(0, |d| std::mem::size_of_val(d) + d.value.len())
+            + self.order.as_deref().map_or(0, std::mem::size_of_val)
             + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
             + 64
             + [
                 self.c_collation.as_deref(),
                 self.pattern_keys.as_deref(),
                 self.lower_keys.as_deref(),
+                self.upper_keys.as_deref(),
                 self.md5_keys.as_deref(),
                 self.date_keys.as_deref(),
             ]
@@ -767,6 +869,10 @@ impl Definition {
             .flatten()
             .map(|keys| std::mem::size_of_val(keys) + 16)
             .sum::<usize>()
+            + self
+                .concat_keys
+                .as_deref()
+                .map_or(0, |keys| std::mem::size_of_val(keys) + 16)
             + self
                 .coalesce_keys
                 .as_deref()
@@ -782,6 +888,11 @@ impl Definition {
         &self,
         table: &Table,
     ) -> Result<(index_predicate::Predicate, primary_key::Keys)> {
+        if self.order.as_ref().is_some_and(|keys| {
+            keys.len() != self.columns.len() || keys.iter().any(|o| o.lower || o.class.is_some())
+        }) {
+            return Err(limit("invalid stored unique index ordering"));
+        }
         if let Some(config) = &self.dedup {
             config.enabled()?;
         }
@@ -820,6 +931,9 @@ impl Definition {
                 return Err(limit("invalid text key positions"));
             }
         }
+        if let Some(positions) = &self.upper_keys {
+            keys.set_expression(positions, &table.columns, primary_key::Expression::Upper)?;
+        }
         if let Some(positions) = &self.lower_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
         }
@@ -832,6 +946,18 @@ impl Definition {
                     &[position],
                     &table.columns,
                     primary_key::Expression::Numeric(key),
+                )?;
+            }
+        }
+        if let Some(entries) = &self.concat_keys {
+            if entries.is_empty() || entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+                return Err(limit("invalid concatenation key positions"));
+            }
+            for &(position, right, form) in entries.iter() {
+                keys.set_expression(
+                    &[position],
+                    &table.columns,
+                    primary_key::Expression::Concat(right, form),
                 )?;
             }
         }
@@ -863,7 +989,9 @@ impl Definition {
             }
         }
         if self.matches_key(&self.columns)
-            || (self.lower_keys.is_some()
+            || ((self.lower_keys.is_some()
+                || self.upper_keys.is_some()
+                || self.concat_keys.is_some())
                 && self.numeric_keys.is_none()
                 && self.date_keys.is_none()
                 && self.coalesce_keys.is_none()
@@ -1073,11 +1201,14 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             nulls_not_distinct: false,
             c_collation: None,
             pattern_keys: None,
+            order: None,
             dedup: None,
             lower_keys: None,
+            upper_keys: None,
             md5_keys: None,
             numeric_keys: None,
             date_keys: None,
+            concat_keys: None,
             coalesce_keys: None,
             predicate: None,
         });
@@ -1161,11 +1292,14 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 nulls_not_distinct: false,
                 c_collation: None,
                 pattern_keys: None,
+                order: None,
                 dedup: None,
                 lower_keys: None,
+                upper_keys: None,
                 md5_keys: None,
                 numeric_keys: None,
                 date_keys: None,
+                concat_keys: None,
                 coalesce_keys: None,
                 predicate: None,
             });

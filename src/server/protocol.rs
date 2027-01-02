@@ -736,7 +736,7 @@ pub async fn session(
         if extended.discard && !matches!(frame.0, b'S' | b'X') {
             continue;
         }
-        if matches!(frame.0, b'Q' | b'P' | b'B' | b'E' | b'D') {
+        if matches!(frame.0, b'Q' | b'F' | b'P' | b'B' | b'E' | b'D') {
             match sql::clock::MessageTime::now() {
                 Ok(time) => session.start_message(time),
                 Err(failure) => {
@@ -763,6 +763,28 @@ pub async fn session(
                 if session.status() == b'I' {
                     extended.clear_portal();
                 }
+            }
+            (b'F', data) => {
+                let failure = if session.status() == b'E' {
+                    sql::SqlError::new(
+                        "25P02",
+                        "current transaction is aborted, commands ignored until end of transaction block",
+                    )
+                } else {
+                    extended::check_function_call(&data)
+                        .err()
+                        .unwrap_or_else(|| {
+                            sql::SqlError::new("0A000", "FunctionCall execution is not supported")
+                        })
+                };
+                let encoding = session.client_encoding();
+                extended.fail(&mut session);
+                extended.discard = false;
+                session.finish_statement();
+                extended.reap(&mut session);
+                sql_error(&mut stream, failure, encoding).await?;
+                report_settings(&mut stream, &mut session).await?;
+                ready(&mut stream, &mut session, &mut idle).await?;
             }
             (b'S', data) if data.is_empty() => {
                 extended.discard = false;

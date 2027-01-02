@@ -40,7 +40,7 @@ pub(in crate::sql::engine) fn exclude(
         Some(name.clone()),
         table,
         columns,
-        crate::sql::parser::IndexKind::Gist(Vec::new()),
+        crate::sql::parser::IndexKind::Gist(1, Vec::new(), None),
         context,
     )?;
     let owner = catalog.tables.get_mut(&key).unwrap();
@@ -120,6 +120,20 @@ impl Definition {
             self.check_row(table, tree, row, 0..slot, context)?;
         }
         Ok(())
+    }
+
+    pub(in crate::sql::engine) fn conflicts(
+        &self,
+        table: &Table,
+        row: &[Value],
+        context: EvaluationContext,
+    ) -> Result<bool> {
+        let tree = self.tree_with_context(table, context)?;
+        match self.check_row(table, tree, row, 0..table.rows.len(), context) {
+            Ok(()) => Ok(false),
+            Err(e) if e.code == "23P01" => Ok(true),
+            Err(e) => Err(e),
+        }
     }
 
     // UPDATE visits the original heap in order. Later tuples are still live

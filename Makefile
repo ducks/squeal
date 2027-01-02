@@ -101,6 +101,7 @@ test-unique-indexes:
 	python3 tests/unique_indexes.py
 	python3 tests/gin_array_columns.py
 	python3 tests/gin_pending.py
+	python3 tests/gin_description.py
 	python3 tests/dynamic_return.py
 	python3 tests/gin_array_bitmap.py
 	python3 tests/gin_fuzzy.py
@@ -108,6 +109,7 @@ test-unique-indexes:
 	python3 tests/conflict_batch.py
 	python3 tests/conflict_alias.py
 	python3 tests/conflict_explain.py
+	python3 tests/conflict_exists.py
 	python3 tests/row_assignment.py
 	python3 tests/unique_pattern.py
 	python3 tests/insert_arity.py
@@ -318,6 +320,7 @@ test-sql:
 
 test-transactions:
 	cargo build --bin squeal
+	python3 tests/transaction_isolation.py
 	python3 tests/transactions.py
 
 .PHONY: test-legacy-halfvec
@@ -459,6 +462,11 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/prepared_path.py
+	python3 tests/temp_replan.py
+	python3 tests/list_detach.py
+	python3 tests/scoped_columns.py
+	python3 tests/temp_sequence.py
 	python3 tests/text_spgist.py
 	python3 tests/tid_join.py
 	python3 tests/tid_probes.py
@@ -512,6 +520,14 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/trigger_query_loop.py
 	python3 tests/unique_only.py
 	python3 tests/replace_column.py
+	python3 tests/view_check_option.py
+	python3 tests/view_insert.py
+	python3 tests/integer_implication.py
+	python3 tests/partial_arbiter.py
+	python3 tests/conflict_binding.py
+	python3 tests/constraint_conflict.py
+	python3 tests/conflict_heap_order.py
+	python3 tests/conflict_layout.py
 	python3 tests/unique_attach.py
 	python3 tests/integer_list.py
 	python3 tests/unique_partition.py
@@ -555,6 +571,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/float4_arithmetic.py
 	python3 tests/values_cte.py
 	python3 tests/hash_indexes.py
+	python3 tests/index_sort_memory.py
 	python3 tests/truncate_checkpoint.py
 	python3 tests/predicate_plans.py
 	python3 tests/alter_not_null.py
@@ -647,6 +664,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/regtype_enums.py
 	python3 tests/enum_add_value.py
 	python3 tests/correlated_scalars.py
+	python3 tests/scalar_order.py
 	python3 tests/correlated_where.py
 	python3 tests/correlated_exists.py
 	python3 tests/regtype_arrays.py
@@ -660,7 +678,10 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/bpchar_like.py
 	python3 tests/btree_like.py
 	python3 tests/index_opclasses.py
+	python3 tests/index_expression_types.py
 	python3 tests/btree_dedup.py
+	python3 tests/concat_unique.py
+	python3 tests/unique_order.py
 	python3 tests/timetz.py
 	python3 tests/time_now.py
 	python3 tests/integer_gcd_lcm.py
@@ -799,9 +820,15 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/gist_include.py
 	python3 tests/drop_indexes.py
 	python3 tests/gist_series.py
+	python3 tests/gist_distance_order.py
+	python3 tests/gist_regions.py
 	python3 tests/gist_nearest.py
 	python3 tests/gist_options.py
 	python3 tests/spatial_null.py
+	python3 tests/lateral_spatial.py
+	python3 tests/gist_multi.py
+	python3 tests/gist_numrange.py
+	python3 tests/gist_circle.py
 	python3 tests/index_maintenance.py
 	python3 tests/column_rewrite.py
 	python3 tests/comma_joins.py
@@ -903,6 +930,7 @@ test-topic-queries:
 .PHONY: test-browser-queries
 test-browser-queries: test-wire
 	python3 tests/insert_returning.py
+	python3 tests/function_call.py
 	python3 tests/union.py
 	python3 tests/lower_text.py
 

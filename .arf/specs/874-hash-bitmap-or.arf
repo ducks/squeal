@@ -1,0 +1,15 @@
+what = "Combine hash equality probes into a bitmap union."
+why = "An equality disjunction can use independent bucket scans while preserving exact SQL equality."
+how = "Collect hash bucket candidates into existing per-page masks, union the masks and recheck every hash-containing page against the original predicate."
+backup = "Avoid the frozen count shortcut for hash collisions and leave unrelated predicates on their existing paths."
+[context]
+id = "874-hash-bitmap-or"
+status = "complete"
+branch = "feat/hash-bitmap-or-874"
+depends_on = ["872-hash-aggregate-bitmap"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/hash/hash.c","src/backend/executor/nodeBitmapOr.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare EXPLAIN and count results against PostgreSQL.","Verify collisions and overlapping equality probes."]
+validation = ["python3 tests/hash_indexes.py","python3 tests/bitmap_ops.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/HASH-BITMAP-OR.md"]

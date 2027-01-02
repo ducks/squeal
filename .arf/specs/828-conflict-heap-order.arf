@@ -1,0 +1,15 @@
+what = "Append conflict replacement tuples in heap scan order."
+why = "Conflict updates replace the old heap tuple even for inherited rows. Reusing the old slot changes sequential scans."
+how = "Append replacement tuples and keep the batch affected-row and transition references aligned across slot shifts."
+backup = "Preserve self-conflict checks and statement atomicity across repeated updates."
+[context]
+id = "828-conflict-heap-order"
+status = "complete"
+branch = "feat/conflict-heap-order-828"
+depends_on = ["827-transaction-isolation"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare inherited scans, row locations, transition tables, duplicate updates and restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/conflict_heap_order.py","make lint"]
+evidence = ["docs/CONFLICT-HEAP-ORDER.md"]

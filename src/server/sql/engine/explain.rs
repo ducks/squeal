@@ -155,6 +155,9 @@ pub(super) fn plan(
         detail(&mut lines, 0, "Output", &expressions.join(", "));
         return Ok(output(lines));
     }
+    if let Some(out) = lateral_spatial::explain_plan(query, context)? {
+        return Ok(out);
+    }
     let scans = context.scans;
     if let Some(plan) = distinct_routines::Plan::build(query, context) {
         return Ok(plan.explain());
@@ -186,6 +189,9 @@ pub(super) fn plan(
     }
     if let Some(scan) = tid_plan::Scan::plan(query, scans) {
         return scan.explain(query);
+    }
+    if let Some(plan) = table_plan::dependent::explain_series(query, scans) {
+        return Ok(plan);
     }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query, context)
@@ -318,6 +324,14 @@ pub(super) fn typed_expression(
                 return Err(unsupported());
             };
             format!("'{}'::int4range", r.output())
+        }
+        Kind::RangeCall(crate::sql::ranges::calls::Op::Construct(gist::range::NUMERIC), _)
+            if gist::range::key(expr) =>
+        {
+            let Value::Range(r) = bind::evaluate(expr, &[], &[], context)? else {
+                return Err(unsupported());
+            };
+            format!("'{}'::numrange", r.output(Default::default()))
         }
         Kind::Literal(Value::Range(r)) if r.kind == crate::sql::ranges::Kind::Numeric => {
             format!("'{}'::numrange", r.output(Default::default()))
@@ -632,4 +646,67 @@ pub(super) fn clauses_with_context(
     };
     detail(lines, depth, name, &text);
     Ok(())
+}
+
+pub(super) fn conflict_json(
+    relation: &str,
+    alias: &str,
+    action: &str,
+    names: &[String],
+    filter: Option<&str>,
+) -> Output {
+    use serde_json::json;
+    // PostgreSQL keeps arrays of scalar names inline and prints plan objects
+    // on separate lines in insertion order.
+    let mut fields = vec![
+        ("Node Type", json!("ModifyTable").to_string()),
+        ("Operation", json!("Insert").to_string()),
+        ("Parallel Aware", "false".into()),
+        ("Async Capable", "false".into()),
+        ("Relation Name", json!(relation).to_string()),
+        ("Alias", json!(alias).to_string()),
+        ("Disabled", "false".into()),
+        ("Conflict Resolution", json!(action).to_string()),
+    ];
+    if !names.is_empty() {
+        let list = names
+            .iter()
+            .map(|n| json!(n).to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        fields.push(("Conflict Arbiter Indexes", format!("[{list}]")));
+    }
+    if let Some(filter) = filter {
+        fields.push(("Conflict Filter", json!(filter).to_string()));
+    }
+    fields.push((
+        "Plans",
+        r#"[
+        {
+          "Node Type": "Result",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Disabled": false
+        }
+      ]"#
+        .into(),
+    ));
+    let fields = fields
+        .into_iter()
+        .map(|(k, v)| format!("      \"{k}\": {v}"))
+        .collect::<Vec<_>>()
+        .join(",\n");
+    let json = format!("[\n  {{\n    \"Plan\": {{\n{fields}\n    }}\n  }}\n]");
+    Output {
+        is_query: true,
+        columns: vec![Column {
+            qualifier: None,
+            name: "QUERY PLAN".into(),
+            ty: Type::Json,
+        }],
+        rows: vec![vec![Value::Json(json)]],
+        relations: Default::default(),
+        tag: "EXPLAIN".into(),
+    }
 }

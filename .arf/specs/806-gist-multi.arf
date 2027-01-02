@@ -1,0 +1,15 @@
+what = "Support multicolumn packed GiST indexes over geometric keys."
+why = "Search and catalog semantics depend on each key's type and position, including keys after the first."
+how = "Maintain packed trees per indexed attribute, resolve probes by column, and recheck other predicates against the selected row."
+backup = "Keep INCLUDE distinct from indexed attributes and reject unsupported key combinations."
+[context]
+id = "806-gist-multi"
+status = "complete"
+branch = "feat/gist-multi-806"
+depends_on = ["803-gist-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql"]
+acceptance = ["Compare multicolumn EXPLAIN, results and restart.","Rerun unchanged gist."]
+validation = ["python3 tests/gist_multi.py","make lint"]
+evidence = ["docs/GIST-MULTI.md"]

@@ -1,0 +1,15 @@
+what = "Re-resolve SQL prepared SELECT names after search path changes."
+why = "Schema changes may shadow a relation without changing the prepared descriptor."
+how = "Retain unresolved SELECT syntax and scope each execution against the current namespace snapshot before rebinding."
+backup = "Keep descriptor checks and explicitly reject inputs outside supported prepared scope."
+[context]
+id = "813-prepared-path"
+status = "complete"
+branch = "feat/prepared-path-813"
+depends_on = ["810-temp-replan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/prepared_path.py","make lint"]
+evidence = ["docs/PREPARED-PATH.md"]

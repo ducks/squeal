@@ -1,4 +1,4 @@
-mod column_hint;
+pub(super) mod column_hint;
 mod temporal;
 use super::parser::{Expr, ExprKind};
 use super::types::*;
@@ -931,6 +931,7 @@ pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::Cast(inner, ..)
         | ExprKind::ExtractEpoch(inner)
         | ExprKind::Field(inner, _)
+        | ExprKind::ReverseNullOrder(inner)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
@@ -1556,6 +1557,12 @@ fn bind_scalar(
                 "extract".into(),
             )
         }
+        ExprKind::ReverseNullOrder(_) => {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported NULLS ordering in this expression",
+            ));
+        }
         ExprKind::BitNot(inner) => {
             let input = child(inner)?;
             if input.ty.is_bits() {
@@ -1712,6 +1719,19 @@ fn bind_scalar(
                             kind: Kind::Column(index),
                         })
                         .collect();
+                    let fields = if !fields.is_empty() && !context.conflict_order.is_empty() {
+                        context
+                            .conflict_order
+                            .iter()
+                            .map(|&slot| {
+                                fields.get(slot).cloned().ok_or_else(|| {
+                                    SqlError::new("XX000", "invalid routed conflict record layout")
+                                })
+                            })
+                            .collect::<Result<Vec<_>>>()?
+                    } else {
+                        fields
+                    };
                     if let ExprKind::ExpandedField(_, index, width) = expr.kind {
                         if fields.len() != width {
                             return Err(SqlError::new(

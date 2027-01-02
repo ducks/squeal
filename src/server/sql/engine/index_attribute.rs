@@ -32,9 +32,30 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
                 .collect();
         }
         if let Some(index) = t.gin_indexes.iter().find(|i| i.name == name) {
-            return index.columns().map(|i| t.columns.get(i).cloned()).collect();
+            return index
+                .columns()
+                .map(|i| {
+                    let mut column = t.columns.get(i)?.clone();
+                    if !index.hash
+                        && let Type::Array(element) = column.ty
+                    {
+                        column.ty = element.ty();
+                    }
+                    Some(column)
+                })
+                .collect();
         }
         let i = t.gist_indexes.iter().find(|i| i.name == name)?;
+        if i.circle_radius.is_some() {
+            return Some(vec![
+                Column {
+                    qualifier: None,
+                    name: "circle".into(),
+                    ty: Type::Scalar(crate::sql::discovery::Kind::Circle),
+                },
+                t.columns[i.column].clone(),
+            ]);
+        }
         if i.range_offset.is_some() {
             return Some(vec![Column {
                 qualifier: None,
@@ -43,6 +64,7 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
             }]);
         }
         std::iter::once(&i.column)
+            .chain(&i.additional)
             .chain(&i.overlap)
             .chain(&i.include)
             .map(|x| x + 1)
@@ -54,6 +76,24 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
         .enumerate()
         .map(|(k, n)| {
             let mut col = if *n == 0
+                && let Some((_, _, form)) = t
+                    .unique_indexes
+                    .iter()
+                    .find(|i| i.name == name)
+                    .and_then(|i| i.concat_keys.as_deref())
+                    .and_then(|keys| keys.iter().find(|(pos, _, _)| *pos == k))
+            {
+                Column {
+                    qualifier: None,
+                    name: if *form == crate::sql::parser::ConcatForm::Function {
+                        "textcat"
+                    } else {
+                        "expr"
+                    }
+                    .into(),
+                    ty: Type::Text,
+                }
+            } else if *n == 0
                 && t.unique_indexes
                     .iter()
                     .any(|i| i.name == name && i.constant_at(k).is_some())
@@ -167,7 +207,7 @@ pub(super) fn collations(catalog: &Catalog, table: &Table, index: &str, keys: &[
             if has(&idx.c_collation) {
                 return Some(950);
             }
-            if has(&idx.lower_keys) || has(&idx.md5_keys) {
+            if has(&idx.lower_keys) || has(&idx.upper_keys) || has(&idx.md5_keys) {
                 return Some(system_catalogs::collation(Type::Text).into());
             }
         }

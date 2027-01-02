@@ -50,6 +50,7 @@ pub enum ExprKind {
     AtZone(Vec<Expr>),
     UnaryPlus(Box<Expr>),
     BitNot(Box<Expr>),
+    ReverseNullOrder(Box<Expr>),
     UnaryMinus(Box<Expr>),
     Not(Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
@@ -247,6 +248,12 @@ pub struct IndexClass {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum ConcatForm {
+    Operator,
+    Function,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NumericKey {
     Constant(i32),
     Abs,
@@ -284,7 +291,7 @@ impl BtreeDedup {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin(Option<u32>, Vec<BrinClass>, Option<String>),
-    Gist(Vec<(String, String)>),
+    Gist(usize, Vec<(String, String)>, Option<Box<Expr>>),
     Rtree,
     InetGist,
     SpGist(Option<u8>, Option<Box<Expr>>),
@@ -304,6 +311,7 @@ pub enum IndexKind {
         expressions: Vec<(usize, String)>,
     },
     Unique {
+        order: Vec<IndexOrder>,
         dedup: Option<Box<BtreeDedup>>,
         only: bool,
         include: usize,
@@ -311,9 +319,11 @@ pub enum IndexKind {
         nulls_not_distinct: bool,
         c_collation: Vec<usize>,
         lower_keys: Vec<usize>,
+        upper_keys: Vec<usize>,
         md5_keys: Vec<usize>,
         numeric_keys: Vec<(usize, NumericKey)>,
         date_keys: Vec<usize>,
+        concat_keys: Vec<(usize, String, ConcatForm)>,
         coalesce_keys: Vec<(usize, i32)>,
         predicate: Option<String>,
     },
@@ -391,25 +401,65 @@ pub enum InsertReturn {
 pub enum ConflictExpression {
     Column,
     Lower,
+    Upper,
     Coalesce(i32),
 }
 
 #[derive(Clone, Debug)]
 pub struct ConflictKey {
+    pub position: usize,
     pub expression: ConflictExpression,
     pub name: String,
     pub pattern: bool,
     pub c_collation: bool,
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub enum CheckOption {
+    Local,
+    Cascaded,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ViewOptions {
+    pub security_invoker: bool,
+    pub check: Option<CheckOption>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Isolation {
+    ReadUncommitted,
+    #[default]
+    ReadCommitted,
+    RepeatableRead,
+    Serializable,
+}
+impl Isolation {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::ReadUncommitted => "read uncommitted",
+            Self::ReadCommitted => "read committed",
+            Self::RepeatableRead => "repeatable read",
+            Self::Serializable => "serializable",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum ConflictTarget {
+    Keys(Vec<ConflictKey>, Option<Box<(Expr, Option<String>)>>),
+    Constraint(String),
+}
+
 #[derive(Clone, Debug)]
 pub enum Conflict {
-    Nothing,
-    Ignore(Vec<ConflictKey>),
+    Nothing(Option<String>),
+    Ignore(ConflictTarget, Option<String>),
     Update(
-        Vec<ConflictKey>,
+        ConflictTarget,
         Vec<(String, Expr)>,
         Option<Expr>,
+        Vec<Select>,
         Option<String>,
     ),
 }
@@ -685,6 +735,7 @@ pub enum Statement {
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
     GinOptions(RelationName, Vec<(String, String)>),
+    DetachPartition(RelationName, RelationName),
     AttachPartition(RelationName, RelationName, PartitionBound),
     AttachIndex(RelationName, RelationName),
     IndexColumn(RelationName, IndexColumnAction),
@@ -709,7 +760,7 @@ pub enum Statement {
     AggregateDdl(Box<aggregate::Ddl>),
     Call(RelationName, Vec<Expr>, Vec<Option<String>>),
     DropRoutine(RoutineKind, Vec<RoutineTarget>),
-    CreateView(RelationName, Select, Vec<String>, bool, bool),
+    CreateView(RelationName, Select, Vec<String>, bool, ViewOptions),
     DropView(RelationName, bool),
     Materialized(RelationName, Materialize),
     CommentView(RelationName, Option<String>),
@@ -720,8 +771,7 @@ pub enum Statement {
     Setting(super::settings::SettingsCommand),
     Load(String),
     Notify(super::notify::Command),
-    Begin,
-    Serializable,
+    Begin(Isolation, &'static str),
     Savepoint(String),
     Release(String),
     RollbackTo(String),
@@ -731,7 +781,7 @@ pub enum Statement {
     LockRows(Box<Select>),
     Select(Select),
     Explain(Select, bool, ExplainMode),
-    ExplainInsert(Box<Statement>),
+    ExplainInsert(Box<Statement>, bool),
     Create(
         RelationName,
         Vec<ColumnDefinition>,
@@ -4052,6 +4102,15 @@ impl Parser<'_> {
             || self.is("left")
             || self.is("full")
         {
+            if self.is("cross") && nesting == 0 {
+                let checkpoint = self.cursor;
+                self.cursor += 1;
+                if self.eat("join") && self.eat("lateral") && self.is("(") {
+                    self.cursor = checkpoint;
+                    break;
+                }
+                self.cursor = checkpoint;
+            }
             let position = self.tokens[self.cursor].position;
             let cross = self.eat("cross");
             let natural = !cross && self.eat("natural");
@@ -4780,6 +4839,13 @@ impl Parser<'_> {
                 } else {
                     sources.push(self.joined_source(0)?);
                 }
+                if self.eat("cross") {
+                    self.expect("join")?;
+                    if !self.is("lateral") {
+                        return Err(self.syntax());
+                    }
+                    continue;
+                }
                 if !self.eat(",") {
                     break;
                 }
@@ -5038,6 +5104,24 @@ impl Parser<'_> {
                     self.eat("asc");
                     false
                 };
+                let expr = if self.eat("nulls") {
+                    let first = if self.eat("first") {
+                        true
+                    } else {
+                        self.expect("last")?;
+                        false
+                    };
+                    if first == desc {
+                        expr
+                    } else {
+                        Expr {
+                            position: expr.position,
+                            kind: ExprKind::ReverseNullOrder(Box::new(expr)),
+                        }
+                    }
+                } else {
+                    expr
+                };
                 order.push((expr, desc));
                 if !self.eat(",") {
                     break;
@@ -5113,7 +5197,7 @@ impl Parser<'_> {
         })
     }
 
-    fn assignments(&mut self) -> Result<Assignments> {
+    fn assignments(&mut self, target: &str, alias: Option<&str>) -> Result<Assignments> {
         let mut assignments = Vec::new();
         loop {
             if assignments.len() == 128 {
@@ -5172,6 +5256,14 @@ impl Parser<'_> {
                 }
             } else {
                 let column = self.identifier()?;
+                if self.is(".") && column == alias.unwrap_or(target) {
+                    return Err(SqlError::new(
+                        "42703",
+                        format!(r#"column "{column}" of relation "{target}" does not exist"#),
+                    )
+                    .hint("SET target columns cannot be qualified with the relation name.")
+                    .at(self.tokens[self.cursor - 1].position));
+                }
                 self.expect("=")?;
                 let value = self.expr(0)?;
                 value.require_scalar("UPDATE")?;
@@ -5189,25 +5281,111 @@ impl Parser<'_> {
         self.eat("where").then(|| self.expr(0)).transpose()
     }
 
-    fn conflict(&mut self, alias: Option<&str>) -> Result<Option<Box<Conflict>>> {
+    fn begin_transaction(&mut self, tag: &'static str) -> Result<Statement> {
+        if !self.eat("isolation") {
+            return Ok(Statement::Begin(Isolation::default(), tag));
+        }
+        self.expect("level")?;
+        let mode = if self.eat("serializable") {
+            Isolation::Serializable
+        } else if self.eat("repeatable") {
+            self.expect("read")?;
+            Isolation::RepeatableRead
+        } else {
+            self.expect("read")?;
+            if self.eat("committed") {
+                Isolation::ReadCommitted
+            } else {
+                self.expect("uncommitted")?;
+                Isolation::ReadUncommitted
+            }
+        };
+        Ok(Statement::Begin(mode, tag))
+    }
+
+    fn conflict(&mut self, target: &str, alias: Option<&str>) -> Result<Option<Box<Conflict>>> {
         if !self.eat("on") {
             return Ok(None);
         }
+        let position = self.tokens[self.cursor - 1].position;
         self.expect("conflict")?;
         if self.eat("do") {
+            if self.is("update") {
+                return Err(SqlError::new(
+                    "42601",
+                    "ON CONFLICT DO UPDATE requires inference specification or constraint name",
+                )
+                .hint("For example, ON CONFLICT (column_name).")
+                .at(position));
+            }
             self.expect("nothing")?;
-            return Ok(Some(Box::new(Conflict::Nothing)));
+            return Ok(Some(Box::new(Conflict::Nothing(alias.map(str::to_owned)))));
         }
+        let keys = if self.eat("on") {
+            self.expect("constraint")?;
+            ConflictTarget::Constraint(self.identifier()?)
+        } else {
+            ConflictTarget::Keys(
+                self.conflict_keys()?,
+                self.mutation_filter()?
+                    .map(|predicate| Box::new((predicate, alias.map(str::to_owned)))),
+            )
+        };
+        self.expect("do")?;
+        if self.eat("nothing") {
+            return Ok(Some(Box::new(Conflict::Ignore(
+                keys,
+                alias.map(str::to_owned),
+            ))));
+        }
+        self.expect("update")?;
+        self.expect("set")?;
+        let assignments = self.assignments(target, alias)?;
+        let outer = self.memberships.replace(Vec::new());
+        let filter = self.mutation_filter()?;
+        let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
+        if !queries.is_empty()
+            && !(queries.len() == 1
+                && matches!(
+                    filter.as_ref().map(|f| &f.kind),
+                    Some(ExprKind::Exists(0, _))
+                ))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported conflict predicate subquery",
+            ));
+        }
+        Ok(Some(Box::new(Conflict::Update(
+            keys,
+            assignments,
+            filter,
+            queries,
+            alias.map(str::to_owned),
+        ))))
+    }
+
+    fn conflict_keys(&mut self) -> Result<Vec<ConflictKey>> {
         self.expect("(")?;
+        let clause = self.tokens[self.cursor - 1].position;
         let mut keys = Vec::new();
         loop {
             let mut name = self.identifier()?;
-            let expression = if name == "lower" && self.eat("(") {
+            let mut position = clause;
+            let expression = if matches!(name.as_str(), "lower" | "upper") && self.eat("(") {
+                let upper = name == "upper";
                 name = self.identifier()?;
+                position = self.tokens[self.cursor - 1].position;
                 self.expect(")")?;
-                ConflictExpression::Lower
+                if upper {
+                    ConflictExpression::Upper
+                } else {
+                    ConflictExpression::Lower
+                }
             } else if name == "coalesce" && self.is("(") {
+                let slot = self.cursor + 1;
                 let (column, fallback) = self.coalesce_index_key()?;
+                position = self.tokens[slot].position;
                 name = column;
                 ConflictExpression::Coalesce(fallback)
             } else {
@@ -5222,6 +5400,7 @@ impl Parser<'_> {
             }
             let pattern = self.eat("text_pattern_ops");
             keys.push(ConflictKey {
+                position,
                 expression,
                 name,
                 pattern,
@@ -5232,23 +5411,15 @@ impl Parser<'_> {
             }
         }
         self.expect(")")?;
-        self.expect("do")?;
-        if self.eat("nothing") {
-            return Ok(Some(Box::new(Conflict::Ignore(keys))));
-        }
-        self.expect("update")?;
-        self.expect("set")?;
-        let assignments = self.assignments()?;
-        let filter = self.mutation_filter()?;
-        Ok(Some(Box::new(Conflict::Update(
-            keys,
-            assignments,
-            filter,
-            alias.map(str::to_owned),
-        ))))
+        Ok(keys)
     }
 
-    fn returning(&mut self, target: &str, alias: Option<&str>) -> Result<Vec<InsertReturn>> {
+    fn returning(
+        &mut self,
+        target: &str,
+        alias: Option<&str>,
+        conflict: Option<&Conflict>,
+    ) -> Result<Vec<InsertReturn>> {
         self.returning_columns(|parser| {
             if parser.eat("*") {
                 return Ok(InsertReturn::All);
@@ -5275,7 +5446,10 @@ impl Parser<'_> {
             let qualified = parser.eat(".");
             let field = if qualified {
                 if column != alias.unwrap_or(target) {
-                    let error = if column == target {
+                    let error = if column == "excluded" && matches!(conflict,Some(Conflict::Update(..))) {
+                        SqlError::new("42P01",r#"invalid reference to FROM-clause entry for table "excluded""#)
+                        .detail(r#"There is an entry for table "excluded", but it cannot be referenced from this part of the query."#)
+                    } else if column == target {
                         SqlError::new(
                             "42P01",
                             format!(
@@ -5624,7 +5798,7 @@ impl Parser<'_> {
         };
         self.expect("set")?;
         self.memberships = Some(Vec::new());
-        let assignments = self.assignments()?;
+        let assignments = self.assignments(&name.name, alias.as_deref())?;
         let from = self
             .eat("from")
             .then(|| self.joined_source(0))
@@ -6476,6 +6650,10 @@ impl Parser<'_> {
                 self.expect("constraint")?;
                 return Ok(Statement::NullConstraint(name, self.identifier()?, None));
             }
+            if self.eat("detach") {
+                self.expect("partition")?;
+                return Ok(Statement::DetachPartition(name, self.relation_name()?));
+            }
             if self.eat("attach") {
                 self.expect("partition")?;
                 let child = self.relation_name()?;
@@ -6723,7 +6901,11 @@ impl Parser<'_> {
             }));
         }
         if self.eat("show") {
-            let name = if self.eat("time") {
+            let name = if self.eat("transaction") {
+                self.expect("isolation")?;
+                self.expect("level")?;
+                "transaction_isolation".into()
+            } else if self.eat("time") {
                 self.expect("zone")?;
                 "timezone".into()
             } else {
@@ -6751,7 +6933,7 @@ impl Parser<'_> {
         }
         if self.eat("start") {
             self.expect("transaction")?;
-            return Ok(Statement::Begin);
+            return self.begin_transaction("START TRANSACTION");
         }
         if self.eat("savepoint") {
             return Ok(Statement::Savepoint(self.identifier()?));
@@ -6760,9 +6942,13 @@ impl Parser<'_> {
             self.eat("savepoint");
             return Ok(Statement::Release(self.identifier()?));
         }
-        let control = if self.eat("begin") {
-            Some(Statement::Begin)
-        } else if self.eat("commit") || self.eat("end") {
+        if self.eat("begin") {
+            if !self.eat("work") {
+                self.eat("transaction");
+            }
+            return self.begin_transaction("BEGIN");
+        }
+        let control = if self.eat("commit") || self.eat("end") {
             Some(Statement::Commit)
         } else if self.eat("rollback") || self.eat("abort") {
             Some(Statement::Rollback)
@@ -6772,24 +6958,6 @@ impl Parser<'_> {
         if let Some(control) = control {
             if !self.eat("work") {
                 self.eat("transaction");
-            }
-            if matches!(control, Statement::Begin) && self.eat("isolation") {
-                self.expect("level")?;
-                if self.eat("serializable") {
-                    return Ok(Statement::Serializable);
-                }
-                if self.eat("repeatable") {
-                    self.expect("read")?;
-                } else {
-                    self.expect("read")?;
-                    if !self.eat("committed") {
-                        self.expect("uncommitted")?;
-                    }
-                }
-                return Err(SqlError::new(
-                    "0A000",
-                    "unsupported transaction isolation level",
-                ));
             }
             if matches!(control, Statement::Rollback) && self.eat("to") {
                 self.eat("savepoint");
@@ -6870,15 +7038,22 @@ impl Parser<'_> {
             if verbose {
                 self.expect(",")?;
             }
-            if !(parenthesized
-                && self.eat("costs")
-                && (self.eat("off") || self.eat("false"))
-                && self.eat(")"))
-            {
+            if !(parenthesized && self.eat("costs") && (self.eat("off") || self.eat("false"))) {
                 return Err(SqlError::new(
                     "0A000",
                     "only EXPLAIN (COSTS OFF) SELECT is supported",
                 ));
+            }
+            let json = if self.eat(",") {
+                self.expect("format")?;
+                self.expect("json")?;
+                true
+            } else {
+                false
+            };
+            self.expect(")")?;
+            if json && !self.is("insert") {
+                return Err(SqlError::new("0A000", "unsupported JSON EXPLAIN target"));
             }
             if verbose && !self.is("select") {
                 return Err(SqlError::new("0A000", "verbose EXPLAIN requires SELECT"));
@@ -6897,10 +7072,10 @@ impl Parser<'_> {
             }
             if self.is("insert") {
                 let insert = self.statement()?;
-                if matches!(&insert,Statement::Insert(_, _, _, returning, Some(c), queries)
-                    if queries.is_empty() && returning.is_empty() && !matches!(c.as_ref(),Conflict::Update(_,_,_,Some(_))))
+                if matches!(&insert,Statement::Insert(_, _, _, _, Some(_), queries)
+                    if queries.is_empty())
                 {
-                    return Ok(Statement::ExplainInsert(Box::new(insert)));
+                    return Ok(Statement::ExplainInsert(Box::new(insert), json));
                 }
                 return Err(SqlError::new("0A000", "unsupported EXPLAIN INSERT target"));
             }
@@ -7300,6 +7475,7 @@ impl Parser<'_> {
                 };
                 let mut inet_ops = false;
                 let mut brin_classes = Vec::new();
+                let mut circle_expression = None;
                 let mut range_expression = None;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
@@ -7309,9 +7485,11 @@ impl Parser<'_> {
                 let mut expressions = Vec::new();
                 let mut c_collation = Vec::new();
                 let mut lower_keys = Vec::new();
+                let mut upper_keys = Vec::new();
                 let mut md5_keys = Vec::new();
                 let mut numeric_keys = Vec::new();
                 let mut date_keys = Vec::new();
+                let mut concat_keys = Vec::new();
                 let mut coalesce_keys = Vec::new();
                 loop {
                     if ordinary && self.eat("(") {
@@ -7352,6 +7530,16 @@ impl Parser<'_> {
                                     date_keys.push(columns.len());
                                     inner
                                 }
+                                ExprKind::Binary(op, inner, rhs) if op == "||" => {
+                                    let ExprKind::Column(None, right) = rhs.kind else {
+                                        return Err(SqlError::new(
+                                            "0A000",
+                                            "expected a text column in concatenation index",
+                                        ));
+                                    };
+                                    concat_keys.push((columns.len(), right, ConcatForm::Operator));
+                                    inner
+                                }
                                 ExprKind::Binary(op, inner, offset) if op == "+" => {
                                     let ExprKind::Literal(Value::Integer(n), Type::Int4) =
                                         offset.kind
@@ -7389,10 +7577,25 @@ impl Parser<'_> {
                             let (column, fallback) = self.coalesce_index_key()?;
                             coalesce_keys.push((columns.len(), fallback));
                             columns.push(column);
+                        } else if unique && name == "textcat" && self.eat("(") {
+                            let left = self.identifier()?;
+                            self.expect(",")?;
+                            let right = self.identifier()?;
+                            self.expect(")")?;
+                            concat_keys.push((columns.len(), right, ConcatForm::Function));
+                            columns.push(left);
                         } else if unique && name == "abs" && self.eat("(") {
                             numeric_keys.push((columns.len(), NumericKey::Abs));
                             columns.push(self.identifier()?);
                             self.expect(")")?;
+                        } else if method == "gist"
+                            && columns.is_empty()
+                            && name == "circle"
+                            && self.is("(")
+                        {
+                            self.cursor -= 1;
+                            circle_expression = Some(Box::new(self.expr(0)?));
+                            columns.push(name);
                         } else if method == "spgist" && name == "int4range" && self.is("(") {
                             self.cursor -= 1;
                             range_expression = Some(Box::new(self.expr(0)?));
@@ -7408,7 +7611,7 @@ impl Parser<'_> {
                                 .push((columns.len(), self.source[start..end].iter().collect()));
                             columns.push(name);
                         } else if ((method == "btree" && name == "lower")
-                            || (unique && name == "md5"))
+                            || (unique && matches!(name.as_str(), "md5" | "upper")))
                             && self.eat("(")
                         {
                             let arg = self.expr(0)?;
@@ -7425,6 +7628,8 @@ impl Parser<'_> {
                             };
                             if name == "md5" {
                                 md5_keys.push(columns.len());
+                            } else if name == "upper" {
+                                upper_keys.push(columns.len());
                             } else {
                                 lower_keys.push(columns.len());
                             }
@@ -7434,6 +7639,12 @@ impl Parser<'_> {
                         }
                     }
                     if method == "gist" && self.eat("inet_ops") {
+                        if columns.len() != 1 {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "inet_ops must be the first GiST key",
+                            ));
+                        }
                         inet_ops = true;
                     }
                     if method == "brin"
@@ -7530,13 +7741,16 @@ impl Parser<'_> {
                             options,
                         });
                     }
-                    if !ordinary && (self.is("asc") || self.is("desc") || self.is("nulls")) {
+                    if !ordinary
+                        && !unique
+                        && (self.is("asc") || self.is("desc") || self.is("nulls"))
+                    {
                         return Err(SqlError::new(
                             "0A000",
                             "key ordering is only supported for ordinary btree indexes",
                         ));
                     }
-                    if ordinary {
+                    if ordinary || unique {
                         let descending = self.eat("desc");
                         if !descending {
                             self.eat("asc");
@@ -7554,7 +7768,7 @@ impl Parser<'_> {
                         order.push(IndexOrder {
                             descending,
                             nulls_first,
-                            lower: lower_keys.last() == Some(&order.len()),
+                            lower: ordinary && lower_keys.last() == Some(&order.len()),
                             class: None,
                         });
                     }
@@ -7568,7 +7782,15 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
-                if matches!(method.as_str(), "gist" | "spgist") && columns.len() != 1 {
+                if inet_ops && self.is("include") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "inet_ops with INCLUDE is not supported",
+                    ));
+                }
+                if (method == "spgist" || method == "gist" && self.is("include"))
+                    && columns.len() != 1
+                {
                     return Err(SqlError::new("0A000", "GiST requires one key column"));
                 }
                 // Generated names use the complete list. Only key columns have order entries.
@@ -7724,11 +7946,15 @@ impl Parser<'_> {
                         if inet_ops {
                             IndexKind::InetGist
                         } else {
-                            IndexKind::Gist(if self.eat("with") {
-                                self.storage_options(false)?
-                            } else {
-                                Vec::new()
-                            })
+                            IndexKind::Gist(
+                                key_count,
+                                if self.eat("with") {
+                                    self.storage_options(false)?
+                                } else {
+                                    Vec::new()
+                                },
+                                circle_expression,
+                            )
                         }
                     } else if method == "brin" {
                         let pages = if self.eat("with") {
@@ -7761,15 +7987,18 @@ impl Parser<'_> {
                         IndexKind::Brin(pages, brin_classes, expressions.pop().map(|(_, sql)| sql))
                     } else if unique {
                         IndexKind::Unique {
+                            order,
                             dedup,
                             only,
                             include,
                             classes,
                             c_collation,
                             lower_keys,
+                            upper_keys,
                             md5_keys,
                             numeric_keys,
                             date_keys,
+                            concat_keys,
                             coalesce_keys,
                             nulls_not_distinct,
                             predicate,
@@ -7854,12 +8083,29 @@ impl Parser<'_> {
                 if target.is_some() {
                     return Err(SqlError::new("0A000", "views must not contain SELECT INTO"));
                 }
+                let query = self.select_tail(query)?;
+                let check = if self.eat("with") {
+                    let mode = if self.eat("local") {
+                        CheckOption::Local
+                    } else {
+                        self.eat("cascaded");
+                        CheckOption::Cascaded
+                    };
+                    self.expect("check")?;
+                    self.expect("option")?;
+                    Some(mode)
+                } else {
+                    None
+                };
                 return Ok(Statement::CreateView(
                     name,
-                    self.select_tail(query)?,
+                    query,
                     columns,
                     replace,
-                    invoker,
+                    ViewOptions {
+                        security_invoker: invoker,
+                        check,
+                    },
                 ));
             }
             if self.eat("aggregate") {
@@ -8064,6 +8310,17 @@ impl Parser<'_> {
             }
             let unlogged = self.eat("unlogged");
             let temporary = !unlogged && (self.eat("temp") || self.eat("temporary"));
+            if temporary && self.eat("sequence") {
+                let mut name = self.relation_name()?;
+                if name.schema.as_deref().is_some_and(|s| s != "pg_temp") {
+                    return Err(SqlError::new(
+                        "42P16",
+                        "cannot create temporary relation in non-temporary schema",
+                    ));
+                }
+                name.schema = Some("pg_temp".into());
+                return Ok(Statement::CreateSequence(name, self.sequence_options()?));
+            }
             self.expect("table")?;
             let if_not_exists = self.eat("if");
             if if_not_exists {
@@ -8819,7 +9076,7 @@ impl Parser<'_> {
                     name,
                     columns,
                     vec![vec![]],
-                    self.returning(&target, alias.as_deref())?,
+                    self.returning(&target, alias.as_deref(), None)?,
                     None,
                     Vec::new(),
                 ));
@@ -8836,7 +9093,7 @@ impl Parser<'_> {
                     self.select()?
                 };
                 let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
-                let conflict = self.conflict(alias.as_deref())?;
+                let conflict = self.conflict(&target, alias.as_deref())?;
                 if !select.sources.is_empty()
                     || select.filter.is_some()
                     || !select.unions.is_empty()
@@ -8861,7 +9118,7 @@ impl Parser<'_> {
                         name,
                         columns,
                         Box::new(select),
-                        self.returning(&target, alias.as_deref())?,
+                        self.returning(&target, alias.as_deref(), conflict.as_deref())?,
                         conflict,
                     ));
                 }
@@ -8876,7 +9133,7 @@ impl Parser<'_> {
                     name,
                     columns,
                     vec![row],
-                    self.returning(&target, alias.as_deref())?,
+                    self.returning(&target, alias.as_deref(), conflict.as_deref())?,
                     conflict,
                     queries,
                 ));
@@ -8927,7 +9184,7 @@ impl Parser<'_> {
                 return Err(self.syntax());
             }
             let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
-            let conflict = self.conflict(alias.as_deref())?;
+            let conflict = self.conflict(&target, alias.as_deref())?;
             if let Some(func) = rows.iter().flatten().find(|expr| expr.returns_set()) {
                 if rows.len() != 1 {
                     func.require_scalar("VALUES")?;
@@ -8943,7 +9200,7 @@ impl Parser<'_> {
                     name,
                     columns,
                     Box::new(select),
-                    self.returning(&target, alias.as_deref())?,
+                    self.returning(&target, alias.as_deref(), conflict.as_deref())?,
                     conflict,
                 ));
             }
@@ -8951,7 +9208,7 @@ impl Parser<'_> {
                 name,
                 columns,
                 rows,
-                self.returning(&target, alias.as_deref())?,
+                self.returning(&target, alias.as_deref(), conflict.as_deref())?,
                 conflict,
                 queries,
             ));
@@ -10234,7 +10491,7 @@ pub(super) fn validate_enum_references(
 ) -> Result<()> {
     match statement {
         Statement::UnresolvedDrop(_) => Ok(()),
-        Statement::ExplainInsert(inner) | Statement::ConditionalDrop(inner, _) => {
+        Statement::ExplainInsert(inner, _) | Statement::ConditionalDrop(inner, _) => {
             validate_enum_references(inner, enums)
         }
         Statement::InsertCte(write, _, outer) => {
@@ -10297,8 +10554,7 @@ pub(super) fn validate_enum_references(
         | Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
-        | Statement::Serializable
-        | Statement::Begin
+        | Statement::Begin(..)
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
@@ -10350,6 +10606,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::DetachPartition(..)
         | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
         | Statement::IndexColumn(..)
@@ -10484,6 +10741,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         }
         ExprKind::ExtractEpoch(inner)
         | ExprKind::Field(inner, _)
+        | ExprKind::ReverseNullOrder(inner)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)

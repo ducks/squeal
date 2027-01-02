@@ -1,0 +1,15 @@
+what = "Infer partial unique indexes from stricter integer inequalities."
+why = "An integer lower bound can imply a looser lower bound on the same expression."
+how = "Compare integer constants for ordered comparisons with structurally equal bound expressions."
+backup = "Keep incomparable expressions and weaker predicates out of inference."
+[context]
+id = "800-integer-implication"
+status = "complete"
+branch = "feat/integer-implication-800"
+depends_on = ["799-partial-arbiter"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/optimizer/util/predtest.c"]
+acceptance = ["Compare strict and inclusive bounds, COALESCE and reversed inequality direction failures.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/integer_implication.py","make lint"]
+evidence = ["docs/INTEGER-IMPLICATION.md"]

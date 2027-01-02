@@ -29,6 +29,7 @@ pub(crate) struct ScanSettings {
     pub maintenance_workers: u16,
     pub min_index_blocks: u32,
     pub work_mem_kb: u32,
+    pub maintenance_work_mem_kb: u32,
     pub gin_fuzzy_search_limit: u32,
     pub hashagg: bool,
     pub hashjoin: bool,
@@ -58,6 +59,7 @@ impl ScanSettings {
             "min_parallel_index_scan_size" => u64::from(self.min_index_blocks) * 8,
             "gin_fuzzy_search_limit" => return Some(self.gin_fuzzy_search_limit.to_string()),
             "work_mem" => u64::from(self.work_mem_kb),
+            "maintenance_work_mem" => u64::from(self.maintenance_work_mem_kb),
             _ => return None,
         };
         let (n, unit) = if kb == 0 {
@@ -84,6 +86,7 @@ impl Default for ScanSettings {
             maintenance_workers: 2,
             min_index_blocks: 64,
             work_mem_kb: 4096,
+            maintenance_work_mem_kb: 65536,
             gin_fuzzy_search_limit: 0,
             hashagg: true,
             hashjoin: true,
@@ -214,6 +217,7 @@ impl Settings {
             _ => Order::Mdy,
         };
         super::types::EvaluationContext {
+            isolation: Default::default(),
             backend_pid: 0,
             resolver: None,
             role_oid: self
@@ -298,6 +302,7 @@ impl Settings {
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
             "gin_fuzzy_search_limit" => Ok("gin_fuzzy_search_limit"),
             "work_mem" => Ok("work_mem"),
+            "maintenance_work_mem" => Ok("maintenance_work_mem"),
             key if planner::preference(key).is_some() => Ok(planner::preference(key).unwrap().0),
             "row_security" => Ok("row_security"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
@@ -353,6 +358,7 @@ impl Settings {
             | "max_parallel_maintenance_workers"
             | "min_parallel_index_scan_size"
             | "gin_fuzzy_search_limit"
+            | "maintenance_work_mem"
             | "work_mem" => {
                 return Ok((
                     canonical,
@@ -534,8 +540,12 @@ impl Settings {
                     self.scans.maintenance_workers = workers as u16;
                 }
             }
-            "min_parallel_table_scan_size" | "min_parallel_index_scan_size" | "work_mem" => {
+            "min_parallel_table_scan_size"
+            | "min_parallel_index_scan_size"
+            | "maintenance_work_mem"
+            | "work_mem" => {
                 let value = value.trim();
+                let blocks = name.starts_with("min_parallel_");
                 let (digits, multiplier) = if let Some(n) = value.strip_suffix("MB") {
                     (n, 1024)
                 } else if let Some(n) = value.strip_suffix("GB") {
@@ -544,11 +554,7 @@ impl Settings {
                     let suffix = value.strip_suffix("kB");
                     (
                         suffix.unwrap_or(value),
-                        if name != "work_mem" && suffix.is_none() {
-                            8
-                        } else {
-                            1
-                        },
+                        if blocks && suffix.is_none() { 8 } else { 1 },
                     )
                 };
                 let kb = digits
@@ -557,7 +563,7 @@ impl Settings {
                     .ok()
                     .and_then(|n| n.checked_mul(multiplier))
                     .ok_or_else(invalid)?;
-                if name != "work_mem" {
+                if blocks {
                     if !(0..=2147483647i64 * 8).contains(&kb) {
                         return Err(invalid());
                     }
@@ -569,15 +575,21 @@ impl Settings {
                     }
                     return Ok(());
                 }
-                if !(64..=2147483647).contains(&kb) {
+                let maintenance = name == "maintenance_work_mem";
+                let min = 64;
+                if !(min..=2147483647).contains(&kb) {
                     return Err(SqlError::new(
                         "22023",
                         format!(
-                            "{kb} kB is outside the valid range for parameter \"work_mem\" (64 kB .. 2147483647 kB)"
+                            "{kb} kB is outside the valid range for parameter \"{name}\" ({min} kB .. 2147483647 kB)"
                         ),
                     ));
                 }
-                self.scans.work_mem_kb = kb as u32;
+                if maintenance {
+                    self.scans.maintenance_work_mem_kb = kb as u32;
+                } else {
+                    self.scans.work_mem_kb = kb as u32;
+                }
             }
             "default_tablespace" => {
                 // Both choices use the database's sole native storage location.

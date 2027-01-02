@@ -1,0 +1,15 @@
+what = "Record focused upstream evidence for integrated B-tree and BRIN scans."
+why = "Index tests depend on keys and tables created earlier in the unchanged upstream schedule."
+how = "Run pinned pg_regress on test_setup and create_index before each target group, retaining all differences."
+backup = "Report prerequisite failures independently and leave the qualified schedule total to the full run."
+[context]
+id = "790-btree-evidence"
+status = "complete"
+branch = "feat/btree-evidence-790"
+depends_on = ["786-btree-clause-order","730-brin-analyze"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/sql/btree_index.sql","src/test/regress/sql/brin.sql","src/test/regress/sql/brin_bloom.sql","src/test/regress/sql/brin_multi.sql"]
+acceptance = ["Verify target output using exact comparisons.","Separate focused evidence from whole schedule results."]
+validation = ["make lint","bash /tmp/btree759.sh target/debug/squeal"]
+evidence = ["docs/INDEX-INTEGRATION.md"]

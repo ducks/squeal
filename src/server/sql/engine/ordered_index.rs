@@ -1128,11 +1128,19 @@ fn invalid_order_does_not_publish_an_index() {
         "CREATE INDEX ON items (id NULLS LAST DESC)",
         "CREATE INDEX ON items (id ASC NULLS FIRST NULLS LAST)",
         "CREATE INDEX ON items USING gin (tags DESC)",
-        "CREATE UNIQUE INDEX ON items (id DESC)",
+        "CREATE UNIQUE INDEX ON items (id DESC ASC)",
+        "CREATE UNIQUE INDEX ON items (id DESC NULLS LAST NULLS FIRST)",
     ] {
         assert!(run(sql, &mut catalog).is_err(), "{sql}");
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
     }
+    run("CREATE UNIQUE INDEX ON items (id DESC)", &mut catalog).unwrap();
+    run("INSERT INTO items(id) VALUES (7)", &mut catalog).unwrap();
+    let duplicate = run("INSERT INTO items(id) VALUES (7)", &mut catalog)
+        .err()
+        .unwrap();
+    assert_eq!(duplicate.code, "23505");
+    catalog.validate().unwrap();
 }
 
 #[test]

@@ -89,6 +89,7 @@ impl Definition {
         columns: &[usize],
         table: &Table,
         gin: Option<&crate::sql::scalar_gin::Installation>,
+        sort_kb: u32,
     ) -> Result<Self> {
         let Some((&column, others)) = columns.split_first() else {
             return Err(SqlError::new(
@@ -111,7 +112,7 @@ impl Definition {
             postings: Arc::default(),
             validated: OnceLock::new(),
         }
-        .rebuild(table)
+        .build_postings(table, sort_kb)
     }
 
     // Evaluate a single-column search once per distinct key, then expand
@@ -267,7 +268,7 @@ impl Definition {
             return Ok(());
         }
         let mut budget = MAX_BYTES;
-        if *self.postings != extract(self, &table.rows, 0, &mut budget)? {
+        if *self.postings != extract(self, &table.rows, 0, &mut budget, 0)? {
             return Err(limit("invalid stored GIN or hash postings"));
         }
         // Arc::make_mut detaches even a unique vector from weak references.
@@ -330,6 +331,7 @@ fn extract(
     rows: &[Vec<Value>],
     offset: usize,
     available: &mut usize,
+    sort_kb: u32,
 ) -> Result<Vec<Posting>> {
     let mut postings = Vec::new();
     let scalar = index.class.is_some();
@@ -385,7 +387,14 @@ fn extract(
             }
         }
     }
-    postings.sort_unstable();
+    // Reserve room for one posting-sized scratch buffer before choosing
+    // the run-adaptive sort. Replay and incremental appends use no scratch.
+    let scratch = std::mem::size_of_val(postings.as_slice());
+    if scratch <= *available && scratch.div_ceil(1024) <= sort_kb as usize {
+        postings.sort();
+    } else {
+        postings.sort_unstable();
+    }
     Ok(postings)
 }
 
@@ -393,7 +402,7 @@ fn extract(
 pub(super) fn append(table: &mut Table, rows: &[Vec<Value>], mut available: usize) -> Result<()> {
     let mut additions = Vec::with_capacity(table.gin_indexes.len());
     for index in &table.gin_indexes {
-        let entries = extract(index, rows, table.rows.len(), &mut available)?;
+        let entries = extract(index, rows, table.rows.len(), &mut available, 0)?;
         let size = index.postings.len();
         let growth = index.directory_bytes(size + entries.len()) - index.directory_bytes(size);
         available = available

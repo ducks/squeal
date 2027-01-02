@@ -1,0 +1,15 @@
+what = "Bind outer columns in scalar subquery sort expressions."
+why = "Per-row nearest-neighbor queries can depend on the outer row solely through ORDER BY."
+how = "Capture outer column references as typed parameters while preserving inner relation and projection alias precedence."
+backup = "Leave unsupported grouping, nested membership and compound SELECT forms on their existing paths."
+[context]
+id = "788-scalar-order"
+status = "complete"
+branch = "feat/scalar-order-788"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare ordered scalar results for multiple outer coordinates.","Check qualified outer keys, inner name shadowing and sort aliases."]
+validation = ["python3 tests/scalar_order.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/SCALAR-ORDER.md"]

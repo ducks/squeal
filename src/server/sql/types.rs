@@ -19,6 +19,7 @@ pub struct EvaluationContext<'a> {
     pub(crate) portals: Option<&'a super::transaction::cursors::Frame<'a>>,
     pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
     pub(crate) backend_pid: i32,
+    pub(crate) isolation: super::parser::Isolation,
     pub(crate) role_oid: Option<u32>,
     pub(crate) scans: super::settings::ScanSettings,
     pub(crate) sql_depth: u8,
@@ -54,6 +55,7 @@ impl Default for EvaluationContext<'_> {
         Self {
             resolver: None,
             backend_pid: 0,
+            isolation: Default::default(),
             role_oid: None,
             working_rows: None,
             sql_depth: 0,
@@ -126,6 +128,7 @@ impl<'a> EvaluationContext<'a> {
         EvaluationContext {
             resolver: self.resolver,
             backend_pid: self.backend_pid,
+            isolation: self.isolation,
             role_oid: self.role_oid,
             working_rows: self.working_rows,
             sql_depth: self.sql_depth,
@@ -166,6 +169,7 @@ impl<'a> EvaluationContext<'a> {
 pub struct BindingContext<'a> {
     pub(super) view_descriptors: bool,
     pub(super) ambiguous_excluded: bool,
+    pub(super) conflict_order: &'a [usize],
     pub database: Option<&'a str>,
     pub date_order: super::date::Order,
     pub date_style: super::date::Style,
@@ -197,6 +201,7 @@ impl<'a> BindingContext<'a> {
             working_columns: self.working_columns,
             view_descriptors: self.view_descriptors,
             ambiguous_excluded: self.ambiguous_excluded,
+            conflict_order: self.conflict_order,
             membership_types: self.membership_types,
             enums: Some(enums),
             search_path: self.search_path,
@@ -228,6 +233,7 @@ impl<'a> BindingContext<'a> {
             working_columns: &[],
             view_descriptors: false,
             ambiguous_excluded: false,
+            conflict_order: &[],
             membership_types: &[],
             enums: None,
         }
@@ -259,6 +265,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             working_columns: &[],
             view_descriptors: false,
             ambiguous_excluded: false,
+            conflict_order: &[],
             membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,

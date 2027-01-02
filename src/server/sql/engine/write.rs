@@ -1,5 +1,5 @@
 use super::super::discovery::Kind as Scalar;
-use super::super::parser::{Conflict, ExprKind, InsertColumn, MutationScope};
+use super::super::parser::{Conflict, ConflictTarget, ExprKind, InsertColumn, MutationScope};
 use super::super::{inference, parameters};
 use super::*;
 mod effects;
@@ -25,9 +25,28 @@ struct CopyPlan {
 #[derive(Default)]
 struct InsertState {
     progress: Option<(CopyProgress, usize)>,
-    // Plain inserts append and conflict updates retain their original slot.
-    affected: BTreeSet<(u32, usize)>,
+    affected: Vec<(u32, usize)>,
     updated: Vec<(String, usize)>,
+}
+
+impl InsertState {
+    fn replaced(&mut self, oid: u32, name: &str, old: usize, last: usize) {
+        // Removing the old tuple shifts every following live slot in this
+        // leaf. Preserve command order in the transition table and identify
+        // prior writes at their new slots for the cardinality check.
+        for (id, slot) in &mut self.affected {
+            if *id == oid && *slot > old {
+                *slot -= 1
+            }
+        }
+        for (leaf, slot) in &mut self.updated {
+            if leaf == name && *slot > old {
+                *slot -= 1
+            }
+        }
+        self.affected.push((oid, last));
+        self.updated.push((name.to_owned(), last));
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -52,6 +71,8 @@ pub(crate) struct PreparedInsert {
     conflict: Option<Box<Conflict>>,
     copy_from: Option<Box<CopyPlan>>,
     returning: Vec<Returned>,
+    conflict_order: Vec<usize>,
+    view_name: Option<String>,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
     not_null_names: Option<BTreeMap<usize, String>>,
@@ -359,6 +380,16 @@ pub(in super::super) fn prepare_insert_values(
     binding: BindingContext,
 ) -> Result<PreparedInsert> {
     if queries.is_empty() && initial.is_none() {
+        if let Some(definition) = catalog.views.get(&name.name) {
+            require_writable_with_path(&name, binding.search_path, "relation")?;
+            let view = view_query::StoredQuery::decode(definition.as_bytes())?;
+            if let Some(target) = view.insert_target(catalog)? {
+                let mut plan =
+                    prepare_insert_with_context(target, columns, inputs, catalog, &[], binding)?;
+                plan.view_name = Some(name.name);
+                return Ok(plan);
+            }
+        }
         return prepare_insert_with_context(name, columns, inputs, catalog, &[], binding);
     }
     let mut targets = super::super::regclass::resolve_rows(
@@ -379,6 +410,7 @@ pub(in super::super) fn prepare_insert_values(
         inference.as_ref(),
         binding,
         &mut targets,
+        false,
     )?;
     let mut plan = prepare_bound(
         name,
@@ -677,6 +709,8 @@ fn prepare_bound(
         conflict: None,
         copy_from: None,
         returning: Vec::new(),
+        conflict_order: Vec::new(),
+        view_name: None,
         target_oid: catalog.relation_oids.get(&name.name).copied(),
         not_null: table.not_null.clone(),
         not_null_names: table.not_null_names.clone(),
@@ -838,11 +872,16 @@ pub(in crate::sql) fn validate_assignment(
 
 use crate::sql::parser::ConflictExpression;
 
-struct Arbiter {
+enum Arbiter {
+    Gist(usize),
+    Unique(Vec<UniqueArbiter>),
+}
+struct UniqueArbiter {
     keys: Vec<(usize, ConflictExpression)>,
     nulls_equal: bool,
+    predicate: Option<index_predicate::Predicate>,
 }
-impl Arbiter {
+impl UniqueArbiter {
     fn matches(&self, old: &[Value], row: &[Value]) -> bool {
         self.keys.iter().all(|&(i, expression)| {
             let (a, b) = (&old[i], &row[i]);
@@ -853,9 +892,11 @@ impl Arbiter {
                     i64::from(fallback) == *n
                 }
                 (_, Value::Null, Value::Null) => self.nulls_equal,
-                (ConflictExpression::Lower, Value::Text(a), Value::Text(b)) => {
-                    a.eq_ignore_ascii_case(b)
-                }
+                (
+                    ConflictExpression::Lower | ConflictExpression::Upper,
+                    Value::Text(a),
+                    Value::Text(b),
+                ) => a.eq_ignore_ascii_case(b),
                 _ => a == b,
             }
         })
@@ -892,7 +933,68 @@ impl PreparedInsert {
         mut record: impl FnMut(&str),
     ) -> Result<Option<Arbiter>> {
         Ok(match self.conflict.as_deref() {
-            Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
+            Some(
+                Conflict::Update(ConflictTarget::Constraint(name), ..)
+                | Conflict::Ignore(ConflictTarget::Constraint(name), _),
+            ) => {
+                record(name);
+                let unique = |columns: &[usize], nulls_equal| {
+                    Some(Arbiter::Unique(vec![UniqueArbiter {
+                        keys: columns
+                            .iter()
+                            .map(|&i| (i, ConflictExpression::Column))
+                            .collect(),
+                        nulls_equal,
+                        predicate: None,
+                    }]))
+                };
+                let exclusion = matches!(self.conflict.as_deref(), Some(Conflict::Update(..)))
+                    && (target
+                        .gist_indexes
+                        .iter()
+                        .any(|i| i.exclusion && &i.name == name)
+                        || target.unique_indexes.iter().any(|i| {
+                            i.constraint == Some(table_key::Kind::Exclusion) && &i.name == name
+                        }));
+                if exclusion {
+                    return Err(SqlError::new(
+                        "42809",
+                        "ON CONFLICT DO UPDATE not supported with exclusion constraints",
+                    ));
+                }
+                if let Some(pk) = target.primary_key.as_ref().filter(|pk| &pk.name == name) {
+                    unique(&pk.columns, false)
+                } else if let Some(index) = target
+                    .unique_indexes
+                    .iter()
+                    .find(|i| i.constraint.is_some() && &i.name == name)
+                {
+                    unique(&index.columns, index.nulls_not_distinct)
+                } else if let Some(i) = target
+                    .gist_indexes
+                    .iter()
+                    .position(|i| i.exclusion && &i.name == name)
+                {
+                    Some(Arbiter::Gist(i))
+                } else if target.constraint_oids.contains_key(name) {
+                    return Err(SqlError::new(
+                        "42809",
+                        "constraint in ON CONFLICT clause has no associated index",
+                    ));
+                } else {
+                    return Err(SqlError::new(
+                        "42704",
+                        format!(
+                            r#"constraint "{name}" for table "{}" does not exist"#,
+                            self.target.name
+                        ),
+                    ));
+                }
+            }
+            Some(
+                Conflict::Update(ConflictTarget::Keys(names, filter), ..)
+                | Conflict::Ignore(ConflictTarget::Keys(names, filter), _),
+            ) => {
                 let mut key = Vec::new();
                 let mut requirements = Vec::new();
                 for term in names {
@@ -902,12 +1004,40 @@ impl PreparedInsert {
                         .iter()
                         .position(|c| &c.name == name)
                         .ok_or_else(|| {
-                            SqlError::new("42703", format!("column \"{name}\" does not exist"))
+                            let update = match self.conflict.as_deref() {
+                                Some(Conflict::Update(.., alias)) => {
+                                    Some(alias.as_deref().unwrap_or(&self.target.name))
+                                }
+                                _ => None,
+                            };
+                            let mut scope = Vec::new();
+                            for q in [
+                                Some(update.unwrap_or(&self.target.name)),
+                                update.map(|_| "excluded"),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            {
+                                scope.extend(target.columns.iter().cloned().map(|mut c| {
+                                    c.qualifier = Some(q.to_owned());
+                                    c
+                                }));
+                            }
+                            bind::column_hint::missing(&scope, None, None, name).at(term.position)
                         })?;
-                    if term.expression == ConflictExpression::Lower
-                        && !matches!(target.columns[i].ty, Type::Text | Type::Varchar(_))
+                    if matches!(
+                        term.expression,
+                        ConflictExpression::Lower | ConflictExpression::Upper
+                    ) && !matches!(target.columns[i].ty, Type::Text | Type::Varchar(_))
                     {
-                        return Err(SqlError::new("42883", "lower requires a text argument"));
+                        return Err(SqlError::new(
+                            "42883",
+                            if term.expression == ConflictExpression::Upper {
+                                "upper requires a text argument"
+                            } else {
+                                "lower requires a text argument"
+                            },
+                        ));
                     }
                     if matches!(term.expression, ConflictExpression::Coalesce(_))
                         && !matches!(target.columns[i].ty, Type::Int4 | Type::Int8)
@@ -925,7 +1055,18 @@ impl PreparedInsert {
                         requirements.push((i, term));
                     }
                 }
-                let mut matched = false;
+                let inference = filter
+                    .as_deref()
+                    .map(|(expr, alias)| {
+                        let mut columns = target.columns.clone();
+                        for col in &mut columns {
+                            col.qualifier =
+                                Some(alias.as_ref().unwrap_or(&self.target.name).clone());
+                        }
+                        bind::boolean_expr(bind::bind(expr, &columns)?)
+                    })
+                    .transpose()?;
+                let mut arbiters = Vec::new();
                 if let Some(pk) = &target.primary_key
                     && requirements.is_empty()
                     && pk.columns.len() == key.len()
@@ -935,9 +1076,12 @@ impl PreparedInsert {
                         .all(|&i| key.contains(&(i, ConflictExpression::Column)))
                 {
                     record(&pk.name);
-                    matched = true;
+                    arbiters.push(UniqueArbiter {
+                        keys: key.clone(),
+                        nulls_equal: false,
+                        predicate: None,
+                    });
                 }
-                let mut nulls_equal = false;
                 for index in &target.unique_indexes {
                     let expression = |pos| {
                         if let Some((_, n)) = index
@@ -954,15 +1098,21 @@ impl PreparedInsert {
                             .is_some_and(|v| v.contains(&pos))
                         {
                             ConflictExpression::Lower
+                        } else if index
+                            .upper_keys
+                            .as_deref()
+                            .is_some_and(|v| v.contains(&pos))
+                        {
+                            ConflictExpression::Upper
                         } else {
                             ConflictExpression::Column
                         }
                     };
                     if index.constraint != Some(table_key::Kind::Exclusion)
-                        && index.predicate.is_none()
                         && index.md5_keys.is_none()
                         && index.date_keys.is_none()
                         && index.numeric_keys.is_none()
+                        && index.concat_keys.is_none()
                         && index.columns.len() == key.len()
                         && key.iter().all(|&(column, expr)| {
                             index
@@ -983,21 +1133,27 @@ impl PreparedInsert {
                             })
                         })
                     {
-                        record(&index.name);
-                        matched = true;
-                        nulls_equal |= index.nulls_not_distinct;
+                        let predicate = index_predicate::Predicate::compile(
+                            index.predicate.as_deref(),
+                            &target.columns,
+                        )?;
+                        if predicate.implied_by(inference.as_ref()) {
+                            record(&index.name);
+                            arbiters.push(UniqueArbiter {
+                                keys: key.clone(),
+                                nulls_equal: index.nulls_not_distinct,
+                                predicate: Some(predicate),
+                            });
+                        }
                     }
                 }
-                if !matched {
+                if arbiters.is_empty() {
                     return Err(SqlError::new(
                         "42P10",
                         "there is no unique or exclusion constraint matching the ON CONFLICT specification",
                     ));
                 }
-                Some(Arbiter {
-                    keys: key,
-                    nulls_equal,
-                })
+                Some(Arbiter::Unique(arbiters))
             }
             _ => None,
         })
@@ -1009,7 +1165,15 @@ impl PreparedInsert {
         context: EvaluationContext,
     ) -> Result<Option<Mutation>> {
         Ok(match self.conflict.as_deref() {
-            Some(Conflict::Update(_, assignments, filter, alias)) => {
+            Some(Conflict::Update(_, assignments, filter, queries, alias)) => {
+                if !queries.is_empty()
+                    && (self.rows.len() != 1 || catalog.partitioned(&self.target.name))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "conflict subqueries require one nonpartitioned VALUES row",
+                    ));
+                }
                 let returning = self
                     .returning
                     .iter()
@@ -1038,10 +1202,17 @@ impl PreparedInsert {
                         returning,
                         ..Default::default()
                     }),
-                    vec![],
+                    queries.clone(),
                 );
                 super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
-                let update = Mutation::prepare_conflict(stmt, catalog, context.into())?;
+                let update = Mutation::prepare_conflict(
+                    stmt,
+                    catalog,
+                    BindingContext {
+                        conflict_order: &self.conflict_order,
+                        ..context.into()
+                    },
+                )?;
                 Some(update)
             }
             _ => None,
@@ -1052,36 +1223,70 @@ impl PreparedInsert {
         &self,
         catalog: &Catalog,
         context: EvaluationContext,
+        json: bool,
     ) -> Result<Output> {
         use crate::sql::regclass::quote;
         let target = table(catalog, &self.target)?;
+        let update = self.conflict_update(catalog, context)?;
         let mut names = Vec::new();
         self.conflict_key(&self.conflict_target(catalog, target), |name| {
-            names.push(quote(name))
+            names.push(name.to_owned())
         })?;
         let mut lines = Vec::new();
-        explain::node(
-            &mut lines,
-            0,
-            &format!("Insert on {}", quote(&self.target.name)),
-        );
-        let update = self.conflict_update(catalog, context)?;
-        explain::detail(
-            &mut lines,
-            0,
-            "Conflict Resolution",
-            if update.is_some() {
-                "UPDATE"
-            } else {
-                "NOTHING"
-            },
-        );
+        let mut header = format!("Insert on {}", quote(&self.target.name));
+        let alias = match self.conflict.as_deref() {
+            Some(
+                Conflict::Update(.., Some(name))
+                | Conflict::Ignore(_, Some(name))
+                | Conflict::Nothing(Some(name)),
+            ) if self.view_name.is_none() => {
+                header.push(' ');
+                header.push_str(&quote(name));
+                name.as_str()
+            }
+            _ => &self.target.name,
+        };
+        explain::node(&mut lines, 0, &header);
+        let action = if update.is_some() {
+            "UPDATE"
+        } else {
+            "NOTHING"
+        };
+        let subplan = update
+            .as_ref()
+            .map(|u| u.conflict_subplan(catalog, alias, context))
+            .transpose()?
+            .flatten();
+        let filter = if subplan.is_some() {
+            if json {
+                return Err(explain::unsupported());
+            }
+            Some("EXISTS(SubPlan 1)".into())
+        } else {
+            update
+                .as_ref()
+                .map(|u| u.conflict_filter(alias))
+                .transpose()?
+                .flatten()
+        };
+        if json {
+            if self.rows.len() != 1 {
+                return Err(explain::unsupported());
+            }
+            return Ok(explain::conflict_json(
+                &self.target.name,
+                alias,
+                action,
+                &names,
+                filter.as_deref(),
+            ));
+        }
+        let names: Vec<_> = names.iter().map(|n| quote(n)).collect();
+        explain::detail(&mut lines, 0, "Conflict Resolution", action);
         if !names.is_empty() {
             explain::detail(&mut lines, 0, "Conflict Arbiter Indexes", &names.join(", "));
         }
-        if let Some(update) = update
-            && let Some(filter) = update.conflict_filter()?
-        {
+        if let Some(filter) = filter {
             explain::detail(&mut lines, 0, "Conflict Filter", &filter);
         }
         explain::node(
@@ -1093,6 +1298,9 @@ impl PreparedInsert {
                 "Values Scan on \"*VALUES*\""
             },
         );
+        if let Some(plan) = subplan {
+            lines.extend(plan);
+        }
         Ok(explain::output(lines))
     }
 
@@ -1101,6 +1309,22 @@ impl PreparedInsert {
     }
 
     pub(in super::super) fn with_conflict(mut self, conflict: Option<Box<Conflict>>) -> Self {
+        let mut conflict = conflict;
+        if let Some(name) = &self.view_name
+            && let Some(action) = conflict.as_deref_mut()
+        {
+            let target = match action {
+                Conflict::Update(target, .., alias) => {
+                    alias.get_or_insert_with(|| name.clone());
+                    Some(target)
+                }
+                Conflict::Ignore(target, _) => Some(target),
+                Conflict::Nothing(_) => None,
+            };
+            if let Some(ConflictTarget::Keys(_, Some(filter))) = target {
+                filter.1.get_or_insert_with(|| name.clone());
+            }
+        }
         self.conflict = conflict;
         self
     }
@@ -1299,6 +1523,15 @@ impl PreparedInsert {
     ) -> Result<Self> {
         use crate::sql::parser::InsertReturn;
         for name in names {
+            if self.view_name.is_some()
+                && (matches!(name, InsertReturn::TableOid(_))
+                    || matches!(name,InsertReturn::Column(n) if n=="ctid"))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "view system-column returns are unsupported",
+                ));
+            }
             match name {
                 InsertReturn::Integer(value) => self.returning.push(Returned::Integer(*value)),
                 InsertReturn::All => self
@@ -1390,6 +1623,12 @@ impl PreparedInsert {
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
         if let Some(actor) = context.role_oid {
+            if actor != 10 && self.view_name.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "view inserts as a switched role are unsupported",
+                ));
+            }
             if catalog.temporary.is_none() {
                 catalog.check_insert_role(&self.target.name, actor)?;
             }
@@ -1653,8 +1892,8 @@ impl PreparedInsert {
                 "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
             ));
         }
-        let arbiter = self.conflict_key(&self.conflict_target(catalog, target), |_| {})?;
         let conflict_update = self.conflict_update(catalog, context)?;
+        let arbiter = self.conflict_key(&self.conflict_target(catalog, target), |_| {})?;
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
         let mut keys = UniqueKeys::new(target, false)?;
         let columns = self.describe();
@@ -1742,6 +1981,16 @@ impl PreparedInsert {
                     .map_err(describe_failure)?;
                 if catalog.partitioned(&self.target.name) {
                     if let Some(conflict) = &self.conflict {
+                        if matches!(
+                            conflict.as_ref(),
+                            Conflict::Ignore(ConflictTarget::Constraint(_), _)
+                                | Conflict::Update(ConflictTarget::Constraint(_), ..)
+                        ) {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "named conflict constraints on partitioned tables are unsupported",
+                            ));
+                        }
                         // The parent determines whether the requested arbiter is legal.
                         // Probe and modify only the selected leaf, preserving the target
                         // qualifier and logical RETURNING order across layout changes.
@@ -1775,16 +2024,22 @@ impl PreparedInsert {
                             context.into(),
                         )?
                         .with_conflict(Some(conflict));
+                        // A routed conflict still exposes the logical target and
+                        // EXCLUDED records in target order. Their bound column
+                        // references point into the physical leaf row.
+                        plan.conflict_order = self
+                            .schema
+                            .iter()
+                            .map(|(name, _)| {
+                                leaf.columns
+                                    .iter()
+                                    .position(|col| col.name == *name)
+                                    .ok_or_else(|| limit("missing partition conflict column"))
+                            })
+                            .collect::<Result<Vec<_>>>()?;
                         for field in &self.returning {
                             plan.returning.push(match field {
-                                Returned::Column(i) => Returned::Column(
-                                    leaf.columns
-                                        .iter()
-                                        .position(|col| col.name == self.schema[*i].0)
-                                        .ok_or_else(|| {
-                                            limit("missing partition RETURNING column")
-                                        })?,
-                                ),
+                                Returned::Column(i) => Returned::Column(plan.conflict_order[*i]),
                                 Returned::Whole(_) => {
                                     return Err(SqlError::new(
                                         "0A000",
@@ -1801,11 +2056,41 @@ impl PreparedInsert {
                 }
                 if let Some(arbiter) = &arbiter {
                     let target = table(catalog, &self.target)?;
-                    if let Some(i) = target
-                        .rows
-                        .iter()
-                        .position(|old| arbiter.matches(old, &row))
-                    {
+                    let existing = match arbiter {
+                        Arbiter::Unique(indexes) => {
+                            // Inference is a planning condition. Only the stored predicate
+                            // determines which rows participate in uniqueness checks.
+                            let mut found = None;
+                            'probe: for index in indexes {
+                                if let Some(predicate) = &index.predicate
+                                    && !predicate.matches(&row)?
+                                {
+                                    continue;
+                                }
+                                for (slot, old) in target.rows.iter().enumerate() {
+                                    if !index.matches(old, &row) {
+                                        continue;
+                                    }
+                                    if let Some(predicate) = &index.predicate
+                                        && !predicate.matches(old)?
+                                    {
+                                        continue;
+                                    }
+                                    found = Some(slot);
+                                    break 'probe;
+                                }
+                            }
+                            found
+                        }
+                        Arbiter::Gist(i) => {
+                            if target.gist_indexes[*i].conflicts(target, &row, exclusion_context)? {
+                                bytes = before_row;
+                                continue;
+                            }
+                            None
+                        }
+                    };
+                    if let Some(i) = existing {
                         let Some(update) = &conflict_update else {
                             bytes = before_row;
                             continue;
@@ -1821,16 +2106,19 @@ impl PreparedInsert {
                         let (output, changed) =
                             update.execute_matching(catalog, values, context, Some((i, row)))?;
                         if changed != 0 {
-                            state.updated.push((self.target.name.clone(), i));
-                            state
-                                .affected
-                                .insert((self.target_oid.unwrap_or_default(), i));
+                            let last = table(catalog, &self.target)?.rows.len() - 1;
+                            state.replaced(
+                                self.target_oid.unwrap_or_default(),
+                                &self.target.name,
+                                i,
+                                last,
+                            );
                         }
                         return Ok(Some(output));
                     }
                 }
                 if let Err(error) = keys.insert(&row) {
-                    if matches!(self.conflict.as_deref(), Some(Conflict::Nothing))
+                    if matches!(self.conflict.as_deref(), Some(Conflict::Nothing(_)))
                         && error.code == "23505"
                     {
                         continue;
@@ -1846,7 +2134,7 @@ impl PreparedInsert {
                     }
                 }
                 if self.conflict.is_some() {
-                    state.affected.insert((
+                    state.affected.push((
                         self.target_oid.unwrap_or_default(),
                         table(catalog, &self.target)?.rows.len(),
                     ));
@@ -2222,6 +2510,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(..)
+        | Statement::DetachPartition(..)
         | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
         | Statement::IndexColumn(..)
@@ -2234,8 +2523,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
-        | Statement::Serializable
-        | Statement::Begin
+        | Statement::Begin(..)
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty

@@ -1,0 +1,15 @@
+what = "Order projected columns with explicit NULLS FIRST and NULLS LAST."
+why = "A SELECT must honor requested null placement independently of key direction."
+how = "Resolve column keys and output slots before adding the null sort key for nondefault placement."
+backup = "Reject unsupported nondefault placements on complex keys and distinct plans."
+[context]
+id = "823-select-null-order"
+status = "complete"
+branch = "feat/select-null-order-823"
+depends_on = ["821-unique-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/parser/parse_clause.c"]
+acceptance = ["Compare mixed ordering with nulls, aliases, ordinals and limit."]
+validation = ["python3 tests/unique_order.py","make lint"]
+evidence = ["docs/SELECT-NULL-ORDER.md"]

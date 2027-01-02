@@ -182,6 +182,9 @@ pub(super) fn evaluate(
             if let Some(value) = ctx.scans.value(&key.to_ascii_lowercase()) {
                 return Ok(Value::Text(value));
             }
+            if key.eq_ignore_ascii_case("transaction_isolation") {
+                return Ok(Value::Text(ctx.isolation.name().into()));
+            }
             if key.eq_ignore_ascii_case("search_path") {
                 let path = ctx
                     .path_text

@@ -74,8 +74,17 @@ impl Catalog {
 
     pub(super) fn insert_sequence(&mut self, name: String, definition: Definition) -> Result<()> {
         self.check_relation_oid_capacity()?;
-        let id = self.reserve_sequence_id()?;
         let oid = self.reserve_relation_oid()?;
+        // Temporary OIDs are reserved from the shared allocator, even on
+        // rollback. Use them in the session-private identity space to avoid
+        // accidentally inheriting currval after dropping the last object.
+        let id = if self.temporary.is_some() {
+            let id = (1_u64 << 63) | u64::from(oid);
+            self.next_sequence_id = Some(self.next_sequence_id.unwrap_or(1).max(id + 1));
+            id
+        } else {
+            self.reserve_sequence_id()?
+        };
         self.relation_oids.insert(name.clone(), oid);
         self.sequence_values.insert(id, definition.initial_state());
         self.sequence_ids.insert(name.clone(), id);

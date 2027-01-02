@@ -225,7 +225,9 @@ impl Catalog {
     }
 
     fn check_text_bounds(&self, name: &str, parent: &str, bounds: &[Option<String>]) -> Result<()> {
-        if !self.partitions.text_keys.contains_key(parent) || bounds.is_empty() {
+        // A NULL-only LIST bound carries no typed scalar values.
+        let null_only = self.partitions.lists.contains(parent) && bounds == [None];
+        if !null_only && !self.partitions.text_keys.contains_key(parent) || bounds.is_empty() {
             return Err(SqlError::new(
                 "0A000",
                 "text bounds require a text list partition key",
@@ -297,7 +299,11 @@ impl Catalog {
         self.check_text_bounds(name, parent, &bounds)?;
         if let Some(default) = self.default_child(parent) {
             if self.default_matches(parent, default, |value| {
-                Ok(bounds.contains(&self.text_value(parent, value)))
+                Ok(if self.partitions.text_keys.contains_key(parent) {
+                    bounds.contains(&self.text_value(parent, value))
+                } else {
+                    *value == Value::Null
+                })
             })? {
                 return Err(SqlError::new(
                     "23514",
@@ -386,7 +392,7 @@ impl Catalog {
                     let value = row
                         .get(*slot)
                         .ok_or_else(|| limit("invalid partition row"))?;
-                    if self.partitions.text_keys.contains_key(parent) {
+                    if self.partitions.text_keys.contains_key(parent) || *value == Value::Null {
                         self.text_child(parent, value)
                             .is_some_and(|n| n == bound.child)
                     } else {
@@ -486,6 +492,7 @@ impl Catalog {
             if other != name
                 && parent == p
                 && !self.partitions.defaults.contains(other)
+                && !self.partitions.text_bounds.contains_key(other)
                 && lower < *end
                 && *start < upper
             {
@@ -633,8 +640,10 @@ impl Catalog {
             .children
             .iter()
             .filter_map(|(name, (p, start, end))| {
-                (p == parent && !self.partitions.defaults.contains(name))
-                    .then_some((*start, (*end, name)))
+                (p == parent
+                    && !self.partitions.defaults.contains(name)
+                    && !self.partitions.text_bounds.contains_key(name))
+                .then_some((*start, (*end, name)))
             })
             .collect::<BTreeMap<_, _>>();
         Ok(move |row: &[Value]| {
@@ -647,7 +656,7 @@ impl Catalog {
                     .ok_or_else(|| self.missing_partition(parent, &values, role))?
             } else {
                 let key = key.expect("scalar partition key");
-                if self.partitions.text_keys.contains_key(parent) {
+                if self.partitions.text_keys.contains_key(parent) || row[key] == Value::Null {
                     self.text_child(parent, &row[key]).ok_or_else(|| {
                         let value = self.text_value(parent, &row[key]).map(Value::Text);
                         self.missing_partition(parent, &[value.unwrap_or(Value::Null)], role)
@@ -851,6 +860,65 @@ impl Catalog {
 }
 
 impl Catalog {
+    pub(super) fn detach_partition(
+        &mut self,
+        parent: RelationName,
+        child: RelationName,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        for name in [&parent, &child] {
+            require_writable_with_path(name, context.search_path, "table")?;
+            table_with_path(self, name, context.search_path)?;
+            if let Some(actor) = context.role_oid {
+                self.check_relation_owner(actor, &name.name, "table")?
+            }
+        }
+        let (parent, child) = (parent.name, child.name);
+        if self
+            .partitions
+            .children
+            .get(&child)
+            .is_none_or(|(p, ..)| *p != parent)
+        {
+            return Err(SqlError::new(
+                "42P01",
+                format!(r#"relation "{child}" is not a partition of relation "{parent}""#),
+            ));
+        }
+        if !self.partitions.lists.contains(&parent)
+            || self.partitioned(&child)
+            || [&parent, &child].iter().any(|name| {
+                let t = &self.tables[*name];
+                t.index_names().next().is_some()
+                    || !t.foreign_keys.is_empty()
+                    || !t.checks.is_empty()
+                    || !t.triggers.is_empty()
+            })
+            || self.tables.values().any(|t| {
+                t.foreign_keys
+                    .iter()
+                    .any(|fk| fk.parent == self.relation_oids[&parent])
+            })
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "DETACH PARTITION requires a simple LIST leaf",
+            ));
+        }
+        let mut staged = self.clone();
+        staged.partitions.children.remove(&child);
+        staged.partitions.text_bounds.remove(&child);
+        staged.partitions.defaults.remove(&child);
+        let leaf = staged.tables.get_mut(&child).unwrap();
+        leaf.parents.clear();
+        leaf.inherited_slots.clear();
+        staged.class_catalog.take();
+        staged.column_catalogs = Default::default();
+        staged.validate()?;
+        *self = staged;
+        Ok(Output::command("ALTER TABLE"))
+    }
+
     pub(super) fn attach_partition(
         &mut self,
         parent: RelationName,

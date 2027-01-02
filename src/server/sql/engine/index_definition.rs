@@ -3,6 +3,20 @@ use super::super::regclass::{IndexDefinition, IndexDefinitions, IndexKey, quote}
 use super::*;
 use std::sync::Arc;
 
+pub(super) fn concat_call(
+    form: crate::sql::parser::ConcatForm,
+    table: &Table,
+    left: usize,
+    right: usize,
+) -> String {
+    let left = quote(&table.columns[left].name);
+    let right = quote(&table.columns[right].name);
+    match form {
+        crate::sql::parser::ConcatForm::Function => format!("textcat({left}, {right})"),
+        crate::sql::parser::ConcatForm::Operator => format!("({left} || {right})"),
+    }
+}
+
 pub(super) fn text_call(function: &str, column: &Column) -> IndexKey {
     let name = quote(&column.name);
     if matches!(column.ty, Type::Varchar(_)) {
@@ -21,6 +35,10 @@ fn btree_options(
     factor: Option<u8>,
 ) {
     let opts = index::options(dedup, factor);
+    suffix.push_str(&render_options(&opts));
+}
+
+pub(super) fn render_options(opts: &[String]) -> String {
     if !opts.is_empty() {
         let rendered = opts
             .iter()
@@ -33,7 +51,9 @@ fn btree_options(
                 }
             })
             .collect::<Vec<_>>();
-        suffix.push_str(&format!(" WITH ({})", rendered.join(", ")));
+        format!(" WITH ({})", rendered.join(", "))
+    } else {
+        String::new()
     }
 }
 
@@ -122,7 +142,7 @@ pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
         ExprKind::Binary(op, left, right)
             if matches!(
                 op.as_str(),
-                "and" | "or" | "+" | "->>" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
+                "and" | "or" | "+" | "||" | "->>" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
             ) =>
         {
             let mut a = child(left)?;
@@ -225,11 +245,7 @@ impl Catalog {
                     ..Default::default()
                 };
                 if method == "btree"
-                    && let Some(order) = table
-                        .ordered_indexes
-                        .iter()
-                        .find(|i| i.name.as_ref() == index)
-                        .and_then(|i| i.order.as_ref())
+                    && let Some(order) = table.index_order(index)
                 {
                     properties.order = order
                         .iter()
@@ -312,6 +328,24 @@ impl Catalog {
                                     format!("(({} + {n}))", column(c)).into()
                                 }
                             }
+                        } else if let Some((_, right, form)) = idx
+                            .concat_keys
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .find(|(pos, _, _)| *pos == i)
+                        {
+                            let expr = concat_call(*form, table, c, *right);
+                            if *form == crate::sql::parser::ConcatForm::Function {
+                                expr.into()
+                            } else {
+                                IndexKey {
+                                    sql: format!("({expr})"),
+                                    pretty: Some(expr),
+                                }
+                            }
+                        } else if has(&idx.upper_keys) {
+                            text_call("upper", &table.columns[c])
                         } else if has(&idx.lower_keys) {
                             text_call("lower", &table.columns[c])
                         } else if has(&idx.md5_keys) {
@@ -376,6 +410,9 @@ impl Catalog {
                             {
                                 k.sql.push_str(" text_pattern_ops");
                             }
+                            if let Some(order) = &idx.order {
+                                append_order(&mut k.sql, order[pos]);
+                            }
                             k.sql
                         })
                         .collect(),
@@ -404,16 +441,7 @@ impl Catalog {
                         key.push(' ');
                         key.push_str(class.name());
                     }
-                    if order.descending {
-                        key.push_str(" DESC");
-                    }
-                    if order.nulls_first != order.descending {
-                        key.push_str(if order.nulls_first {
-                            " NULLS FIRST"
-                        } else {
-                            " NULLS LAST"
-                        });
-                    }
+                    append_order(&mut key, order);
                     keys.push(key);
                 }
                 let mut suffix = String::new();
@@ -443,6 +471,19 @@ impl Catalog {
                 };
                 let mut columns = vec![description];
                 let mut keys = vec![first];
+                if let Some(r) = idx.circle_radius {
+                    let sql = format!(
+                        "circle({}, ({})::double precision)",
+                        column(idx.column),
+                        crate::sql::float8::output::shortest(r.get())
+                    );
+                    keys.insert(0, sql.clone());
+                    columns.insert(0, sql.into());
+                }
+                for &j in &idx.additional {
+                    keys.push(column(j));
+                    columns.push(column(j).into());
+                }
                 if let Some(j) = idx.overlap {
                     keys.push(column(j));
                     columns.push(column(j).into());
@@ -497,5 +538,18 @@ impl Catalog {
             }
         }
         result
+    }
+}
+
+fn append_order(key: &mut String, order: crate::sql::parser::IndexOrder) {
+    if order.descending {
+        key.push_str(" DESC");
+    }
+    if order.nulls_first != order.descending {
+        key.push_str(if order.nulls_first {
+            " NULLS FIRST"
+        } else {
+            " NULLS LAST"
+        });
     }
 }

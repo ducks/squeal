@@ -1,0 +1,15 @@
+what = "Resolve names used by conflict updates before choosing an arbiter."
+why = "Reference errors in UPDATE assignments and filters must be diagnosed even without a matching index."
+how = "Prepare the mutation scope first for execution and EXPLAIN."
+backup = "Keep constraint and key checks when binding succeeds."
+[context]
+id = "798-conflict-binding"
+status = "complete"
+branch = "feat/conflict-binding-798"
+depends_on = ["797-constraint-conflict"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/analyze.c"]
+acceptance = ["Compare missing system and user fields with and without a unique index.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/conflict_binding.py","make lint"]
+evidence = ["docs/CONFLICT-BINDING.md"]

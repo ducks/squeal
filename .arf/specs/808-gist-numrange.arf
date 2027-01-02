@@ -1,0 +1,15 @@
+what = "Index inet and numeric range keys in the same GiST definition."
+why = "Lossless range scans require type-correct independent key reconstruction and overlap rechecks."
+how = "Build sorted exact range payloads for numeric GiST keys and use the existing typed range evaluator and overlap operations."
+backup = "Reject unsupported mixed key combinations."
+[context]
+id = "808-gist-numrange"
+status = "complete"
+branch = "feat/gist-numrange-808"
+depends_on = ["806-gist-multi"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql"]
+acceptance = ["Check index-only overlap on wide bounds, NULL, empty ranges and restart.","Run unchanged gist."]
+validation = ["python3 tests/gist_numrange.py","make lint"]
+evidence = ["docs/GIST-NUMRANGE.md"]

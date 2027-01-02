@@ -1,0 +1,15 @@
+what = "Keep unique index sort order validation aligned with supported descending keys."
+why = "A stale negative unit test rejects valid descending unique keys after slice 821."
+how = "Check atomic failures for malformed unique directions and null ordering, then enforce uniqueness on a valid descending key."
+backup = "Keep coverage for unsupported GIN order syntax and verify failed builds do not publish catalog changes."
+[context]
+id = "875-unique-order-validation"
+status = "complete"
+branch = "feat/unique-order-validation-875"
+depends_on = ["821-unique-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/test/regress/sql/create_index.sql"]
+acceptance = ["Reject duplicate sort directions without publishing an index.","Enforce a valid descending unique key."]
+validation = ["make lint","cargo test --bin squeal"]
+evidence = ["docs/UNIQUE-ORDER-VALIDATION.md"]

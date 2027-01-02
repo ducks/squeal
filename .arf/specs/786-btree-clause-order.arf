@@ -1,0 +1,15 @@
+what = "Keep ordinary comparisons in restriction order within an ordered B-tree key."
+why = "Multicolumn conditions retain input ordering except for equality clauses derived from equivalence classes."
+how = "Sort by key slot and equality status, leaving genuine range and row predicates stable within a slot."
+backup = "Do not change expression evaluation outside supported ordered index plans."
+[context]
+id = "786-btree-clause-order"
+status = "complete"
+branch = "feat/btree-clause-order-786"
+depends_on = ["757-btree-in"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare both row-range clause orders and scalar equality with a row comparison.","Verify recovery and backward scans."]
+validation = ["python3 tests/btree_in.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BTREE-CLAUSE-ORDER.md"]

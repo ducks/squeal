@@ -35,6 +35,7 @@ mod heap;
 mod index_attribute;
 mod index_definition;
 mod join_using;
+mod lateral_spatial;
 mod lateral_values;
 mod mutation;
 mod ordered_product;
@@ -575,7 +576,7 @@ pub(super) fn collect_query_sources<'a>(
 
 impl Catalog {
     pub(super) fn tables_empty(&self) -> bool {
-        self.tables.is_empty()
+        self.tables.is_empty() && self.sequences.is_empty()
     }
     pub(super) fn copy_estimates(&mut self, source: &Self, target: Option<&RelationName>) {
         for (name, table) in &mut self.tables {
@@ -1726,8 +1727,8 @@ pub(super) fn execute_from(
         ));
     }
     match statement {
-        Statement::CreateView(name, query, columns, replace, invoker) => {
-            catalog.create_view(name, query, columns, replace, invoker, context.into())?;
+        Statement::CreateView(name, query, columns, replace, options) => {
+            catalog.create_view(name, query, columns, replace, options, context.into())?;
             Ok(Output::command("CREATE VIEW"))
         }
         Statement::Materialized(name, cmd) => catalog.materialize(name, cmd, context),
@@ -1940,8 +1941,7 @@ pub(super) fn execute_from(
         Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
-        | Statement::Serializable
-        | Statement::Begin
+        | Statement::Begin(..)
         | Statement::Commit
         | Statement::Rollback
         | Statement::Cursor(_)
@@ -1956,6 +1956,9 @@ pub(super) fn execute_from(
             "25P01",
             "LOCK TABLE can only be used in transaction blocks",
         )),
+        Statement::DetachPartition(parent, child) => {
+            catalog.detach_partition(parent, child, context)
+        }
         Statement::AttachPartition(parent, child, value) => {
             catalog.attach_partition(parent, child, value, context)
         }
@@ -2971,8 +2974,9 @@ pub(super) fn execute_from(
             .with_conflict(conflict)
             .execute_with_context(catalog, &[], context)
         }
-        Statement::ExplainInsert(inner) => {
-            let Statement::Insert(name, columns, inputs, _, conflict, queries) = *inner else {
+        Statement::ExplainInsert(inner, json) => {
+            let Statement::Insert(name, columns, inputs, returning, conflict, queries) = *inner
+            else {
                 return Err(SqlError::new("0A000", "unsupported EXPLAIN INSERT source"));
             };
             prepare_insert_values(
@@ -2984,8 +2988,9 @@ pub(super) fn execute_from(
                 None,
                 context.into(),
             )?
+            .with_returning(&returning)?
             .with_conflict(conflict)
-            .explain_conflict(catalog, context)
+            .explain_conflict(catalog, context, json)
         }
         Statement::Explain(select, verbose, mode) => {
             use crate::sql::parser::ExplainMode;
@@ -4053,6 +4058,12 @@ fn scan_rows<'a>(
                 continue;
             }
         }
+        if let SourceKind::Derived(inner, false) = &plan.kind
+            && !inner.outer_parameters.is_empty()
+        {
+            rows = lateral_spatial::expand(inner, rows, context)?;
+            continue;
+        }
         if let SourceKind::LateralValues(values) = &plan.kind {
             rows = lateral_values::expand(values, rows, parameters, context)?;
             continue;
@@ -4222,6 +4233,33 @@ fn prepare_select_arm<'a>(
                     },
                     catalog,
                 )?;
+                let indices = (0..plan.columns.len()).collect();
+                (plan, indices)
+            }
+            Source::Derived(mut query, alias, super::parser::DerivedMode::Lateral, labels)
+                if parameter_types.is_empty()
+                    && !columns.is_empty()
+                    && matches!(query.sources.as_slice(), [Source::Table(..)]) =>
+            {
+                let probes = correlated::outer_parameters(
+                    &mut query, catalog, &columns, &aliases, binding, 0, true,
+                )?;
+                if probes.is_empty() {
+                    return Err(SqlError::new("0A000", "unsupported LATERAL source"));
+                }
+                let mut plan = bind_derived(
+                    *query,
+                    alias,
+                    super::parser::DerivedMode::Table,
+                    labels,
+                    catalog,
+                    &mut qualifiers,
+                    binding,
+                )?;
+                let SourceKind::Derived(inner, _) = &mut plan.kind else {
+                    unreachable!()
+                };
+                inner.outer_parameters = probes;
                 let indices = (0..plan.columns.len()).collect();
                 (plan, indices)
             }
@@ -4664,6 +4702,10 @@ fn prepare_select_arm<'a>(
         .order
         .iter()
         .map(|(expr, desc)| {
+            let expr = match &expr.kind {
+                super::parser::ExprKind::ReverseNullOrder(inner) => inner.as_ref(),
+                _ => expr,
+            };
             let key = if let Some(total) =
                 aggregate::bind_aggregate(expr, &columns, &aliases, binding, &mut aggregates)?
             {
@@ -4849,6 +4891,24 @@ fn prepare_select_arm<'a>(
             "0A000",
             "DISTINCT ON with grouping, windows or UNION is unsupported",
         ));
+    }
+    if select
+        .order
+        .iter()
+        .any(|(expr, _)| matches!(expr.kind, super::parser::ExprKind::ReverseNullOrder(_)))
+    {
+        if select.distinct
+            || union_arm
+            || window.is_some()
+            || !group_by.is_empty()
+            || !aggregates.is_empty()
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "nondefault NULLS ordering requires a simple SELECT",
+            ));
+        }
+        order = super::order::place_nulls(order, &select.order, &projections)?;
     }
     let xip = snapshot_projection(
         &mut projections,

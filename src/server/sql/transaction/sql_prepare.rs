@@ -10,6 +10,7 @@ type Result<T> = std::result::Result<T, SqlError>;
 pub(super) struct Entry {
     sql: String,
     plan: PreparedStatement,
+    raw_select: Option<Box<Select>>,
     local: bool,
     time: i64,
     executions: i64,
@@ -142,6 +143,42 @@ impl Session {
         Ok(syntax.clone())
     }
 
+    // Keep the published descriptor from PREPARE. Re-resolving syntax on
+    // a per-execution copy lets rebind_select check that descriptor even
+    // when the current search path points to a different physical table.
+    async fn current_plan(&mut self, name: &str) -> Result<(PreparedStatement, bool)> {
+        let entry = self.prepared.get(name).ok_or_else(|| missing(name))?;
+        let mut plan = entry.plan.clone();
+        let (
+            Some(raw),
+            Plan::Select {
+                syntax,
+                binding,
+                regclass_targets,
+                ..
+            },
+        ) = (&entry.raw_select, &mut plan.plan)
+        else {
+            return Ok((plan, entry.local));
+        };
+        if !regclass_targets.is_empty() {
+            return Ok((plan, entry.local));
+        }
+        let mut stmt = Statement::Select((**raw).clone());
+        let local = self.uses_temporary(&mut stmt)?;
+        if !local {
+            let path = self.settings.search_path().to_owned();
+            self.prepare_extended(|catalog| catalog.scope_statement(&mut stmt, &path))
+                .await?;
+        }
+        let Statement::Select(q) = stmt else {
+            unreachable!()
+        };
+        *syntax = q;
+        binding.search_path = self.evaluation_context().search_path;
+        Ok((plan, local))
+    }
+
     pub(super) async fn sql_prepared(
         &mut self,
         cmd: SqlPrepared,
@@ -182,6 +219,11 @@ impl Session {
                         "SQL prepared statement limit exceeded",
                     ));
                 }
+                let raw_select = match &*stmt {
+                    Statement::Select(q) => Some(Box::new(q.clone())),
+                    _ => None,
+                };
+                let path = self.settings.search_path().to_owned();
                 let local = self.uses_temporary(&mut stmt)?;
                 let binding = self.evaluation_context().into();
                 let plan = if local {
@@ -196,6 +238,9 @@ impl Session {
                     )?
                 } else {
                     self.prepare_extended(|catalog| {
+                        if raw_select.is_some() {
+                            catalog.scope_statement(&mut stmt, &path)?;
+                        }
                         PreparedStatement::prepare_with_context(*stmt, catalog, &initial, binding)
                     })
                     .await?
@@ -208,6 +253,7 @@ impl Session {
                     Entry {
                         sql: sql.to_owned(),
                         plan,
+                        raw_select,
                         local,
                         time: clock::MessageTime::now()?.micros(),
                         executions: 0,
@@ -224,41 +270,41 @@ impl Session {
                 (Output::command("DEALLOCATE"), None)
             }
             SqlPrepared::Explain(name) => {
-                let query = self.prepared_select(&name)?;
-                let plan = self.prepared[&name].plan.clone();
+                let (plan, local) = self.current_plan(&name).await?;
+                let Plan::Select { syntax: query, .. } = &plan.plan else {
+                    return Err(SqlError::new("42809", "prepared statement is not a SELECT"));
+                };
                 if !plan.parameter_types().is_empty() {
                     return Err(SqlError::new(
                         "42601",
                         "wrong number of parameters for prepared statement",
                     ));
                 }
-                if self.prepared[&name].local {
-                    plan.revalidate(self.local_catalog().ok_or_else(temporary::unsupported)?)?;
+                if local {
+                    plan.revalidate(self.local_catalog().unwrap_or(&Catalog::default()))?;
                 } else {
                     self.revalidate_statement(&plan).await?;
                 }
                 self.execute_statement(Statement::Explain(
-                    query,
+                    query.clone(),
                     false,
                     crate::sql::parser::ExplainMode::Plan,
                 ))
                 .await?
             }
             SqlPrepared::Execute(name, args, into) => {
-                let plan = self
-                    .prepared
-                    .get(&name)
-                    .ok_or_else(|| missing(&name))?
-                    .plan
-                    .clone();
+                let (plan, local) = self.current_plan(&name).await?;
                 let relations = self.relation_names().await?;
                 let context = self.command_context().with_relations(&relations);
                 let values = arguments(&name, plan.parameter_types(), &args, context)?;
-                let output = if self.prepared[&name].local {
+                let output = if local {
                     if into.is_some() {
                         return Err(temporary::unsupported());
                     }
-                    let catalog = self.local_catalog().ok_or_else(temporary::unsupported)?;
+                    // An empty local catalog still participates in analysis when the
+                    // last temporary relation was dropped after PREPARE.
+                    let empty = Catalog::default();
+                    let catalog = self.local_catalog().unwrap_or(&empty);
                     let local_names = catalog.relation_names();
                     let rows = plan
                         .execute_select(catalog, &values, context.with_relations(&local_names))
@@ -268,13 +314,15 @@ impl Session {
                         })?;
                     (rows, None)
                 } else if let Some((target, aliases, data)) = into {
-                    let query = self.prepared_select(&name)?;
+                    let Plan::Select { syntax: query, .. } = &plan.plan else {
+                        return Err(SqlError::new("42809", "prepared statement is not a SELECT"));
+                    };
                     self.revalidate_statement(&plan).await?;
                     let parameters = plan.parameter_types().iter().copied().zip(values).collect();
                     self.execute_statement(Statement::CreateAs(
                         target,
                         aliases,
-                        Box::new(query),
+                        Box::new(query.clone()),
                         data,
                         parameters,
                     ))

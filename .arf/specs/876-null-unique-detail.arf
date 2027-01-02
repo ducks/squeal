@@ -1,0 +1,15 @@
+what = "Render null values in unique key violation details."
+why = "NULLS NOT DISTINCT can put SQL nulls in a duplicate key, where empty text is ambiguous."
+how = "Use the explicit PostgreSQL null marker when a key has no wire representation."
+backup = "Preserve non-null text and original column order, including composite keys."
+[context]
+id = "876-null-unique-detail"
+status = "complete"
+branch = "feat/null-unique-detail-876"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/index/genam.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare build and write error details for mixed NULL and empty text keys.","Verify restart and rollback."]
+validation = ["python3 tests/btree_dedup.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/NULL-UNIQUE-DETAIL.md"]

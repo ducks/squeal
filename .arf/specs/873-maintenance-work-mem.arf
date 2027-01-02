@@ -1,0 +1,15 @@
+what = "Budget auxiliary posting sort memory when building hash and GIN indexes."
+why = "Index creation can benefit from a buffered sort on ordered input when memory permits."
+how = "Parse maintenance_work_mem with transaction-local settings and select an in-place sort when the scratch buffer would exceed its allowance."
+backup = "Leave the existing total posting budget in force and retain in-place sorting for replay."
+[context]
+id = "873-maintenance-work-mem"
+status = "complete"
+branch = "feat/maintenance-work-mem-873"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc_tables.c","src/backend/access/hash/hashsort.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare memory units, rollback, defaults and errors with PostgreSQL.","Verify identical hash lookups under low and high sort budgets."]
+validation = ["python3 tests/index_sort_memory.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INDEX-SORT-MEMORY.md"]
