@@ -19,6 +19,7 @@ pub struct EvaluationContext<'a> {
     pub(crate) portals: Option<&'a super::transaction::cursors::Frame<'a>>,
     pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
     pub(crate) backend_pid: i32,
+    pub(crate) temp_namespace: u32,
     pub(crate) isolation: super::parser::Isolation,
     pub(crate) role_oid: Option<u32>,
     pub(crate) scans: super::settings::ScanSettings,
@@ -55,6 +56,7 @@ impl Default for EvaluationContext<'_> {
         Self {
             resolver: None,
             backend_pid: 0,
+            temp_namespace: 0,
             isolation: Default::default(),
             role_oid: None,
             working_rows: None,
@@ -128,6 +130,7 @@ impl<'a> EvaluationContext<'a> {
         EvaluationContext {
             resolver: self.resolver,
             backend_pid: self.backend_pid,
+            temp_namespace: self.temp_namespace,
             isolation: self.isolation,
             role_oid: self.role_oid,
             working_rows: self.working_rows,

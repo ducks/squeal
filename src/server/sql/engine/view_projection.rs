@@ -662,6 +662,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
         | Kind::BackendPid
+        | Kind::TempNamespace
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_) => {}
@@ -822,6 +823,7 @@ fn rewrite(
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
         | Kind::BackendPid
+        | Kind::TempNamespace
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)

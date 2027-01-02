@@ -491,6 +491,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/index_depend.py
 	python3 tests/temp_reindex.py
 	python3 tests/temp_snapshot.py
+	python3 tests/temp_namespace.py
 	python3 tests/partition_depend.py
 	python3 tests/reindex_exclusion.py
 	python3 tests/reindex_storage.py
