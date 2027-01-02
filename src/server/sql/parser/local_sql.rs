@@ -117,3 +117,107 @@ impl Block {
         Ok(self.0)
     }
 }
+
+pub(in crate::sql) struct NoticeLoop {
+    pub commands: Vec<Statement>,
+    pub table: String,
+    pub format: String,
+}
+
+pub(in crate::sql) fn notice_loop(def: &Definition) -> Result<Option<NoticeLoop>> {
+    let Some(sig) = &def.sql else { return Ok(None) };
+    if !sig.plpgsql
+        || sig.procedure
+        || sig.setof
+        || sig.volatility != b'v'
+        || !sig.outputs.is_empty()
+        || !sig.args.is_empty()
+        || sig.result != Type::Void
+    {
+        return Ok(None);
+    }
+    let mut p = statement_parser(&def.body, None, crate::sql::SearchPath::Public)?;
+    if !p.eat("declare") || !p.tokens.windows(2).any(|w|matches!((&w[0].kind,&w[1].kind),(TokenKind::Word(a),TokenKind::Word(b)) if a=="begin" && b=="drop")){return Ok(None)}
+    let var = p.identifier()?;
+    if p.datatype()? != Type::Int4 {
+        return Err(unsupported());
+    }
+    p.expect(";")?;
+    p.expect("begin")?;
+    let drop = p.statement()?;
+    p.expect(";")?;
+    let create = p.statement()?;
+    p.expect(";")?;
+    let view = p.statement()?;
+    p.expect(";")?;
+    let Statement::ConditionalDrop(target, "DROP TABLE") = &drop else {
+        return Err(unsupported());
+    };
+    let Statement::CreateAs(name, _, query, ..) = &create else {
+        return Err(unsupported());
+    };
+    let Statement::CreateView(v, body, _, false, _) = &view else {
+        return Err(unsupported());
+    };
+    let same = |n: &RelationName, t: &RelationName| {
+        n.name == t.name && n.schema.as_deref().is_none_or(|s| s == "pg_temp")
+    };
+    let star = |q: &Select| {
+        matches!(q.items.as_slice(), [Item::Star(None)])
+            && q.memberships.is_empty()
+            && q.unions.is_empty()
+    };
+    if name.schema.as_deref() != Some("pg_temp")
+        || v.schema.as_deref() != Some("pg_temp")
+        || !matches!(target.as_ref(),Statement::Drop(names,true) if matches!(names.as_slice(),[n] if same(n,name)))
+        || !matches!(query.sources.as_slice(),[Source::Series(_,args)] if args.iter().all(|e|matches!(e.kind,ExprKind::Literal(Value::Integer(_),Type::Int4))))
+        || !matches!(body.sources.as_slice(),[Source::Table(n,_)] if same(n,name))
+        || !star(query)
+        || !star(body)
+    {
+        return Err(unsupported());
+    }
+    let table = name.name.clone();
+    p.expect("for")?;
+    if p.identifier()? != var {
+        return Err(unsupported());
+    }
+    p.expect("in")?;
+    p.expect("select")?;
+    // Parse only the SELECT tokens so LOOP cannot become a table alias.
+    let end = p.tokens[p.cursor..]
+        .iter()
+        .position(|t| matches!(&t.kind,TokenKind::Word(s) if s=="loop"))
+        .ok_or_else(unsupported)?;
+    let rest = p.tokens.split_off(p.cursor + end);
+    let select = p.nested_select()?;
+    if p.cursor != p.tokens.len()
+        || !star(&select)
+        || !matches!(select.sources.as_slice(),[Source::Table(n,_)] if same(n,v))
+    {
+        return Err(unsupported());
+    }
+    p.tokens.extend(rest);
+    p.expect("loop")?;
+    p.expect("raise")?;
+    p.expect("notice")?;
+    let format = p.string_literal()?;
+    p.expect(",")?;
+    if format.matches('%').count() != 1 || p.identifier()? != var {
+        return Err(unsupported());
+    }
+    p.expect(";")?;
+    p.expect("end")?;
+    p.expect("loop")?;
+    p.expect(";")?;
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(unsupported());
+    }
+    Ok(Some(NoticeLoop {
+        commands: vec![drop, create, view, Statement::Select(select)],
+        table,
+        format,
+    }))
+}

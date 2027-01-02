@@ -1225,6 +1225,23 @@ impl Session {
                 let [column] = out.columns.as_slice() else {
                     return Err(SqlError::new("42601", "expected one RETURN column"));
                 };
+                if let Some(format) = &call.notice_loop {
+                    if column.ty != super::Type::Int4 {
+                        return Err(SqlError::new("42804", "expected integer loop input"));
+                    }
+                    if self.settings.allows_notice() {
+                        for row in &out.rows {
+                            self.command_context().check_timeout()?;
+                            let value = match row.first() {
+                                Some(super::Value::Integer(n)) => n.to_string(),
+                                _ => "<NULL>".to_owned(),
+                            };
+                            self.notices
+                                .push(SqlError::new("00000", format.replacen('%', &value, 1)));
+                        }
+                    }
+                    continue;
+                }
                 let value = out
                     .rows
                     .first()
@@ -2605,6 +2622,7 @@ impl Session {
 }
 
 struct TableCall {
+    notice_loop: Option<String>,
     commands: Vec<Statement>,
     label: String,
     ty: super::Type,
@@ -2687,6 +2705,7 @@ fn table_call(
                 block.instantiate(&inputs)?
             };
             return Ok(Some(TableCall {
+                notice_loop: None,
                 commands,
                 label: alias.clone().unwrap_or(bound.label),
                 ty: sig.result,
@@ -2713,6 +2732,7 @@ fn table_call(
             )
         };
         return Ok(Some(TableCall {
+            notice_loop: None,
             commands,
             label: alias.clone().unwrap_or(bound.label),
             ty: super::Type::Bool,
@@ -2727,8 +2747,25 @@ fn table_call(
         return Ok(None);
     };
     let routine = &registry.definitions[&oid];
+    if let Some(block) = parser::local_sql::notice_loop(routine)? {
+        if catalog.contains_table(&block.table) {
+            return Err(SqlError::new(
+                "0A000",
+                "persistent table conflicts with local SQL block",
+            ));
+        }
+        return Ok(Some(TableCall {
+            commands: block.commands,
+            label: alias.clone().unwrap_or_else(|| name.clone()),
+            ty: super::Type::Void,
+            value: super::Value::Text(String::new()),
+            ddl: None,
+            notice_loop: Some(block.format),
+        }));
+    }
     if let Some((query, ty)) = routine.return_from()? {
         return Ok(Some(TableCall {
+            notice_loop: None,
             commands: vec![Statement::Select(query)],
             label: alias.clone().unwrap_or_else(|| name.clone()),
             ty,
@@ -2738,6 +2775,7 @@ fn table_call(
     }
     let commands = routine.table_commands(Some(catalog.enum_types()), context.search_path)?;
     Ok(commands.map(|commands| TableCall {
+        notice_loop: None,
         commands,
         label: alias.clone().unwrap_or_else(|| name.clone()),
         ty: super::Type::Void,
