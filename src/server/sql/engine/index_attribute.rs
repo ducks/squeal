@@ -254,7 +254,7 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
             };
         }
         if let Some(definition) = t.brin_indexes.iter().find(|i| i.name == index) {
-            if let Some(class) = definition.bloom_oid(k) {
+            if let Some(class) = definition.class_oid(k) {
                 return Some(class);
             }
             return match oid {

@@ -7169,6 +7169,11 @@ impl Parser<'_> {
                             name: class.name,
                             options,
                         });
+                    } else if method == "brin" {
+                        brin_classes.push(BrinClass {
+                            name: String::new(),
+                            options: Vec::new(),
+                        });
                     }
                     if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
