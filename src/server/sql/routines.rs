@@ -252,6 +252,22 @@ impl Registry {
             }
             if let Some(sql) = &definition.sql {
                 sql.validate_variadic()?;
+                if !sql.defaults.is_empty()
+                    && (!sql.procedure
+                        || sql.variadic
+                        || sql.defaults.len() > sql.args.len()
+                        || sql
+                            .args
+                            .iter()
+                            .rev()
+                            .take(sql.defaults.len())
+                            .any(|a| a.1 != Type::Int4))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "invalid procedure argument defaults",
+                    ));
+                }
                 if !enums.valid_domain(sql.result)
                     || sql.args.iter().any(|(_, ty)| !enums.valid_domain(*ty))
                 {
@@ -352,7 +368,6 @@ impl Registry {
                             }
                         || sql.setof
                         || sql.internal
-                        || sql.variadic
                         || sql.strict
                         || sql.leakproof
                         || sql.volatility != b'v'
@@ -536,6 +551,8 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defaults: Vec<i32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub procedure: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1091,6 +1108,89 @@ pub(super) fn bind_procedure<'a>(
     name: &str,
     candidates: impl Iterator<Item = (u32, &'a Definition)>,
     args: Vec<Bound>,
+    labels: &[Option<String>],
+    context: BindingContext,
+) -> Result<(u32, Vec<Bound>, Vec<Column>)> {
+    let candidates = candidates.collect::<Vec<_>>();
+    if labels.iter().all(Option::is_none)
+        && !candidates
+            .iter()
+            .any(|(_, d)| d.sql.as_ref().is_some_and(|sig| !sig.defaults.is_empty()))
+    {
+        return resolve_procedure(name, candidates.into_iter(), args, context);
+    }
+    let mut best = None;
+    let mut ambiguous = false;
+    for &(oid, d) in &candidates {
+        let Some(sig) = d.sql.as_ref().filter(|s| s.procedure) else {
+            continue;
+        };
+        let mut slots = vec![None; sig.declared_args().len()];
+        let declared = sig.declared_args();
+        if sig.variadic && labels.iter().all(Option::is_none) {
+            slots.resize(args.len(), None);
+        }
+        let mut exact = 0usize;
+        let mut viable = true;
+        for (i, (label, arg)) in labels.iter().zip(&args).enumerate() {
+            let index = match label {
+                Some(label) => declared.iter().position(|(n, _, _)| n == label),
+                None => Some(i),
+            };
+            let Some((index, slot)) = index.and_then(|i| slots.get_mut(i).map(|s| (i, s))) else {
+                viable = false;
+                break;
+            };
+            if slot.replace(arg.clone()).is_some() {
+                viable = false;
+                break;
+            }
+            exact += usize::from(declared.get(index).is_some_and(|(_, ty, _)| *ty == arg.ty));
+        }
+        if !viable {
+            continue;
+        }
+        let start = declared.len().saturating_sub(sig.defaults.len());
+        for (slot, default) in slots.iter_mut().skip(start).zip(&sig.defaults) {
+            slot.get_or_insert_with(|| Bound {
+                kind: Kind::Literal(Value::Integer(i64::from(*default))),
+                ty: Type::Int4,
+                label: String::new(),
+            });
+        }
+        let Some(ordered) = slots.into_iter().collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        let bound = match resolve_procedure(name, std::iter::once((oid, d)), ordered, context) {
+            Ok(b) => b,
+            Err(e) if e.code == "42883" => continue,
+            Err(e) => return Err(e),
+        };
+        match &best {
+            Some((score, _)) if *score > exact => {}
+            Some((score, _)) if *score == exact => ambiguous = true,
+            _ => {
+                best = Some((exact, bound));
+                ambiguous = false;
+            }
+        }
+    }
+    if ambiguous {
+        return Err(SqlError::new(
+            "42725",
+            format!("procedure {name} is not unique"),
+        ));
+    }
+    if let Some((_, bound)) = best {
+        return Ok(bound);
+    }
+    resolve_procedure(name, std::iter::empty(), args, context)
+}
+
+fn resolve_procedure<'a>(
+    name: &str,
+    candidates: impl Iterator<Item = (u32, &'a Definition)>,
+    args: Vec<Bound>,
     context: BindingContext,
 ) -> Result<(u32, Vec<Bound>, Vec<Column>)> {
     let (call, columns, _) = bind_resolved(name, candidates, args, context, CallSite::Procedure)?;
@@ -1148,24 +1248,24 @@ fn bind_resolved<'a>(
         if explicit && !d.sql.as_ref().is_some_and(|s| s.variadic) {
             continue;
         }
+        let full;
+        let signature = if let Some(sig) = d
+            .sql
+            .as_ref()
+            .filter(|s| procedure && s.procedure && !s.outputs.is_empty())
+        {
+            full = sig.call_signature();
+            Some(&full)
+        } else {
+            d.sql.as_ref()
+        };
         let expanded;
         let signature = if expand {
-            let Some(sig) = d.sql.as_ref().and_then(|s| s.expand(args.len())) else {
+            let Some(sig) = signature.and_then(|s| s.expand(args.len())) else {
                 continue;
             };
             expanded = sig;
             Some(&expanded)
-        } else {
-            d.sql.as_ref()
-        };
-        // CALL resolves against every declared parameter. The identity used by
-        // CREATE and DROP retains only IN and INOUT arguments.
-        let full;
-        let signature = if let Some(sig) =
-            signature.filter(|s| procedure && s.procedure && !s.outputs.is_empty())
-        {
-            full = sig.call_signature();
-            Some(&full)
         } else {
             signature
         };

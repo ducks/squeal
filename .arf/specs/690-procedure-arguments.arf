@@ -1,0 +1,15 @@
+what = "Handle named, defaulted and variadic procedure arguments."
+why = "CALL lookup must place named inputs and outputs before invocation and supply missing default arguments."
+how = "Map supplied names onto parameter slots, store integer input defaults and pack trailing variadic values."
+backup = "Reject unsupported default expressions and ambiguous parameter mappings explicitly."
+[context]
+id = "690-procedure-arguments"
+status = "complete"
+branch = "feat/procedure-arguments-690"
+depends_on = ["689-procedure-outputs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/backend/parser/parse_func.c"]
+acceptance = ["Compare argument ordering, defaults and variable argument counts with PostgreSQL.","Rerun unchanged create_procedure."]
+validation = ["python3 tests/procedure_arguments.py","make lint"]
+evidence = ["docs/PROCEDURE-ARGUMENTS.md"]

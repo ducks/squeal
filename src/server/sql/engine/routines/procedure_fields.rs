@@ -110,8 +110,20 @@ pub(super) fn extend(catalog: &Catalog, row: &mut Vec<Value>) {
     };
     // Like function bodies, parsed defaults are represented by SQL source.
     row.extend([
-        Value::Integer(if oid == 6212 { 2 } else { 0 }),
-        if oid == 6212 {
+        Value::Integer(if oid == 6212 {
+            2
+        } else {
+            sig.map_or(0, |s| s.defaults.len() as i64)
+        }),
+        if let Some(sig) = sig.filter(|s| !s.defaults.is_empty()) {
+            Value::Text(
+                sig.defaults
+                    .iter()
+                    .map(i32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
+        } else if oid == 6212 {
             Value::Text("0, 1".into())
         } else {
             Value::Null

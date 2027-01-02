@@ -34,6 +34,7 @@ impl Definition {
         }
         let mut args = Vec::new();
         if let Some(s) = sig {
+            let mut input = 0usize;
             for (name, ty, mode) in s.declared_args() {
                 let prefix = match mode {
                     b't' => continue,
@@ -49,7 +50,14 @@ impl Definition {
                     format!("{} ", quote(name))
                 };
                 let ty = format_type(ty.oid() as u32, None, context)?;
-                args.push(format!("{prefix}{n}{ty}"));
+                let mut arg = format!("{prefix}{n}{ty}");
+                if mode != b'o' {
+                    if let Some(index) = input.checked_sub(s.args.len() - s.defaults.len()) {
+                        arg.push_str(&format!(" DEFAULT {}", s.defaults[index]));
+                    }
+                    input += 1;
+                }
+                args.push(arg);
             }
         }
         let args = args.join(", ");

@@ -13,13 +13,14 @@ fn unique<T>(slot: &mut Option<T>, value: T) -> Result<()> {
 
 impl Parser<'_> {
     pub(super) fn function_arguments(&mut self) -> Result<Vec<(Option<String>, Type)>> {
-        self.parse_arguments(None, &mut false)
+        self.parse_arguments(None, &mut false, None)
     }
 
     fn parse_arguments(
         &mut self,
         mut outputs: Option<&mut Vec<Output>>,
         variadic: &mut bool,
+        mut defaults: Option<&mut Vec<i32>>,
     ) -> Result<Vec<(Option<String>, Type)>> {
         let named = outputs.is_some();
         self.expect("(")?;
@@ -34,17 +35,38 @@ impl Parser<'_> {
                 {
                     return Err(SqlError::new("54000", "too many function arguments"));
                 }
+                let position = self.tokens.get(self.cursor).map_or(1, |t| t.position);
                 if *variadic {
+                    if defaults.is_some() {
+                        return Err(SqlError::new(
+                            "42P13",
+                            "VARIADIC parameter must be the last parameter",
+                        )
+                        .at(position));
+                    }
                     return Err(SqlError::new(
                         "42P13",
                         "VARIADIC parameter must be the last input parameter",
                     ));
                 }
+                let leading = if defaults.is_some()
+                    && matches!(self.tokens.get(self.cursor + 1).map(|t|&t.kind),Some(TokenKind::Word(mode)) if matches!(mode.as_str(),"out"|"inout"|"in"|"variadic"))
+                {
+                    Some(self.identifier()?)
+                } else {
+                    None
+                };
                 *variadic = self.eat("variadic");
                 if let Some(out) = outputs.as_deref_mut().filter(|_| !*variadic) {
                     let inout = self.eat("inout");
                     if inout || self.eat("out") {
-                        let name = self.identifier()?;
+                        if defaults.as_ref().is_some_and(|d| !d.is_empty()) {
+                            return Err(SqlError::new("42P13","procedure OUT parameters cannot appear after one with a default value").at(position));
+                        }
+                        let name = match leading {
+                            Some(n) => n,
+                            None => self.identifier()?,
+                        };
                         let ty = self.datatype()?;
                         out.push(Output {
                             name: name.clone(),
@@ -68,7 +90,9 @@ impl Parser<'_> {
                         self.tokens.get(self.cursor + 1).map(|t| &t.kind),
                         Some(TokenKind::Word(_) | TokenKind::Quoted(_))
                     );
-                let name = if has_name {
+                let name = if leading.is_some() {
+                    leading
+                } else if has_name {
                     Some(self.identifier()?)
                 } else {
                     None
@@ -83,6 +107,35 @@ impl Parser<'_> {
                         self.datatype()?
                     },
                 ));
+                if let Some(values) = defaults.as_deref_mut() {
+                    if self.eat("default") || self.eat("=") {
+                        if *variadic || args.last().unwrap().1 != Type::Int4 {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "only integer procedure defaults are supported",
+                            ));
+                        }
+                        let minus = self.eat("-");
+                        let Some(TokenKind::Number(n)) =
+                            self.tokens.get(self.cursor).map(|t| &t.kind)
+                        else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "expected an integer constant default",
+                            ));
+                        };
+                        let val = format!("{}{}", if minus { "-" } else { "" }, n)
+                            .parse::<i32>()
+                            .map_err(|_| SqlError::new("22003", "integer default out of range"))?;
+                        values.push(val);
+                        self.cursor += 1;
+                    } else if !values.is_empty() {
+                        return Err(SqlError::new(
+                            "42P13",
+                            "input parameters after one with a default value must also have defaults",
+                        ));
+                    }
+                }
                 if self.eat(")") {
                     break;
                 }
@@ -97,9 +150,14 @@ impl Parser<'_> {
         let argpos = self.tokens.get(self.cursor + 1).map_or(1, |t| t.position);
         let mut outputs = Vec::new();
         let mut variadic = false;
-        let args = self.parse_arguments(Some(&mut outputs), &mut variadic)?;
+        let mut defaults = Vec::new();
+        let args = self.parse_arguments(
+            Some(&mut outputs),
+            &mut variadic,
+            procedure.then_some(&mut defaults),
+        )?;
         let explicit = self.eat("returns");
-        if procedure && (explicit || variadic) {
+        if procedure && explicit {
             return Err(SqlError::new("0A000", "unsupported procedure signature"));
         }
         if !procedure && outputs.is_empty() && !explicit {
@@ -294,6 +352,7 @@ impl Parser<'_> {
         }
         let sql = match (language.as_deref(), result) {
             (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
+                defaults,
                 procedure,
                 variadic,
                 output_name: None,
