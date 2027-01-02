@@ -1914,7 +1914,19 @@ impl Session {
         if matches!(statement, Statement::Analyze(None)) && self.has_temporary_tables() {
             self.execute_temporary(Statement::Analyze(None)).await?;
         }
+        let consumer = if let Statement::InsertCte(write, labels, select) = statement {
+            statement = *write;
+            Some((labels, select))
+        } else {
+            None
+        };
         if self.uses_temporary(&mut statement)? {
+            if consumer.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "temporary INSERT WITH is unsupported",
+                ));
+            }
             return self
                 .execute_temporary(statement)
                 .await
@@ -1969,7 +1981,44 @@ impl Session {
                 }
                 _ => unreachable!(),
             };
-            let output = self.execute_prepared_insert(plan, &[]).await?;
+            let output = if let Some((labels, select)) = consumer {
+                // Bind before executing the write. The SELECT uses the original
+                // snapshot and can only read the materialized RETURNING rows.
+                let mut columns = plan.describe();
+                if labels.len() > columns.len() {
+                    return Err(SqlError::new(
+                        "42P10",
+                        "too many column names for WITH query",
+                    ));
+                }
+                for (column, label) in columns.iter_mut().zip(labels) {
+                    column.name = label;
+                }
+                let snapshot = catalog.clone();
+                let outer = engine::prepare_select_with_parameters_with_context(
+                    *select,
+                    &snapshot,
+                    &[],
+                    super::types::BindingContext {
+                        working_columns: &columns,
+                        ..context.into()
+                    },
+                )?;
+                let rows = self.execute_prepared_insert(plan, &[]).await?;
+                let result = outer.execute_with_context(
+                    &[],
+                    super::EvaluationContext {
+                        working_rows: Some(&rows.rows),
+                        ..context
+                    },
+                );
+                if result.is_err() {
+                    self.extended_error();
+                }
+                result?
+            } else {
+                self.execute_prepared_insert(plan, &[]).await?
+            };
             if idle {
                 super::encoding::check_output(&output, self.client_encoding(), context)?;
                 self.sync().await?;

@@ -1,0 +1,15 @@
+what = "Expose INSERT RETURNING rows through a single WITH query."
+why = "PostgreSQL insert.sql groups routed inserts by the tableoid of each leaf."
+how = "Bind the outer SELECT against the returning schema, evaluate the INSERT once and pass its working rows in the same transaction."
+backup = "Reject unsupported consumers, subsequent writes and ambiguous alias lists explicitly."
+[context]
+id = "695-insert-cte"
+status = "complete"
+branch = "feat/insert-cte-695"
+depends_on = ["694-returning-tableoid","710-with-insert"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/nodeCtescan.c"]
+acceptance = ["Compare grouped returning rows, failed writes, rollback and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/insert_cte.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/INSERT-CTE.md"]
