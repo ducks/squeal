@@ -490,6 +490,19 @@ fn auxiliary_columns(catalog: &Catalog) -> BTreeMap<u32, (u8, Vec<Column>)> {
             ),
         );
     }
+    for index in catalog
+        .tables
+        .values()
+        .filter_map(|t| t.options.as_ref()?.toast_index)
+    {
+        extra.insert(
+            index,
+            (
+                b'i',
+                vec![col("chunk_id", Type::Oid), col("chunk_seq", Type::Int4)],
+            ),
+        );
+    }
     for name in catalog.sequences.keys() {
         if let Some(&oid) = catalog.relation_oids.get(name) {
             extra.insert(
