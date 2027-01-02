@@ -56,11 +56,22 @@ pub(super) struct Plan {
 }
 
 enum Key {
+    Unordered(Vec<(usize, bool)>),
     Output(usize),
     Source(usize),
 }
 
 impl Plan {
+    pub(super) fn unordered(destinations: Vec<(usize, bool)>) -> Self {
+        Self {
+            destination: destinations[0].0,
+            key: Key::Unordered(destinations),
+            rank: false,
+            descending: false,
+            nulls_first: false,
+            lag: false,
+        }
+    }
     pub(super) fn bind(
         window: WindowOrder,
         projections: &[Bound],
@@ -119,12 +130,13 @@ impl Plan {
     pub(super) fn hidden_key(&self) -> Option<usize> {
         match self.key {
             Key::Source(i) => Some(i),
-            Key::Output(_) => None,
+            Key::Output(_) | Key::Unordered(_) => None,
         }
     }
 
     fn value<'a>(&self, row: &'a materialized_select::Row) -> &'a Value {
         match self.key {
+            Key::Unordered(_) => unreachable!(),
             Key::Output(i) => &row.0[i],
             Key::Source(_) => row.1.last().expect("retained window key"),
         }
@@ -136,6 +148,25 @@ impl Plan {
         rows: &mut [materialized_select::Row],
         order: &[(order::Key, bool)],
     ) {
+        if let Key::Unordered(destinations) = &self.key {
+            let count = rows.len() as i64;
+            for &(slot, lag) in destinations {
+                let mut previous = Value::Null;
+                for (row, keys, _) in rows.iter_mut() {
+                    if lag {
+                        std::mem::swap(&mut previous, &mut row[slot]);
+                    } else {
+                        row[slot] = Value::Integer(count);
+                    }
+                    for ((key, _), value) in order.iter().zip(keys) {
+                        if matches!(key,order::Key::Output(i) if *i==slot) {
+                            *value = row[slot].clone();
+                        }
+                    }
+                }
+            }
+            return;
+        }
         rows.sort_by(|a, b| {
             let (a, b) = (self.value(a), self.value(b));
             let cmp = order::compare(a, b);
