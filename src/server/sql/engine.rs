@@ -2149,14 +2149,30 @@ pub(super) fn execute_from(
         Statement::AddPrimaryKey(name, constraint, columns, _) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
-        Statement::CreateIndex(name, table, columns, kind, _) => {
+        Statement::CreateIndex(name, table, columns, kind, _, if_not_exists) => {
             if matches!(kind, crate::sql::parser::IndexKind::Rtree) {
                 notices.push(SqlError::new(
                     "00000",
                     "substituting access method \"gist\" for obsolete method \"rtree\"",
                 ));
             }
-            index::create(catalog, name, table, columns, kind, context)
+            let existing = name
+                .as_deref()
+                .filter(|n| if_not_exists && catalog.relation_name_in_use(n))
+                .map(|n| scoped::unpack(n).map_or(n, |(_, local)| local).to_owned());
+            match (
+                index::create(catalog, name, table, columns, kind, context),
+                existing,
+            ) {
+                (Err(error), Some(existing)) if error.code == "42P07" => {
+                    notices.push(SqlError::new(
+                        "42P07",
+                        format!("relation \"{existing}\" already exists, skipping"),
+                    ));
+                    Ok(Output::command("CREATE INDEX"))
+                }
+                (result, _) => result,
+            }
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
         Statement::NullConstraint(name, label, column) => {

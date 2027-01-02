@@ -1,0 +1,15 @@
+what = "Support conditional named index creation and preserve the existing relation on collision."
+why = "The upstream create_index script checks IF NOT EXISTS syntax and notices."
+how = "Carry the flag through CREATE INDEX execution and check the target namespace after resolving the table and keys."
+backup = "Reject missing conditional names and unsupported index forms."
+[context]
+id = "725-index-if-absent"
+status = "complete"
+branch = "feat/index-if-absent-725"
+depends_on = ["658-drop-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/backend/commands/indexcmds.c"]
+acceptance = ["Compare index creation, name collisions, invalid targets, notices, rollback and restart with PostgreSQL."]
+validation = ["python3 tests/index_if_absent.py","make lint"]
+evidence = ["docs/INDEX-IF-ABSENT.md"]

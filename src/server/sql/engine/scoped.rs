@@ -376,7 +376,7 @@ impl Scope<'_> {
                     }
                 }
             }
-            Statement::CreateIndex(name, n, _, kind, _) => {
+            Statement::CreateIndex(name, n, _, kind, ..) => {
                 if let crate::sql::parser::IndexKind::Ordinary { expressions, .. } = kind {
                     for (_, sql) in expressions {
                         if let crate::sql::parser::ExprKind::Call(name, _) =

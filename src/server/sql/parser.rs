@@ -669,7 +669,14 @@ pub enum Statement {
         Option<String>,
         DeleteAction,
     ),
-    CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
+    CreateIndex(
+        Option<String>,
+        RelationName,
+        Vec<String>,
+        IndexKind,
+        bool,
+        bool,
+    ),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
     CatalogOptions(Box<(Expr, Expr)>),
@@ -6860,6 +6867,14 @@ impl Parser<'_> {
                 }
                 self.expect("index")?;
                 let concurrent = self.eat("concurrently");
+                let if_not_exists = self.eat("if");
+                if if_not_exists {
+                    self.expect("not")?;
+                    self.expect("exists")?;
+                    if self.is("on") {
+                        return Err(self.syntax());
+                    }
+                }
                 let name = if self.is("on") {
                     None
                 } else {
@@ -7326,6 +7341,7 @@ impl Parser<'_> {
                         }
                     },
                     concurrent,
+                    if_not_exists,
                 ));
             }
             if !replace && self.eat("materialized") {

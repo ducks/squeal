@@ -9,7 +9,7 @@ impl Session {
         let command = match statement {
             Statement::Vacuum(..) | Statement::Rewrite(_, None) => "VACUUM",
             Statement::ReindexTable(_, true) => "REINDEX CONCURRENTLY",
-            Statement::CreateIndex(_, _, _, _, true) => "CREATE INDEX CONCURRENTLY",
+            Statement::CreateIndex(_, _, _, _, true, _) => "CREATE INDEX CONCURRENTLY",
             _ => unreachable!(),
         };
         if in_block {

@@ -3,6 +3,9 @@ use super::*;
 pub(super) const MAX_INDEXES: usize = 1024;
 
 impl Catalog {
+    pub(in super::super) fn relation_name_in_use(&self, name: &str) -> bool {
+        self.relation_oids.contains_key(name)
+    }
     pub(in super::super) fn index_name(
         &self,
         table: &RelationName,
@@ -181,12 +184,6 @@ fn create_one(
     require_writable(&RelationName::new(None, name.clone()))?;
     let target = table(catalog, &relation)?;
     target.reject_virtual()?;
-    if catalog.relation_oids.contains_key(&name) {
-        return Err(SqlError::new(
-            "42P07",
-            format!("relation \"{name}\" already exists"),
-        ));
-    }
     let range_key = if let IndexKind::SpGist(_, Some(expression)) = &kind {
         let key = bind::bind_with_context(expression, &target.columns, context.into())?;
         Some(gist::range::expression(&key).ok_or_else(|| {
@@ -255,6 +252,12 @@ fn create_one(
                 "data type json has no default operator class for access method btree",
             ));
         }
+    }
+    if catalog.relation_oids.contains_key(&name) {
+        return Err(SqlError::new(
+            "42P07",
+            format!("relation \"{name}\" already exists"),
+        ));
     }
     let mut proposed = catalog.clone();
     let oid = proposed.reserve_relation_oid()?;
