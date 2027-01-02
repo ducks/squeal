@@ -1,0 +1,15 @@
+what = "Validate invalid expression forms in partition keys."
+why = "PostgreSQL rejects non-scalar, non-immutable and constant keys before installing partition metadata."
+how = "Parse parenthesized expressions into the SQL tree. Check scalar syntax, resolve routine signatures and reject unsupported cases before table creation."
+backup = "Keep other immutable functions unsupported until routing is implemented."
+[context]
+id = "1402-partition-expression-checks"
+status = "complete"
+branch = "feat/partition-expression-checks-1402"
+depends_on = ["1401-partition-sql-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Check aggregate, window, subquery, pseudo-type, constant, set-returning and volatile keys.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_expression_checks.py"]
+evidence = ["docs/PARTITION-EXPRESSION-CHECKS.md"]

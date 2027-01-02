@@ -10,6 +10,7 @@ mod anonymous;
 mod casts;
 pub(super) mod local_sql;
 mod number;
+mod partition_key;
 pub(super) mod portal;
 pub(super) mod scalar_block;
 pub use administration::{
@@ -707,6 +708,7 @@ pub struct CreateOptions {
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
     pub key_positions: Vec<usize>,
+    pub key_calls: Vec<Expr>,
     pub references: Vec<Reference>,
     pub unlogged: bool,
     pub reloptions: Vec<(String, String)>,
@@ -9842,56 +9844,7 @@ impl Parser<'_> {
                     options
                         .key_positions
                         .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
-                    if options.list_key
-                        && self.is("lower")
-                        && self
-                            .tokens
-                            .get(self.cursor + 1)
-                            .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(s) if s == "("))
-                    {
-                        self.cursor += 2;
-                        options.list_lower = true;
-                        options.range_keys.push(self.identifier()?);
-                        self.expect(")")?;
-                    } else if !hash
-                        && self.is("abs")
-                        && self
-                            .tokens
-                            .get(self.cursor + 1)
-                            .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(op) if op=="("))
-                    {
-                        self.cursor += 2;
-                        options.range_offsets.insert(
-                            options.range_keys.len(),
-                            PartitionExpression::Function(PartitionFunction::Abs),
-                        );
-                        options.range_keys.push(self.identifier()?);
-                        self.expect(")")?;
-                    } else if !hash && self.eat("(") {
-                        let key = self.identifier()?;
-                        if options.list_key && self.eat("%") {
-                            let divisor = self.sequence_integer()?;
-                            if !(1..=i64::from(i32::MAX)).contains(&divisor) {
-                                return Err(SqlError::new(
-                                    "0A000",
-                                    "expected a positive integer partition divisor",
-                                ));
-                            }
-                            options.list_divisor = Some(divisor as i32);
-                        } else {
-                            self.expect("+")?;
-                            let offset = i32::try_from(self.sequence_integer()?)
-                                .map_err(|_| SqlError::new("22003", "integer out of range"))?;
-                            options.range_offsets.insert(
-                                options.range_keys.len(),
-                                PartitionExpression::Offset(offset),
-                            );
-                        }
-                        self.expect(")")?;
-                        options.range_keys.push(key);
-                    } else {
-                        options.range_keys.push(self.identifier()?);
-                    }
+                    self.partition_key(&mut options, hash)?;
                     if hash {
                         options.hash_ops.push(if self.is(",") || self.is(")") {
                             None

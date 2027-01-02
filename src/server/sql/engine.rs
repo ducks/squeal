@@ -2537,6 +2537,7 @@ pub(super) fn execute_from(
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut key_positions = Vec::new();
+            let mut key_calls = Vec::new();
             let mut unlogged = false;
             let storage;
             let mut base_modifiers = Vec::new();
@@ -2576,6 +2577,7 @@ pub(super) fn execute_from(
                         }
                         range_keys = options.range_keys;
                         key_positions = options.key_positions;
+                        key_calls = options.key_calls;
                         unlogged = options.unlogged;
                         storage = options.reloptions;
                         base_modifiers = options.base_modifiers;
@@ -3014,6 +3016,7 @@ pub(super) fn execute_from(
                     );
                 }
             }
+            crate::sql::parser::Expr::check_key_calls(&key_calls, &columns, &catalog.routines)?;
             if !range_keys.is_empty() {
                 if range_keys.len() > 32 {
                     return Err(limit("too many partition keys"));
