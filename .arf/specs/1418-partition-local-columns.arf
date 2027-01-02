@@ -1,0 +1,15 @@
+what = "Support child defaults, NOT NULL and CHECK constraints."
+why = "Partition columns can refine inherited requirements and default values."
+how = "Resolve options against inherited column definitions and distinguish local NOT NULL from merged CHECK constraints."
+backup = "Reject undeclared columns, duplicate options and unsupported modifiers."
+[context]
+id = "1418-partition-local-columns"
+status = "complete"
+branch = "feat/partition-local-columns-1418"
+depends_on = ["1417-partition-inherited-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare catalog flags and direct versus routed insertion across restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_local_columns.py"]
+evidence = ["docs/PARTITION-LOCAL-COLUMNS.md"]

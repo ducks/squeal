@@ -2653,7 +2653,7 @@ pub(super) fn execute_from(
                                 ),
                             ));
                         }
-                        let (definitions, parents) = inheritance::columns(
+                        let (mut definitions, parents) = inheritance::columns(
                             catalog,
                             definitions,
                             options.parents,
@@ -2661,6 +2661,37 @@ pub(super) fn execute_from(
                             context.search_path,
                             notices,
                         )?;
+                        for (column, opts) in options.partition_columns {
+                            let def = definitions.iter_mut().find(|d| d.0 == column).ok_or_else(
+                                || {
+                                    SqlError::new(
+                                        "42703",
+                                        format!(r#"column "{column}" does not exist"#),
+                                    )
+                                },
+                            )?;
+                            if opts.required.is_some() {
+                                local_required.insert(column.clone());
+                                def.2 = opts.required;
+                            }
+                            if let Some(value) = opts.default {
+                                if parents.iter().any(|parent| {
+                                    let table = &catalog.tables[parent];
+                                    table
+                                        .columns
+                                        .iter()
+                                        .position(|c| c.name == column)
+                                        .and_then(|i| table.defaults.get(&i))
+                                        .is_some_and(|d| d.generation.is_some())
+                                }) {
+                                    return Err(SqlError::new(
+                                        "0A000",
+                                        "cannot override a generated partition column",
+                                    ));
+                                }
+                                def.3 = Some(value);
+                            }
+                        }
                         inherited_checks = inheritance::definitions(
                             catalog,
                             &parents,

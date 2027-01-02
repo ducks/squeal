@@ -710,7 +710,13 @@ pub struct CheckDefinition {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct PartitionColumn {
+    pub required: Option<Option<String>>,
+    pub default: Option<Expr>,
+}
+#[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub partition_columns: std::collections::BTreeMap<String, PartitionColumn>,
     pub base_modifiers: Vec<(String, i32)>,
     pub compression: Vec<(String, String)>,
     pub local_not_null: Vec<String>,
@@ -9289,30 +9295,21 @@ impl Parser<'_> {
             if self.eat("partition") {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
-                let mut keys = Vec::new();
+                let mut entries = CreateOptions::default();
+                let mut checks = Vec::new();
                 if self.eat("(") {
                     loop {
-                        let column = self.identifier()?;
-                        self.eat("with")
-                            .then(|| self.expect("options"))
-                            .transpose()?;
-                        let label = if self.eat("constraint") {
-                            Some(self.identifier()?)
+                        if self.is("constraint") || self.is("check") {
+                            let label = if self.eat("constraint") {
+                                Some(self.identifier()?)
+                            } else {
+                                None
+                            };
+                            self.expect("check")?;
+                            checks.push(self.create_check(label)?);
                         } else {
-                            None
-                        };
-                        self.expect("unique")?;
-                        keys.push(TableKey {
-                            columns: vec![column],
-                            name: label,
-                            primary: false,
-                            deferrable: false,
-                            exclusion: false,
-                            using_index: None,
-                            drop_constraint: None,
-                            position: None,
-                            include: Vec::new(),
-                        });
+                            self.partition_column(&name.name, &mut entries, &mut checks)?;
+                        }
                         if self.eat(")") {
                             break;
                         }
@@ -9320,21 +9317,19 @@ impl Parser<'_> {
                     }
                 }
                 if self.eat("default") {
-                    let mut options = CreateOptions {
-                        parents: vec![parent],
-                        default_bound: true,
-                        bound_position: Some(self.tokens[self.cursor - 1].position),
-                        keys,
-                        ..Default::default()
-                    };
-                    self.partition_tail(&mut options)?;
-                    return Ok(Statement::Create(name, vec![], vec![], Box::new(options)));
+                    entries.parents = vec![parent];
+                    entries.default_bound = true;
+                    entries.bound_position = Some(self.tokens[self.cursor - 1].position);
+                    self.partition_tail(&mut entries)?;
+                    return Ok(Statement::Create(name, vec![], checks, Box::new(entries)));
                 }
                 self.expect("for")?;
                 self.expect("values")?;
                 let mut create = self.bounded_partition(name, parent)?;
-                if let Statement::Create(_, _, _, options) = &mut create {
-                    options.keys = keys;
+                if let Statement::Create(_, _, predicates, options) = &mut create {
+                    options.keys = entries.keys;
+                    options.partition_columns = entries.partition_columns;
+                    *predicates = checks;
                 }
                 return Ok(create);
             }
@@ -10377,6 +10372,69 @@ impl Parser<'_> {
         }
     }
 
+    fn partition_column(
+        &mut self,
+        table: &str,
+        options: &mut CreateOptions,
+        checks: &mut Vec<CheckDefinition>,
+    ) -> Result<()> {
+        let name = self.identifier()?;
+        if options.partition_columns.contains_key(&name) {
+            return Err(SqlError::new(
+                "42701",
+                format!(r#"column "{name}" specified more than once"#),
+            ));
+        }
+        if self.eat("with") {
+            self.expect("options")?;
+        }
+        let mut column = PartitionColumn::default();
+        loop {
+            let label = if self.eat("constraint") {
+                Some(self.identifier()?)
+            } else {
+                None
+            };
+            if self.eat("unique") {
+                options.keys.push(TableKey {
+                    columns: vec![name.clone()],
+                    name: label,
+                    primary: false,
+                    deferrable: false,
+                    exclusion: false,
+                    using_index: None,
+                    drop_constraint: None,
+                    position: None,
+                    include: Vec::new(),
+                });
+            } else if self.eat("not") {
+                self.expect("null")?;
+                if column.required.replace(label).is_some() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "duplicate partition column NOT NULL constraints",
+                    ));
+                }
+            } else if self.eat("check") {
+                checks.push(self.create_check(label)?);
+            } else if label.is_none() && self.eat("default") {
+                if column.default.is_some() {
+                    return Err(SqlError::new("42601",format!(r#"multiple default values specified for column "{name}" of table "{table}""#)).at(self.tokens[self.cursor-1].position));
+                }
+                let value = self.expr(0)?;
+                value.check_column_default(&self.tokens)?;
+                column.default = Some(value);
+            } else {
+                return Err(self.fail("unsupported partition column option"));
+            }
+            if self.is(",") || self.is(")") {
+                break;
+            }
+        }
+        options.partition_columns.insert(name, column);
+        Ok(())
+    }
+
     fn bounded_partition(&mut self, name: RelationName, parent: RelationName) -> Result<Statement> {
         let mut options = CreateOptions {
             parents: vec![parent],
@@ -10582,7 +10640,11 @@ impl Parser<'_> {
             options
                 .key_positions
                 .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
+            let wrapped = self.eat("(");
             options.range_keys.push(self.identifier()?);
+            if wrapped {
+                self.expect(")")?;
+            }
             self.expect(")")?;
         }
         options.reloptions = self.partition_storage()?;
