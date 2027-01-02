@@ -455,6 +455,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/procedure_arguments.py
 	python3 tests/atomic_procedures.py
 	python3 tests/alter_routine.py
+	python3 tests/procedure_acls.py
 	python3 tests/catalog_drops.py
 	python3 tests/polygon_operators.py
 	python3 tests/reg_aliases.py

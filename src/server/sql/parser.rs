@@ -5696,7 +5696,10 @@ impl Parser<'_> {
             }
             if self.eat("execute") {
                 self.expect("on")?;
-                self.expect("function")?;
+                let procedure = self.eat("procedure");
+                if !procedure {
+                    self.expect("function")?;
+                }
                 let name = self.relation_name()?;
                 let args = self
                     .function_arguments()?
@@ -5706,7 +5709,7 @@ impl Parser<'_> {
                 self.expect(if grant { "to" } else { "from" })?;
                 return Ok(Administration::Grant(Box::new(Grant {
                     grant,
-                    object: Target::Function(name, args),
+                    object: Target::Routine(name, args, procedure),
                     role: self.identifier()?,
                 }))
                 .statement());

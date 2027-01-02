@@ -353,7 +353,7 @@ pub fn bind(
 pub enum Target {
     Update(super::relation::RelationName),
     Type(Type),
-    Function(super::relation::RelationName, Vec<Type>),
+    Routine(super::relation::RelationName, Vec<Type>, bool),
     Schema(String, u8),
 }
 #[derive(Clone, Debug)]

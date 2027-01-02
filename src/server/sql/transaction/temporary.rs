@@ -100,6 +100,12 @@ impl Session {
             ) => true,
             Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
             | Analyze(_) => true,
+            Call(name, args, _) => {
+                name.public_visible()
+                    && args
+                        .iter()
+                        .all(|arg| matches!(arg.kind, crate::sql::parser::ExprKind::Literal(..)))
+            }
             CreateFunction(name, body, false) => {
                 name.schema.as_deref().is_none_or(|s| s == "public")
                     && body.sql.as_ref().is_some_and(|s| {

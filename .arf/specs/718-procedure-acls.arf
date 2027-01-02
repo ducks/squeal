@@ -1,0 +1,15 @@
+what = "Check routine EXECUTE privileges and INSERT permissions at CALL time."
+why = "The invoker needs permission to enter a procedure and to write each target table."
+how = "Keep EXECUTE grants with routine OIDs and restrict role calls to validated literal writes."
+backup = "Refuse role call paths that cannot be authorized completely."
+[context]
+id = "718-procedure-acls"
+status = "complete"
+branch = "feat/procedure-acls-718"
+depends_on = ["717-alter-routine"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/backend/commands/functioncmds.c"]
+acceptance = ["Compare explicit privileges, revoked PUBLIC access and rollback.","Rerun unchanged create_procedure."]
+validation = ["python3 tests/procedure_acls.py","make lint"]
+evidence = ["docs/PROCEDURE-ACLS.md"]
