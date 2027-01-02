@@ -10,6 +10,7 @@ impl Parser<'_> {
         let mut output = None;
         let mut layout = None;
         let mut alignment = false;
+        let mut default = None;
         let mut fixed = false;
         let mut by_value = false;
         loop {
@@ -30,6 +31,15 @@ impl Parser<'_> {
                     self.cursor += 1;
                     fixed = true;
                     layout = Some(Layout::Int4);
+                }
+                "default" if default.is_none() => {
+                    let Some(TokenKind::String(text) | TokenKind::Number(text)) =
+                        self.tokens.get(self.cursor).map(|t| &t.kind)
+                    else {
+                        return Err(SqlError::new("0A000", "expected literal type default"));
+                    };
+                    default = Some(text.clone());
+                    self.cursor += 1;
                 }
                 "passedbyvalue" if !by_value => by_value = true,
                 "alignment" if !alignment && self.eat("int4") => alignment = true,
@@ -72,7 +82,7 @@ impl Parser<'_> {
             ));
         };
         Ok(Statement::CastDdl(Box::new(Ddl::Complete(
-            name, input, output, layout,
+            name, input, output, layout, default,
         ))))
     }
     pub(super) fn cast_ddl(&mut self, drop: bool) -> Result<Statement> {

@@ -15,7 +15,13 @@ pub enum Ddl {
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
     Shell(RelationName),
-    Complete(RelationName, RelationName, RelationName, Layout),
+    Complete(
+        RelationName,
+        RelationName,
+        RelationName,
+        Layout,
+        Option<String>,
+    ),
     Internal(RelationName, routines::Body, usize),
     Create(Type, Type, MethodSpec, bool),
     Drop(Type, Type),
@@ -37,12 +43,14 @@ pub enum Layout {
     Int8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub input: u32,
     pub output: u32,
     pub layout: Layout,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -114,6 +122,13 @@ impl Registry {
     }
     pub fn bytes(&self) -> usize {
         self.types.len() * 160
+            + self
+                .types
+                .values()
+                .flatten()
+                .filter_map(|d| d.default.as_ref())
+                .map(String::len)
+                .sum::<usize>()
             + self.casts.len() * 256
             + self.row_types.len() * 160
             + self.tables.len() * 160
@@ -138,6 +153,16 @@ impl Registry {
             ));
         }
         Ok(())
+    }
+    pub fn default_literal(&self, ty: Type) -> Option<&str> {
+        let Type::Base(id) = ty else { return None };
+        self.types.get(&id)?.as_ref()?.default.as_deref()
+    }
+    pub fn default_value(&self, ty: Type) -> Result<Value> {
+        match self.default_literal(ty) {
+            Some(text) => input(self.layout(ty)?, text.to_owned()),
+            None => Ok(Value::Null),
+        }
     }
     pub fn layout(&self, ty: Type) -> Result<Layout> {
         match ty {
