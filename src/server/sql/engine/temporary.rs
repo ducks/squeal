@@ -34,7 +34,7 @@ impl Catalog {
                 && local.resolve(None, &definition.name).is_none()
             {
                 if let Some(base) = base {
-                    for routine in [base.input, base.output] {
+                    for (routine, _) in base.codecs() {
                         let function = public
                             .routines
                             .definitions
@@ -54,8 +54,9 @@ impl Catalog {
             for oid in added {
                 local.definitions.remove(&oid);
                 if let Some(Some(base)) = local.base.types.remove(&oid) {
-                    self.routines.definitions.remove(&base.input);
-                    self.routines.definitions.remove(&base.output);
+                    for (routine, _) in base.codecs() {
+                        self.routines.definitions.remove(&routine);
+                    }
                 }
             }
             self.range_catalog.take();

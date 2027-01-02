@@ -7272,19 +7272,7 @@ impl Parser<'_> {
                 }
                 if self.eat("set") {
                     self.expect("(")?;
-                    self.expect("storage")?;
-                    self.expect("=")?;
-                    let storage = match self.identifier()?.as_str() {
-                        "plain" => b'p',
-                        "main" => b'm',
-                        "extended" => b'x',
-                        "external" => b'e',
-                        _ => return Err(SqlError::new("0A000", "unsupported type storage")),
-                    };
-                    self.expect(")")?;
-                    return Ok(Statement::CastDdl(Box::new(super::base::Ddl::Storage(
-                        name, storage,
-                    ))));
+                    return self.base_options(name);
                 }
                 if !self.eat("add") {
                     return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));

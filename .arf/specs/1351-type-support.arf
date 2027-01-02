@@ -1,0 +1,15 @@
+what = "Alter the support routines of varchar-compatible custom types."
+why = "The registered binary codecs and catalog handler links must follow the type, its array and its domains."
+how = "Resolve named send and receive functions, validate signatures and store supported built-in handler identities with the base descriptor."
+backup = "Reject unsupported codecs, handler signatures and duplicate options. Catalog links do not provide general handler execution."
+[context]
+id = "1351-type-support"
+status = "complete"
+branch = "feat/type-support-1351"
+depends_on = ["1350-base-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql","src/test/regress/expected/create_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_type.out."]
+validation = ["python3 tests/type_support.py","make lint"]
+evidence = ["docs/TYPE-SUPPORT.md"]

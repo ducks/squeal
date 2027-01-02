@@ -128,7 +128,12 @@ pub(super) fn append_array(row: &mut Vec<Value>, registry: &enums::Registry, ele
         || def.range.is_some_and(double_aligned)
         || matches!(registry.base.types.get(&element), Some(Some(d)) if d.layout == base::Layout::Int8);
     // PostgreSQL arrays use integer alignment unless their element needs double alignment.
-    builtin(if double { 1016 } else { 1007 }).append(row, true);
+    let mut meta = builtin(if double { 1016 } else { 1007 });
+    if let Some(Some(def)) = registry.base.types.get(&element) {
+        meta.3[4] = if def.support.varchar_mod_in { 2915 } else { 0 };
+        meta.3[5] = if def.support.varchar_mod_out { 2916 } else { 0 };
+    }
+    meta.append(row, true);
     row.extend([Value::Byte(b'A'), Value::Bool(false)]);
 }
 
@@ -192,6 +197,18 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
     row.extend([Value::Byte(category), Value::Bool(preferred)]);
 }
 
+fn support_functions(def: &base::Definition) -> [u32; 7] {
+    let support = def.support;
+    [
+        if support.raw_subscript { 6180 } else { 0 },
+        def.output,
+        support.receive.unwrap_or(0),
+        support.send.unwrap_or(0),
+        if support.varchar_mod_in { 2915 } else { 0 },
+        if support.varchar_mod_out { 2916 } else { 0 },
+        if support.ts_analyze { 3688 } else { 0 },
+    ]
+}
 fn append_user_layout(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32, kind: u8) {
     let layout = match kind {
         b'c' => builtin(2249),
@@ -217,12 +234,9 @@ fn append_user_layout(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32
                     let def = registry.base.types[&id]
                         .as_ref()
                         .expect("validated domain base");
-                    Layout(
-                        false,
-                        b'i',
-                        def.storage.unwrap_or(b'p'),
-                        [0, def.output, 0, 0, 0, 0, 0],
-                    )
+                    let mut functions = support_functions(def);
+                    functions[0] = 0;
+                    Layout(false, b'i', def.storage.unwrap_or(b'p'), functions)
                 }
                 ty => builtin(ty.oid() as u32),
             };
@@ -253,7 +267,7 @@ fn append_user_layout(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32
                 });
                 // A variable-length base type defaults to plain storage.
                 meta.2 = def.storage.unwrap_or(b'p');
-                meta.3 = [0, def.output, 0, 0, 0, 0, 0];
+                meta.3 = support_functions(def);
                 meta
             }
             None => {
