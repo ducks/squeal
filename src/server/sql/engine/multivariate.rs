@@ -1,4 +1,4 @@
-// Two-column integer MCV lists. Attribute numbers remain physical across
+// Two-column integer statistics. Attribute numbers remain physical across
 // dropped columns, and each ANALYZE samples the current transaction's rows.
 use super::*;
 use crate::sql::array::{Array, Dimension, Element};
@@ -8,6 +8,8 @@ const TARGET: usize = 100;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    summary: Option<Summary>,
     name: String,
     pub(super) table: u32,
     owner: u32,
@@ -15,6 +17,34 @@ pub(super) struct Entry {
     total: usize,
     common: Vec<(Key, usize)>,
 }
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Summary {
+    distinct: usize,
+    // Numerators of the two directed dependencies. Each group of equal
+    // determinants contributes only when it contains one distinct pair.
+    support: [usize; 2],
+}
+
+impl Summary {
+    fn collect(pairs: &[(Key, usize)]) -> Self {
+        let support = [0, 1].map(|slot| {
+            let mut groups = BTreeMap::new();
+            for &(key, count) in pairs {
+                groups
+                    .entry(key[slot])
+                    .and_modify(|n| *n = 0usize)
+                    .or_insert(count);
+            }
+            groups.into_values().sum()
+        });
+        Self {
+            distinct: pairs.len(),
+            support,
+        }
+    }
+}
+
 impl Entry {
     // With no histogram for the tail, estimate a missing pair as a
     // singleton unless the MCV list accounts for every sampled row.
@@ -72,6 +102,9 @@ impl Entry {
             *counts.entry(key).or_insert(0usize) += 1;
         }
         let mut pairs: Vec<_> = counts.into_iter().collect();
+        if self.summary.is_some() {
+            self.summary = Some(Summary::collect(&pairs));
+        }
         pairs.sort_unstable_by_key(|&(key, n)| (std::cmp::Reverse(n), key));
         pairs.truncate(TARGET);
         pairs.shrink_to_fit();
@@ -99,6 +132,11 @@ impl Catalog {
                 || s.name.len() > 63
                 || !names.insert(&s.name)
                 || s.keys[0] >= s.keys[1]
+                || s.summary.as_ref().is_some_and(|v| {
+                    v.distinct > s.total
+                        || v.distinct < s.common.len()
+                        || v.support.iter().any(|&n| n > s.total)
+                })
                 || s.common.len() > TARGET
                 || s.total > MAX_TABLE_ROWS
             {
@@ -118,7 +156,7 @@ impl Catalog {
     pub(super) fn statistics_ddl(
         &mut self,
         name: RelationName,
-        def: Option<(RelationName, Vec<String>)>,
+        def: Option<(RelationName, Vec<String>, bool)>,
         context: EvaluationContext,
     ) -> Result<Output> {
         require_writable_with_path(&name, context.search_path, "statistics object")?;
@@ -126,7 +164,7 @@ impl Catalog {
             .statistics
             .iter()
             .find_map(|(&id, s)| (s.name == name.name).then_some(id));
-        let Some((table, columns)) = def else {
+        let Some((table, columns, defaults)) = def else {
             let oid = existing.ok_or_else(|| {
                 SqlError::new(
                     "42704",
@@ -189,6 +227,7 @@ impl Catalog {
             self.check_relation_owner(owner, &table.name, "table")?
         }
         let s = Entry {
+            summary: defaults.then(Summary::default),
             name: name.name,
             table: self.relation_oids[&table.name],
             owner,
@@ -239,9 +278,13 @@ impl Catalog {
                         element: Element::Char,
                         dimensions: vec![Dimension {
                             lower: 1,
-                            length: 1,
+                            length: if s.summary.is_some() { 3 } else { 1 },
                         }],
-                        values: vec![Value::Byte(b'm')],
+                        values: if s.summary.is_some() {
+                            vec![Value::Byte(b'd'), Value::Byte(b'f'), Value::Byte(b'm')]
+                        } else {
+                            vec![Value::Byte(b'm')]
+                        },
                     })),
                     Value::Null,
                 ]
@@ -268,4 +311,15 @@ fn joint_observations_survive_restore() {
     assert_eq!(s.common[0], ([Some(1), Some(2)], 2));
     run("ALTER TABLE pairs DROP COLUMN a", &mut c).unwrap();
     assert!(c.statistics.is_empty());
+}
+
+#[test]
+fn default_dependencies_count_rows_in_consistent_groups() {
+    let summary = Summary::collect(&[
+        ([Some(1), Some(2)], 3),
+        ([Some(1), Some(3)], 1),
+        ([None, Some(3)], 2),
+    ]);
+    assert_eq!(summary.distinct, 3);
+    assert_eq!(summary.support, [2, 3]);
 }
