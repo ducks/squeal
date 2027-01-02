@@ -1,0 +1,15 @@
+what = "Describe the ordered index-only grouped sum path."
+why = "Verbose output needs aggregate references, hidden grouping slots and volatile expression boundaries."
+how = "Use the selected grouped index plan and render bound sum references recursively."
+backup = "Reject unsupported aggregate expressions."
+[context]
+id = "914-explain-ordered-sum"
+status = "complete"
+branch = "feat/explain-ordered-sum-914"
+depends_on = ["913-ordered-sum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare projected and hidden group keys and volatile repeated sums.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/explain_ordered_sum.py","make lint"]
+evidence = ["docs/EXPLAIN-ORDERED-SUM.md"]
