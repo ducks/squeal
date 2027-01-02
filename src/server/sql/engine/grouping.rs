@@ -181,7 +181,7 @@ pub(super) fn scan(
     if let Some(count) = distinct_count::Plan::build(plan, context.scans.hashagg) {
         return count.scan(context, visit);
     }
-    if let Some(workers) = parallel_group::workers(plan, context.scans) {
+    if let Some(workers) = parallel_group::workers(plan, context.scans.execution()) {
         return parallel_group::scan(plan, workers, parameters, context, visit);
     }
     if let Some(strategy) = sample_group::Plan::build(plan, context.scans.hashagg) {

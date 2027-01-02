@@ -20,6 +20,7 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScanSettings {
+    pub parallel_workers: u16,
     pub gather_workers: u16,
     pub min_table_blocks: u32,
     pub setup_cost: u64,
@@ -40,8 +41,18 @@ pub(crate) struct ScanSettings {
 }
 
 impl ScanSettings {
+    // Keep SHOW and planned worker counts independent of the cap. Clamp
+    // actual worker requests at execution, falling back to serial paths.
+    pub(crate) fn execution(self) -> Self {
+        Self {
+            gather_workers: self.gather_workers.min(self.parallel_workers),
+            maintenance_workers: self.maintenance_workers.min(self.parallel_workers),
+            ..self
+        }
+    }
     pub(super) fn value(self, name: &str) -> Option<String> {
         let kb = match name {
+            "max_parallel_workers" => return Some(self.parallel_workers.to_string()),
             "max_parallel_workers_per_gather" => return Some(self.gather_workers.to_string()),
             "min_parallel_table_scan_size" => u64::from(self.min_table_blocks) * 8,
             "parallel_setup_cost" => return Some(f64::from_bits(self.setup_cost).to_string()),
@@ -78,6 +89,7 @@ impl ScanSettings {
 impl Default for ScanSettings {
     fn default() -> Self {
         Self {
+            parallel_workers: 8,
             gather_workers: 2,
             min_table_blocks: 1024,
             setup_cost: 1000f64.to_bits(),
@@ -297,6 +309,7 @@ impl Settings {
             "check_function_bodies" => Ok("check_function_bodies"),
             "xmloption" => Ok("xmloption"),
             "allow_in_place_tablespaces" => Ok("allow_in_place_tablespaces"),
+            "max_parallel_workers" => Ok("max_parallel_workers"),
             "max_parallel_workers_per_gather" => Ok("max_parallel_workers_per_gather"),
             "min_parallel_table_scan_size" => Ok("min_parallel_table_scan_size"),
             "parallel_setup_cost" => Ok("parallel_setup_cost"),
@@ -355,7 +368,8 @@ impl Settings {
                     "off"
                 }
             }
-            "max_parallel_workers_per_gather"
+            "max_parallel_workers"
+            | "max_parallel_workers_per_gather"
             | "min_parallel_table_scan_size"
             | "parallel_setup_cost"
             | "parallel_tuple_cost"
@@ -529,7 +543,9 @@ impl Settings {
                 let n = value.trim().parse::<i32>().map_err(|_| invalid())?;
                 self.scans.gin_fuzzy_search_limit = u32::try_from(n).map_err(|_| invalid())?;
             }
-            "max_parallel_workers_per_gather" | "max_parallel_maintenance_workers" => {
+            "max_parallel_workers"
+            | "max_parallel_workers_per_gather"
+            | "max_parallel_maintenance_workers" => {
                 let workers = value.trim().parse::<i64>().map_err(|_| invalid())?;
                 if !(0..=1024).contains(&workers) {
                     return Err(SqlError::new(
@@ -539,7 +555,9 @@ impl Settings {
                         ),
                     ));
                 }
-                if name == "max_parallel_workers_per_gather" {
+                if name == "max_parallel_workers" {
+                    self.scans.parallel_workers = workers as u16
+                } else if name == "max_parallel_workers_per_gather" {
                     self.scans.gather_workers = workers as u16
                 } else {
                     self.scans.maintenance_workers = workers as u16;
