@@ -1,0 +1,15 @@
+what = "Index immutable zero-argument SQL functions with BRIN."
+why = "A constant expression key has no referenced heap column and still needs range summaries and routine dependencies."
+how = "Bind a scalar immutable integer function, capture the return value and track function identity in the BRIN definition."
+backup = "Reject incompatible functions or expressions explicitly."
+[context]
+id = "728-brin-expression"
+status = "complete"
+branch = "feat/brin-expression-728"
+depends_on = ["712-brin-reindex"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin.c","src/test/regress/sql/brin.sql"]
+acceptance = ["Check expression catalog output and dependency tracking.","Verify updates, rebuild and recovery for the expression index."]
+validation = ["python3 tests/brin_expression.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-EXPRESSION.md"]

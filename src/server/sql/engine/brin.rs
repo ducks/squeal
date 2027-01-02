@@ -1,5 +1,6 @@
 use super::*;
 mod bloom;
+mod expression;
 mod heap_aggregate;
 mod minmax;
 use crate::sql::parser::BrinClass;
@@ -44,6 +45,8 @@ impl Summary {
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) expression: Option<Box<expression::Key>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pages_per_range: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -102,6 +105,7 @@ impl Definition {
             name,
             minmax,
             column: columns[0],
+            expression: None,
             pages_per_range,
             bloom: columns
                 .iter()
@@ -124,6 +128,12 @@ impl Definition {
             .is_some_and(|p| !(1..=131072).contains(&p))
         {
             return Err(limit("invalid BRIN page range size"));
+        }
+        if self.expression.is_some() {
+            if !self.bloom.is_empty() || !self.minmax.is_empty() || self.column != 0 {
+                return Err(limit("invalid BRIN expression key"));
+            }
+            return Ok(());
         }
         if !self.minmax.is_empty() {
             if !self.bloom.is_empty()
@@ -161,6 +171,10 @@ impl Definition {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.name.len()
+            + self
+                .expression
+                .as_ref()
+                .map_or(0, |e| std::mem::size_of_val(e.as_ref()) + e.name.len())
             + std::mem::size_of_val(self.ranges.as_slice())
             + self.bloom.iter().map(bloom::Key::bytes).sum::<usize>()
             + std::mem::size_of_val(self.minmax.as_slice())
@@ -179,7 +193,8 @@ impl Definition {
     }
 
     fn paged(&self, table: &Table) -> bool {
-        !self.bloom.is_empty()
+        self.expression.is_some()
+            || !self.bloom.is_empty()
             || !self.minmax.is_empty()
             || self.pages_per_range.is_some()
             || matches!(
@@ -236,7 +251,11 @@ impl Definition {
                 if !self.minmax.is_empty() {
                     self.ranges[pos].add_extrema(&self.minmax, row, &mut available)?;
                 } else if self.bloom.is_empty() {
-                    self.ranges[pos].add(row.get(self.column))?;
+                    let value = self
+                        .expression
+                        .as_ref()
+                        .map(|e| e.value.map_or(Value::Null, Value::Integer));
+                    self.ranges[pos].add(value.as_ref().or_else(|| row.get(self.column)))?;
                 } else {
                     let summary = &mut self.ranges[pos];
                     if summary.filters.is_empty() {
@@ -268,17 +287,22 @@ impl Definition {
         Ok(())
     }
 
-    pub(super) fn validate(&self, table: &Table) -> Result<()> {
+    pub(super) fn rebuilt(&self, table: &Table) -> Result<Self> {
         self.check_column(table)?;
         let mut expected = Self {
             name: self.name.clone(),
             column: self.column,
+            expression: self.expression.clone(),
             pages_per_range: self.pages_per_range,
             bloom: self.bloom.clone(),
             minmax: self.minmax.clone(),
             ranges: Vec::new(),
         };
         expected.extend(0, &table.rows, self.layout(table).as_deref())?;
+        Ok(expected)
+    }
+    pub(super) fn validate(&self, table: &Table) -> Result<()> {
+        let mut expected = self.rebuilt(table)?;
         for (stored, computed) in self.ranges.iter().zip(&mut expected.ranges) {
             if computed.group.is_some() {
                 computed.pending = stored.pending;
@@ -408,17 +432,7 @@ impl Catalog {
                     .iter()
                     .position(|idx| idx.name == name.name)?;
                 let idx = &table.brin_indexes[pos];
-                Some((
-                    owner.clone(),
-                    pos,
-                    Definition::build(
-                        idx.name.clone(),
-                        &idx.columns(),
-                        table,
-                        idx.pages_per_range,
-                        idx.classes(),
-                    ),
-                ))
+                Some((owner.clone(), pos, idx.rebuilt(table)))
             })
             .ok_or_else(|| {
                 SqlError::new(
@@ -502,10 +516,12 @@ impl<'a> Probe<'a> {
         {
             return None;
         }
-        let index = table
-            .brin_indexes
-            .iter()
-            .find(|idx| idx.bloom.is_empty() && idx.minmax.is_empty() && idx.column == *column)?;
+        let index = table.brin_indexes.iter().find(|idx| {
+            idx.bloom.is_empty()
+                && idx.minmax.is_empty()
+                && idx.expression.is_none()
+                && idx.column == *column
+        })?;
         let candidates: Vec<_> = index
             .ranges
             .iter()

@@ -329,6 +329,11 @@ impl Catalog {
         self.routines.validate(self.enum_types())?;
         self.validate_aggregates()?;
         for table in self.tables.values() {
+            for index in &table.brin_indexes {
+                if let Some(key) = &index.expression {
+                    key.validate(&self.routines)?;
+                }
+            }
             for index in &table.ordered_indexes {
                 if let Some(r) = &index.routine {
                     r.validate(&self.routines)?;
@@ -783,9 +788,12 @@ impl Catalog {
                 .values()
                 .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
             || self.tables.values().any(|t| {
-                t.ordered_indexes
+                t.brin_indexes
                     .iter()
-                    .any(|i| i.routine.as_ref().is_some_and(|r| r.references(oid)))
+                    .any(|i| i.expression.as_ref().is_some_and(|e| e.oid == oid))
+                    || t.ordered_indexes
+                        .iter()
+                        .any(|i| i.routine.as_ref().is_some_and(|r| r.references(oid)))
             })
             || self.hash_function_dependency(oid)
             || self.events.references(oid)

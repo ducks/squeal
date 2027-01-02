@@ -259,7 +259,7 @@ pub struct BrinClass {
 
 #[derive(Clone, Debug)]
 pub enum IndexKind {
-    Brin(Option<u32>, Vec<BrinClass>),
+    Brin(Option<u32>, Vec<BrinClass>, Option<String>),
     Gist,
     Rtree,
     InetGist,
@@ -7091,7 +7091,9 @@ impl Parser<'_> {
                             self.cursor -= 1;
                             range_expression = Some(Box::new(self.expr(0)?));
                             columns.push(name);
-                        } else if ordinary && name != "lower" && self.is("(") {
+                        } else if ((ordinary && name != "lower") || method == "brin")
+                            && self.is("(")
+                        {
                             let start = self.tokens[self.cursor - 1].position - 1;
                             self.expect("(")?;
                             self.arguments()?;
@@ -7408,7 +7410,15 @@ impl Parser<'_> {
                         } else {
                             None
                         };
-                        IndexKind::Brin(pages, brin_classes)
+                        if !expressions.is_empty()
+                            && (key_count != 1 || brin_classes.iter().any(|c| !c.name.is_empty()))
+                        {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "BRIN expressions require one default operator class key",
+                            ));
+                        }
+                        IndexKind::Brin(pages, brin_classes, expressions.pop().map(|(_, sql)| sql))
                     } else if unique {
                         IndexKind::Unique {
                             include,

@@ -390,11 +390,18 @@ impl Catalog {
                     &idx.name,
                     "brin",
                     false,
-                    idx.keys(column),
-                    idx.columns()
-                        .into_iter()
-                        .map(|i| column(i).into())
-                        .collect(),
+                    idx.expression
+                        .as_ref()
+                        .map_or_else(|| idx.keys(column), |e| vec![e.sql()]),
+                    idx.expression.as_ref().map_or_else(
+                        || {
+                            idx.columns()
+                                .into_iter()
+                                .map(|i| column(i).into())
+                                .collect()
+                        },
+                        |e| vec![e.sql().into()],
+                    ),
                     idx.pages_per_range
                         .map(|p| format!(" WITH (pages_per_range='{p}')"))
                         .unwrap_or_default(),

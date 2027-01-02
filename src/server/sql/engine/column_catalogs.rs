@@ -1042,7 +1042,11 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             add(&index.name, &attrs, keys, false, false, false)?;
         }
         for index in &table.brin_indexes {
-            let attrs: Vec<_> = index.columns().into_iter().map(|i| i + 1).collect();
+            let attrs: Vec<_> = if index.expression.is_some() {
+                vec![0]
+            } else {
+                index.columns().into_iter().map(|i| i + 1).collect()
+            };
             add(&index.name, &attrs, attrs.len(), false, false, false)?;
         }
         for index in &table.gin_indexes {
