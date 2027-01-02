@@ -689,6 +689,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/implicit_shell.py
 	python3 tests/type_options.py
 	python3 tests/base_composite.py
+	python3 tests/binary_composite.py
 	python3 tests/composite_comments.py
 	python3 tests/base_typmods.py
 	python3 tests/temp_base_types.py
