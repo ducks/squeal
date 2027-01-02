@@ -19,7 +19,7 @@ enum Action {
     Protected(Vec<Action>, &'static str, Vec<Action>),
 }
 
-fn condition(name: &str) -> Result<&'static str> {
+pub(super) fn condition(name: &str) -> Result<&'static str> {
     Ok(match name {
         "reading_sql_data_not_permitted" => "2F004",
         "data_corrupted" => "XX001",
@@ -28,6 +28,8 @@ fn condition(name: &str) -> Result<&'static str> {
         "not_null_violation" => "23502",
         "check_violation" => "23514",
         "foreign_key_violation" => "23503",
+        "undefined_file" => "58P01",
+        "undefined_object" => "42704",
         "division_by_zero" => "22012",
         "numeric_value_out_of_range" => "22003",
         _ => return Err(SqlError::new("0A000", "unsupported exception condition")),

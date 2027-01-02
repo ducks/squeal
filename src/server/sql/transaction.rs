@@ -1660,9 +1660,15 @@ impl Session {
         let idle = matches!(self.ownership, Ownership::Idle);
         self.start_extended_command().await?;
         let context = self.evaluation_context();
-        let mut working = match &self.ownership {
-            Ownership::Explicit(tx) | Ownership::Implicit(tx) => tx.working.clone(),
+        let (mut working, identity) = match &self.ownership {
+            Ownership::Explicit(tx) | Ownership::Implicit(tx) => (tx.working.clone(), &tx.identity),
             _ => unreachable!(),
+        };
+        let objects = super::large_object::Frame::read_only(&working.objects);
+        let context = super::EvaluationContext {
+            txid: Some(identity),
+            objects: Some(&objects),
+            ..context
         };
         let mut notices = Vec::new();
         let mut settings = self.settings.clone();
@@ -1672,6 +1678,9 @@ impl Session {
             &mut notices,
             &mut settings,
             |statement| {
+                if context.role_oid.is_some() {
+                    return Err(temporary::outside_role_scope());
+                }
                 if self.uses_temporary(statement)? {
                     return Err(temporary::unsupported());
                 }
