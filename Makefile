@@ -639,6 +639,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/large_object_fragments.py
 	python3 tests/large_object_descriptors.py
 	python3 tests/large_object_metadata.py
+	python3 tests/large_object_fastpath.py
 	python3 tests/scalar_range_expression.py
 	python3 tests/redundant_update.py
 	python3 tests/attach_range.py

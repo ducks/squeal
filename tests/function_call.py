@@ -17,9 +17,9 @@ def observe(port, native):
             result=client.read_until({'Z'})
             assert error_code(result)==code and result[-1]['status']==status,result
 
-        # lo_unlink with a nonexistent OID. The native server has no LO storage.
+        # lo_unlink with a nonexistent OID.
         unlink = struct.pack('!IHHHIIH',964,1,1,1,4,42,1)
-        code = '0A000' if native else '42704'
+        code = '42704'
         call(code,'I',unlink)
         assert rows(query(client,"SELECT 1")) == [['1']]
         query(client,"BEGIN")

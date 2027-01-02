@@ -1,0 +1,15 @@
+what = "Implement binary FunctionCall access to transaction-local large objects."
+why = "libpq and psql use binary fastpath requests for client-side import, export and unlink."
+how = "Validate parameter encodings and OIDs and run typed arguments through the same transaction-aware operations as direct SQL."
+backup = "Reject unknown functions and unsupported call formats without side effects."
+[context]
+id = "1251-large-object-fastpath"
+status = "complete"
+branch = "feat/large-object-fastpath-1251"
+depends_on = ["1250-large-object-metadata"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/interfaces/libpq/fe-lobj.c"]
+acceptance = ["Compare binary reads, writes, closes, unlinks and psql import and export round trips.","Rerun unchanged upstream largeobject."]
+validation = ["python3 tests/large_object_fastpath.py","make lint"]
+evidence = ["docs/LARGE-OBJECT-FASTPATH.md"]
