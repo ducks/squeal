@@ -1,0 +1,280 @@
+use super::*;
+use crate::sql::{discovery::Kind as K, order::compare};
+
+// Names, operator class OIDs and input type OIDs from pg_opclass in 18.7.
+const CLASSES: &[(&str, i64, i32)] = &[
+    ("bytea_minmax_ops", 10092, 17),
+    ("char_minmax_ops", 10094, 18),
+    ("name_minmax_ops", 10096, 19),
+    ("int8_minmax_ops", 10098, 20),
+    ("int2_minmax_ops", 10101, 21),
+    ("int4_minmax_ops", 10104, 23),
+    ("text_minmax_ops", 10107, 25),
+    ("oid_minmax_ops", 10109, 26),
+    ("tid_minmax_ops", 10112, 27),
+    ("float4_minmax_ops", 10115, 700),
+    ("float8_minmax_ops", 10118, 701),
+    ("macaddr_minmax_ops", 10121, 829),
+    ("macaddr8_minmax_ops", 10124, 774),
+    ("inet_minmax_ops", 10127, 869),
+    ("bpchar_minmax_ops", 10131, 1042),
+    ("time_minmax_ops", 10133, 1083),
+    ("date_minmax_ops", 10136, 1082),
+    ("timestamp_minmax_ops", 10139, 1114),
+    ("timestamptz_minmax_ops", 10142, 1184),
+    ("interval_minmax_ops", 10145, 1186),
+    ("timetz_minmax_ops", 10148, 1266),
+    ("bit_minmax_ops", 10151, 1560),
+    ("varbit_minmax_ops", 10152, 1562),
+    ("numeric_minmax_ops", 10153, 1700),
+    ("uuid_minmax_ops", 10156, 2950),
+    ("pg_lsn_minmax_ops", 10160, 3220),
+];
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Key {
+    pub(super) column: usize,
+    pub(super) oid: i64,
+}
+
+impl Key {
+    pub(super) fn resolve(table: &Table, column: usize, class: Option<&BrinClass>) -> Result<Self> {
+        let ty = table
+            .columns
+            .get(column)
+            .ok_or_else(|| limit("invalid BRIN minmax column"))?
+            .ty;
+        let name = class.map_or("", |c| c.name.as_str());
+        if class.is_some_and(|c| !c.options.is_empty()) {
+            return Err(SqlError::new(
+                "0A000",
+                "minmax operator class options are unsupported",
+            ));
+        }
+        let input = match ty.oid() {
+            1043 => 25,
+            650 => 869,
+            t => t,
+        };
+        let (_, oid, expected) = CLASSES
+            .iter()
+            .copied()
+            .find(|&(n, _, t)| {
+                if name.is_empty() {
+                    input == t && t != 869
+                } else {
+                    n == name
+                }
+            })
+            .ok_or_else(|| {
+                if name.is_empty() {
+                    SqlError::new("0A000", "unsupported default BRIN operator class")
+                } else {
+                    SqlError::new(
+                        "42704",
+                        format!(
+                            r#"operator class "{name}" does not exist for access method "brin""#
+                        ),
+                    )
+                }
+            })?;
+        if input != expected {
+            return Err(SqlError::new(
+                "42804",
+                format!(
+                    r#"operator class "{name}" does not accept data type {}"#,
+                    ty.display_name()
+                ),
+            ));
+        }
+        Ok(Self { column, oid })
+    }
+    pub(super) fn validate(&self, table: &Table) -> Result<()> {
+        if !CLASSES.iter().any(|c| c.1 == self.oid) {
+            return Err(limit("invalid BRIN minmax class"));
+        }
+        Self::resolve(table, self.column, Some(&self.class()))?;
+        Ok(())
+    }
+    pub(super) fn class(&self) -> BrinClass {
+        BrinClass {
+            name: CLASSES
+                .iter()
+                .find(|c| c.1 == self.oid)
+                .expect("validated class")
+                .0
+                .into(),
+            options: vec![],
+        }
+    }
+    pub(super) fn render(&self, column: String) -> String {
+        if self.oid == 10127 {
+            format!("{column} inet_minmax_ops")
+        } else {
+            column
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Bounds {
+    has_nulls: bool,
+    values: Option<Box<(Value, Value)>>,
+}
+fn canonical(value: &Value) -> Result<std::borrow::Cow<'_, Value>> {
+    use std::borrow::Cow;
+    Ok(match value {
+        Value::Scalar(K::Cidr, s) => Cow::Owned(Value::Inet(crate::sql::inet::input(s)?)),
+        Value::Scalar(K::Bpchar, s) => Cow::Owned(Value::Text(s.trim_end_matches(' ').into())),
+        _ => Cow::Borrowed(value),
+    })
+}
+impl Bounds {
+    pub(super) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.values.as_ref().map_or(0, |pair| {
+                std::mem::size_of::<(Value, Value)>() + pair.0.bytes() + pair.1.bytes()
+            })
+    }
+    fn add(&mut self, value: &Value) -> Result<()> {
+        if value == &Value::Null {
+            self.has_nulls = true;
+            return Ok(());
+        }
+        let value = canonical(value)?;
+        if let Some(pair) = &mut self.values {
+            if compare(&value, &pair.0).is_lt() {
+                pair.0 = value.into_owned();
+            } else if compare(&value, &pair.1).is_gt() {
+                pair.1 = value.into_owned();
+            }
+        } else {
+            let value = value.into_owned();
+            self.values = Some(Box::new((value.clone(), value)));
+        }
+        Ok(())
+    }
+    fn matches(&self, op: &str, value: Option<&Value>) -> bool {
+        if op == "is null" {
+            return self.has_nulls;
+        }
+        let Some(pair) = &self.values else {
+            return false;
+        };
+        let Some(value) = value else {
+            return true;
+        };
+        match op {
+            "=" => !compare(&pair.0, value).is_gt() && !compare(&pair.1, value).is_lt(),
+            "<" => compare(&pair.0, value).is_lt(),
+            "<=" => !compare(&pair.0, value).is_gt(),
+            ">" => compare(&pair.1, value).is_gt(),
+            ">=" => !compare(&pair.1, value).is_lt(),
+            _ => true,
+        }
+    }
+}
+impl Summary {
+    pub(super) fn add_extrema(
+        &mut self,
+        keys: &[Key],
+        row: &[Value],
+        available: &mut usize,
+    ) -> Result<()> {
+        let exceeded = || limit("BRIN minmax index exceeds memory budget");
+        if self.extrema.is_empty() {
+            let size = std::mem::size_of::<Summary>() + keys.len() * std::mem::size_of::<Bounds>();
+            *available = available.checked_sub(size).ok_or_else(exceeded)?;
+            self.extrema.resize_with(keys.len(), Bounds::default);
+        }
+        for (key, bounds) in keys.iter().zip(&mut self.extrema) {
+            let before = bounds.bytes();
+            bounds.add(
+                row.get(key.column)
+                    .ok_or_else(|| limit("invalid BRIN minmax row"))?,
+            )?;
+            *available = (*available + before)
+                .checked_sub(bounds.bytes())
+                .ok_or_else(exceeded)?;
+        }
+        Ok(())
+    }
+}
+impl<'a> Probe<'a> {
+    pub(super) fn minmax(table: &'a Table, predicate: &Bound, seqscan: bool) -> Option<Self> {
+        let (left, op, value) = match &predicate.kind {
+            Kind::Binary(op, left, right)
+                if matches!(op.as_str(), "=" | "<" | "<=" | ">" | ">=")
+                    && left.ty.oid() == right.ty.oid() =>
+            {
+                let Kind::Literal(value) = &right.kind else {
+                    return None;
+                };
+                (left, op.as_str(), Some(canonical(value).ok()?))
+            }
+            Kind::Is(left, None, negative) => (
+                left,
+                if *negative { "is not null" } else { "is null" },
+                None,
+            ),
+            _ => return None,
+        };
+        let key = match &left.kind {
+            Kind::Network(name, args)
+                if name == "inet" && args.len() == 1 && args[0].ty == Type::Scalar(K::Cidr) =>
+            {
+                &args[0]
+            }
+            Kind::Cast(arg, _)
+                if left.ty == Type::Scalar(K::Bpchar) && matches!(arg.ty, Type::Character(_)) =>
+            {
+                arg
+            }
+            _ => left,
+        };
+        let Kind::Column(slot) = key.kind else {
+            return None;
+        };
+        let (index, pos) = table.brin_indexes.iter().find_map(|index| {
+            index
+                .minmax
+                .iter()
+                .position(|k| k.column == slot)
+                .map(|pos| (index, pos))
+        })?;
+        let candidates = index
+            .ranges
+            .iter()
+            .map(|r| r.pending || r.extrema[pos].matches(op, value.as_deref()))
+            .collect();
+        Self::choose(index, candidates, seqscan)
+    }
+}
+
+#[test]
+fn bounds_prune_outside_the_interval_and_recovery_rejects_stale_values() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE log (a text, b integer)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO log VALUES ('a',20),('c',50),('d',NULL)",
+        &mut catalog,
+    )
+    .unwrap();
+    run("CREATE INDEX idx ON log USING brin(a,b)", &mut catalog).unwrap();
+    let table = &catalog.tables["log"];
+    let mut index = table.brin_indexes[0].clone();
+    index.validate(table).unwrap();
+    let bounds = &index.ranges[0].extrema[1];
+    assert!(bounds.matches("is null", None));
+    assert!(bounds.matches("=", Some(&Value::Integer(30))));
+    assert!(!bounds.matches("<", Some(&Value::Integer(20))));
+    assert!(!bounds.matches(">", Some(&Value::Integer(50))));
+    index.ranges[0].extrema[1].values = None;
+    assert!(index.validate(table).is_err());
+    let mut index = table.brin_indexes[0].clone();
+    index.minmax[0].oid = 0;
+    assert!(index.validate(table).is_err());
+}

@@ -219,19 +219,34 @@ impl Filter {
 
 impl Definition {
     pub(in crate::sql::engine) fn columns(&self) -> Vec<usize> {
-        if self.bloom.is_empty() {
+        if !self.minmax.is_empty() {
+            self.minmax.iter().map(|k| k.column).collect()
+        } else if self.bloom.is_empty() {
             vec![self.column]
         } else {
             self.bloom.iter().map(|k| k.column).collect()
         }
     }
     pub(in crate::sql::engine) fn classes(&self) -> Vec<BrinClass> {
+        if !self.minmax.is_empty() {
+            return self.minmax.iter().map(|k| k.class()).collect();
+        }
         self.bloom.iter().map(|k| k.class.clone()).collect()
     }
-    pub(in crate::sql::engine) fn bloom_oid(&self, pos: usize) -> Option<i64> {
+    pub(in crate::sql::engine) fn class_oid(&self, pos: usize) -> Option<i64> {
+        if let Some(key) = self.minmax.get(pos) {
+            return Some(key.oid);
+        }
         Some(self.bloom.get(pos)?.class().ok()?.0)
     }
     pub(in crate::sql::engine) fn keys(&self, column: impl Fn(usize) -> String) -> Vec<String> {
+        if !self.minmax.is_empty() {
+            return self
+                .minmax
+                .iter()
+                .map(|k| k.render(column(k.column)))
+                .collect();
+        }
         if self.bloom.is_empty() {
             return vec![column(self.column)];
         }

@@ -1,6 +1,7 @@
 use super::*;
 mod bloom;
 mod heap_aggregate;
+mod minmax;
 use crate::sql::parser::BrinClass;
 pub(super) use heap_aggregate::HeapAggregate;
 
@@ -17,6 +18,8 @@ struct Summary {
     pending: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     filters: Vec<bloom::Filter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extrema: Vec<minmax::Bounds>,
     bounds: Option<(i64, i64)>,
     has_nulls: bool,
 }
@@ -45,6 +48,8 @@ pub(super) struct Definition {
     pub(super) pages_per_range: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bloom: Vec<bloom::Key>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    minmax: Vec<minmax::Key>,
     ranges: Vec<Summary>,
 }
 
@@ -57,16 +62,45 @@ impl Definition {
         classes: Vec<BrinClass>,
     ) -> Result<Self> {
         if columns.is_empty()
-            || (classes.is_empty() && columns.len() != 1)
+            || columns.len() > 32
             || (!classes.is_empty() && classes.len() != columns.len())
         {
             return Err(SqlError::new(
                 "0A000",
-                "BRIN requires one integer or timestamp column",
+                "BRIN requires between one and 32 matching index keys",
             ));
         };
+        let mut classes = classes;
+        let legacy = columns.len() == 1
+            && classes
+                .iter()
+                .all(|c| c.name.is_empty() && c.options.is_empty())
+            && matches!(
+                table.columns.get(columns[0]).map(|c| c.ty),
+                Some(
+                    Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Timestamp(_)
+                        | Type::Timestamptz(_)
+                )
+            );
+        let mut minmax = Vec::new();
+        if legacy {
+            classes.clear();
+        } else if classes.is_empty()
+            || classes
+                .iter()
+                .any(|class| class.name.is_empty() || class.name.ends_with("_minmax_ops"))
+        {
+            for (i, &column) in columns.iter().enumerate() {
+                minmax.push(minmax::Key::resolve(table, column, classes.get(i))?);
+            }
+            classes.clear();
+        }
         let mut index = Self {
             name,
+            minmax,
             column: columns[0],
             pages_per_range,
             bloom: columns
@@ -90,6 +124,18 @@ impl Definition {
             .is_some_and(|p| !(1..=131072).contains(&p))
         {
             return Err(limit("invalid BRIN page range size"));
+        }
+        if !self.minmax.is_empty() {
+            if !self.bloom.is_empty()
+                || self.minmax.len() > 32
+                || self.minmax[0].column != self.column
+            {
+                return Err(limit("invalid BRIN minmax keys"));
+            }
+            for key in &self.minmax {
+                key.validate(table)?;
+            }
+            return Ok(());
         }
         if !self.bloom.is_empty() {
             if self.bloom.len() > 32 || self.bloom[0].column != self.column {
@@ -117,6 +163,13 @@ impl Definition {
             + self.name.len()
             + std::mem::size_of_val(self.ranges.as_slice())
             + self.bloom.iter().map(bloom::Key::bytes).sum::<usize>()
+            + std::mem::size_of_val(self.minmax.as_slice())
+            + self
+                .ranges
+                .iter()
+                .flat_map(|s| &s.extrema)
+                .map(minmax::Bounds::bytes)
+                .sum::<usize>()
             + self
                 .ranges
                 .iter()
@@ -127,6 +180,7 @@ impl Definition {
 
     fn paged(&self, table: &Table) -> bool {
         !self.bloom.is_empty()
+            || !self.minmax.is_empty()
             || self.pages_per_range.is_some()
             || matches!(
                 table.columns[self.column].ty,
@@ -179,7 +233,9 @@ impl Definition {
                         );
                         pos
                     });
-                if self.bloom.is_empty() {
+                if !self.minmax.is_empty() {
+                    self.ranges[pos].add_extrema(&self.minmax, row, &mut available)?;
+                } else if self.bloom.is_empty() {
                     self.ranges[pos].add(row.get(self.column))?;
                 } else {
                     let summary = &mut self.ranges[pos];
@@ -219,6 +275,7 @@ impl Definition {
             column: self.column,
             pages_per_range: self.pages_per_range,
             bloom: self.bloom.clone(),
+            minmax: self.minmax.clone(),
             ranges: Vec::new(),
         };
         expected.extend(0, &table.rows, self.layout(table).as_deref())?;
@@ -278,7 +335,7 @@ pub(super) fn stage(
         for summary in &mut staged.ranges[index.ranges.len()..] {
             summary.pending = summary.group.is_some_and(|g| g > 0);
         }
-        let growth = staged.bytes() - index.bytes();
+        let growth = staged.bytes().saturating_sub(index.bytes());
         *available = available
             .checked_sub(growth)
             .ok_or_else(|| limit("BRIN summary budget exceeded"))?;
@@ -379,6 +436,9 @@ pub(super) struct Probe<'a> {
 
 impl<'a> Probe<'a> {
     pub(super) fn resolve(table: &'a Table, predicate: &Bound, seqscan: bool) -> Option<Self> {
+        if let Some(probe) = Self::minmax(table, predicate, seqscan) {
+            return Some(probe);
+        }
         if let Some(probe) = Self::bloom(table, predicate, seqscan) {
             return Some(probe);
         }
@@ -397,7 +457,7 @@ impl<'a> Probe<'a> {
         let index = table
             .brin_indexes
             .iter()
-            .find(|idx| idx.bloom.is_empty() && idx.column == *column)?;
+            .find(|idx| idx.bloom.is_empty() && idx.minmax.is_empty() && idx.column == *column)?;
         let candidates: Vec<_> = index
             .ranges
             .iter()
@@ -477,13 +537,20 @@ fn unsupported_brin_definitions_leave_no_index() {
         &mut catalog,
     )
     .unwrap();
+    for (i, suffix) in ["(id,ts)", "(ts,seen)", "(ts timestamp_minmax_ops)"]
+        .iter()
+        .enumerate()
+    {
+        let sql = format!("CREATE INDEX valid{i} ON events USING brin {suffix}");
+        run(&sql, &mut catalog).unwrap();
+    }
     let before = serde_json::to_vec(&catalog).unwrap();
     for suffix in [
-        "(id,ts)",
-        "(ts,seen)",
+        "(id,ts int4_minmax_ops)",
+        "(ts,seen missing_ops)",
         "(ts) WHERE ts IS NOT NULL",
         "(ts) WITH (pages_per_range=0)",
-        "(ts timestamp_minmax_ops)",
+        "(ts timestamp_minmax_ops(bad=1))",
     ] {
         let sql = format!("CREATE INDEX bad ON events USING brin {suffix}");
         assert!(run(&sql, &mut catalog).is_err(), "{sql}");

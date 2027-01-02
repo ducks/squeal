@@ -1,0 +1,15 @@
+what = "Summarize multiple ordered columns with typed BRIN minimum and maximum bounds."
+why = "The default BRIN regression indexes typed values, variable-width text and multiple keys per heap range."
+how = "Resolve built-in minmax classes, retain bounded per-column summaries, prune impossible ranges and recheck candidates."
+backup = "Keep unsupported opclasses explicit. Preserve legacy integer and timestamp index layouts."
+[context]
+id = "711-brin-minmax"
+status = "complete"
+branch = "feat/brin-minmax-711"
+depends_on = ["710-with-insert"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin_minmax.c","src/include/catalog/pg_opclass.dat","src/test/regress/sql/brin.sql"]
+acceptance = ["Compare minmax BRIN plans, result sets and heap updates against PostgreSQL.","Check catalogs, recovery, variable-width bounds and NULLs."]
+validation = ["python3 tests/brin_minmax.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-MINMAX.md"]

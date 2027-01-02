@@ -352,6 +352,14 @@ pub(super) fn typed_expression(
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Literal(Value::Inet(ip)) => format!("'{}'::inet", ip.output(false)),
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
+        Kind::Literal(Value::Numeric(number)) if number.output().contains('.') => {
+            let text = number.output();
+            if text.starts_with('-') {
+                format!("({text})")
+            } else {
+                text
+            }
+        }
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
             let name = &context
