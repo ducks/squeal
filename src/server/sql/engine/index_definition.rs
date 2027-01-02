@@ -147,7 +147,7 @@ impl Catalog {
         for (name, table) in &self.tables {
             let column = |i: usize| quote(&table.columns[i].name);
             let mut add = |index: &str,
-                           method: &str,
+                           method: &'static str,
                            unique: bool,
                            keys: Vec<String>,
                            columns: Vec<IndexKey>,
@@ -196,7 +196,37 @@ impl Catalog {
                     quote(name),
                     keys.join(", ")
                 );
+                let mut properties = crate::sql::index_properties::Properties {
+                    method,
+                    keys: keys.len(),
+                    ..Default::default()
+                };
+                if method == "btree"
+                    && let Some(order) = table
+                        .ordered_indexes
+                        .iter()
+                        .find(|i| i.name.as_ref() == index)
+                        .and_then(|i| i.order.as_ref())
+                {
+                    properties.order = order
+                        .iter()
+                        .map(|o| (o.descending, o.nulls_first))
+                        .collect();
+                }
+                if matches!(method, "gist" | "spgist")
+                    && let Some(idx) = table.gist_indexes.iter().find(|i| i.name == index)
+                {
+                    use crate::sql::discovery::Kind::{Box as BoxType, Circle, Point, Polygon};
+                    let ty = table.columns[idx.column].ty;
+                    properties.distance =
+                        matches!(ty, Type::Scalar(Point | Polygon | BoxType | Circle));
+                    // Compressed geometry and multiranges cannot reproduce the original key.
+                    properties.returnable =
+                        !matches!(ty, Type::Scalar(Polygon | Circle) | Type::Int4MultiRange);
+                }
                 result.bytes += 128
+                    + std::mem::size_of_val(&properties)
+                    + properties.order.len() * 2
                     + sql.len()
                     + pretty_suffix.as_ref().map_or(0, |(_, s)| s.len())
                     + columns
@@ -210,6 +240,7 @@ impl Catalog {
                 result.entries.insert(
                     oid,
                     IndexDefinition {
+                        properties,
                         sql,
                         columns,
                         public_offset,

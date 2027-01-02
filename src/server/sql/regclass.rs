@@ -218,6 +218,7 @@ pub struct RelationNames {
     pub(crate) schema_grants: BTreeMap<String, u8>,
     pub(crate) type_schema_usage: BTreeMap<String, std::collections::BTreeSet<u32>>,
     pub(crate) indexes: std::sync::Arc<IndexDefinitions>,
+    pub(crate) temporary_indexes: Option<std::sync::Arc<IndexDefinitions>>,
     pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
     pub(crate) names: BTreeMap<String, u32>,
     pub(crate) enums: super::enums::Registry,
@@ -232,6 +233,7 @@ pub(crate) struct IndexDefinitions {
 }
 #[derive(Debug)]
 pub(crate) struct IndexDefinition {
+    pub properties: super::index_properties::Properties,
     pub public_offset: Option<usize>,
     pub pretty_suffix: Option<(usize, String)>,
     pub sql: String,
@@ -275,6 +277,11 @@ impl IndexDefinitions {
                             (
                                 p.index,
                                 IndexDefinition {
+                                    properties: super::index_properties::Properties {
+                                        method: "btree",
+                                        keys: cols.len(),
+                                        ..Default::default()
+                                    },
                                     pretty_suffix: None,
                                     public_offset: None,
                                     sql,
@@ -334,6 +341,7 @@ impl RelationNames {
             + self.publishable.len() * 32
             + self.sizes.len() * 64
             + self.indexes.bytes
+            + self.temporary_indexes.as_ref().map_or(0, |idx| idx.bytes)
             + self.enums.bytes()
             + self.routines.bytes()
     }
