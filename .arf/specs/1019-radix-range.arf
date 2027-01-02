@@ -1,0 +1,15 @@
+what = "Use radix scans for text comparisons and prefix matching."
+why = "Bytewise ranges and prefixes can use existing SP-GiST text leaves."
+how = "Bind text prefix expressions and derive ordered intervals for the query operator."
+backup = "Restrict scans to text keys under the C locale."
+[context]
+id = "1019-radix-range"
+status = "complete"
+branch = "feat/radix-range-1019"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
+validation = ["python3 tests/radix_range.py","make lint"]
+evidence = ["docs/RADIX-RANGE.md"]

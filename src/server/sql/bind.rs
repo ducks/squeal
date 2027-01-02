@@ -2140,7 +2140,7 @@ fn bind_scalar(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if matches!(op.as_str(), "~<~" | "~>~" | "~<=~" | "~>=~")
+            } else if matches!(op.as_str(), "~<~" | "~>~" | "~<=~" | "~>=~" | "^@")
                 && [a.ty, b.ty].into_iter().all(|ty| {
                     matches!(
                         ty,
@@ -5067,10 +5067,11 @@ fn evaluate_scalar(
                     }
                 }
                 "and" if a == Value::Bool(false) => Value::Bool(false),
-                "~<~" | "~>~" | "~<=~" | "~>=~" => {
+                "~<~" | "~>~" | "~<=~" | "~>=~" | "^@" => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
                         (Value::Text(a), Value::Text(b)) => Value::Bool(match op.as_str() {
+                            "^@" => a.starts_with(&b),
                             "~<~" => a < b,
                             "~>~" => a > b,
                             "~<=~" => a <= b,

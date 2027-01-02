@@ -3,19 +3,26 @@
 use super::*;
 
 impl Definition {
-    pub(super) fn radix(&self, table: &Table) -> Result<&[usize]> {
+    pub(super) fn radix(&self, table: &Table) -> Result<&[(String, usize)]> {
         if let Some(slots) = self.text.get() {
             return Ok(slots);
         }
+        let mut bytes = 0;
         let mut slots = Vec::with_capacity(table.rows.len());
         for (slot, row) in table.rows.iter().enumerate() {
             match row.get(self.column) {
                 Some(Value::Null) => {}
-                Some(Value::Text(_)) => slots.push(slot),
+                Some(Value::Text(key)) => {
+                    bytes = write::budget(
+                        bytes,
+                        key.len() + 2 * std::mem::size_of::<(String, usize)>(),
+                    )?;
+                    slots.push((key.clone(), slot));
+                }
                 _ => return Err(limit("invalid text partition key")),
             }
         }
-        slots.sort_unstable_by_key(|&slot| (&table.rows[slot][self.column], slot));
+        slots.sort_unstable();
         Ok(self.text.get_or_init(|| Arc::new(slots)))
     }
 }
@@ -25,7 +32,12 @@ impl<'a> Probe<'a> {
         matches!(self.key, Value::Text(_))
     }
 
-    pub(super) fn text_probe(table: &'a Table, left: &Bound, right: &'a Bound) -> Option<Self> {
+    pub(super) fn text_probe(
+        table: &'a Table,
+        left: &Bound,
+        right: &'a Bound,
+        op: &'a str,
+    ) -> Option<Self> {
         let arg = match &left.kind {
             Kind::Cast(arg, _) if arg.ty.domain_base().string_cast_type() == Type::Text => {
                 arg.as_ref()
@@ -43,9 +55,20 @@ impl<'a> Probe<'a> {
         Some(Self {
             index,
             key,
-            op: "=",
+            op,
             distance: None,
         })
+    }
+
+    pub(in crate::sql::engine) fn text_only(
+        &self,
+        table: &Table,
+        emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        let Value::Text(key) = self.key else {
+            unreachable!()
+        };
+        self.text_scan(table, key, false, true, emit)
     }
 
     pub(super) fn text_scan(
@@ -53,48 +76,46 @@ impl<'a> Probe<'a> {
         table: &Table,
         key: &str,
         bitmap: bool,
+        covering: bool,
         emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
         let mut slots = self.index.radix(table)?;
-        let bytes = |slot: usize| match &table.rows[slot][self.index.column] {
-            Value::Text(s) => s.as_bytes(),
-            _ => unreachable!("validated text index"),
+        let lower = || slots.partition_point(|(s, _)| s.as_str() < key);
+        let upper = || slots.partition_point(|(s, _)| s.as_str() <= key);
+        // In byte order the strings with this prefix form one interval
+        // beginning at the first key greater than or equal to the prefix.
+        slots = match self.op {
+            "<" | "~<~" => &slots[..lower()],
+            "<=" | "~<=~" => &slots[..upper()],
+            ">" | "~>~" => &slots[upper()..],
+            ">=" | "~>=~" => &slots[lower()..],
+            "^@" => {
+                let suffix = &slots[lower()..];
+                &suffix[..suffix.partition_point(|(s, _)| s.starts_with(key))]
+            }
+            "=" => &slots[lower()..upper()],
+            _ => unreachable!(),
         };
-        let mut depth = 0;
-        while slots.len() > self.index.leaf_capacity() {
-            let first = bytes(slots[0]);
-            let last = bytes(slots[slots.len() - 1]);
-            // Skip a shared prefix even for keys much longer than the leaf size.
-            while first.get(depth) == last.get(depth) && depth < first.len() {
-                if key.as_bytes().get(depth) != first.get(depth) {
-                    return Ok(());
-                }
-                depth += 1;
-            }
-            if depth == last.len() {
-                break;
-            }
-            let target = key.as_bytes().get(depth);
-            let start = slots.partition_point(|&slot| bytes(slot).get(depth) < target);
-            slots = &slots[start..];
-            slots = &slots[..slots.partition_point(|&slot| bytes(slot).get(depth) == target)];
-            if target.is_none() {
-                break;
-            }
-            depth += 1;
-        }
         let mut bits = if bitmap {
             vec![false; table.rows.len()]
         } else {
             Vec::new()
         };
-        for &slot in slots {
-            if key.as_bytes() == bytes(slot) {
-                if bitmap {
-                    bits[slot] = true;
-                } else if !emit(&table.rows[slot])? {
+        let mut row = if covering {
+            vec![Value::Null; table.columns.len()]
+        } else {
+            Vec::new()
+        };
+        for (value, slot) in slots {
+            if bitmap {
+                bits[*slot] = true;
+            } else if covering {
+                row[self.index.column] = Value::Text(value.clone());
+                if !emit(&row)? {
                     break;
                 }
+            } else if !emit(&table.rows[*slot])? {
+                break;
             }
         }
         for (slot, found) in bits.into_iter().enumerate() {
