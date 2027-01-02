@@ -1,5 +1,63 @@
 use super::*;
 
+pub(super) fn temporary_cascade(
+    catalog: &mut Catalog,
+    names: &[RelationName],
+    path: super::super::SearchPath,
+    notices: &mut Vec<SqlError>,
+) -> Result<()> {
+    let mut staged = catalog.clone();
+    let mut dependencies = BTreeMap::<u32, Vec<String>>::new();
+    for (name, def) in &catalog.views {
+        for oid in view_query::StoredQuery::decode(def.as_bytes())?.dependency_oids() {
+            dependencies.entry(oid).or_default().push(name.clone());
+        }
+    }
+    let mut pending = names
+        .iter()
+        .filter_map(|n| catalog.relation_oids.get(&n.name).copied())
+        .collect::<Vec<_>>();
+    let mut views = BTreeMap::new();
+    while let Some(id) = pending.pop() {
+        if let Some(dependents) = dependencies.remove(&id) {
+            for view in dependents {
+                let oid = catalog.relation_oids[&view];
+                if views.insert(oid, view).is_none() {
+                    pending.push(oid);
+                }
+            }
+        }
+    }
+    for (&id, view) in &views {
+        staged.views.remove(view);
+        staged.relation_oids.remove(view);
+        staged.namespaces.acls.remove(id);
+        staged.relation_comments.remove(&id);
+    }
+    staged.class_catalog.take();
+    staged.description_catalog.take();
+    staged.column_catalogs = Default::default();
+    execute(&mut staged, names, path)?;
+    staged.validate()?;
+    let details = views
+        .values()
+        .map(|n| format!("drop cascades to view {}", crate::sql::regclass::quote(n)))
+        .collect::<Vec<_>>();
+    match details.as_slice() {
+        [] => (),
+        [line] => notices.push(SqlError::new("00000", line.clone())),
+        _ => notices.push(
+            SqlError::new(
+                "00000",
+                format!("drop cascades to {} other objects", details.len()),
+            )
+            .detail(details.join("\n")),
+        ),
+    }
+    *catalog = staged;
+    Ok(())
+}
+
 pub(super) fn execute(
     catalog: &mut Catalog,
     names: &[RelationName],
