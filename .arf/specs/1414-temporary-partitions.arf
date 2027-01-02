@@ -1,0 +1,15 @@
+what = "Keep temporary partition roots and leaves in their session-local catalog."
+why = "A temporary relation must not be exposed as a partition of a permanent relation or vice versa."
+how = "Use the existing local catalog and partition router, retaining schema resolution and rejecting persistence mismatches before bound conversion."
+backup = "Reject unsupported mixed-catalog operations and temporary partition ON COMMIT policies."
+[context]
+id = "1414-temporary-partitions"
+status = "complete"
+branch = "feat/temporary-partitions-1414"
+depends_on = ["1413-mixed-hash-partitions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare routing, schema errors, rollback and session lifetime.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/temporary_partitions.py"]
+evidence = ["docs/TEMPORARY-PARTITIONS.md"]
