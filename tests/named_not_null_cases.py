@@ -113,12 +113,18 @@ def check_protocol(reference_port, squeal_port):
         unchanged()
         query('DROP TABLE nnn_guard')
 
+        query('CREATE TABLE local_required (id int CONSTRAINT named NOT NULL NO INHERIT)')
+        error('INSERT INTO local_required VALUES (NULL)', '23502')
+        query('CREATE TABLE child_required () INHERITS(local_required)')
+        query('INSERT INTO child_required VALUES (NULL)')
+        query('DROP TABLE child_required')
+        query('DROP TABLE local_required')
+
         # Explicit slice boundaries, not reference parity: PostgreSQL supports
         # some of these forms and truncates overlong identifiers with notices.
         for declaration in [
             'CONSTRAINT named NULL',
             'CONSTRAINT named DEFAULT 7',
-            'CONSTRAINT named NOT NULL NO INHERIT',
             'CONSTRAINT named NOT NULL DEFERRABLE',
             'CONSTRAINT named NOT NULL NOT VALID',
             'CONSTRAINT "' + 'x' * 64 + '" NOT NULL',
