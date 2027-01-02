@@ -214,8 +214,15 @@ impl Catalog {
                     .enum_types()
                     .resolve(None, &name.name)
                     .ok_or_else(invalid)?;
+                let input = self.cast_function(&input, Type::Cstring)?;
+                let layout = match layout {
+                    base::Layout::Text if self.routines.definitions[&input].body == "boolin" => {
+                        base::Layout::VariableBool
+                    }
+                    other => other,
+                };
                 let def = Definition {
-                    input: self.cast_function(&input, Type::Cstring)?,
+                    input,
                     output: self.cast_function(&output, Type::Base(id))?,
                     layout,
                     default,

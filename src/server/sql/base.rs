@@ -38,6 +38,7 @@ pub enum MethodSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
+    VariableBool,
     Text,
     Int4,
     Int8,
@@ -95,7 +96,7 @@ impl enums::Registry {
 impl Layout {
     pub(super) fn size(self) -> i16 {
         match self {
-            Self::Text => -1,
+            Self::Text | Self::VariableBool => -1,
             Self::Int4 => 4,
             Self::Int8 => 8,
         }
@@ -144,7 +145,9 @@ impl Registry {
             .map(|(id, c)| (*id, *c))
     }
     pub(super) fn check_column(&self, ty: Type) -> Result<()> {
-        if matches!(ty, Type::Base(_)) && self.layout(ty)? == Layout::Int8 {
+        if matches!(ty, Type::Base(_))
+            && matches!(self.layout(ty)?, Layout::Int8 | Layout::VariableBool)
+        {
             return Err(SqlError::new(
                 "0A000",
                 "unsupported base type column layout",
@@ -226,6 +229,12 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         return Err(invalid());
     }
     match (body, sig.types().as_slice(), sig.result) {
+        ("boolin", [Type::Cstring], Type::Base(oid)) => {
+            Ok((oid, Layout::VariableBool, Internal::Input))
+        }
+        ("boolout", [Type::Base(oid)], Type::Cstring) => {
+            Ok((*oid, Layout::VariableBool, Internal::Output))
+        }
         ("textin", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Text, Internal::Input)),
         ("textout", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Text, Internal::Output)),
         ("int8in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int8, Internal::Input)),
@@ -239,6 +248,7 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
 
 fn input(layout: Layout, text: String) -> Result<Value> {
     Ok(match layout {
+        Layout::VariableBool => Value::Bool(boolean(&text)?),
         Layout::Text => Value::Text(text),
         Layout::Int8 => Value::Integer(super::integer::input(&text, Type::Int8)?),
         Layout::Int4 => Value::Integer(super::integer::input(&text, Type::Int4)?),

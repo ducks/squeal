@@ -75,10 +75,11 @@ impl Parser<'_> {
                 "unsupported base type passing convention",
             ));
         }
-        let (Some(input), Some(output), Some(layout)) = (input, output, layout) else {
+        let layout = layout.unwrap_or(Layout::Text);
+        let (Some(input), Some(output)) = (input, output) else {
             return Err(SqlError::new(
                 "42P13",
-                "expected input, output and layout for base type",
+                "expected input and output for base type",
             ));
         };
         Ok(Statement::CastDdl(Box::new(Ddl::Complete(
