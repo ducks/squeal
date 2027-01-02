@@ -40,6 +40,7 @@ mod lateral_values;
 mod mutation;
 mod ordered_product;
 mod predicate;
+mod project_set;
 pub(super) mod replica;
 mod sample;
 mod sample_group;
