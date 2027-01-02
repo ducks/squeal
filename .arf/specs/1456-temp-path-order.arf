@@ -1,0 +1,15 @@
+what = "Resolve explicit public and pg_temp search order for ordinary relations."
+why = "Public relations must take priority when pg_temp is listed last."
+how = "Pin public names in the active snapshot before routing session operations."
+backup = "Keep unsupported paths explicit."
+[context]
+id = "1456-temp-path-order"
+status = "complete"
+branch = "feat/temp-path-order-1456"
+depends_on = ["1454-temp-partitions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare shadowing, fallback, writes and reset."]
+validation = ["python3 tests/temp_path_order.py","make lint"]
+evidence = ["docs/TEMP-PATH-ORDER.md"]

@@ -681,7 +681,7 @@ impl Session {
         // Pin session-local sources before resolving the persistent search path.
         if let Statement::Create(_, _, _, options) = &mut statement {
             for clause in &mut options.like {
-                if self.is_temporary(&clause.source) {
+                if path != "public, pg_temp" && self.is_temporary(&clause.source) {
                     clause.source.schema = Some("pg_temp".into());
                 }
             }
