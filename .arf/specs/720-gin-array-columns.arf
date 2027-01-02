@@ -1,0 +1,15 @@
+what = "Support multi-column array GIN posting indexes."
+why = "Array searches and index metadata depend on per-column postings across mixed element types."
+how = "Tag postings by index position with per-field extraction and preserve legacy single-column formats."
+backup = "Refuse unsupported keys, expressions and hash combinations."
+[context]
+id = "720-gin-array-columns"
+status = "complete"
+branch = "feat/gin-array-columns-720"
+depends_on = ["011b88-gin-array-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/sql/amutils.sql"]
+acceptance = ["Compare array index DDL, DML, metadata and restart with PostgreSQL.","Verify multi-column posting validation."]
+validation = ["python3 tests/gin_array_columns.py","make lint"]
+evidence = ["docs/GIN-ARRAY-COLUMNS.md"]

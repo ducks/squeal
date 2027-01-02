@@ -98,6 +98,7 @@ test-brin:
 test-unique-indexes:
 	cargo build --bin squeal
 	python3 tests/unique_indexes.py
+	python3 tests/gin_array_columns.py
 	python3 tests/conflict_batch.py
 	python3 tests/conflict_alias.py
 	python3 tests/insert_arity.py

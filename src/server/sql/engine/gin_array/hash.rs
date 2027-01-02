@@ -156,6 +156,7 @@ impl Definition {
             hash: true,
             class: None,
             column,
+            additional: Vec::new(),
             equality,
             fillfactor,
             buckets: Default::default(),
@@ -170,14 +171,7 @@ impl Definition {
         self.buckets.take();
         let mut budget = MAX_BYTES;
         self.validated.take();
-        self.postings = Arc::new(extract(
-            self.column,
-            &table.rows,
-            0,
-            &mut budget,
-            self.equality,
-            self.class.is_some(),
-        )?);
+        self.postings = Arc::new(extract(&self, &table.rows, 0, &mut budget)?);
         Ok(self)
     }
 
