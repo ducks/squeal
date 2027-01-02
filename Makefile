@@ -430,6 +430,7 @@ test-numeric-ranges:
 	python3 tests/update_source_filter.py
 	python3 tests/temporary_like.py
 	python3 tests/create_table_options.py
+	python3 tests/partition_leaf_requirements.py
 	python3 tests/partition_check_merge.py
 	python3 tests/partition_local_columns.py
 	python3 tests/partition_inherited_defaults.py
