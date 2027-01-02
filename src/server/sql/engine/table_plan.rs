@@ -1294,7 +1294,37 @@ impl<'a> Plan<'a> {
             {
                 let entries = rows.integer_keys(key);
                 let mut row = vec![Value::Null; self.table.columns.len()];
-                let mut chunks = entries.chunks_exact(key.columns.len());
+                if let &[column] = key.columns.as_ref() {
+                    return self.walk(
+                        &entries,
+                        |value| value.map_or(Scalar::Null, Scalar::Integer),
+                        |value| {
+                            row[column] = value.map_or(Value::Null, Value::Integer);
+                            emit(&row)
+                        },
+                    );
+                }
+                let width = key.columns.len();
+                let boundary = |bound| {
+                    let mut lo = 0;
+                    let mut hi = entries.len() / width;
+                    while lo < hi {
+                        let mid = (lo + hi) / 2;
+                        if (
+                            entries[mid * width].map_or(Scalar::Null, Scalar::Integer),
+                            false,
+                        ) < bound
+                        {
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    lo * width
+                };
+                let start = boundary(self.bounds.0);
+                let end = boundary(self.bounds.1);
+                let mut chunks = entries[start..end.max(start)].chunks_exact(width);
                 while let Some(values) = if self.direction == Some(true) {
                     chunks.next_back()
                 } else {
