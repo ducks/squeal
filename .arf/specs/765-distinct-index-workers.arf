@@ -1,0 +1,15 @@
+what = "Execute parallel DISTINCT over sorted covering integer indexes with a LIMIT."
+why = "The planner can avoid a second sort by partitioning a fully ordered index."
+how = "Scan contiguous index ranges concurrently, deduplicate each range, then merge in key order and remove boundary duplicates."
+backup = "Use the existing serial strategy for unsupported ordering and cost settings."
+[context]
+id = "765-distinct-index-workers"
+status = "complete"
+branch = "feat/distinct-index-workers-765"
+depends_on = ["763-distinct-gather"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare plans and rows for a covering B-tree under parallel-friendly costs, including limits and boundary duplicates."]
+validation = ["python3 tests/distinct_plan.py","make lint"]
+evidence = ["docs/DISTINCT-INDEX-WORKERS.md"]
