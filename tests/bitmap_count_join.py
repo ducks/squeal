@@ -29,6 +29,13 @@ def observe(port, restart=False):
                      f"(digits.n=14 OR {qualifier}.n=114 OR digits.flag=9) AND digits.k=letters.k")
                 check("EXPLAIN (COSTS OFF) "+sql)
                 check(sql)
+        check("SET enable_seqscan = off")
+        check("SET enable_hashjoin = off")
+        sql=("SELECT count(*) FROM letters LEFT JOIN digits ON letters.k=14 AND "
+             "(digits.n=14 OR digits.n=114 OR digits.flag=9) AND digits.k=letters.k")
+        check("EXPLAIN (COSTS OFF) "+sql)
+        check(sql)
+        check(sql.replace("letters.k=14","letters.k=10"))
     return results
 
 
