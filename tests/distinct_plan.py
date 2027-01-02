@@ -39,6 +39,11 @@ def observe(port, native=False):
         compare("SELECT DISTINCT v,k FROM probes ORDER BY v DESC,k")
         compare("SELECT DISTINCT v,k FROM probes WHERE v=1 ORDER BY k")
         compare("SELECT DISTINCT v,k FROM probes ORDER BY v,k LIMIT 5")
+        compare("DROP INDEX probes_k_v")
+        compare("CREATE INDEX probes_k ON probes(k)")
+        compare("SET enable_seqscan = off")
+        check("DISTINCT k,v FROM probes")
+        compare("SELECT DISTINCT k,v FROM probes ORDER BY k,v")
     return results
 
 

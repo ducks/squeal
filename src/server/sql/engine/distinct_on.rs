@@ -212,7 +212,15 @@ impl<'a> Plan<'a> {
             requested: query.order.len(),
         };
         let plan = Self::build(query, keys, scans, plain);
-        (plan.presorted > 0 && plan.source.as_ref()?.covering).then_some(plan)
+        let source = plan.source.as_ref()?;
+        let heap_prefix = !scans.seqscan
+            && source.alias.is_none()
+            && source.index.is_some()
+            && query
+                .projections
+                .iter()
+                .all(|expr| matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8));
+        (plan.presorted > 0 && (source.covering || heap_prefix)).then_some(plan)
     }
     fn build(
         query: &'a PreparedSelect<'a>,
@@ -260,8 +268,12 @@ impl<'a> Plan<'a> {
                                     && j < index.columns.len()
                             })
                     } else {
-                        index.columns.len() >= keys.width
-                            && index.columns[..keys.width].iter().all(|&slot| {
+                        let prefix = index.columns.len().min(keys.width);
+                        // When a full ordering is unavailable, an ordinary
+                        // DISTINCT can still sort within equal prefix runs.
+                        (prefix == keys.width
+                            || (!scans.seqscan && query.distinct_on.is_none() && prefix > 0))
+                            && index.columns[..prefix].iter().all(|&slot| {
                                 (0..keys.width)
                                     .any(|i| !order[i].1 && column(query, order, i) == Some(slot))
                             })
