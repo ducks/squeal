@@ -292,6 +292,7 @@ pub enum ConcatForm {
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NumericKey {
+    TextC,
     Divide(i32),
     Constant(i32),
     Abs,
@@ -7820,6 +7821,19 @@ impl Parser<'_> {
                             columns.push("expr".to_owned());
                         } else {
                             let inner = match key.kind {
+                                ExprKind::Call(name, mut args)
+                                    if name == "\0collate_c" && args.len() == 1 =>
+                                {
+                                    let ExprKind::Cast(inner, Type::Text, ..) = args.remove(0).kind
+                                    else {
+                                        return Err(SqlError::new(
+                                            "0A000",
+                                            "expected an integer cast to text",
+                                        ));
+                                    };
+                                    numeric_keys.push((columns.len(), NumericKey::TextC));
+                                    inner
+                                }
                                 ExprKind::Cast(inner, Type::Date, ..) => {
                                     date_keys.push(columns.len());
                                     inner

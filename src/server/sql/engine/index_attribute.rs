@@ -94,14 +94,24 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
                     ty: Type::Text,
                 }
             } else if *n == 0
-                && t.unique_indexes
-                    .iter()
-                    .any(|i| i.name == name && i.constant_at(k).is_some())
+                && let Some(idx) = t.unique_indexes.iter().find(|idx| idx.name == name)
+                && let Some((_, key)) = idx
+                    .numeric_keys
+                    .as_deref()
+                    .and_then(|keys| keys.iter().find(|(pos, _)| *pos == k))
             {
+                use crate::sql::parser::NumericKey;
+                let (name, ty) = match key {
+                    NumericKey::TextC => (t.columns[idx.columns[k]].name.clone(), Type::Text),
+                    NumericKey::Constant(_) | NumericKey::Divide(_) | NumericKey::Add(_) => {
+                        ("expr".into(), Type::Int4)
+                    }
+                    NumericKey::Abs => ("abs".into(), t.columns[idx.columns[k]].ty),
+                };
                 Column {
                     qualifier: None,
-                    name: "expr".into(),
-                    ty: Type::Int4,
+                    name,
+                    ty,
                 }
             } else if *n == 0 {
                 let i = t.ordered_indexes.iter().find(|i| i.name.as_ref() == name)?;
@@ -207,7 +217,7 @@ pub(super) fn collations(catalog: &Catalog, table: &Table, index: &str, keys: &[
             if has(&idx.posix_collation) {
                 return Some(951);
             }
-            if has(&idx.c_collation) {
+            if idx.casts_text_c(i) || has(&idx.c_collation) {
                 return Some(950);
             }
             if has(&idx.lower_keys) || has(&idx.upper_keys) || has(&idx.md5_keys) {
@@ -271,13 +281,8 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
             return Some(10079);
         }
         let ty = if *n == 0
-            && t.unique_indexes
-                .iter()
-                .any(|i| i.name == index && i.constant_at(k).is_some())
-        {
-            Type::Int4
-        } else if *n == 0
-            && (t.ordered_indexes.iter().any(|i| i.name.as_ref() == index)
+            && (t.unique_indexes.iter().any(|i| i.name == index)
+                || t.ordered_indexes.iter().any(|i| i.name.as_ref() == index)
                 || t.brin_indexes.iter().any(|i| i.name == index))
         {
             expression_columns.as_ref()?.get(k)?.ty

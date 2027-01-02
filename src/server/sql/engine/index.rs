@@ -867,6 +867,11 @@ pub(super) fn build_error(mut e: SqlError, name: &str) -> SqlError {
 }
 
 impl Definition {
+    pub(super) fn casts_text_c(&self, position: usize) -> bool {
+        self.numeric_keys
+            .as_deref()
+            .is_some_and(|keys| keys.contains(&(position, crate::sql::parser::NumericKey::TextC)))
+    }
     pub(super) fn constant_at(&self, position: usize) -> Option<i32> {
         self.numeric_keys
             .as_deref()?
@@ -1094,6 +1099,7 @@ impl Definition {
                         matches!(
                             key,
                             crate::sql::parser::NumericKey::Abs
+                                | crate::sql::parser::NumericKey::TextC
                                 | crate::sql::parser::NumericKey::Divide(_)
                         )
                     })

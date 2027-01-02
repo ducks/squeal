@@ -361,6 +361,10 @@ impl Catalog {
                                 crate::sql::parser::NumericKey::Constant(n) => {
                                     format!("({n})").into()
                                 }
+                                crate::sql::parser::NumericKey::TextC => IndexKey {
+                                    sql: format!("(({})::text)", column(c)),
+                                    pretty: Some(format!("({}::text)", column(c))),
+                                },
                                 crate::sql::parser::NumericKey::Divide(n) => format!(
                                     "(({} / {}))",
                                     integer_literal(i64::from(*n)),
@@ -442,10 +446,11 @@ impl Catalog {
                     keys.into_iter()
                         .enumerate()
                         .map(|(pos, mut k)| {
-                            if idx
-                                .c_collation
-                                .as_deref()
-                                .is_some_and(|keys| keys.contains(&pos))
+                            if idx.casts_text_c(pos)
+                                || idx
+                                    .c_collation
+                                    .as_deref()
+                                    .is_some_and(|keys| keys.contains(&pos))
                             {
                                 k.sql.push_str(" COLLATE \"C\"");
                             } else if idx
