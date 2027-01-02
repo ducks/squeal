@@ -43,6 +43,94 @@ impl Catalog {
         result
     }
 
+    pub(in crate::sql) fn guard_view_inputs(
+        &self,
+        public: &Self,
+        targets: &[RelationName],
+    ) -> Result<()> {
+        for name in targets {
+            if let Some(id) = public.relation_oids.get(&name.name) {
+                for definition in self.views.values() {
+                    if view_query::StoredQuery::decode(definition.as_bytes())?.depends_on(*id) {
+                        return Err(SqlError::new(
+                            "2BP01",
+                            format!("cannot drop table {name} because other objects depend on it"),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // View dependencies outside this session catalog are read from the
+    // current public snapshot. Existing views pin OIDs across commands.
+    pub(in crate::sql) fn borrow_view_inputs(
+        &mut self,
+        public: &Self,
+        statement: &Statement,
+        actor: Option<u32>,
+    ) -> Result<Vec<String>> {
+        let mut sources = BTreeSet::new();
+        if let Statement::CreateView(_, query, ..) = statement {
+            let mut names = BTreeSet::new();
+            collect_query_sources(query, &mut names)?;
+            for n in names {
+                if n.schema.as_deref().is_some_and(|s| s != "public") {
+                    return Err(limit("unsupported view source namespace"));
+                }
+                if !self.has_temp_relation(&n.name) && public.tables.contains_key(&n.name) {
+                    sources.insert(n.name.clone());
+                }
+            }
+        }
+        for (view, definition) in &self.views {
+            // DROP can release a stale external dependency, even if another
+            // session already removed the input.
+            if matches!(statement,Statement::DropView(name,..) if name.name==*view) {
+                continue;
+            }
+            let query = view_query::StoredQuery::decode(definition.as_bytes())?;
+            for oid in query.dependency_oids() {
+                if self.relation_oids.values().any(|id| *id == oid) {
+                    continue;
+                }
+                let name = public
+                    .relation_oids
+                    .iter()
+                    .find(|(_, id)| **id == oid)
+                    .map(|(name, _)| name)
+                    .ok_or_else(|| {
+                        SqlError::new("42P01", "temporary view input no longer exists")
+                    })?;
+                if self.has_temp_relation(name) {
+                    return Err(limit("conflicting temporary view input"));
+                }
+                sources.insert(name.clone());
+            }
+        }
+        if !sources.is_empty() && actor.is_some_and(|id| id != 10) {
+            return Err(SqlError::new(
+                "0A000",
+                "temporary view access to shared relations is restricted",
+            ));
+        }
+        for name in &sources {
+            self.include_join_table(
+                public,
+                &RelationName::new(Some("public".into()), name.clone()),
+            )?;
+        }
+        Ok(sources.into_iter().collect())
+    }
+    pub(in crate::sql) fn release_view_inputs(&mut self, names: Vec<String>) {
+        for name in names {
+            self.tables.remove(&name);
+            self.relation_oids.remove(&name);
+            self.column_catalogs = Default::default();
+            self.class_catalog.take();
+        }
+    }
     pub(in crate::sql) fn include_join_table(
         &mut self,
         public: &Catalog,

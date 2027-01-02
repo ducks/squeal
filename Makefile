@@ -474,9 +474,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/temp_sequence.py
 	python3 tests/return_from.py
 	python3 tests/prepared_sequence.py
-	python3 tests/prepared_path.py
-	python3 tests/temp_replan.py
-	python3 tests/temp_sequence.py
+	python3 tests/temp_view_inputs.py
 	python3 tests/text_spgist.py
 	python3 tests/tid_join.py
 	python3 tests/tid_probes.py

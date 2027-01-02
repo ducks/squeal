@@ -351,7 +351,7 @@ impl Session {
             CreateView(name, query, ..) => {
                 sources.select(self, query);
                 if name.schema.as_deref() == Some("pg_temp") {
-                    if sources.persistent {
+                    if sources.persistent && sources.local {
                         return Err(unsupported());
                     }
                     name.schema = None;
@@ -602,6 +602,7 @@ impl Session {
             return Ok(output);
         }
         let public = snapshot.unwrap_or(&db.catalog);
+        let borrowed = working.borrow_view_inputs(public, &statement, context.role_oid)?;
         let source = match &mut statement {
             Statement::Create(..) => Some(public),
             Statement::CreateAs(name, ..) if name.schema.as_deref() == Some("pg_temp") => {
@@ -621,6 +622,7 @@ impl Session {
         let result = working.with_public_ranges(public, |catalog| {
             engine::execute_from(statement, catalog, context, &mut Vec::new(), source)
         });
+        working.release_view_inputs(borrowed);
         let output = match result {
             Ok(output) => output,
             Err(error) => {

@@ -176,6 +176,13 @@ fn query_expressions(
     Ok(())
 }
 
+// Scalar MIN/MAX over one relation has a fixed output descriptor.
+fn extreme(query: &Select, catalog: &Catalog) -> bool {
+    catalog.temporary.is_some()
+        && query.group_by.is_empty()
+        && matches!(query.items.as_slice(),[Item::Expr(Expr{kind:ExprKind::Call(name,args),..},_)] if matches!(name.as_str(),"min"|"max") && args.len()==1)
+}
+
 impl StoredQuery {
     pub(super) fn capture(
         query: Select,
@@ -233,7 +240,8 @@ impl StoredQuery {
         context.routines = Some(&catalog.routines);
         let initial =
             prepare_select_with_parameters_with_context(query.clone(), catalog, &[], context)?;
-        if !initial.aggregates.is_empty() {
+        let is_extreme = extreme(&query, catalog);
+        if !initial.aggregates.is_empty() && !is_extreme {
             return Err(SqlError::new(
                 "0A000",
                 "aggregation in stored views is not supported",
@@ -355,6 +363,13 @@ impl StoredQuery {
                 return Err(limit(
                     "parameters/defaults cannot be stored in view queries",
                 ));
+            }
+            // The aggregate binder analyzed this node above. Its argument
+            // has already been converted to an attribute by the traversal.
+            if is_extreme
+                && matches!(&expr.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"max"|"min"))
+            {
+                return Ok(());
             }
             let bound = bind::bind_with_aliases(expr, &all_columns, &aliases, context)?;
             if let Kind::SqlCall(call, _) = &bound.kind {
@@ -566,7 +581,7 @@ impl StoredQuery {
         }
         let query = self.resolved_query(catalog)?;
         let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context)?;
-        if !plan.aggregates.is_empty() {
+        if !plan.aggregates.is_empty() && !extreme(&self.query, catalog) {
             return Err(limit("invalid stored aggregate view"));
         }
         let columns = plan.describe();

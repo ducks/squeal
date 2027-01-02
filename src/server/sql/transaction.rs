@@ -1995,6 +1995,17 @@ impl Session {
                 .await
                 .map(|out| (out, None));
         }
+        if let Statement::Drop(names, _) = &statement
+            && let Some(local) = self.local_catalog()
+        {
+            match &self.ownership {
+                Ownership::Idle => local.guard_view_inputs(&self.lock().await?.catalog, names)?,
+                Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                    local.guard_view_inputs(&tx.working, names)?
+                }
+                Ownership::FailedExplicit => return Err(Self::aborted()),
+            }
+        }
         if let Statement::Mutation(_, _, _, scope, _) = &mut statement {
             if let Some(current) = &mut scope.current {
                 let Ownership::Explicit(tx) = &self.ownership else {
