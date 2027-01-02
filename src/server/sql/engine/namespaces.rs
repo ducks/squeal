@@ -67,6 +67,7 @@ impl Namespaces {
         let mut grants = BTreeMap::from([
             ("public".into(), 1),
             ("pg_catalog".into(), 1),
+            ("pg_toast".into(), 0),
             ("information_schema".into(), 1),
         ]);
         for name in self.entries.keys() {

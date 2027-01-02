@@ -351,7 +351,7 @@ impl Scope<'_> {
                     self.select(query)?;
                 }
             }
-            Statement::ReindexTable(n, true) | Statement::ReindexIndex(n)
+            Statement::ReindexTable(n, _) | Statement::ReindexIndex(n)
                 if n.schema.as_deref() == Some("pg_toast") => {}
             Statement::Mutation(n, ..)
             | Statement::DropView(n, ..)
