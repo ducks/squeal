@@ -250,7 +250,6 @@ impl Catalog {
         if scoped::unpack(&name).is_some()
             || self.temporary.is_some()
             || self.materialized(&name)
-            || self.partitioned(&name) && !self.partitions.row_keys.contains_key(&name)
             || table.columns.is_empty()
             || table
                 .columns

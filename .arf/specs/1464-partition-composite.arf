@@ -1,0 +1,15 @@
+what = "Register ordinary partitioned table row types."
+why = "A partition key need not use the entire row for a column to use the row descriptor."
+how = "Keep descriptor registration independent of partition routing."
+backup = "Preserve exclusions for unsupported layouts."
+[context]
+id = "1464-partition-composite"
+status = "complete"
+branch = "feat/partition-composite-1464"
+depends_on = ["1408-partition-row-pruning","1355-rowtype-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql"]
+acceptance = ["Verify both composite columns and partition pruning."]
+validation = ["python3 tests/rowtype_columns.py","python3 tests/partition_row_pruning.py","make lint"]
+evidence = ["docs/PARTITION-COMPOSITE.md"]
