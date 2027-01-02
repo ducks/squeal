@@ -101,3 +101,70 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 }
+
+impl Plan<'_> {
+    fn expression(
+        &self,
+        expr: &Bound,
+        query: &PreparedSelect<'_>,
+        context: EvaluationContext,
+    ) -> Result<String> {
+        let render = |e| self.expression(e, query, context);
+        match &expr.kind {
+            Kind::Column(i) if *i == self.width => Ok(format!(
+                "sum({})",
+                crate::sql::regclass::quote(&query.plans[0].columns[self.argument].name)
+            )),
+            Kind::Binary(op, a, b) => Ok(format!("({} {op} {})", render(a)?, render(b)?)),
+            Kind::Cast(inner, _) if !matches!(inner.kind, Kind::Literal(_)) => {
+                Ok(format!("({})::{}", render(inner)?, expr.ty.display_name()))
+            }
+            _ => explain::typed_expression(expr, &query.plans, false, context),
+        }
+    }
+    pub(super) fn explain(
+        &self,
+        query: &PreparedSelect<'_>,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        use crate::sql::regclass::quote;
+        use explain::{detail, node};
+        let SourceKind::Table(_, name) = &query.plans[0].kind else {
+            unreachable!()
+        };
+        let relation = quote(name);
+        let group = quote(&query.plans[0].columns[self.group].name);
+        let arg = quote(&query.plans[0].columns[self.argument].name);
+        let mut outputs = Vec::new();
+        let mut parent = Vec::new();
+        for expr in &query.projections {
+            let value = self.expression(expr, query, context)?;
+            parent.push(if matches!(expr.kind,Kind::Column(i) if i==self.group) {
+                value.clone()
+            } else {
+                format!("({value})")
+            });
+            outputs.push(value);
+        }
+        if !outputs.contains(&group) {
+            outputs.push(group.clone());
+            parent.push(group.clone());
+        }
+        let mut lines = Vec::new();
+        node(&mut lines, 0, "Limit");
+        detail(&mut lines, 0, "Output", &parent.join(", "));
+        node(&mut lines, 1, "GroupAggregate");
+        detail(&mut lines, 1, "Output", &outputs.join(", "));
+        detail(&mut lines, 1, "Group Key", &format!("{relation}.{group}"));
+        node(
+            &mut lines,
+            2,
+            &format!(
+                "Index Only Scan using {} on public.{relation}",
+                quote(&self.index.name)
+            ),
+        );
+        detail(&mut lines, 2, "Output", &format!("{group}, {arg}"));
+        Ok(explain::output(lines))
+    }
+}

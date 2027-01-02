@@ -138,6 +138,9 @@ pub(super) fn plan(
     verbose: bool,
 ) -> Result<Output> {
     if verbose {
+        if let Some(plan) = ordered_sum::Plan::build(query, context.scans) {
+            return plan.explain(query, context);
+        }
         if let Some(plan) = project_set::explain(query, context)? {
             return Ok(plan);
         }
