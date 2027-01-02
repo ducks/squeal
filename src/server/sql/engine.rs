@@ -4149,6 +4149,7 @@ pub(super) struct PreparedSelect<'a> {
     plans: Vec<SourcePlan<'a>>,
     filter: Option<Bound>,
     aggregates: Vec<aggregate::Plan>,
+    cube: bool,
     group_by: Vec<Bound>,
     having: Option<Bound>,
     projections: Vec<Bound>,
@@ -4539,6 +4540,7 @@ fn prepare_select_arm<'a>(
         )?;
         plans.push(table_function::targets(lower, None, false)?);
     }
+    let cube = grouping::extract_cube(&mut select.group_by)?;
     let expansions = project_set::bind_targets(
         false,
         &mut select.group_by,
@@ -4873,6 +4875,24 @@ fn prepare_select_arm<'a>(
         binding,
     )?;
     let mut group_by = grouping::bind(&select.group_by, &projections, &columns, &aliases, binding)?;
+    if cube {
+        let slots = group_by
+            .iter()
+            .filter_map(|e| {
+                if let Kind::Column(i) = e.kind {
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+            .collect::<BTreeSet<_>>();
+        if slots.len() != select.group_by.len() || !unordered.is_empty() || window.is_some() {
+            return Err(SqlError::new(
+                "0A000",
+                "CUBE requires distinct simple columns without windows",
+            ));
+        }
+    }
     let mut offset = select
         .offset
         .as_ref()
@@ -5056,6 +5076,7 @@ fn prepare_select_arm<'a>(
         plans,
         filter,
         aggregates,
+        cube,
         group_by,
         having,
         projections,
@@ -5331,6 +5352,7 @@ impl PreparedSelect<'_> {
             plans,
             filter,
             aggregates,
+            cube,
             group_by,
             having,
             projections,
@@ -5512,7 +5534,11 @@ impl PreparedSelect<'_> {
                 }
                 std::cmp::Ordering::Equal
             };
-            super::order::sort(&mut results, order, projections, compare);
+            if *cube && !order.is_empty() {
+                super::order::partition_sort(&mut results, compare);
+            } else {
+                super::order::sort(&mut results, order, projections, compare);
+            }
         }
         if *distinct && physical.is_some() && groups.is_none() && !order.is_empty() {
             // The plan requires the sort keys to cover all distinct columns.

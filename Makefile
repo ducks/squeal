@@ -424,6 +424,7 @@ test-numeric-ranges:
 	python3 tests/explain_floating_casts.py
 	python3 tests/ordered_sum.py
 	python3 tests/explain_ordered_sum.py
+	python3 tests/cube_groups.py
 	python3 tests/window_set_output.py
 	python3 tests/unordered_windows.py
 	python3 tests/unnest_operators.py
