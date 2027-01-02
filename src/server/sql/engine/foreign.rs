@@ -222,6 +222,20 @@ impl Catalog {
                 .collect::<Vec<_>>()
         };
         match cmd {
+            DefaultPartition(name, parent, server) => {
+                require_writable_with_path(&name, path, "foreign table")?;
+                table_with_path(self, &parent, path)?;
+                if !self.partitioned(&parent.name) {
+                    return Err(SqlError::new(
+                        "42P17",
+                        format!(r#""{}" is not partitioned"#, parent.name),
+                    ));
+                }
+                if !self.foreign.servers.contains_key(&server) {
+                    return Err(missing_server(&server));
+                }
+                Err(SqlError::new("0A000", "foreign partitions are unsupported"))
+            }
             Wrapper(w, validated) => {
                 if !self.foreign.wrappers.insert(w.clone()) {
                     return Err(SqlError::new(
