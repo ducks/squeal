@@ -30,6 +30,9 @@ impl Parser<'_> {
     pub(super) fn composite(&mut self, name: RelationName) -> Result<Statement> {
         self.expect("(")?;
         let mut fields = Vec::new();
+        if self.eat(")") {
+            return Ok(Statement::CastDdl(Box::new(Ddl::Composite(name, fields))));
+        }
         loop {
             if fields.len() >= 128 {
                 return Err(SqlError::new("54000", "composite field limit exceeded"));
