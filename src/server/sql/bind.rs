@@ -3997,6 +3997,15 @@ fn bind_scalar(
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::money::bind_function(function, name, inputs, expr.position, context);
             }
+            if named(name) == Some(Function::ColumnCompression)
+                && let [arg] = args.as_slice()
+            {
+                return Ok(Bound {
+                    kind: Kind::Size(Function::ColumnCompression, vec![child(arg)?]),
+                    ty: Type::Text,
+                    label: name.clone(),
+                });
+            }
             if matches!(named(name), Some(Function::Gcd | Function::Lcm)) {
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
