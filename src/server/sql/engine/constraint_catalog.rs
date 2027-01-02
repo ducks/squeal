@@ -1,7 +1,7 @@
 use super::*;
 use crate::sql::{
     array::{Array, Dimension, Element},
-    parser::{DeleteAction, ExprKind, stored_expression},
+    parser::{DeleteAction, stored_expression},
     regclass::{IndexDefinitions, IndexKey, quote},
 };
 
@@ -165,35 +165,6 @@ fn keys(table: Option<&Table>, columns: &[usize]) -> Value {
     }))
 }
 
-fn check_columns(expr: &Expr, t: &Table, out: &mut Vec<usize>) -> Result<()> {
-    match &expr.kind {
-        ExprKind::Column(_, name) => {
-            let i = t
-                .columns
-                .iter()
-                .position(|c| &c.name == name)
-                .ok_or_else(|| limit("invalid CHECK column"))?;
-            if !out.contains(&i) {
-                out.push(i);
-            }
-        }
-        ExprKind::Binary(_, a, b) => {
-            check_columns(a, t, out)?;
-            check_columns(b, t, out)?;
-        }
-        ExprKind::Cast(a, ..)
-        | ExprKind::Not(a)
-        | ExprKind::Field(a, _)
-        | ExprKind::BitNot(a)
-        | ExprKind::UnaryPlus(a)
-        | ExprKind::UnaryMinus(a)
-        | ExprKind::Is(a, ..) => check_columns(a, t, out)?,
-        ExprKind::Literal(..) => (),
-        _ => return Err(SqlError::new("0A000", "unsupported CHECK column reference")),
-    }
-    Ok(())
-}
-
 fn action(action: &DeleteAction) -> (u8, &'static str) {
     match action {
         DeleteAction::Cascade => (b'c', " ON DELETE CASCADE"),
@@ -306,8 +277,15 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 }
                 Constraint::Check(sql) => {
                     inherited = i64::from(!local);
-                    let mut columns = Vec::new();
-                    check_columns(&stored_expression(sql)?, t, &mut columns)?;
+                    let columns = checks::referenced_columns(sql)?
+                        .into_iter()
+                        .map(|name| {
+                            t.columns
+                                .iter()
+                                .position(|column| column.name == name)
+                                .ok_or_else(|| limit("invalid CHECK column"))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
                     (b'c', local_keys(&columns))
                 }
                 Constraint::Unique(idx, k) => {
