@@ -531,8 +531,15 @@ impl Catalog {
         rows: Vec<Vec<Value>>,
         context: EvaluationContext,
         returning: bool,
-    ) -> Result<usize> {
+    ) -> Result<(usize, Vec<u32>)> {
         let mut inserted = 0;
+        // Rows are grouped by child for writes. Remember the original order
+        // for RETURNING, including when the destination is several edges away.
+        let mut destinations = if returning {
+            vec![0; rows.len()]
+        } else {
+            Vec::new()
+        };
         let tuple = self
             .tuple_range(parent)
             .then(|| self.tuple_key(parent))
@@ -554,8 +561,8 @@ impl Catalog {
             .collect::<BTreeMap<_, _>>();
         let mut plans = BTreeMap::new();
         let mut triggered_bytes = 0;
-        let mut batches = BTreeMap::<&String, Vec<Vec<Value>>>::new();
-        for row in rows {
+        let mut batches = BTreeMap::<&String, (Vec<usize>, Vec<Vec<Value>>)>::new();
+        for (position, row) in rows.into_iter().enumerate() {
             let name = if let Some(hash) = &hash {
                 hash.child(&row)?
                     .ok_or_else(|| self.missing_partition(parent, &hash.values(&row)))?
@@ -658,12 +665,24 @@ impl Catalog {
                     return Err(error.detail(checks::failing_row(&displayed)));
                 }
             }
-            batches.entry(name).or_default().push(row);
+            let (positions, batch) = batches.entry(name).or_default();
+            if returning {
+                if self.partitioned(name) {
+                    positions.push(position);
+                } else {
+                    destinations[position] = self.relation_oids[name];
+                }
+            }
+            batch.push(row);
         }
         let mut candidate = self.clone();
-        for (name, rows) in batches {
+        for (name, (positions, rows)) in batches {
             if candidate.partitioned(name) {
-                inserted += candidate.route_rows(target, name, rows, context, returning)?;
+                let (count, oids) = candidate.route_rows(target, name, rows, context, returning)?;
+                inserted += count;
+                for (position, oid) in positions.into_iter().zip(oids) {
+                    destinations[position] = oid;
+                }
                 continue;
             }
             let table = candidate
@@ -692,7 +711,7 @@ impl Catalog {
         }
         candidate.validate()?;
         *self = candidate;
-        Ok(inserted)
+        Ok((inserted, destinations))
     }
 }
 

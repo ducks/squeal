@@ -339,6 +339,13 @@ impl TriggerWhen {
 }
 
 #[derive(Clone, Debug)]
+pub enum InsertReturn {
+    All,
+    Column(String),
+    TableOid(Type),
+}
+
+#[derive(Clone, Debug)]
 pub enum Conflict {
     Nothing,
     Ignore(Vec<String>),
@@ -657,14 +664,14 @@ pub enum Statement {
         RelationName,
         Option<Vec<InsertColumn>>,
         Box<Select>,
-        Vec<Option<String>>,
+        Vec<InsertReturn>,
         Option<Box<Conflict>>,
     ),
     Insert(
         RelationName,
         Option<Vec<InsertColumn>>,
         Vec<Vec<Expr>>,
-        Vec<Option<String>>,
+        Vec<InsertReturn>,
         Option<Box<Conflict>>,
         Vec<Select>,
     ),
@@ -4953,10 +4960,10 @@ impl Parser<'_> {
         ))))
     }
 
-    fn returning(&mut self, target: &str, alias: Option<&str>) -> Result<Vec<Option<String>>> {
+    fn returning(&mut self, target: &str, alias: Option<&str>) -> Result<Vec<InsertReturn>> {
         self.returning_columns(|parser| {
             if parser.eat("*") {
-                return Ok(None);
+                return Ok(InsertReturn::All);
             }
             let column = parser.identifier()?;
             let position = parser.tokens[parser.cursor - 1].position;
@@ -4967,31 +4974,44 @@ impl Parser<'_> {
                 )
                 .at(position));
             }
-            if !parser.eat(".") {
-                return Ok(Some(column));
-            }
-            if column != alias.unwrap_or(target) {
-                let error = if column == target {
-                    SqlError::new(
-                        "42P01",
-                        format!(r#"invalid reference to FROM-clause entry for table "{column}""#),
-                    )
-                    .hint(format!(
-                        r#"Perhaps you meant to reference the table alias "{}"."#,
-                        alias.unwrap()
-                    ))
-                } else {
-                    SqlError::new(
-                        "42P01",
-                        format!(r#"missing FROM-clause entry for table "{column}""#),
-                    )
-                };
-                return Err(error.at(position));
-            }
-            if parser.eat("*") {
-                Ok(None)
+            let field = if parser.eat(".") {
+                if column != alias.unwrap_or(target) {
+                    let error = if column == target {
+                        SqlError::new(
+                            "42P01",
+                            format!(
+                                r#"invalid reference to FROM-clause entry for table "{column}""#
+                            ),
+                        )
+                        .hint(format!(
+                            r#"Perhaps you meant to reference the table alias "{}"."#,
+                            alias.unwrap()
+                        ))
+                    } else {
+                        SqlError::new(
+                            "42P01",
+                            format!(r#"missing FROM-clause entry for table "{column}""#),
+                        )
+                    };
+                    return Err(error.at(position));
+                }
+                if parser.eat("*") {
+                    return Ok(InsertReturn::All);
+                }
+                parser.identifier()?
             } else {
-                parser.identifier().map(Some)
+                column
+            };
+            if field == "tableoid" {
+                let ty = if parser.eat("::") {
+                    parser.expect("regclass")?;
+                    Type::Regclass
+                } else {
+                    Type::Oid
+                };
+                Ok(InsertReturn::TableOid(ty))
+            } else {
+                Ok(InsertReturn::Column(field))
             }
         })
     }

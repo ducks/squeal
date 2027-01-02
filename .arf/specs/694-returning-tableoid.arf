@@ -1,0 +1,15 @@
+what = "Return destination identities from INSERT using tableoid and tableoid::regclass."
+why = "The INSERT in upstream insert.sql groups returned rows by leaf."
+how = "Retain input order through recursive route batches and return typed destination identities."
+backup = "Reject unsupported expressions and conflicting update combinations explicitly."
+[context]
+id = "694-returning-tableoid"
+status = "complete"
+branch = "feat/returning-tableoid-694"
+depends_on = ["693-character-list"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare VALUES, SELECT inserts, qualified returns and destination order with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/returning_tableoid.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/RETURNING-TABLEOID.md"]

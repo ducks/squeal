@@ -29,12 +29,27 @@ struct InsertState {
     affected: BTreeSet<usize>,
 }
 
+#[derive(Clone, Copy)]
+enum Returned {
+    Column(usize),
+    TableOid(Type),
+}
+
+impl Returned {
+    fn value(self, row: &[Value], oid: u32) -> Value {
+        match self {
+            Self::Column(i) => row[i].clone(),
+            Self::TableOid(Type::Regclass) => Value::Relation(oid),
+            Self::TableOid(_) => Value::Integer(oid.into()),
+        }
+    }
+}
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
     queries: Option<Box<mutation::WriteQueries>>,
     conflict: Option<Box<Conflict>>,
     copy_from: Option<Box<CopyPlan>>,
-    returning: Vec<usize>,
+    returning: Vec<Returned>,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
     not_null_names: Option<BTreeMap<usize, String>>,
@@ -958,35 +973,47 @@ impl PreparedInsert {
         &self.parameter_types
     }
 
-    pub(in super::super) fn with_returning(mut self, names: &[Option<String>]) -> Result<Self> {
+    pub(in super::super) fn with_returning(
+        mut self,
+        names: &[crate::sql::parser::InsertReturn],
+    ) -> Result<Self> {
+        use crate::sql::parser::InsertReturn;
         for name in names {
-            let width = if name.is_none() { self.schema.len() } else { 1 };
-            if self.returning.len() + width > 128 {
+            match name {
+                InsertReturn::All => self
+                    .returning
+                    .extend((0..self.schema.len()).map(Returned::Column)),
+                InsertReturn::TableOid(ty) => self.returning.push(Returned::TableOid(*ty)),
+                InsertReturn::Column(name) => {
+                    let index = self
+                        .schema
+                        .iter()
+                        .position(|(column, _)| column == name)
+                        .ok_or_else(|| {
+                            SqlError::new("42703", format!(r#"column "{name}" does not exist"#))
+                        })?;
+                    self.returning.push(Returned::Column(index));
+                }
+            }
+            if self.returning.len() > 128 {
                 return Err(limit("RETURNING column limit exceeded"));
             }
-            let Some(name) = name else {
-                self.returning.extend(0..self.schema.len());
-                continue;
-            };
-            let index = self
-                .schema
-                .iter()
-                .position(|(column, _)| column == name)
-                .ok_or_else(|| {
-                    SqlError::new("42703", format!("column \"{name}\" does not exist"))
-                })?;
-            self.returning.push(index);
         }
         Ok(self)
     }
-
     pub fn describe(&self) -> Vec<Column> {
         self.returning
             .iter()
-            .map(|&i| Column {
-                qualifier: None,
-                name: self.schema[i].0.clone(),
-                ty: self.schema[i].1,
+            .map(|&field| {
+                let (name, ty) = match field {
+                    Returned::Column(i) => self.schema[i].clone(),
+                    Returned::TableOid(ty) => ("tableoid".to_owned(), ty),
+                };
+                Column {
+                    qualifier: None,
+                    name,
+                    ty,
+                }
             })
             .collect()
     }
@@ -1295,16 +1322,22 @@ impl PreparedInsert {
                 let returning = self
                     .returning
                     .iter()
-                    .map(|&i| {
-                        (
+                    .map(|&field| {
+                        let Returned::Column(i) = field else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "tableoid with conflict updates is unsupported",
+                            ));
+                        };
+                        Ok((
                             Expr {
                                 kind: ExprKind::Column(None, self.schema[i].0.clone()),
                                 position: 1,
                             },
                             None,
-                        )
+                        ))
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>>>()?;
                 let stmt = Statement::Mutation(
                     self.target.clone(),
                     Some(assignments.clone()),
@@ -1484,22 +1517,31 @@ impl PreparedInsert {
             for row in &mut staged {
                 generation.project(row, true)?;
                 let mut projected = Vec::with_capacity(self.returning.len());
-                for &i in &self.returning {
-                    retained = budget(retained, row[i].bytes() + std::mem::size_of::<Value>())?;
-                    projected.push(row[i].clone());
+                for &field in &self.returning {
+                    let value = field.value(row, self.target_oid.unwrap_or_default());
+                    retained = budget(retained, value.bytes() + std::mem::size_of::<Value>())?;
+                    projected.push(value);
                 }
                 generation.clear_virtual(row);
                 output.rows.push(projected);
             }
         }
         let count = if !staged.is_empty() && catalog.partitioned(&self.target.name) {
-            catalog.route_rows(
+            let (count, oids) = catalog.route_rows(
                 &self.target.name,
                 &self.target.name,
                 std::mem::take(&mut staged),
                 context,
                 !self.returning.is_empty(),
-            )?
+            )?;
+            for (row, oid) in output.rows.iter_mut().zip(oids) {
+                for (value, &field) in row.iter_mut().zip(&self.returning) {
+                    if matches!(field, Returned::TableOid(_)) {
+                        *value = field.value(&[], oid);
+                    }
+                }
+            }
+            count
         } else {
             staged.len()
         };
