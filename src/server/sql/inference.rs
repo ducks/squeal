@@ -199,6 +199,7 @@ pub(super) fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) ->
         | ExprKind::InferredParameter(..)
         | ExprKind::Literal(..)
         | ExprKind::Attribute(..)
+        | ExprKind::WholeRow(_)
         | ExprKind::Column(..) => {}
         ExprKind::Cast(e, ..)
         | ExprKind::ExtractEpoch(e)

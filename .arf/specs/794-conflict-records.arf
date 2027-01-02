@@ -1,0 +1,15 @@
+what = "Bind whole-row references to target and excluded records in conflict updates."
+why = "Tuple comparisons and casts must use the old and proposed rows respectively."
+how = "Resolve qualified stars as records in scalar positions, with explicit handling for composite equality and field order."
+backup = "Reject unsupported record expansions rather than silently interpreting them as scalar columns."
+[context]
+id = "794-conflict-records"
+status = "complete"
+branch = "feat/conflict-records-794"
+depends_on = ["792-row-assignment"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/parse_expr.c"]
+acceptance = ["Test conflict WHERE row comparisons, coexistence with returning star and composite text casts."]
+validation = ["python3 tests/row_assignment.py","make lint"]
+evidence = ["docs/CONFLICT-RECORDS.md"]

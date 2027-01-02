@@ -113,6 +113,7 @@ pub(super) fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Res
         | ExprKind::CurrentTimestamp(_)
         | ExprKind::Literal(..)
         | ExprKind::Attribute(..)
+        | ExprKind::WholeRow(_)
         | ExprKind::Column(..) => {}
         ExprKind::InferredParameter(..) => {
             return Err(SqlError::new(
