@@ -1213,11 +1213,23 @@ impl PreparedInsert {
         } else {
             "NOTHING"
         };
-        let filter = update
+        let subplan = update
             .as_ref()
-            .map(|u| u.conflict_filter(alias))
+            .map(|u| u.conflict_subplan(catalog, alias, context))
             .transpose()?
             .flatten();
+        let filter = if subplan.is_some() {
+            if json {
+                return Err(explain::unsupported());
+            }
+            Some("EXISTS(SubPlan 1)".into())
+        } else {
+            update
+                .as_ref()
+                .map(|u| u.conflict_filter(alias))
+                .transpose()?
+                .flatten()
+        };
         if json {
             if self.rows.len() != 1 {
                 return Err(explain::unsupported());
@@ -1247,6 +1259,9 @@ impl PreparedInsert {
                 "Values Scan on \"*VALUES*\""
             },
         );
+        if let Some(plan) = subplan {
+            lines.extend(plan);
+        }
         Ok(explain::output(lines))
     }
 

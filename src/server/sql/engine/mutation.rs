@@ -139,6 +139,82 @@ impl WriteQueries {
 }
 
 impl Mutation {
+    pub(super) fn conflict_subplan(
+        &self,
+        catalog: &Catalog,
+        alias: &str,
+        context: EvaluationContext,
+    ) -> Result<Option<Vec<String>>> {
+        let Some(Bound {
+            kind: Kind::Exists(0, probes),
+            ..
+        }) = &self.filter
+        else {
+            return Ok(None);
+        };
+        let [
+            Bound {
+                kind: Kind::Column(outer),
+                ..
+            },
+        ] = probes.as_slice()
+        else {
+            return Err(explain::unsupported());
+        };
+        let query = &self.queries.queries[0];
+        let [Source::Table(relation, inner_alias)] = query.sources.as_slice() else {
+            return Err(explain::unsupported());
+        };
+        let plans = self.queries.plans(catalog, &self.parameter_types)?;
+        let [
+            Bound {
+                kind: Kind::Column(col),
+                ty,
+                ..
+            },
+        ] = plans[0].projections.as_slice()
+        else {
+            return Err(explain::unsupported());
+        };
+        if query.filter.is_some() || !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8) {
+            return Err(explain::unsupported());
+        }
+        let source = table(catalog, relation)?;
+        let key = source.columns.get(*col).ok_or_else(explain::unsupported)?;
+        let (q, i) = if *outer >= self.target_len {
+            ("excluded", *outer - self.target_len)
+        } else {
+            (alias, *outer)
+        };
+        let field = self.schema.get(i).ok_or_else(explain::unsupported)?;
+        let condition = format!(
+            "({} = {}.{})",
+            regclass::quote(&key.name),
+            regclass::quote(q),
+            regclass::quote(&field.name)
+        );
+        let mut label = regclass::quote(&relation.name);
+        if let Some(name) = inner_alias {
+            label.push(' ');
+            label.push_str(&regclass::quote(name));
+        }
+        let mut lines = vec!["  SubPlan 1".into()];
+        let path = conflict_probe_index(source, *col, catalog);
+        if let Some(index) = path {
+            if !(context.scans.indexscan && context.scans.indexonlyscan) {
+                return Err(explain::unsupported());
+            }
+            lines.push(format!(
+                "    ->  Index Only Scan using {} on {label}",
+                regclass::quote(index)
+            ));
+            lines.push(format!("          Index Cond: {condition}"));
+        } else {
+            lines.push(format!("    ->  Seq Scan on {label}"));
+            lines.push(format!("          Filter: {condition}"));
+        }
+        Ok(Some(lines))
+    }
     pub(super) fn conflict_filter(&self, alias: &str) -> Result<Option<String>> {
         let Some(filter) = &self.filter else {
             return Ok(None);
@@ -809,4 +885,35 @@ impl Table {
         }
         Ok(())
     }
+}
+
+// Prefer the newest equally applicable bootstrap-cost B-tree path.
+fn conflict_probe_index<'a>(source: &'a Table, col: usize, catalog: &Catalog) -> Option<&'a str> {
+    let primary = source
+        .primary_key
+        .iter()
+        .filter(|p| p.columns.first() == Some(&col))
+        .map(|p| p.name.as_str());
+    let unique = source
+        .unique_indexes
+        .iter()
+        .filter(|k| {
+            k.predicate.is_none()
+                && k.constraint != Some(table_key::Kind::Exclusion)
+                && k.attributes().first() == Some(&(col + 1))
+        })
+        .map(|k| k.name.as_str());
+    let ordered = source
+        .ordered_indexes
+        .iter()
+        .filter(|k| {
+            k.predicate.is_none()
+                && k.columns.first() == Some(&col)
+                && !k.order.as_deref().is_some_and(|o| o[0].lower)
+        })
+        .map(|k| k.name.as_ref());
+    primary
+        .chain(unique)
+        .chain(ordered)
+        .max_by_key(|name| catalog.relation_oids.get(*name).copied())
 }
