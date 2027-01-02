@@ -324,6 +324,7 @@ fn create_one(
         IndexKind::Unique {
             include,
             classes,
+            c_collation,
             lower_keys,
             md5_keys,
             numeric_keys,
@@ -370,6 +371,7 @@ fn create_one(
                 numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
                 date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
+                c_collation: (!c_collation.is_empty()).then(|| c_collation.into_boxed_slice()),
                 pattern_keys: (!pattern_keys.is_empty()).then(|| pattern_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
@@ -546,6 +548,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) predicate: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) c_collation: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pattern_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lower_keys: Option<Box<[usize]>>,
@@ -625,6 +629,7 @@ impl Definition {
             + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
             + 64
             + [
+                self.c_collation.as_deref(),
                 self.pattern_keys.as_deref(),
                 self.lower_keys.as_deref(),
                 self.md5_keys.as_deref(),
@@ -668,7 +673,10 @@ impl Definition {
             primary_key::Keys::unique(self.columns.clone(), width + 1, self.nulls_not_distinct)?;
         // In the supported deterministic text ordering, pattern and
         // default operators use the same exact string equality.
-        if let Some(positions) = &self.pattern_keys {
+        for positions in [&self.c_collation, &self.pattern_keys]
+            .into_iter()
+            .flatten()
+        {
             if positions.is_empty()
                 || positions.windows(2).any(|p| p[0] >= p[1])
                 || positions.iter().any(|p| {
@@ -678,7 +686,7 @@ impl Definition {
                         .is_none_or(|col| col.ty != Type::Text)
                 })
             {
-                return Err(limit("invalid text pattern key positions"));
+                return Err(limit("invalid text key positions"));
             }
         }
         if let Some(positions) = &self.lower_keys {
@@ -932,6 +940,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             name: "indexed_pair".into(),
             columns: vec![0, 1],
             nulls_not_distinct: false,
+            c_collation: None,
             pattern_keys: None,
             lower_keys: None,
             md5_keys: None,
@@ -1018,6 +1027,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 name,
                 columns: vec![0],
                 nulls_not_distinct: false,
+                c_collation: None,
                 pattern_keys: None,
                 lower_keys: None,
                 md5_keys: None,

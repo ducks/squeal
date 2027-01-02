@@ -1,0 +1,15 @@
+what = "Support explicit C collation on unique text keys."
+why = "Multiple arbiters can differ only in the collation or text operator class."
+how = "Persist the chosen key positions, enforce byte equality and expose collation OIDs and SQL definitions."
+backup = "Reject unsupported collations or types explicitly."
+[context]
+id = "764-unique-collation"
+status = "complete"
+branch = "feat/unique-collation-764"
+depends_on = ["762-unique-pattern"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/include/catalog/pg_collation.dat"]
+acceptance = ["Check C collation alone and with text_pattern_ops through restart, including unique conflicts."]
+validation = ["python3 tests/unique_pattern.py","make lint"]
+evidence = ["docs/UNIQUE-COLLATION.md"]

@@ -22,12 +22,15 @@ def observe(port, restart=False):
             check("CREATE TABLE stock(id int, fruit text)")
             check("CREATE UNIQUE INDEX tag_pattern ON stock(id, fruit text_pattern_ops)")
             check("CREATE UNIQUE INDEX folded_pattern ON stock(id, lower(fruit) text_pattern_ops)")
+            check('CREATE UNIQUE INDEX by_collation ON stock(id, fruit COLLATE "C")')
+            check('CREATE UNIQUE INDEX by_both ON stock(id, fruit COLLATE "C" text_pattern_ops)')
+            check('CREATE UNIQUE INDEX folded_both ON stock(id, lower(fruit) COLLATE "C" text_pattern_ops)')
             check("CREATE UNIQUE INDEX broken_pattern ON stock(id text_pattern_ops)", "42804")
             check("INSERT INTO stock VALUES(1,'Berry'), (2,'Berry'),(1,'Berry '),(1,NULL),(1,NULL)")
-        for index in ('tag_pattern', 'folded_pattern'):
+        for index in ('tag_pattern', 'folded_pattern', 'by_collation', 'by_both', 'folded_both'):
             check(f"SELECT pg_get_indexdef('{index}'::regclass)")
             check(f"SELECT pg_get_indexdef('{index}'::regclass,2,false)")
-            check(f"SELECT indclass FROM pg_index WHERE indexrelid='{index}'::regclass")
+            check(f"SELECT indclass, indcollation FROM pg_index WHERE indexrelid='{index}'::regclass")
         check("INSERT INTO stock VALUES(1,'Berry')", "23505")
         check("INSERT INTO stock VALUES(1,'berry')", "23505")
         check("EXPLAIN (COSTS OFF) INSERT INTO stock VALUES(2,'Berry') ON CONFLICT (fruit,id) DO NOTHING")

@@ -282,6 +282,7 @@ pub enum IndexKind {
         include: usize,
         classes: Vec<IndexClass>,
         nulls_not_distinct: bool,
+        c_collation: Vec<usize>,
         lower_keys: Vec<usize>,
         md5_keys: Vec<usize>,
         numeric_keys: Vec<(usize, NumericKey)>,
@@ -7125,6 +7126,7 @@ impl Parser<'_> {
                 let mut columns = Vec::new();
                 let mut order = Vec::new();
                 let mut expressions = Vec::new();
+                let mut c_collation = Vec::new();
                 let mut lower_keys = Vec::new();
                 let mut md5_keys = Vec::new();
                 let mut numeric_keys = Vec::new();
@@ -7303,6 +7305,16 @@ impl Parser<'_> {
                             name: String::new(),
                             options: Vec::new(),
                         });
+                    }
+                    if unique && method == "btree" && self.eat("collate") {
+                        let name = self.relation_name()?;
+                        if !name.catalog_visible() || name.name != "C" {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "unsupported unique index collation",
+                            ));
+                        }
+                        c_collation.push(columns.len() - 1);
                     }
                     if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
@@ -7550,6 +7562,7 @@ impl Parser<'_> {
                         IndexKind::Unique {
                             include,
                             classes,
+                            c_collation,
                             lower_keys,
                             md5_keys,
                             numeric_keys,
