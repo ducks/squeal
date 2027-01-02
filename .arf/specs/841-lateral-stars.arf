@@ -1,0 +1,15 @@
+what = "Expand qualified stars inside lateral VALUES rows."
+why = "Explicit row expansion must honor zero-column sources and aliases."
+how = "Resolve stars from preceding qualifiers, projecting bound attributes before cross-row coercion."
+backup = "Keep source width limits and reject missing relation aliases."
+[context]
+id = "841-lateral-stars"
+status = "complete"
+branch = "feat/lateral-stars-841"
+depends_on = ["840-table-union"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/parser/analyze.c"]
+acceptance = ["Compare zero and multi-column expansions, ordinals, duplicate rows and aliases.","Rerun unchanged upstream select."]
+validation = ["python3 tests/lateral_stars.py","make lint"]
+evidence = ["docs/LATERAL-STARS.md"]

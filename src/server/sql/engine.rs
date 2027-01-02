@@ -4264,10 +4264,12 @@ fn prepare_select_arm<'a>(
                 (plan, indices)
             }
             Source::Derived(query, alias, super::parser::DerivedMode::LateralValues, labels) => {
+                let mut query = *query;
+                lateral_values::expand_stars(&mut query, &columns, &qualifiers, &system)?;
                 if let Some(alias) = &alias {
                     add_qualifier(&mut qualifiers, alias)?;
                 }
-                let plan = lateral_values::plan(*query, alias, labels, &columns, binding)?;
+                let plan = lateral_values::plan(query, alias, labels, &columns, binding)?;
                 let indices = (0..plan.columns.len()).collect();
                 (plan, indices)
             }
@@ -4577,6 +4579,9 @@ fn prepare_select_arm<'a>(
             }
             Item::Star(qualifier) => {
                 let start = projections.len();
+                let known = qualifier
+                    .as_ref()
+                    .map_or(!plans.is_empty(), |name| qualifiers.contains(name));
                 let indices: Vec<_> = match qualifier {
                     Some(q) => columns
                         .iter()
@@ -4596,7 +4601,7 @@ fn prepare_select_arm<'a>(
                         label: column.name.clone(),
                     });
                 }
-                if projections.len() == start {
+                if projections.len() == start && !known {
                     return Err(SqlError::new("42P01", "wildcard has no matching source"));
                 }
             }

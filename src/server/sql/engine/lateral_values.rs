@@ -1,6 +1,71 @@
 //! Correlated VALUES in a comma-separated FROM list.
 use super::*;
 
+// Qualifiers and columns are independent. A real zero-column
+// relation expands to no fields while still contributing input rows.
+pub(super) fn expand_stars(
+    query: &mut Select,
+    columns: &[Column],
+    qualifiers: &BTreeSet<String>,
+    system: &BTreeSet<usize>,
+) -> Result<()> {
+    use crate::sql::parser::ExprKind;
+    let mut width = None;
+    for items in std::iter::once(&mut query.items)
+        .chain(query.unions.iter_mut().map(|(_, arm)| &mut arm.items))
+    {
+        let mut fields = Vec::new();
+        for item in std::mem::take(items) {
+            if let Item::Expr(
+                Expr {
+                    kind: ExprKind::WholeRow(name),
+                    position,
+                },
+                _,
+            ) = item
+            {
+                if !qualifiers.contains(&name) {
+                    return Err(SqlError::new(
+                        "42P01",
+                        format!(r#"missing FROM-clause entry for table "{name}""#),
+                    )
+                    .at(position));
+                }
+                for (slot, (i, column)) in columns
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, col)| col.qualifier.as_ref() == Some(&name))
+                    .enumerate()
+                {
+                    if !system.contains(&i) {
+                        fields.push(Item::Expr(
+                            Expr {
+                                kind: ExprKind::Attribute(name.clone(), slot, column.ty),
+                                position,
+                            },
+                            None,
+                        ));
+                    }
+                }
+            } else {
+                fields.push(item)
+            }
+            if fields.len() + columns.len() > MAX_SOURCE_COLUMNS {
+                return Err(limit("cross join column limit exceeded"));
+            }
+        }
+        if width.is_some_and(|n| n != fields.len()) {
+            return Err(SqlError::new(
+                "42601",
+                "VALUES lists must all be the same length",
+            ));
+        }
+        width = Some(fields.len());
+        *items = fields;
+    }
+    Ok(())
+}
+
 pub(super) fn plan<'a>(
     query: Select,
     alias: Option<String>,
