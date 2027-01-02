@@ -3284,6 +3284,9 @@ pub(super) fn execute_from(
                     defaults,
                 },
             );
+            if row_key.is_some() {
+                catalog.register_row_type(name.clone(), catalog.relation_oids[&name])?;
+            }
             if !storage.is_empty() {
                 reloptions::apply(catalog, &name, storage, false)?;
             }
@@ -4694,6 +4697,7 @@ fn scan_rows<'a>(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    row_scan: Option<partition_row::Scan>,
     lookup_catalog: Option<&'a Catalog>,
     xip: Option<u16>,
     outer_parameters: Vec<(usize, Type)>,
@@ -5159,6 +5163,7 @@ fn prepare_select_arm<'a>(
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
         ..binding
     };
+    let row_scan = partition_row::prune(catalog, &mut plans, &mut select.filter)?;
     let bind_filter = || {
         select
             .filter
@@ -5771,6 +5776,7 @@ fn prepare_select_arm<'a>(
             || !aggregates.is_empty(),
     )?;
     let mut plan = view_projection::inline(PreparedSelect {
+        row_scan,
         lookup_catalog: Some(catalog),
         xip,
         distinct_on,
@@ -6049,6 +6055,7 @@ impl PreparedSelect<'_> {
         self.validate_execution(parameters, context)?;
         let Self {
             lookup_catalog: _,
+            row_scan: _,
             relations,
             union: _,
             xip: _,

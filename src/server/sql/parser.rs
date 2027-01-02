@@ -1734,6 +1734,11 @@ impl Parser<'_> {
                 format!("type information_schema.{name} does not exist"),
             ));
         }
+        if self.search_path.public_visible(schema)
+            && let Some((_, oid)) = self.enums.and_then(|types| types.base.row_types.get(name))
+        {
+            return Ok(Type::Composite(*oid));
+        }
         if name == "vector" && self.search_path.public_visible(schema) {
             if let Some(installation) = self
                 .enums

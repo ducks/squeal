@@ -1,0 +1,15 @@
+what = "Bind table row types for composite LIST pruning."
+why = "Row equality can constrain a partitioned scan to one matching leaf."
+how = "Register self-referencing table row types in the composite catalog. Recognize an equality against a constant record, choose the matching child and retain the bound predicate for execution and EXPLAIN."
+backup = "Keep unsupported key shapes, casts and multi-source plans explicit."
+[context]
+id = "1408-partition-row-pruning"
+status = "complete"
+branch = "feat/partition-row-pruning-1408"
+depends_on = ["1407-partition-row-type"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare EXPLAIN and query rows for matching and absent record values, including whole-row keys.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_row_pruning.py"]
+evidence = ["docs/PARTITION-ROW-PRUNING.md"]

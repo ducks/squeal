@@ -106,3 +106,120 @@ impl Catalog {
             .or_else(|| self.default_child(parent))
     }
 }
+
+pub(super) struct Scan {
+    alias: String,
+    leaf: Option<String>,
+    predicate: String,
+}
+impl Scan {
+    pub(super) fn explain(&self) -> Output {
+        let mut lines = Vec::new();
+        if let Some(leaf) = &self.leaf {
+            explain::node(
+                &mut lines,
+                0,
+                &format!("Seq Scan on {} {}", quote(leaf), quote(&self.alias)),
+            );
+            explain::detail(&mut lines, 0, "Filter", &self.predicate);
+        } else {
+            explain::node(&mut lines, 0, "Result");
+            explain::detail(&mut lines, 0, "One-Time Filter", "false");
+        }
+        explain::output(lines)
+    }
+}
+
+/// Convert composite equality into a null-safe row comparison and remove
+/// sibling partitions from the same plan used by SELECT and EXPLAIN.
+pub(super) fn prune(
+    catalog: &Catalog,
+    plans: &mut [SourcePlan<'_>],
+    filter: &mut Option<Expr>,
+) -> Result<Option<Scan>> {
+    use crate::sql::parser::ExprKind::*;
+    let [
+        SourcePlan {
+            kind: SourceKind::Inherited(parts),
+            columns,
+        },
+    ] = plans
+    else {
+        return Ok(None);
+    };
+    let Some(Expr {
+        kind: Binary(op, left, right),
+        position,
+    }) = filter
+    else {
+        return Ok(None);
+    };
+    if op != "=" {
+        return Ok(None);
+    }
+    let Cast(raw, Type::Composite(id), ..) = &right.kind else {
+        return Ok(None);
+    };
+    let Literal(Value::Text(text), Type::Unknown) = &raw.kind else {
+        return Ok(None);
+    };
+    let Some((parent, _)) = catalog
+        .enum_types()
+        .base
+        .row_types
+        .iter()
+        .find(|(_, (_, ty))| ty == id)
+    else {
+        return Ok(None);
+    };
+    if !catalog.partitions.row_keys.contains_key(parent) || parts.iter().any(|p| !matches!(catalog.partitions.children.get(&p.name),Some((owner,..)) if owner==parent)) {return Ok(None);}
+    let Some(alias) = columns.first().and_then(|c| c.qualifier.clone()) else {
+        return Ok(None);
+    };
+    let keys = &catalog.range_keys[parent];
+    let lhs = match &left.kind {
+        Cast(row, Type::Composite(ty), ..) if ty == id => {
+            let Row(fields) = &row.kind else {
+                return Ok(None);
+            };
+            if fields.len()!=keys.len() || fields.iter().zip(keys).any(|(f,k)|!matches!(&f.kind,Column(q,n) if n==k && q.as_ref().is_none_or(|q|q==&alias))) {return Ok(None);}
+            format!(
+                "ROW({})::{}",
+                keys.iter().map(|k| quote(k)).collect::<Vec<_>>().join(", "),
+                quote(parent)
+            )
+        }
+        Column(None, n) if n == &alias => format!("({}.*)::{}", quote(&alias), quote(parent)),
+        _ => return Ok(None),
+    };
+    let canonical = input(text, keys.len())?;
+    let leaf = catalog.row_child(parent, &canonical).cloned();
+    parts.retain(|p| Some(&p.name) == leaf.as_ref());
+    let location = *position;
+    let expr = |kind| Expr {
+        kind,
+        position: location,
+    };
+    left.kind = Row(keys
+        .iter()
+        .map(|k| expr(Column(Some(alias.clone()), k.clone())))
+        .collect());
+    right.kind = Row(canonical[1..canonical.len() - 1]
+        .split(',')
+        .map(|field| {
+            let value = if field.is_empty() {
+                Value::Null
+            } else {
+                Value::Integer(field.parse().expect("canonical int4"))
+            };
+            expr(Literal(value, Type::Int4))
+        })
+        .collect());
+    *op = "is not distinct from".into();
+    let predicate = format!("({lhs} = '{canonical}'::{})", quote(parent));
+    Ok(Some(Scan {
+        alias,
+        leaf,
+        predicate,
+    }))
+}
