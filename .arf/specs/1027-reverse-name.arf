@@ -1,0 +1,15 @@
+what = "Support the configured regression reverse_name export."
+why = "The misc script updates name columns using the pinned regression symbol."
+how = "Validate the exact symbol signature and reverse fixed-width name bytes in Rust."
+backup = "Reject invalid UTF-8 outputs explicitly."
+[context]
+id = "1027-reverse-name"
+status = "complete"
+branch = "feat/reverse-name-1027"
+depends_on = ["1026-tsrf-dependency"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/test/regress/regress.c"]
+acceptance = ["Compare direct and aliased exports, nulls, name truncation and updates.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/reverse_name.py","make lint"]
+evidence = ["docs/REVERSE-NAME.md"]
