@@ -45,6 +45,7 @@ pub enum MethodSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
+    Varchar,
     Widget,
     Int44,
     VariableBool,
@@ -116,7 +117,7 @@ impl enums::Registry {
 impl Layout {
     pub(super) fn size(self) -> i16 {
         match self {
-            Self::Text | Self::VariableBool => -1,
+            Self::Varchar | Self::Text | Self::VariableBool => -1,
             Self::Int4 => 4,
             Self::Int8 => 8,
             Self::Widget => 24,
@@ -279,6 +280,12 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         ("boolout", [Type::Base(oid)], Type::Cstring) => {
             Ok((*oid, Layout::VariableBool, Internal::Output))
         }
+        ("varcharin", [Type::Cstring, Type::Oid, Type::Int4], Type::Base(id)) => {
+            Ok((id, Layout::Varchar, Internal::Input))
+        }
+        ("varcharout", [Type::Base(id)], Type::Cstring) => {
+            Ok((*id, Layout::Varchar, Internal::Output))
+        }
         ("textin", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Text, Internal::Input)),
         ("textout", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Text, Internal::Output)),
         ("int8in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int8, Internal::Input)),
@@ -370,7 +377,7 @@ fn input(layout: Layout, text: String) -> Result<Value> {
         }
         Layout::Widget => Value::Text(widget::parse(&text)?),
         Layout::VariableBool => Value::Bool(boolean(&text)?),
-        Layout::Text => Value::Text(text),
+        Layout::Text | Layout::Varchar => Value::Text(text),
         Layout::Int8 => Value::Integer(super::integer::input(&text, Type::Int8)?),
         Layout::Int4 => Value::Integer(super::integer::input(&text, Type::Int4)?),
     })
@@ -394,6 +401,18 @@ pub fn invoke(
         (Internal::HashInt4, [Value::Integer(n)]) if i32::try_from(*n).is_ok() => Ok(
             Value::Integer(i64::from(super::hash_functions::int(*n, 0) as i32)),
         ),
+        (
+            Internal::Input,
+            [
+                Value::Text(text),
+                Value::Integer(_),
+                Value::Integer(modifier),
+            ],
+        ) if layout == Layout::Varchar => Ok(Value::Text(super::varchar::input(
+            text.clone(),
+            (*modifier >= 4).then_some((*modifier - 4) as u32),
+            false,
+        )?)),
         (Internal::Input, [Value::Text(text)]) => input(layout, text.clone()),
         (Internal::Output, [v]) => Ok(Value::Text(
             v.wire_with_context(context)

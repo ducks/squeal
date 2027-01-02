@@ -535,6 +535,7 @@ impl Parser<'_> {
                         b.as_str(),
                         "boolout"
                             | "textout"
+                            | "varcharout"
                             | "int4out"
                             | "int8out"
                             | "hashint4"

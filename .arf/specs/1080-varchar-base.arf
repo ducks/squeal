@@ -1,0 +1,15 @@
+what = "Implement three-argument varchar input and varchar output for user-defined text columns."
+why = "Applications can reuse varchar I/O and select main storage."
+how = "Validate the support function signatures, implement text I/O and expose the declared storage."
+backup = "Reject unrecognized codecs or storage combinations."
+[context]
+id = "1080-varchar-base"
+status = "complete"
+branch = "feat/varchar-base-1080"
+depends_on = ["1078-point-widget"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare shell diagnostics, text input and catalog storage before and after restart."]
+validation = ["python3 tests/varchar_base.py","make lint"]
+evidence = ["docs/VARCHAR-BASE.md"]

@@ -309,7 +309,18 @@ impl Catalog {
                     .enum_types()
                     .resolve(None, &name.name)
                     .ok_or_else(invalid)?;
-                let input = self.cast_function(&input, Type::Cstring)?;
+                let input = if layout == base::Layout::Varchar {
+                    input.require_public_write()?;
+                    self.routines
+                        .resolve_signature(
+                            "public",
+                            &input.name,
+                            &[Type::Cstring, Type::Oid, Type::Int4],
+                        )
+                        .ok_or_else(invalid)?
+                } else {
+                    self.cast_function(&input, Type::Cstring)?
+                };
                 let layout = match layout {
                     base::Layout::Text if self.routines.definitions[&input].body == "boolin" => {
                         base::Layout::VariableBool

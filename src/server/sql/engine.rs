@@ -1356,6 +1356,7 @@ impl Catalog {
                                 let physical = match self.enum_types().base.layout(ty)? {
                                     super::base::Layout::VariableBool => Type::Bool,
                                     super::base::Layout::Text
+                                    | super::base::Layout::Varchar
                                     | super::base::Layout::Widget
                                     | super::base::Layout::Int44 => Type::Text,
                                     super::base::Layout::Int4 => Type::Int4,

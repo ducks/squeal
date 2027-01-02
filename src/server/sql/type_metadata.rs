@@ -235,12 +235,17 @@ fn append_user_layout(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32
                 }
                 let mut meta = builtin(match def.layout {
                     base::Layout::Widget | base::Layout::Int44 => unreachable!(),
+                    base::Layout::Varchar => 1043,
                     base::Layout::Text | base::Layout::VariableBool => 25,
                     base::Layout::Int4 => 23,
                     base::Layout::Int8 => 20,
                 });
                 // A variable-length base type defaults to plain storage.
-                meta.2 = b'p';
+                meta.2 = if def.layout == base::Layout::Varchar {
+                    b'm'
+                } else {
+                    b'p'
+                };
                 meta.3 = [0, def.output, 0, 0, 0, 0, 0];
                 meta
             }
