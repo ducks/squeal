@@ -1,0 +1,15 @@
+what = "Deparse ordered views with FETCH boundaries and integer restrictions."
+why = "Stored views need the distinction between ordinary limits and tie-preserving boundaries."
+how = "Render checked expressions using resolved columns and canonical OFFSET and FETCH syntax."
+backup = "Reject complex predicates outside the supported expression set."
+[context]
+id = "904-fetch-view"
+status = "complete"
+branch = "feat/fetch-view-904"
+depends_on = ["903-fetch-ties"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/utils/adt/ruleutils.c"]
+acceptance = ["Check pg_get_viewdef and view execution before and after restart.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/fetch_view.py","make lint"]
+evidence = ["docs/FETCH-VIEW.md"]

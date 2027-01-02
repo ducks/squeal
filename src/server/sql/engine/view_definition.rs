@@ -54,10 +54,7 @@ pub(super) fn render(
     catalog: &Catalog,
     context: BindingContext,
 ) -> Result<String> {
-    if query.filter.is_some()
-        || query.offset.is_some()
-        || query.limit.is_some()
-        || query.distinct
+    if query.distinct
         || !query.group_by.is_empty()
         || query.having.is_some()
         || !query.unions.is_empty()
@@ -112,6 +109,19 @@ pub(super) fn render(
         fields.push(text);
     }
     let mut text = format!(" SELECT {}{from}", fields.join(",\n    "));
+    if let Some(filter) = &query.filter {
+        let ExprKind::Binary(op, left, right) = &filter.kind else {
+            return Err(unsupported());
+        };
+        if !matches!(op.as_str(), "=" | "<>" | "<" | "<=" | ">" | ">=") {
+            return Err(unsupported());
+        }
+        text.push_str(&format!(
+            "\n  WHERE {} {op} {}",
+            expression(left, columns, context)?,
+            expression(right, columns, context)?
+        ));
+    }
     let mut keys = Vec::new();
     for (expr, desc) in &query.order {
         let mut key = match expr.kind {
@@ -132,20 +142,56 @@ pub(super) fn render(
         text.push_str("\n  ORDER BY ");
         text.push_str(&keys.join(", "));
     }
+    if let Some(offset) = &query.offset {
+        text.push_str(&format!(
+            "\n OFFSET {}",
+            expression(offset, columns, context)?
+        ));
+    }
+    if let Some(limit) = &query.limit {
+        if query.with_ties {
+            text.push_str(&format!(
+                "\n FETCH FIRST ({}) ROWS WITH TIES",
+                expression(limit, columns, context)?
+            ));
+        } else if matches!(limit.kind, ExprKind::Literal(Value::Null, _)) {
+            text.push_str("\n LIMIT ALL");
+        } else {
+            text.push_str(&format!(
+                "\n LIMIT {}",
+                expression(limit, columns, context)?
+            ));
+        }
+    }
     text.push(';');
     Ok(text)
 }
 
 fn expression(expr: &Expr, columns: &[Column], context: BindingContext) -> Result<String> {
-    let render = |child| expression(child, columns, context);
+    let render = |child: &Expr| expression(child, columns, context);
     match &expr.kind {
         ExprKind::Literal(Value::Integer(n), Type::Int4) => Ok(n.to_string()),
         ExprKind::Binary(op, left, right) if matches!(op.as_str(), "+" | "-" | "*" | "/") => {
-            Ok(format!("({} {op} {})", render(left)?, render(right)?))
+            let operand = |arg: &Expr, peer: &Expr| {
+                if matches!(arg.kind, ExprKind::Literal(Value::Null, Type::Unknown))
+                    && matches!(peer.kind, ExprKind::Literal(Value::Integer(_), Type::Int4))
+                {
+                    Ok("NULL::integer".to_string())
+                } else {
+                    render(arg)
+                }
+            };
+            Ok(format!(
+                "({} {op} {})",
+                operand(left, right)?,
+                operand(right, left)?
+            ))
         }
         ExprKind::Attribute(_, i, _) => Ok(quote(&columns.get(*i).ok_or_else(unsupported)?.name)),
         ExprKind::Cast(arg, ty, ..)
-            if ty.is_numeric() || ty.base_type() == Type::Scalar(Scalar::Bpchar) =>
+            if ty.is_numeric()
+                || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8)
+                || ty.base_type() == Type::Scalar(Scalar::Bpchar) =>
         {
             let text = render(arg)?;
             if let ExprKind::Attribute(_, i, _) = arg.kind {
