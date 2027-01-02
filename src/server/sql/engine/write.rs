@@ -1071,6 +1071,11 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
+        if let Some(actor) = context.role_oid {
+            if catalog.temporary.is_none() {
+                catalog.check_insert_role(&self.target.name, actor)?;
+            }
+        }
         if self.returning.contains(&Returned::Ctid)
             && (self.conflict.is_some()
                 || catalog.partitioned(&self.target.name)

@@ -148,6 +148,21 @@ impl Session {
                     .is_some_and(|s| !matches!(s, "public" | "pg_temp" | "pg_catalog"))
                     && q.simple_series()
             }
+            Insert(name, _, rows, returning, None, queries)
+                if !self.is_temporary(name)
+                    && name
+                        .schema
+                        .as_deref()
+                        .is_none_or(|schema| schema == "public")
+                    && queries.is_empty()
+                    && returning.is_empty()
+                    && rows
+                        .iter()
+                        .flatten()
+                        .all(|e| matches!(e.kind, parser::ExprKind::Literal(..))) =>
+            {
+                true
+            }
             Insert(name, .., queries) => {
                 if name.schema.is_some() && !self.is_temporary(name) {
                     let denied = match &self.ownership {

@@ -4,6 +4,8 @@ use crate::sql::{SearchPath, parser::TableGrant};
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) columns: BTreeSet<i16>,
     pub(super) grantor: u32,
     pub(super) grantee: u32,
     rights: u8,
@@ -31,12 +33,28 @@ impl Privileges {
         }) {
             return Err(limit("invalid default privilege metadata"));
         }
+        if self.column_only.iter().any(|oid| {
+            self.table_rights
+                .get(oid)
+                .is_none_or(|entries| entries.iter().any(|entry| entry.rights != 0))
+        }) {
+            return Err(limit("invalid column-only privilege metadata"));
+        }
         for (&oid, entries) in &self.table_rights {
             let mut keys = BTreeSet::new();
             if !catalog.relation_oids.iter().any(|(n, id)| {
                 *id == oid && (catalog.tables.contains_key(n) || catalog.views.contains_key(n))
             }) || entries.iter().any(|e| {
-                e.rights == 0
+                e.rights == 0 && e.columns.is_empty()
+                    || e.columns.iter().any(|n| {
+                        !catalog.relation_oids.iter().any(|(name, id)| {
+                            *id == oid
+                                && catalog.tables.get(name).is_some_and(|t| {
+                                    (0..t.columns.len())
+                                        .any(|i| t.physical_slot(i) + 1 == *n as usize)
+                                })
+                        })
+                    })
                     || e.options & !e.rights != 0
                     || !roles.contains(&e.grantor)
                     || !roles.contains(&e.grantee)
@@ -73,6 +91,14 @@ impl Privileges {
                 .any(|entry| entry.rights & permitted != 0 && self.inherits(actor, entry.grantee))
         })
     }
+    fn allows(&self, actor: u32, oid: u32, right: u8, column: Option<i16>) -> bool {
+        self.table_rights.get(&oid).is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                (entry.rights & right != 0 || column.is_some_and(|n| entry.columns.contains(&n)))
+                    && self.inherits(actor, entry.grantee)
+            })
+        })
+    }
     pub(super) fn table_acl(&self, oid: u32, entries: &[Entry]) -> Value {
         let name = |id| {
             self.roles
@@ -91,7 +117,7 @@ impl Privileges {
         if select.is_some_and(|g| g.public_select) {
             items.push(format!("=r/{owner}"));
         }
-        for entry in entries {
+        for entry in entries.iter().filter(|entry| entry.rights != 0) {
             let mut flags = String::new();
             for (i, c) in "arwdDxtm".chars().enumerate() {
                 if entry.rights & (1 << i) != 0 {
@@ -112,6 +138,67 @@ impl Privileges {
 }
 
 impl Catalog {
+    pub(in crate::sql::engine) fn check_insert_role(&self, name: &str, actor: u32) -> Result<()> {
+        let oid = *self
+            .relation_oids
+            .get(name)
+            .ok_or_else(|| limit("missing insert target"))?;
+        let acl = &self.namespaces.acls;
+        if self.effective_role(Some(actor))?.1
+            || acl.inherits(actor, self.relation_owner(oid))
+            || acl.allows(actor, oid, INSERT, None)
+        {
+            Ok(())
+        } else {
+            Err(SqlError::new(
+                "42501",
+                format!("permission denied for table {name}"),
+            ))
+        }
+    }
+
+    pub(in crate::sql::engine) fn partition_key_visible(
+        &self,
+        name: &str,
+        actor: Option<u32>,
+    ) -> bool {
+        let Some(actor) = actor else {
+            return true;
+        };
+        let oid = self.relation_oids[name];
+        let acl = &self.namespaces.acls;
+        if self.effective_role(Some(actor)).is_ok_and(|r| r.1)
+            || acl.inherits(actor, self.relation_owner(oid))
+            || acl.allows(actor, oid, SELECT, None)
+            || acl
+                .objects
+                .get(&oid)
+                .is_some_and(|grant| grant.public_select)
+        {
+            return true;
+        }
+        if self.partitions.range_offsets.contains_key(name)
+            || self.partitions.divisors.contains_key(name)
+            || self.partitions.text_keys.get(name) == Some(&true)
+        {
+            return false;
+        }
+        let table = &self.tables[name];
+        self.range_keys[name].iter().all(|key| {
+            table
+                .columns
+                .iter()
+                .position(|c| c.name == *key)
+                .is_some_and(|i| {
+                    acl.allows(
+                        actor,
+                        oid,
+                        SELECT,
+                        Some((table.physical_slot(i) + 1) as i16),
+                    )
+                })
+        })
+    }
     pub(super) fn table_grant(
         &mut self,
         g: TableGrant,
@@ -132,12 +219,43 @@ impl Catalog {
             .iter()
             .map(|n| self.resolve_role(self.namespaces.acls.owner(), n))
             .collect::<Result<Vec<_>>>()?;
+        let mut columns = BTreeSet::new();
+        if !g.columns.is_empty() {
+            if g.option
+                || !self.namespaces.acls.inherits(actor, owner)
+                || !self.tables.contains_key(&g.name.name)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "column grants require the table owner and no grant option",
+                ));
+            }
+            let names = column_numbers(self, &g.name.name)?;
+            for column in &g.columns {
+                columns.insert(*names.get(column).ok_or_else(|| {
+                    SqlError::new(
+                        "42703",
+                        format!(
+                            r#"column "{column}" of relation "{}" does not exist"#,
+                            g.name.name
+                        ),
+                    )
+                })?);
+            }
+        }
+        let rights = if columns.is_empty() { g.rights } else { 0 };
         let acl = &mut self.namespaces.acls;
         let grantor = if acl.inherits(actor, owner) {
             owner
         } else {
             actor
         };
+        // Column grants leave relacl NULL until a table ACL has been created.
+        if rights != 0 {
+            acl.column_only.remove(&oid);
+        } else if !acl.table_rights.contains_key(&oid) && !acl.updates.contains_key(&oid) {
+            acl.column_only.insert(oid);
+        }
         let entries = acl.table_rights.entry(oid).or_insert_with(|| {
             acl.updates
                 .remove(&oid)
@@ -146,6 +264,7 @@ impl Catalog {
                 .map(|grantee| Entry {
                     grantor: 10,
                     grantee,
+                    columns: BTreeSet::new(),
                     rights: UPDATE,
                     options: 0,
                 })
@@ -172,31 +291,39 @@ impl Catalog {
             if g.grant {
                 let options = if g.option { g.rights } else { 0 };
                 if let Some(entry) = entries.iter_mut().find(|e| key(e)) {
-                    entry.rights |= g.rights;
+                    entry.rights |= rights;
+                    entry.columns.extend(&columns);
                     entry.options |= options;
                 } else {
                     entries.push(Entry {
                         grantor,
                         grantee,
-                        rights: g.rights,
+                        rights,
+                        columns: columns.clone(),
                         options,
                     });
                 }
             } else {
                 if entries
                     .iter()
-                    .any(|e| e.grantor == grantee && e.rights & g.rights != 0)
+                    .any(|e| e.grantor == grantee && e.rights & rights != 0)
                 {
                     return Err(SqlError::new("2BP01", "dependent privileges exist"));
                 }
                 if let Some(entry) = entries.iter_mut().find(|e| key(e)) {
-                    entry.rights &= !g.rights;
-                    entry.options &= !g.rights;
+                    entry.rights &= !rights;
+                    entry.options &= !rights;
+                    if rights & SELECT != 0 {
+                        entry.columns.clear();
+                    } else {
+                        entry.columns.retain(|n| !columns.contains(n));
+                    }
                 }
-                entries.retain(|e| e.rights != 0);
+                entries.retain(|e| e.rights != 0 || !e.columns.is_empty());
             }
         }
         self.class_catalog.take();
+        self.column_catalogs = Default::default();
         Ok(if g.grant { "GRANT" } else { "REVOKE" })
     }
 }
@@ -221,7 +348,7 @@ fn prune(entries: &mut Vec<Entry>, owner: u32) {
     entries.retain_mut(|e| {
         e.rights &= options.get(&e.grantor).copied().unwrap_or(0);
         e.options &= e.rights;
-        e.rights != 0
+        e.rights != 0 || !e.columns.is_empty()
     });
 }
 impl Catalog {
@@ -437,6 +564,7 @@ impl Catalog {
                     entries.push(Entry {
                         grantor: actor,
                         grantee,
+                        columns: BTreeSet::new(),
                         rights: u8::MAX,
                         options: 0,
                     });

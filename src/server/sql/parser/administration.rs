@@ -987,6 +987,7 @@ impl Parser<'_> {
 
 #[derive(Clone, Debug)]
 pub struct TableGrant {
+    pub columns: Vec<String>,
     pub name: RelationName,
     pub roles: Vec<String>,
     pub rights: u8,
@@ -1023,6 +1024,16 @@ impl Parser<'_> {
                 }
             }
         }
+        let mut columns = Vec::new();
+        if rights == 2 && self.eat("(") {
+            loop {
+                columns.push(self.identifier()?);
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
         if !self.eat("on")
             || self.is("schema")
             || self.is("database")
@@ -1057,6 +1068,7 @@ impl Parser<'_> {
         }
         Ok(Some(
             RoleCommand::TableGrant(TableGrant {
+                columns,
                 name,
                 roles,
                 rights,

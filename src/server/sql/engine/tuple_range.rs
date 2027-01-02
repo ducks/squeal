@@ -222,14 +222,22 @@ impl Catalog {
             .join(", ")
     }
 
-    pub(super) fn missing_partition(&self, parent: &str, values: &[Value]) -> SqlError {
-        let keys = self.partition_key_sql(parent, &self.range_keys[parent], false);
-        let values = checks::row_values(values);
-        SqlError::new(
+    pub(super) fn missing_partition(
+        &self,
+        parent: &str,
+        values: &[Value],
+        actor: Option<u32>,
+    ) -> SqlError {
+        let error = SqlError::new(
             "23514",
             format!(r#"no partition of relation "{parent}" found for row"#),
-        )
-        .detail(format!(
+        );
+        if !self.partition_key_visible(parent, actor) {
+            return error;
+        }
+        let keys = self.partition_key_sql(parent, &self.range_keys[parent], false);
+        let values = checks::row_values(values);
+        error.detail(format!(
             "Partition key of the failing row contains ({keys}) = ({values})."
         ))
     }

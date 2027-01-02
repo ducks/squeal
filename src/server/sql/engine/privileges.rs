@@ -23,6 +23,8 @@ struct Grants {
 #[serde(deny_unknown_fields)]
 pub(super) struct Privileges {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    column_only: BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     defaults: BTreeSet<(u32, u32, u32)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     table_rights: BTreeMap<u32, Vec<tables::Entry>>,
@@ -111,10 +113,16 @@ impl Privileges {
             .sum::<usize>()
             + self.owner.len()
             + self.defaults.len() * 64
+            + self.column_only.len() * 64
             + self
                 .table_rights
                 .values()
-                .map(|e| 128 + e.len() * 64)
+                .map(|e| {
+                    128 + e
+                        .iter()
+                        .map(|entry| 64 + entry.columns.len() * 64)
+                        .sum::<usize>()
+                })
                 .sum::<usize>()
             + self
                 .roles
@@ -141,6 +149,7 @@ impl Privileges {
     }
     pub(super) fn remove(&mut self, oid: u32) {
         self.table_rights.remove(&oid);
+        self.column_only.remove(&oid);
         self.updates.remove(&oid);
         self.objects.remove(&oid);
         self.owners.remove(&oid);
@@ -284,7 +293,11 @@ impl Privileges {
     pub(super) fn relation(&self, oid: u32) -> Value {
         let name = regclass::catalog_name(oid);
         let select = self.objects.get(&oid).and_then(|g| g.select);
-        if let Some(entries) = self.table_rights.get(&oid) {
+        if let Some(entries) = self
+            .table_rights
+            .get(&oid)
+            .filter(|_| !self.column_only.contains(&oid))
+        {
             return self.table_acl(oid, entries);
         }
         if let Some(entries) = self.updates.get(&oid) {
@@ -314,15 +327,34 @@ impl Privileges {
         relation_acl(self.owner(), name, select.unwrap_or(true))
     }
     pub(super) fn column(&self, oid: u32, num: i16) -> Value {
+        let mut grants = Vec::new();
         if self
             .objects
             .get(&oid)
             .is_some_and(|g| g.columns.contains(&num))
         {
             let owner = role(self.owner());
-            acl(vec![format!("{owner}=r/{owner}")])
-        } else {
+            grants.push(format!("{owner}=r/{owner}"));
+        }
+        let name = |id| {
+            self.roles
+                .iter()
+                .find(|(_, r)| r.oid == id)
+                .map_or_else(|| role(self.owner()), |(name, _)| role(name))
+        };
+        for entry in self
+            .table_rights
+            .get(&oid)
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.columns.contains(&num))
+        {
+            grants.push(format!("{}=r/{}", name(entry.grantee), name(entry.grantor)));
+        }
+        if grants.is_empty() {
             Value::Null
+        } else {
+            acl(grants)
         }
     }
 
