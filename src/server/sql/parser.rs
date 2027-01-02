@@ -6841,6 +6841,14 @@ impl Parser<'_> {
         if self.eat("alter") {
             if self.eat("text") {
                 self.expect("search")?;
+                if self.eat("configuration") {
+                    let name = self.relation_name()?;
+                    return Ok(Administration::AlterMapping(
+                        name,
+                        Box::new(self.config_mapping()?),
+                    )
+                    .statement());
+                }
                 self.expect("dictionary")?;
                 let name = self.relation_name()?;
                 return Ok(
@@ -10071,6 +10079,38 @@ impl Parser<'_> {
         Ok(n as u8)
     }
 
+    fn config_mapping(&mut self) -> Result<administration::Mapping> {
+        use administration::Mapping;
+        let add = self.eat("add");
+        let drop = !add && self.eat("drop");
+        if !add && !drop {
+            self.expect("alter")?;
+        }
+        self.expect("mapping")?;
+        if !add && !drop && self.eat("replace") {
+            let from = self.relation_name()?;
+            self.expect("with")?;
+            return Ok(Mapping::Replace(from, self.relation_name()?));
+        }
+        let missing = drop && self.eat("if");
+        if missing {
+            self.expect("exists")?;
+        }
+        self.expect("for")?;
+        let mut tokens = vec![self.identifier()?];
+        while self.eat(",") {
+            tokens.push(self.identifier()?);
+        }
+        if drop {
+            return Ok(Mapping::Drop { tokens, missing });
+        }
+        self.expect("with")?;
+        let mut names = vec![self.relation_name()?];
+        while self.eat(",") {
+            names.push(self.relation_name()?);
+        }
+        Ok(Mapping::Set { tokens, names, add })
+    }
     fn dictionary_options(&mut self) -> Result<Vec<(String, String)>> {
         self.expect("(")?;
         let mut options = Vec::new();
