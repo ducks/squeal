@@ -45,6 +45,17 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
     match &expr.kind {
         ExprKind::Literal(_, ty) if scalar(*ty) => Ok(()),
         ExprKind::Call(name, args)
+            if name == "length"
+                && args.len() == 1
+                && matches!(args[0].kind, ExprKind::Column(..)) =>
+        {
+            if matches!(bind::bind(&args[0], columns)?.ty, Type::Text | Type::Bytea) {
+                Ok(())
+            } else {
+                Err(unsupported())
+            }
+        }
+        ExprKind::Call(name, args)
             if name == "cardinality"
                 && matches!(
                     args.as_slice(),
@@ -102,7 +113,8 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
 fn bound_bytes(bound: &Bound) -> usize {
     128 + match &bound.kind {
         Kind::Literal(value) => value.bytes(),
-        Kind::Cast(inner, _)
+        Kind::CharLength(inner, _)
+        | Kind::Cast(inner, _)
         | Kind::UnaryPlus(inner)
         | Kind::UnaryMinus(inner)
         | Kind::Not(inner)
