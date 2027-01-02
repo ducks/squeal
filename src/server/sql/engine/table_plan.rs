@@ -76,7 +76,7 @@ fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
 
 // A conjunction fixing every projected integer column can yield at most
 // one distinct row. Equality under OR, casts and expressions are not proofs.
-fn single_value(query: &PreparedSelect<'_>) -> bool {
+pub(super) fn single_value(query: &PreparedSelect<'_>) -> bool {
     if query.window.is_some()
         || !query.order.is_empty()
         || !query.aggregates.is_empty()

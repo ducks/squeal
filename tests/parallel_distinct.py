@@ -34,7 +34,11 @@ def observe(port, native=False):
         compare("SET max_parallel_workers_per_gather=2")
         check("DISTINCT k FROM probes")
         compare("SELECT DISTINCT k FROM probes ORDER BY k DESC")
-        compare("SELECT DISTINCT k FROM probes WHERE k = 2")
+        compare("RESET parallel_tuple_cost")
+        check("DISTINCT k FROM probes WHERE k = 2")
+        check("DISTINCT k FROM probes WHERE k = 100")
+        compare("SELECT DISTINCT k FROM probes WHERE k = -10")
+        compare("SELECT DISTINCT k FROM probes WHERE k=1 OR k=3 ORDER BY k")
         compare("SET max_parallel_workers_per_gather=0")
         compare("SELECT DISTINCT k FROM probes ORDER BY k")
     return results
