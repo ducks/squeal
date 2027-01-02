@@ -2239,7 +2239,14 @@ pub(super) fn execute_from(
                 (result, _) => result,
             }
         }
-        Statement::DropIndex(name) => index::drop(catalog, name, context),
+        Statement::DropIndex(names) => {
+            let mut staged = catalog.clone();
+            for name in names {
+                index::drop(&mut staged, name, context)?;
+            }
+            *catalog = staged;
+            Ok(Output::command("DROP INDEX"))
+        }
         Statement::NullConstraint(name, label, column) => {
             alter_not_null::validate(catalog, name, label, column, context.search_path)
         }
