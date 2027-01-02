@@ -261,7 +261,25 @@ pub(in crate::sql::engine) fn maintain(
     }
     let mut staged = catalog.clone();
     for table in staged.tables.values_mut() {
-        if let Some(index) = table.gist_indexes.iter_mut().find(|i| {
+        if fillfactor.is_none()
+            && let Some(primary) = table.primary_key.as_ref().filter(|pk| pk.name == name.name)
+        {
+            primary.validate(table)?;
+        } else if fillfactor.is_none()
+            && let Some(pos) = table
+                .unique_indexes
+                .iter()
+                .position(|idx| idx.name == name.name)
+        {
+            // These key sets are derived from the heap. Validate the replacement
+            // before promoting an invalid index or changing its file identity.
+            let mut replacement = table.unique_indexes[pos].clone();
+            replacement.invalid = false;
+            replacement
+                .keys(table)
+                .map_err(|e| crate::sql::engine::index::build_error(e, &name.name))?;
+            table.unique_indexes[pos] = replacement;
+        } else if let Some(index) = table.gist_indexes.iter_mut().find(|i| {
             i.name == name.name
                 && (i.partitioned
                     || fillfactor.is_none()
