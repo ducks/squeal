@@ -160,8 +160,9 @@ pub(super) fn plan(
     if let Some(plan) = predicate::explain(query)? {
         return Ok(plan);
     }
-    if let Some(keys) = query.distinct_on {
-        return distinct_on::Plan::build(query, keys, scans).explain();
+    let plain = distinct_on::plain_order(query, scans);
+    if let Some(plan) = distinct_on::Plan::choose(query, scans, &plain) {
+        return plan.explain();
     }
     if let Some(scan) = tid_plan::Scan::plan(query, scans) {
         return scan.explain(query);
