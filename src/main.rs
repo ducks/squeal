@@ -355,6 +355,28 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
             vec!["test_setup".into()],
         );
     }
+    if name == "amutils" {
+        return (
+            "requires geometry, create_index, create_index_spgist, hash_index, brin and their table fixtures",
+            [
+                "test_setup",
+                "lseg",
+                "line",
+                "box",
+                "path",
+                "polygon",
+                "circle",
+                "geometry",
+                "create_index",
+                "create_index_spgist",
+                "hash_index",
+                "brin",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        );
+    }
     if name == "create_index_spgist" {
         return (
             "requires test_setup: derives point and text heaps from tenk1 and road",
@@ -1312,7 +1334,43 @@ mod tests {
         ] {
             assert!(dependencies(name, &prior).1.is_empty());
         }
-        assert_eq!(dependencies("amutils", &prior).1, prior);
+    }
+
+    #[test]
+    fn amutils_requires_all_index_producers() {
+        let required = dependencies("amutils", &[]).1;
+        let names = [
+            "test_setup",
+            "lseg",
+            "line",
+            "box",
+            "path",
+            "polygon",
+            "circle",
+            "geometry",
+            "create_index",
+            "create_index_spgist",
+            "hash_index",
+            "brin",
+        ];
+        assert_eq!(required, names);
+        for missing in names {
+            let mut records: Vec<_> = names
+                .iter()
+                .copied()
+                .filter(|&name| name != missing)
+                .map(|name| (name, &[] as &[&str]))
+                .collect();
+            records.push(("amutils", &names));
+            let mut report = test_report(&records);
+            for test in &mut report.tests {
+                test.raw_status = "passed".into();
+            }
+            qualify_results(&mut report);
+            let result = report.tests.last().unwrap();
+            assert_eq!(result.unmet_prerequisites, [missing]);
+            assert!(!result.qualified_pass);
+        }
     }
 
     #[test]

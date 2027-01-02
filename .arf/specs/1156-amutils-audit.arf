@@ -1,0 +1,15 @@
+what = "Require the audited index producers for amutils."
+why = "Access method properties are queried against existing index OIDs across six access methods."
+how = "Replay the complete producer chain in a fresh database with the pinned PostgreSQL and Squeal. Verify missing producers block qualification."
+backup = "Preserve the conservative default for unaudited files."
+[context]
+id = "1156-amutils-audit"
+status = "complete"
+branch = "feat/amutils-audit-1156"
+depends_on = ["1155-spgist-audit"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/amutils.sql","src/test/regress/parallel_schedule"]
+acceptance = ["Replay all 13 files on both engines without skips.","Ensure missing inputs block qualification."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/AMUTILS-AUDIT.md"]
