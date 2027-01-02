@@ -350,6 +350,11 @@ pub(super) fn typed_expression(
             render(inner)?
         }
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
+        Kind::Network(name, args)
+            if name == "inet" && args.len() == 1 && args[0].ty == crate::sql::network::CIDR =>
+        {
+            format!("({})::inet", render(&args[0])?)
+        }
         Kind::Literal(Value::Inet(ip)) => format!("'{}'::inet", ip.output(false)),
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
         Kind::Literal(Value::Integer(n)) => n.to_string(),
