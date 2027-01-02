@@ -2143,6 +2143,7 @@ pub(super) fn execute_from(
         | Statement::Release(_)
         | Statement::RollbackTo(_)
         | Statement::Begin(..)
+        | Statement::PrepareTransaction
         | Statement::Commit
         | Statement::Rollback
         | Statement::Cursor(_)

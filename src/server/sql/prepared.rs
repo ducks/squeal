@@ -77,7 +77,12 @@ impl PreparedStatement {
     pub fn is_transaction_exit(&self) -> bool {
         matches!(
             self.plan,
-            Plan::Utility(Statement::Commit | Statement::Rollback | Statement::RollbackTo(_))
+            Plan::Utility(
+                Statement::Commit
+                    | Statement::PrepareTransaction
+                    | Statement::Rollback
+                    | Statement::RollbackTo(_)
+            )
         )
     }
 

@@ -960,6 +960,7 @@ pub enum Statement {
     Release(String),
     RollbackTo(String),
     Commit,
+    PrepareTransaction,
     Rollback,
     Empty,
     LockRows(Box<Select>),
@@ -6588,6 +6589,17 @@ impl Parser<'_> {
             return Ok(Statement::Call(name, args, labels));
         }
         if self.eat("prepare") {
+            if self.is("transaction")
+                && matches!(
+                    self.tokens.get(self.cursor + 1).map(|t| &t.kind),
+                    Some(TokenKind::String(_))
+                )
+            {
+                // Two-phase storage is disabled. Still parse the GID so the
+                // transaction exit follows normal rollback semantics.
+                self.cursor += 2;
+                return Ok(Statement::PrepareTransaction);
+            }
             let name = self.identifier()?;
             let mut types = Vec::new();
             if self.eat("(") {
@@ -11648,6 +11660,7 @@ pub(super) fn validate_enum_references(
         | Statement::Release(_)
         | Statement::RollbackTo(_)
         | Statement::Begin(..)
+        | Statement::PrepareTransaction
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty

@@ -397,6 +397,7 @@ struct Transaction {
     working: Catalog,
     dirty: bool,
     executed: bool,
+    accessed_temp: bool,
 }
 
 impl Transaction {
@@ -692,6 +693,7 @@ impl Session {
             && !matches!(
                 statement,
                 Statement::Begin(..)
+                    | Statement::PrepareTransaction
                     | Statement::Commit
                     | Statement::Rollback
                     | Statement::RollbackTo(_)
@@ -876,7 +878,10 @@ impl Session {
             let mut statement = self.parse_statement(sql, legacy).await?;
             if matches!(
                 statement,
-                Statement::Commit | Statement::Rollback | Statement::RollbackTo(_)
+                Statement::Commit
+                    | Statement::PrepareTransaction
+                    | Statement::Rollback
+                    | Statement::RollbackTo(_)
             ) || (matches!(statement, Statement::Empty)
                 && matches!(self.ownership, Ownership::FailedExplicit))
             {
@@ -977,7 +982,10 @@ impl Session {
                 super::prepared::Plan::Utility(syntax) => {
                     if !matches!(
                         syntax,
-                        Statement::Commit | Statement::Rollback | Statement::RollbackTo(_)
+                        Statement::Commit
+                            | Statement::PrepareTransaction
+                            | Statement::Rollback
+                            | Statement::RollbackTo(_)
                     ) {
                         self.start_extended_command().await?;
                     }
@@ -1276,6 +1284,7 @@ impl Session {
             points: Vec::new(),
             failed: false,
             executed: false,
+            accessed_temp: false,
         });
     }
 
@@ -1480,7 +1489,10 @@ impl Session {
         let result = async {
             let statement = self.parse_statement(sql, self.legacy_strings()).await?;
             // Failed blocks still permit transaction-exit commands.
-            if !matches!(statement, Statement::Commit | Statement::Rollback) {
+            if !matches!(
+                statement,
+                Statement::Commit | Statement::PrepareTransaction | Statement::Rollback
+            ) {
                 self.start_extended_command().await?;
             }
             self.execute_statement(statement).await
@@ -1903,7 +1915,12 @@ impl Session {
         if matches!(statement, Statement::Empty) {
             return Ok((Output::command(""), None));
         }
-        if matches!(statement, Statement::Commit | Statement::Rollback) {
+        if matches!(
+            statement,
+            Statement::Commit | Statement::PrepareTransaction | Statement::Rollback
+        ) {
+            let preparing = matches!(statement, Statement::PrepareTransaction)
+                && matches!(&self.ownership, Ownership::Explicit(tx) if !tx.failed);
             let commit = matches!(statement, Statement::Commit)
                 && !matches!(&self.ownership,Ownership::Explicit(tx) if tx.failed);
             if commit && matches!(self.ownership, Ownership::Idle | Ownership::FailedExplicit) {
@@ -1932,6 +1949,16 @@ impl Session {
                             base.restore_headers(aborted, true)
                         }
                         self.settings.finish(false);
+                        if preparing {
+                            return Err(if tx.accessed_temp {
+                                SqlError::new(
+                                    "0A000",
+                                    "cannot PREPARE a transaction that has operated on temporary objects",
+                                )
+                            } else {
+                                SqlError::new("55000", "prepared transactions are disabled")
+                            });
+                        }
                     }
                     Ok((
                         Output::command(tag),

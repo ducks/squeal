@@ -2578,6 +2578,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Release(_)
         | Statement::RollbackTo(_)
         | Statement::Begin(..)
+        | Statement::PrepareTransaction
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
