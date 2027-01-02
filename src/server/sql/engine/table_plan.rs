@@ -71,6 +71,7 @@ pub(super) struct Plan<'a> {
     grouped_or: Option<grouped_or::Scan<'a>>,
     pair: Option<bitmap::Pair<'a>>,
     disjunction: Option<disjunction::Scan<'a>>,
+    nested_bitmap: Option<bitmap::tree::Tree<'a>>,
     composite: Option<covering::Scan<'a>>,
     boolean: Option<boolean::Scan<'a>>,
     ordered_key: Option<&'a ordered_index::Definition>,
@@ -662,6 +663,7 @@ impl<'a> Plan<'a> {
             grouped_or: None,
             pair: None,
             disjunction,
+            nested_bitmap: None,
             composite: None,
             boolean: None,
             ordered_key: None,
@@ -861,6 +863,17 @@ impl<'a> Plan<'a> {
             && let Some(scan) = grouped_or::Scan::build(table, &plan.filters)
         {
             plan.grouped_or = Some(scan);
+            plan.disabled = false;
+            return Some(plan);
+        }
+        if scans.bitmapscan
+            && count_rows
+            && let Some(tree) = query
+                .filter
+                .as_ref()
+                .and_then(|term| bitmap::tree::Tree::build(table, term, scans.work_mem_kb as usize))
+        {
+            plan.nested_bitmap = Some(tree);
             plan.disabled = false;
             return Some(plan);
         }
@@ -1232,6 +1245,9 @@ impl<'a> Plan<'a> {
         }
         if let Some(scan) = &self.grouped_or {
             return scan.scan(self.table, parameters, context, visit);
+        }
+        if let Some(tree) = &self.nested_bitmap {
+            return tree.scan(self.table, context, visit);
         }
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
@@ -1682,6 +1698,10 @@ impl<'a> Plan<'a> {
         }
         if let Some(scan) = &self.grouped_or {
             scan.explain(query, context, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
+        if let Some(tree) = &self.nested_bitmap {
+            tree.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
         if let Some(pair) = &self.pair {
