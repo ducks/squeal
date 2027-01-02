@@ -240,7 +240,12 @@ pub(super) fn scan(
         }
         _ => None,
     };
-    let max = if streamed.is_some() {
+    // A derived UNION already enforces its own row and byte thresholds.
+    // One aggregate state can consume that stream without building a product.
+    let union = matches!(inputs,[SourcePlan{kind:SourceKind::Derived(inner,false),..}] if inner.union.is_some())
+        && plan.group_by.is_empty()
+        && !plan.aggregates.is_empty();
+    let max = if streamed.is_some() || union {
         MAX_TABLE_ROWS
     } else {
         MAX_ROWS
