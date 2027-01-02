@@ -25,6 +25,10 @@ def observe(port, restart=False):
                   LANGUAGE plpgsql AS $$
                   BEGIN SET enable_seqscan=off; SET enable_bitmapscan=on;
                   RETURN QUERY EXECUTE stmt; END; $$""")
+            check("""CREATE FUNCTION measure(stmt text) RETURNS TABLE(line json)
+                  LANGUAGE plpgsql AS $$
+                  BEGIN SET enable_seqscan=off; SET enable_bitmapscan=on;
+                  RETURN QUERY EXECUTE 'EXPLAIN (ANALYZE, FORMAT json) ' || stmt; END; $$""")
             check("CREATE TABLE words(id int, label text)")
             check("INSERT INTO words VALUES (1,'a'),(2,'b'),(3,'c')")
         check("BEGIN")
@@ -40,8 +44,14 @@ def observe(port, restart=False):
         check("INSERT INTO tags VALUES ('{1,2}','{2,3}'),('{}',NULL)")
         check("""SELECT res FROM collect_text($$SELECT string_agg((i,j)::text,' ')
                   FROM tags WHERE i @> '{}'$$) res""")
+        check("CREATE INDEX tags_idx ON tags USING gin(i,j)")
+        check("""SELECT query, js->0->'Plan'->'Plans'->0->'Actual Rows' AS hits,
+                    js->0->'Plan'->'Rows Removed by Index Recheck' AS dropped
+                    FROM (VALUES ($$i @> '{}'$$),($$j @> '{2}'$$),($$j @> '{4}'$$)) q(query),
+                    LATERAL measure('SELECT * FROM tags WHERE ' || query) js""")
         check("SELECT result FROM collect_text('SELECT id FROM words') result", "42804")
         if restart:
+            check("DROP FUNCTION measure(text)")
             check("DROP FUNCTION collect_text(text)")
             check("DROP TABLE words")
     return records

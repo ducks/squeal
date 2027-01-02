@@ -13,7 +13,9 @@ impl Signature {
         if self.outputs.len() > MAX_ARGS
             || self.output_name.is_some()
             || self.internal
-            || self.plpgsql && !(self.setof && self.args.is_empty())
+            || self.plpgsql
+                && !(self.setof
+                    && (self.args.is_empty() || self.args.len() == 1 && self.outputs.len() == 1))
             || self.module.is_some()
             || self.return_body
             || self.result
@@ -37,7 +39,12 @@ impl Signature {
             if name.is_empty()
                 || name.len() > 63
                 || name.contains('\0')
-                || (!supported(output.ty) && !super::polymorphic(output.ty))
+                || (!supported(output.ty)
+                    && !super::polymorphic(output.ty)
+                    && !(self.plpgsql
+                        && self.setof
+                        && output.ty == Type::Json
+                        && !self.args.is_empty()))
                 || !enums.valid_domain(output.ty)
                 || matches!(output.ty,Type::Enum(oid) if enums.definition(oid).is_none())
                 || matches!(output.ty,Type::Range(k) if !k.registered(enums))

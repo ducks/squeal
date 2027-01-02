@@ -1037,8 +1037,9 @@ pub(in crate::sql) fn dynamic(source: &str, sig: &Signature) -> Result<Dynamic> 
     };
     if !sig.setof
         || !sig.plpgsql
-        || sig.result != Type::Text
-        || !sig.outputs.is_empty()
+        || !matches!(sig.result, Type::Text | Type::Json)
+        || (sig.outputs.is_empty() && sig.result != Type::Text)
+        || sig.outputs.iter().any(|o| o.name == *arg)
         || sig.strict
         || sig.volatility != b'v'
         || sig.parallel != b'u'
