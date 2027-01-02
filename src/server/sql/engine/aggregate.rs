@@ -99,7 +99,7 @@ pub(super) fn bind_aggregate(
     if let ExprKind::Binary(op, left, right) = &expr.kind {
         if !matches!(
             op.as_str(),
-            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or" | "+" | "-" | "*"
+            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or" | "+" | "-" | "*" | "||"
         ) {
             return Ok(None);
         }
@@ -114,6 +114,15 @@ pub(super) fn bind_aggregate(
         };
         let a = operand(a, left)?;
         let b = operand(b, right)?;
+        if op == "||" {
+            if !bind::text_concat_types(a.ty, b.ty) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported concatenated aggregate types",
+                ));
+            }
+            return bind::text_concat(a, b).map(Some);
+        }
         if matches!(op.as_str(), "and" | "or") {
             return Ok(boolean(Kind::Binary(
                 op.clone(),
@@ -214,7 +223,7 @@ pub(super) fn bind_aggregate(
         (name.as_str(), args.as_slice(), None)
     };
     let (operation, argument) = match (name, args) {
-        ("format" | "\0variadic.format", args) => {
+        ("format" | "\0variadic.format" | "array_to_string", args) => {
             let mut totals = Vec::new();
             for arg in args {
                 totals.push(bind_aggregate(arg, columns, aliases, context, plans)?);
@@ -228,7 +237,11 @@ pub(super) fn bind_aggregate(
                 .map(|(total, arg)| total.map_or_else(|| bind_arg(arg), Ok))
                 .collect::<Result<_>>()?;
             return crate::sql::identifiers::bind(
-                crate::sql::functions::Function::Format,
+                if name == "array_to_string" {
+                    crate::sql::functions::Function::ArrayToString
+                } else {
+                    crate::sql::functions::Function::Format
+                },
                 name,
                 inputs,
                 expr.position,
