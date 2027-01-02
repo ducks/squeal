@@ -293,6 +293,14 @@ impl Session {
         {
             return Ok(true);
         }
+        if let CastDdl(ddl) = statement
+            && let super::super::base::Ddl::Composite(name, _)
+            | super::super::base::Ddl::DropType(name, _) = ddl.as_mut()
+            && name.schema.as_deref() == Some("pg_temp")
+        {
+            name.schema = None;
+            return Ok(true);
+        }
         match statement {
             Administration(parser::Administration::Operator(op), _)
                 if op.schema.as_deref() == Some("pg_temp") =>
@@ -320,10 +328,8 @@ impl Session {
                         parser::ExprKind::Binary(op, ..) if op.starts_with("pg_temp.") => {
                             return Ok(true);
                         }
-                        parser::ExprKind::Cast(_, super::super::Type::Domain(domain), ..)
-                            if local.is_some_and(|r| {
-                                r.domain(domain.oid() as u32) == Some(*domain)
-                            }) =>
+                        parser::ExprKind::Cast(_, ty, ..)
+                            if local.is_some_and(|r| local_type(r, *ty)) =>
                         {
                             return Ok(true);
                         }
@@ -767,6 +773,7 @@ impl Session {
                 statement,
                 Statement::Create(..)
                     | Statement::CreateFunction(..)
+                    | Statement::CastDdl(..)
                     | Statement::Administration(parser::Administration::Operator(_), _)
                     | Statement::Administration(parser::Administration::CreateDomain(..), _)
                     | Statement::CreateSequence(..)
@@ -922,5 +929,13 @@ impl Session {
             self.settings.authorize(role)
         }
         Ok(true)
+    }
+}
+
+pub(super) fn local_type(registry: &crate::sql::enums::Registry, ty: crate::sql::Type) -> bool {
+    match ty {
+        crate::sql::Type::Domain(d) => registry.domain(d.oid() as u32) == Some(d),
+        crate::sql::Type::Composite(id) => registry.base.composites.contains_key(&id),
+        _ => false,
     }
 }

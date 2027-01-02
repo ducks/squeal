@@ -384,14 +384,16 @@ impl Parser<'_> {
             self.drop_condition(conditional, "DROP TYPE")?;
 
             let name = self.relation_name()?;
-            if !self.enums.is_some_and(|types| {
-                types
-                    .resolve(name.schema.as_deref(), &name.name)
-                    .is_some_and(|id| {
-                        types.base.types.contains_key(&id)
-                            || types.base.composites.contains_key(&id)
-                    })
-            }) {
+            if name.schema.as_deref() != Some("pg_temp")
+                && !self.enums.is_some_and(|types| {
+                    types
+                        .resolve(name.schema.as_deref(), &name.name)
+                        .is_some_and(|id| {
+                            types.base.types.contains_key(&id)
+                                || types.base.composites.contains_key(&id)
+                        })
+                })
+            {
                 self.eat("restrict");
                 return Ok(Statement::ChangeEnum(name, EnumChange::Drop));
             }

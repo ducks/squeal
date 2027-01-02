@@ -1,0 +1,15 @@
+what = "Create temporary composite types inside the session catalog."
+why = "A row definition in pg_temp is private transactional state."
+how = "Allocate the composite privately and bind direct scalar casts using session metadata."
+backup = "Reject persistent columns over private records."
+[context]
+id = "1466-local-composites"
+status = "complete"
+branch = "feat/local-composites-1466"
+depends_on = ["1462-temp-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare casts, duplicate creation, peer isolation and rollback."]
+validation = ["python3 tests/local_composites.py","make lint"]
+evidence = ["docs/LOCAL-COMPOSITES.md"]
