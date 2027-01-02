@@ -2,6 +2,42 @@
 
 ## In-memory SQL compatibility
 
+At 385efda4, Squeal passed **128 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 737](../evidence/milestones/737-upstream-recovery.json)
+recovers create_operator and replica_identity and adds oidjoins, with
+all 125 prior passes retained. The [anonymous block change](DYNAMIC-INFO.md)
+preserves INFO severity. The [CHECK fix](CHECK-FUNCTION.md) resolves
+catalog references to columns inside function calls after BRIN setup.
+
+The full schedule produced 131 raw matches. The ICU test skipped its
+checks. Both brin_bloom and select_distinct_on still require create_index.
+The two direct failures were insert and insert_conflict. Another 105
+files remained blocked. Both engines independently passed all 91 standalone files,
+and Squeal passed test_setup alone. The separate btree_gin run matched
+28 of 30 contrib files.
+
+| Changed lines | Milestone 701 | Milestone 737 |
+| --- | ---: | ---: |
+| oidjoins | 182 | 0 |
+| drop_if_exists | 0 | 0 |
+| brin | 211 | 52 |
+| brin_bloom | 1 | 0 |
+| brin_multi | 245 | 306 |
+| stats_import | 0 | 0 |
+| copy | 0 | 0 |
+| select_distinct | 142 | 107 |
+| create_index | 2140 | 2040 |
+| create_procedure | 360 | 11 |
+| insert | 215 | 120 |
+| insert_conflict | 521 | 521 |
+| create_operator | 4 | 0 |
+| replica_identity | 142 | 0 |
+
+These line counts track incomplete files. Only complete files with
+satisfied prerequisites count toward the total.
+
+## Conditional drops and catalog regressions (701)
+
 At a0888cd9, Squeal passed **125 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 701](../evidence/milestones/701-upstream-drops.json)
 adds drop_if_exists but loses create_operator and replica_identity.

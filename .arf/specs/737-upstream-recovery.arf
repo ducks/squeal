@@ -1,0 +1,15 @@
+what = "Measure recovery of catalog checks, operator creation and replica identity in the full upstream schedule."
+why = "The previous full run exposed two losses and a CHECK expression error after BRIN tests."
+how = "Compare every dependency-qualified pass and verify per-run artifacts on one clean revision."
+backup = "Document differences and unqualified raw matches separately."
+[context]
+id = "737-upstream-recovery"
+status = "complete"
+branch = "feat/upstream-recovery-737"
+depends_on = ["701-upstream-drops","734-check-function","735-dynamic-info"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/test/regress/sql/create_operator.sql","src/test/regress/sql/replica_identity.sql","src/test/regress/parallel_schedule"]
+acceptance = ["Check the previous losses individually and compare complete lists, links and hashes."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["evidence/milestones/737-upstream-recovery.json","docs/COMPATIBILITY-REPORTING.md"]
