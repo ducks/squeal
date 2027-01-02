@@ -2478,6 +2478,7 @@ pub(super) fn execute_from(
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut local_columns = BTreeSet::new();
+            let mut inherited_checks = BTreeSet::new();
             let mut generation = BTreeMap::new();
             let mut sequences = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
@@ -2537,6 +2538,13 @@ pub(super) fn execute_from(
                             &mut compression,
                             context.search_path,
                             notices,
+                        )?;
+                        inherited_checks = inheritance::definitions(
+                            catalog,
+                            &parents,
+                            &local_columns,
+                            &mut checks,
+                            &mut copied_defaults,
                         )?;
                         (name, definitions, checks, None, parents, tablespace)
                     }
@@ -3030,6 +3038,13 @@ pub(super) fn execute_from(
             catalog.refresh_constraints(&name)?;
             let created = catalog.tables.get_mut(&name).expect("created table");
             if !created.parents.is_empty() {
+                for label in inherited_checks {
+                    created
+                        .constraint_oids
+                        .get_mut(&label)
+                        .expect("inherited CHECK identity")
+                        .local = false;
+                }
                 for (&i, n) in created.not_null_names.iter().flatten() {
                     created
                         .constraint_oids
