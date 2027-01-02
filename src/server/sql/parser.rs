@@ -686,6 +686,7 @@ pub struct CheckDefinition {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub base_modifiers: Vec<(String, i32)>,
     pub compression: Vec<(String, String)>,
     pub copied_storage: Vec<(String, StorageStrategy)>,
     pub tuple_bound: Option<TupleBound>,
@@ -1823,6 +1824,40 @@ impl Parser<'_> {
             format!("type \"{name}\" does not exist"),
         ))
     }
+    fn numeric_modifier(&mut self) -> Result<Type> {
+        let mut modifiers = Vec::new();
+        loop {
+            let negative = self.eat("-");
+            if !negative {
+                self.eat("+");
+            }
+            let token = self
+                .tokens
+                .get(self.cursor)
+                .cloned()
+                .ok_or_else(|| self.fail("expected numeric type modifier"))?;
+            let TokenKind::Number(value) = token.kind else {
+                return Err(self.fail("expected numeric type modifier"));
+            };
+            self.cursor += 1;
+            let signed = format!("{}{value}", if negative { "-" } else { "" });
+            modifiers.push(
+                signed
+                    .parse::<i32>()
+                    .map_err(|_| self.fail("numeric type modifier must be a signed integer"))?,
+            );
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        let (precision, scale) = match modifiers.as_slice() {
+            [precision] => (*precision, 0),
+            [precision, scale] => (*precision, *scale),
+            _ => return Err(SqlError::new("22023", "invalid NUMERIC type modifier")),
+        };
+        super::numeric::modifier(precision, scale)
+    }
     fn scalar_datatype(&mut self) -> Result<Type> {
         let type_position = self
             .tokens
@@ -1936,38 +1971,7 @@ impl Parser<'_> {
             ));
         }
         if ty == Type::Numeric && self.eat("(") {
-            let mut modifiers = Vec::new();
-            loop {
-                let negative = self.eat("-");
-                if !negative {
-                    self.eat("+");
-                }
-                let token = self
-                    .tokens
-                    .get(self.cursor)
-                    .cloned()
-                    .ok_or_else(|| self.fail("expected numeric type modifier"))?;
-                let TokenKind::Number(value) = token.kind else {
-                    return Err(self.fail("expected numeric type modifier"));
-                };
-                self.cursor += 1;
-                let signed = format!("{}{value}", if negative { "-" } else { "" });
-                modifiers.push(
-                    signed
-                        .parse::<i32>()
-                        .map_err(|_| self.fail("numeric type modifier must be a signed integer"))?,
-                );
-                if !self.eat(",") {
-                    break;
-                }
-            }
-            self.expect(")")?;
-            let (precision, scale) = match modifiers.as_slice() {
-                [precision] => (*precision, 0),
-                [precision, scale] => (*precision, *scale),
-                _ => return Err(SqlError::new("22023", "invalid NUMERIC type modifier")),
-            };
-            return super::numeric::modifier(precision, scale);
+            return self.numeric_modifier();
         }
         if matches!(
             ty,
@@ -9324,6 +9328,7 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                let position = self.tokens.get(self.cursor).map_or(1, |t| t.position);
                 let ty = if let Some(ty) = serial {
                     options.serial.push((
                         column.clone(),
@@ -9345,6 +9350,19 @@ impl Parser<'_> {
                 } else {
                     ty
                 };
+                if matches!(ty, Type::Base(_))
+                    && self.is("(")
+                    && self.enums.is_some_and(|r| {
+                        matches!(r.base.layout(ty), Ok(super::base::Layout::Widget))
+                    })
+                {
+                    self.expect("(")?;
+                    let modifier = self
+                        .numeric_modifier()
+                        .map_err(|e| e.at(position))?
+                        .typmod();
+                    options.base_modifiers.push((column.clone(), modifier));
+                }
                 if self.eat("compression") {
                     options
                         .compression
