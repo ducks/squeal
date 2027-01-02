@@ -1,0 +1,15 @@
+what = "Support sparse lo_put and offset lo_get."
+why = "Writing at a distant offset must preserve content without materializing intervening zero bytes."
+how = "Seek to bounded 64-bit offsets, write only affected pages and return zero-filled gaps."
+backup = "Reject negative lengths and oversized reads."
+[context]
+id = "1058-large-object-fragments"
+status = "complete"
+branch = "feat/large-object-fragments-1058"
+depends_on = ["1057-large-object-pages"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/backend/libpq/be-fsstubs.c"]
+acceptance = ["Compare cross-page updates and reads beyond four GiB, rollback, restart and errors.","Rerun unchanged upstream largeobject."]
+validation = ["python3 tests/large_object_fragments.py","make lint"]
+evidence = ["docs/LARGE-OBJECT-FRAGMENTS.md"]

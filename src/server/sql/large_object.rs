@@ -163,6 +163,7 @@ pub(crate) enum Operation {
     Creat,
     FromBytes,
     Get,
+    Put,
     Unlink,
 }
 impl Operation {
@@ -172,6 +173,7 @@ impl Operation {
             "lo_creat" => Self::Creat,
             "lo_from_bytea" => Self::FromBytes,
             "lo_get" => Self::Get,
+            "lo_put" => Self::Put,
             "lo_unlink" => Self::Unlink,
             _ => return None,
         })
@@ -187,7 +189,9 @@ impl Operation {
             Self::Create => (&[Oid], Oid),
             Self::Creat => (&[Int4], Oid),
             Self::FromBytes => (&[Oid, Bytea], Oid),
+            Self::Get if args.len() == 3 => (&[Oid, Type::Int8, Int4], Bytea),
             Self::Get => (&[Oid], Bytea),
+            Self::Put => (&[Oid, Type::Int8, Bytea], Type::Void),
             Self::Unlink => (&[Oid], Int4),
         };
         let invalid = || {
@@ -207,7 +211,9 @@ impl Operation {
                     && arg.ty != Type::Unknown
                     && !matches!(
                         (arg.ty, ty),
-                        (Type::Int2 | Int4 | Type::Int8, Oid) | (Type::Int2, Int4)
+                        (Type::Int2 | Int4 | Type::Int8, Oid)
+                            | (Type::Int2, Int4)
+                            | (Type::Int2 | Int4, Type::Int8)
                     )
                 {
                     return Err(invalid());
@@ -247,7 +253,32 @@ impl Operation {
                 };
                 objects.create(id, actor, bytes)?
             }
-            Self::Get => return Ok(Value::Bytes(objects.get(id, actor)?.read(0, u64::MAX)?)),
+            Self::Get => {
+                let (start, n) = match args {
+                    [_, Value::Integer(start), Value::Integer(n)] => (
+                        *start,
+                        u64::try_from(*n).map_err(|_| {
+                            SqlError::new("22023", "requested length cannot be negative")
+                        })?,
+                    ),
+                    _ => (0, u64::MAX),
+                };
+                return Ok(Value::Bytes(objects.get(id, actor)?.read(seek(start)?, n)?));
+            }
+            Self::Put => {
+                let [_, Value::Integer(start), Value::Bytes(data)] = args else {
+                    return Err(SqlError::new("XX000", "invalid large object write"));
+                };
+                objects.get(id, actor)?;
+                Arc::make_mut(&mut objects.objects)
+                    .get_mut(&id)
+                    .unwrap()
+                    .write(seek(*start)?, data)?;
+                if objects.size() > MAX_BYTES {
+                    return Err(limit());
+                }
+                Value::Text(String::new())
+            }
             Self::Unlink => {
                 objects.get(id, actor)?;
                 Arc::make_mut(&mut objects.objects).remove(&id);
@@ -260,4 +291,14 @@ impl Operation {
         }
         Ok(result)
     }
+}
+
+fn seek(offset: i64) -> Result<u64> {
+    if offset < 0 || offset as u64 > MAX_SIZE {
+        return Err(SqlError::new(
+            "22023",
+            format!("invalid large object seek target: {offset}"),
+        ));
+    }
+    Ok(offset as u64)
 }
