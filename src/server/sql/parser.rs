@@ -598,6 +598,7 @@ impl RoutineKind {
 
 #[derive(Clone, Debug)]
 pub enum Statement {
+    InsertCte(Box<Statement>, Vec<String>, Box<Select>),
     Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
@@ -4151,14 +4152,54 @@ impl Parser<'_> {
             if !names.insert(name.clone()) {
                 return Err(SqlError::new("42712", "duplicate WITH query name"));
             }
+            let mut labels = Vec::new();
             if sources.is_empty() && self.eat("(") {
-                let mut labels = vec![self.identifier()?];
-                while self.eat(",") {
+                loop {
                     labels.push(self.identifier()?);
+                    if !self.eat(",") {
+                        break;
+                    }
                 }
                 self.expect(")")?;
-                self.expect("as")?;
-                self.expect("(")?;
+            }
+            self.expect("as")?;
+            self.expect("(")?;
+            if sources.is_empty() && self.is("insert") {
+                let write = self.statement()?;
+                let returning = match &write {
+                    Statement::Insert(_, _, _, r, ..) | Statement::InsertSelect(_, _, _, r, _) => r,
+                    _ => return Err(SqlError::new("0A000", "expected INSERT in WITH query")),
+                };
+                if returning.is_empty() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        format!(r#"WITH query "{name}" does not have a RETURNING clause"#),
+                    ));
+                }
+                self.expect(")")?;
+                self.expect("select")?;
+                let mut outer = self.select()?;
+                let invalid =
+                    || SqlError::new("0A000", "expected one direct SELECT from the INSERT result");
+                let [Source::Table(table, alias)] = outer.sources.as_mut_slice() else {
+                    return Err(invalid());
+                };
+                if table.schema.is_some()
+                    || table.name != name
+                    || !outer.memberships.is_empty()
+                    || !outer.unions.is_empty()
+                    || outer.exists_keys.is_some()
+                {
+                    return Err(invalid());
+                }
+                outer.sources[0] = Source::Working(alias.take().unwrap_or(name));
+                return Ok(Statement::InsertCte(
+                    Box::new(write),
+                    labels,
+                    Box::new(outer),
+                ));
+            }
+            if !labels.is_empty() {
                 self.expect("values")?;
                 let values = self.values_query(false)?;
                 self.expect(")")?;
@@ -4167,8 +4208,6 @@ impl Parser<'_> {
                 Self::expand_values_cte(&mut outer, name, labels, values)?;
                 return Ok(Statement::Select(outer));
             }
-            self.expect("as")?;
-            self.expect("(")?;
             self.expect("select")?;
             let query = self.nested_select()?;
             self.expect(")")?;
@@ -9815,6 +9854,10 @@ pub(super) fn validate_enum_references(
     match statement {
         Statement::UnresolvedDrop(_) => Ok(()),
         Statement::ConditionalDrop(inner, _) => validate_enum_references(inner, enums),
+        Statement::InsertCte(write, _, outer) => {
+            validate_enum_references(write, enums)?;
+            validate_select_enum_references(outer, enums)
+        }
         Statement::LockRows(select)
         | Statement::CreateAs(_, _, select, ..)
         | Statement::InsertSelect(_, _, select, _, _) => {

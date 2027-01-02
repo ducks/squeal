@@ -2903,6 +2903,10 @@ pub(super) fn execute_from(
                 context,
             )
         }
+        Statement::InsertCte(..) => Err(SqlError::new(
+            "0A000",
+            "INSERT WITH requires session execution",
+        )),
         Statement::InsertSelect(name, columns, select, returning, conflict) => {
             prepare_insert_select(name, columns, *select, catalog, context, conflict)?
                 .with_returning(&returning)?
