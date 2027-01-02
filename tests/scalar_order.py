@@ -23,8 +23,12 @@ def observe(port, restart=False):
             check("INSERT INTO objects VALUES (4,'(4,4),(4,5),(5,4)'),"
                   "(8,'(8,8),(8,9),(9,8)'),(1,'(1,1),(1,2),(2,1)')")
             check("CREATE INDEX object_regions ON objects USING gist(v)")
-        check("SELECT point(x,x), (SELECT v FROM objects ORDER BY v <-> point(x,x) LIMIT 1) "
-              "FROM generate_series(1,9,2) x")
+        check("SET enable_seqscan=off")
+        check("SET enable_bitmapscan=off")
+        sql = ("SELECT point(x,x), (SELECT v FROM objects ORDER BY v <-> point(x,x) LIMIT 1) "
+               "FROM generate_series(1,9,2) x")
+        check("EXPLAIN (COSTS OFF) "+sql)
+        check(sql)
         check("SELECT x, (SELECT id FROM objects o ORDER BY v <-> point(x.x,x.x) LIMIT 1) "
               "FROM generate_series(1,9,2) x")
         check("SELECT id, (SELECT id FROM objects ORDER BY id LIMIT 1) FROM generate_series(3,5) id")

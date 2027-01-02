@@ -2,6 +2,23 @@ use super::distance_queue::Queue;
 use super::*;
 use crate::sql::float8::Float8;
 
+impl Definition {
+    pub(in crate::sql::engine) fn scan_distance(
+        &self,
+        table: &Table,
+        target: &Value,
+        emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        Probe {
+            index: self,
+            key: target,
+            op: "<->",
+            distance: Some(target),
+        }
+        .key_scan(table, false, emit)
+    }
+}
+
 impl Probe<'_> {
     pub(in crate::sql::engine) fn can_cover(
         &self,

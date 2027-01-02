@@ -1,0 +1,15 @@
+what = "Rescan GiST distance plans for outer point coordinates."
+why = "A generated series can feed a different nearest-neighbor target into a scalar subplan on every iteration."
+how = "Plan eligible typed point parameters against a spatial key, evaluate the target at scan time, and describe the series and index scans."
+backup = "Retain general evaluation when a parameterized distance key cannot be proven safe or a matching index is absent."
+[context]
+id = "789-dependent-distance"
+status = "complete"
+branch = "feat/dependent-distance-789"
+depends_on = ["787-gist-regions","788-scalar-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeSubplan.c","src/backend/executor/nodeIndexscan.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare scalar subquery plans over generated coordinates.","Check exact nearest regions under changing targets and repeated scans."]
+validation = ["python3 tests/scalar_order.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DEPENDENT-DISTANCE.md"]
