@@ -1,0 +1,15 @@
+what = "Compute partitioned running sums of grouped counts."
+why = "Grouped set outputs can also be window partition and peer keys."
+how = "Bind partition and order columns to grouped outputs, sort peers together and accumulate numeric count sums per partition."
+backup = "Reject unprojected keys and unsupported frames."
+[context]
+id = "1025-partitioned-window-sum"
+status = "complete"
+branch = "feat/partitioned-window-sum-1025"
+depends_on = ["1024-cube-groups"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/executor/nodeWindowAgg.c"]
+acceptance = ["Compare per-partition running totals, peer ties and set-valued group keys.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/partitioned_window_sum.py","make lint"]
+evidence = ["docs/PARTITIONED-WINDOW-SUM.md"]

@@ -388,6 +388,12 @@ pub(super) fn bind_targets(
             | ExprKind::Cast(arg, ..)
             | ExprKind::UnaryPlus(arg)
             | ExprKind::UnaryMinus(arg) => visit(arg, depth + 1, bind),
+            ExprKind::Call(name, args) if name == "\0sum_counts" => {
+                for key in &mut args[1..] {
+                    visit(key, depth + 1, bind)?;
+                }
+                Ok(())
+            }
             ExprKind::Call(name, args) if bind::int4_operator(name).is_some() => {
                 for arg in args {
                     visit(arg, depth + 1, bind)?;

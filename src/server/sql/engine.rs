@@ -4661,6 +4661,7 @@ fn prepare_select_arm<'a>(
     let mut aggregates = Vec::new();
     let mut window = None;
     let mut unordered = Vec::new();
+    let mut partitioned_sum = None;
     let mut window_arithmetic = false;
     let mut projections: Vec<Bound> = Vec::new();
     let mut positions = Vec::new();
@@ -4694,6 +4695,36 @@ fn prepare_select_arm<'a>(
                     }
                 };
                 projections.push(value);
+            }
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if name == "\0sum_counts" => {
+                if partitioned_sum.is_some() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "multiple partitioned sums are unsupported",
+                    ));
+                }
+                let super::parser::ExprKind::Call(_, inner) = &args[0].kind else {
+                    unreachable!()
+                };
+                let total = aggregate::bind_aggregate(
+                    &inner[0],
+                    &columns,
+                    &aliases,
+                    binding,
+                    &mut aggregates,
+                )?
+                .ok_or_else(|| SqlError::new("0A000", "unsupported window aggregate"))?;
+                let mut total = bind::coerce(total, Type::Numeric)?;
+                total.label = alias.unwrap_or_else(|| "sum".into());
+                let key = |expr: &Expr| bind::bind_with_aliases(expr, &columns, &aliases, binding);
+                partitioned_sum = Some((projections.len(), key(&args[1])?, key(&args[2])?));
+                projections.push(total);
             }
             Item::Lag(input, alias, _, order) => {
                 window = Some(order);
@@ -5085,7 +5116,26 @@ fn prepare_select_arm<'a>(
             "lag with grouping, views or UNION is unsupported",
         ));
     }
-    let window = if unordered.is_empty() {
+    let window = if let Some((slot, partition, sort)) = partitioned_sum {
+        if window.is_some()
+            || window_arithmetic
+            || !unordered.is_empty()
+            || group_by.is_empty()
+            || cube
+            || union_arm
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported partitioned sum context",
+            ));
+        }
+        Some(window::Plan::partitioned(
+            slot,
+            &projections,
+            &partition,
+            &sort,
+        )?)
+    } else if unordered.is_empty() {
         window
             .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
             .transpose()?
@@ -5589,7 +5639,7 @@ impl PreparedSelect<'_> {
             }
         }
         if let Some(window) = window {
-            window.apply(&mut results, order);
+            window.apply(&mut results, order)?;
         }
         if let Some(plan) = &unique {
             plan.finish(&mut results);

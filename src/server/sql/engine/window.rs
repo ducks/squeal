@@ -56,12 +56,39 @@ pub(super) struct Plan {
 }
 
 enum Key {
+    Partition(usize, usize),
     Unordered(Vec<(usize, bool)>),
     Output(usize),
     Source(usize),
 }
 
 impl Plan {
+    pub(super) fn partitioned(
+        destination: usize,
+        output: &[Bound],
+        partition: &Bound,
+        sort: &Bound,
+    ) -> Result<Self> {
+        let index = |key: &Bound| -> Result<usize> {
+            let missing =
+                || SqlError::new("0A000", "partitioned sum requires projected column keys");
+            let Kind::Column(slot) = key.kind else {
+                return Err(missing());
+            };
+            output
+                .iter()
+                .position(|e| matches!(e.kind,Kind::Column(i) if i==slot))
+                .ok_or_else(missing)
+        };
+        Ok(Self {
+            key: Key::Partition(index(partition)?, index(sort)?),
+            lag: false,
+            rank: false,
+            destination,
+            descending: false,
+            nulls_first: false,
+        })
+    }
     pub(super) fn unordered(destinations: Vec<(usize, bool)>) -> Self {
         Self {
             destination: destinations[0].0,
@@ -130,13 +157,13 @@ impl Plan {
     pub(super) fn hidden_key(&self) -> Option<usize> {
         match self.key {
             Key::Source(i) => Some(i),
-            Key::Output(_) | Key::Unordered(_) => None,
+            Key::Output(_) | Key::Unordered(_) | Key::Partition(..) => None,
         }
     }
 
     fn value<'a>(&self, row: &'a materialized_select::Row) -> &'a Value {
         match self.key {
-            Key::Unordered(_) => unreachable!(),
+            Key::Unordered(_) | Key::Partition(..) => unreachable!(),
             Key::Output(i) => &row.0[i],
             Key::Source(_) => row.1.last().expect("retained window key"),
         }
@@ -147,7 +174,36 @@ impl Plan {
         &self,
         rows: &mut [materialized_select::Row],
         order: &[(order::Key, bool)],
-    ) {
+    ) -> Result<()> {
+        if let Key::Partition(partition, sort) = self.key {
+            rows.sort_by(|a, b| {
+                order::compare(&a.0[partition], &b.0[partition])
+                    .then_with(|| order::compare(&a.0[sort], &b.0[sort]))
+            });
+            for group in rows.chunk_by_mut(|a, b| a.0[partition] == b.0[partition]) {
+                let mut total = crate::sql::numeric::input("0")?;
+                for peers in group.chunk_by_mut(|a, b| a.0[sort] == b.0[sort]) {
+                    for row in peers.iter() {
+                        let Value::Numeric(value) = &row.0[self.destination] else {
+                            return Err(SqlError::new(
+                                "42804",
+                                "window count requires numeric values",
+                            ));
+                        };
+                        total = total.combine(value.clone(), false)?;
+                    }
+                    for (row, keys, _) in peers {
+                        row[self.destination] = Value::Numeric(total.clone());
+                        for ((key, _), value) in order.iter().zip(keys) {
+                            if matches!(key,order::Key::Output(i) if *i==self.destination) {
+                                *value = row[self.destination].clone();
+                            }
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
         if let Key::Unordered(destinations) = &self.key {
             let count = rows.len() as i64;
             for &(slot, lag) in destinations {
@@ -165,7 +221,7 @@ impl Plan {
                     }
                 }
             }
-            return;
+            return Ok(());
         }
         rows.sort_by(|a, b| {
             let (a, b) = (self.value(a), self.value(b));
@@ -202,5 +258,6 @@ impl Plan {
                 }
             }
         }
+        Ok(())
     }
 }
