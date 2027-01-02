@@ -1,0 +1,15 @@
+what = "Expose index identities while a temporary view borrows a persistent table."
+why = "Views over indexed tables fail catalog validation because the index names lack identities."
+how = "Borrow and release all related identities with the table."
+backup = "Reject conflicting names explicitly."
+[context]
+id = "943-view-input-indexes"
+status = "complete"
+branch = "feat/view-input-indexes-943"
+depends_on = ["851-temp-view-inputs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql"]
+acceptance = ["Check indexed temporary view inputs and replay after create_index."]
+validation = ["python3 tests/temp_view_inputs.py","make lint"]
+evidence = ["docs/VIEW-INPUT-INDEXES.md"]
