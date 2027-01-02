@@ -18,7 +18,7 @@ bash /tmp/sqlimit909.sh target/debug/squeal
 make lint
 ```
 
-All 13 comparisons matched per WAL layout. All 32 suites, lint, test_setup, int8 and focused limit passed. Focused tsrf differed by 174 lines.
+The original 13 comparisons per WAL layout inadvertently repeated group key coverage. Slice 1031 replaces them with direct unary operator comparisons. All 32 suites, lint, test_setup, int8 and focused limit passed. Focused tsrf differed by 174 lines.
 
 ## Limits
 
