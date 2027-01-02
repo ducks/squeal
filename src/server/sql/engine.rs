@@ -2047,6 +2047,12 @@ pub(super) fn execute_from(
         }
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
+            if catalog.relation_identity(&name)?.kind != relation_identity::RelationKind::Table {
+                return Err(SqlError::new(
+                    "42809",
+                    format!(r#""{}" is not a table or materialized view"#, name.name),
+                ));
+            }
             let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
             if !concurrent {
                 for i in 0..table.unique_indexes.len() {
