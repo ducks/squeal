@@ -281,6 +281,51 @@ impl Session {
         use Statement::*;
         let mut sources = Sources::default();
         match statement {
+            Administration(
+                parser::Administration::CreateDomain(name, super::super::Type::Text, ..)
+                | parser::Administration::DropDomain(name, _),
+                _,
+            ) if name.schema.as_deref() == Some("pg_temp") => {
+                name.schema = None;
+                return Ok(true);
+            }
+            Select(query)
+                if query.sources.is_empty()
+                    && query.memberships.is_empty()
+                    && query.unions.is_empty()
+                    && query.items.len() == 1 =>
+            {
+                if let parser::Item::Expr(expr, _) = &mut query.items[0] {
+                    let local = self.local_catalog().map(Catalog::enum_types);
+                    match &mut expr.kind {
+                        parser::ExprKind::Cast(_, super::super::Type::Domain(domain), ..)
+                            if local.is_some_and(|r| {
+                                r.domain(domain.oid() as u32) == Some(*domain)
+                            }) =>
+                        {
+                            return Ok(true);
+                        }
+                        parser::ExprKind::RoutineCall(name, args)
+                            if name.schema.as_deref() == Some("pg_temp") =>
+                        {
+                            if args.len() == 1
+                                && let Some(domain) = local.and_then(|r| {
+                                    r.resolve(None, &name.name).and_then(|id| r.domain(id))
+                                })
+                            {
+                                expr.kind = parser::ExprKind::Cast(
+                                    Box::new(args.remove(0)),
+                                    super::super::Type::Domain(domain),
+                                    None,
+                                    Some(name.name.clone()),
+                                );
+                            }
+                            return Ok(true);
+                        }
+                        _ => {}
+                    }
+                }
+            }
             CreateFunction(name, body, _) if name.schema.as_deref() == Some("pg_temp") => {
                 if !body
                     .sql
@@ -302,16 +347,6 @@ impl Session {
                 {
                     return Err(unsupported());
                 }
-                return Ok(true);
-            }
-            Select(query)
-                if query.sources.is_empty()
-                    && query.memberships.is_empty()
-                    && query.unions.is_empty()
-                    && matches!(query.items.as_slice(), [parser::Item::Expr(parser::Expr {
-                    kind: parser::ExprKind::RoutineCall(name, _), ..
-                }, _)] if name.schema.as_deref() == Some("pg_temp")) =>
-            {
                 return Ok(true);
             }
             Create(name, _, _, options) => {
@@ -694,6 +729,7 @@ impl Session {
             statement,
             Statement::Create(..)
                 | Statement::CreateFunction(..)
+                | Statement::Administration(parser::Administration::CreateDomain(..), _)
                 | Statement::CreateSequence(..)
                 | Statement::ReindexTable(..)
                 | Statement::ReindexScope(..)
