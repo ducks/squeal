@@ -3015,6 +3015,15 @@ impl Parser<'_> {
         loop {
             if self.eat("[") {
                 let index = self.expr(0)?;
+                if self.eat(":") {
+                    let end = self.expr(0)?;
+                    self.expect("]")?;
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Call("\0array_slice".into(), vec![left, index, end]),
+                    };
+                    continue;
+                }
                 self.expect("]")?;
                 left = Expr {
                     position,
