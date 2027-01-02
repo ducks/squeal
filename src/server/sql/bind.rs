@@ -553,7 +553,10 @@ pub fn coerce_mode_with_context(
             kind: Kind::Row(fields),
         });
     }
-    if matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)) {
+    if (matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)))
+        && !matches!(expr.ty, Type::Domain(super::domains::Domain::UserBase(..)))
+        && !matches!(target, Type::Domain(super::domains::Domain::UserBase(..)))
+    {
         return super::base::coerce(expr, target, explicit, context);
     }
     if explicit

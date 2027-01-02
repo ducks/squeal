@@ -213,6 +213,17 @@ fn append_user_layout(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32
             let mut meta = match registry.domain(oid).expect("registered domain").base() {
                 Type::Enum(_) => ENUM,
                 Type::Composite(_) => builtin(2249),
+                Type::Base(id) => {
+                    let def = registry.base.types[&id]
+                        .as_ref()
+                        .expect("validated domain base");
+                    Layout(
+                        false,
+                        b'i',
+                        def.storage.unwrap_or(b'p'),
+                        [0, def.output, 0, 0, 0, 0, 0],
+                    )
+                }
                 ty => builtin(ty.oid() as u32),
             };
             meta.3[2] = 2598; // domain_recv

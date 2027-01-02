@@ -1,0 +1,15 @@
+what = "Create domains over user-defined text and varchar types."
+why = "Domain storage and output follow the active custom base type across ALTER TYPE and restart."
+how = "Keep the user base OID on domain descriptors and consult current metadata during catalog projection and casts."
+backup = "Exclude unsupported base layouts and domain constraints."
+[context]
+id = "1350-base-domains"
+status = "complete"
+branch = "feat/base-domains-1350"
+depends_on = ["1082-base-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql","src/test/regress/expected/create_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_type.out."]
+validation = ["python3 tests/base_domains.py","make lint"]
+evidence = ["docs/BASE-DOMAINS.md"]
