@@ -124,6 +124,7 @@ impl Definition {
         table: &Table,
         predicate: Option<String>,
         fillfactor: Option<u8>,
+        sort_kb: u32,
     ) -> Result<Self> {
         let &[column] = columns else {
             return Err(SqlError::new("0A000", "expected one hash key"));
@@ -166,16 +167,19 @@ impl Definition {
             postings: Arc::default(),
             validated: OnceLock::new(),
         }
-        .rebuild(table)
+        .build_postings(table, sort_kb)
     }
 
-    pub(in crate::sql::engine) fn rebuild(mut self, table: &Table) -> Result<Self> {
+    pub(in crate::sql::engine) fn rebuild(self, table: &Table) -> Result<Self> {
+        self.build_postings(table, 0)
+    }
+    pub(super) fn build_postings(mut self, table: &Table, sort_kb: u32) -> Result<Self> {
         self.pending.clear();
         self.check_column(table)?;
         self.buckets.take();
         let mut budget = MAX_BYTES;
         self.validated.take();
-        self.postings = Arc::new(extract(&self, &table.rows, 0, &mut budget)?);
+        self.postings = Arc::new(extract(&self, &table.rows, 0, &mut budget, sort_kb)?);
         Ok(self)
     }
 
