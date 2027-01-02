@@ -1,0 +1,15 @@
+what = "Preserve set-returning targets in INSERT SELECT without FROM."
+why = "A target that expands rows must enter the SELECT projection planner."
+how = "Keep direct generate_series and unnest targets out of scalar INSERT lowering."
+backup = "Other source-free scalar selects retain their existing assignment path."
+[context]
+id = "972-insert-set-targets"
+status = "complete"
+branch = "feat/insert-set-targets-972"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/analyze.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Preserve set-returning targets in INSERT SELECT without FROM.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/insert_set_targets.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INSERT-SET-TARGETS.md"]
