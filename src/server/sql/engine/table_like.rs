@@ -200,16 +200,46 @@ pub(super) fn extras(
         if std::mem::take(&mut clause.indexes)
             && let Some(table) = descriptor.table
         {
-            if !table.unique_indexes.is_empty()
-                || !table.ordered_indexes.is_empty()
-                || !table.gist_indexes.is_empty()
+            if !table.gist_indexes.is_empty()
                 || !table.brin_indexes.is_empty()
                 || !table.gin_indexes.is_empty()
             {
                 return Err(SqlError::new(
                     "0A000",
-                    "LIKE INCLUDING INDEXES supports primary keys only",
+                    "LIKE INCLUDING INDEXES supports B-tree indexes only",
                 ));
+            }
+            for idx in &table.unique_indexes {
+                if idx.invalid || idx.nulls_not_distinct && idx.constraint.is_some() {
+                    return Err(SqlError::new("0A000", "unsupported LIKE index options"));
+                }
+                if let Some(kind) = idx.constraint {
+                    let names = |slots: &[usize]| {
+                        slots
+                            .iter()
+                            .map(|&i| table.columns[i].name.clone())
+                            .collect()
+                    };
+                    steps.push(Statement::AddKey(
+                        target.clone(),
+                        Box::new(crate::sql::parser::TableKey {
+                            name: None,
+                            primary: false,
+                            exclusion: kind == table_key::Kind::Exclusion,
+                            deferrable: table.deferrable(&idx.name),
+                            columns: names(&idx.columns),
+                            include: names(&idx.include),
+                            using_index: None,
+                            drop_constraint: None,
+                            position: None,
+                        }),
+                    ));
+                } else {
+                    steps.push(copy_index(catalog, &idx.name, target, path)?);
+                }
+            }
+            for idx in &table.ordered_indexes {
+                steps.push(copy_index(catalog, &idx.name, target, path)?);
             }
             if let Some(pk) = &table.primary_key {
                 if pk.deferred {
@@ -259,4 +289,36 @@ pub(super) fn extras(
         }
     }
     Ok(steps)
+}
+
+// Rebind expressions and predicates against the final physical column layout.
+// Only accept one catalog-generated CREATE INDEX with known index identity.
+fn copy_index(
+    catalog: &Catalog,
+    name: &str,
+    target: &RelationName,
+    path: SearchPath,
+) -> Result<Statement> {
+    let oid = catalog.relation_oids[name];
+    let definitions = catalog.index_definitions();
+    let definition = definitions
+        .entries
+        .get(&oid)
+        .ok_or_else(|| limit("missing LIKE index definition"))?;
+    let Statement::CreateIndex(Some(original), _, columns, kind, false, false) =
+        crate::sql::parser::parse_with_path(&definition.sql, Some(catalog.enum_types()), path)?
+    else {
+        return Err(SqlError::new("0A000", "unsupported LIKE index definition"));
+    };
+    if original != name {
+        return Err(limit("mismatched LIKE index definition"));
+    }
+    Ok(Statement::CreateIndex(
+        None,
+        target.clone(),
+        columns,
+        kind,
+        false,
+        false,
+    ))
 }

@@ -1,0 +1,15 @@
+what = "Rebuild LIKE B-tree indexes and unique constraints."
+why = "LIKE INCLUDING INDEXES must preserve partial and expression keys on the target."
+how = "Map unique constraints by column name and rebind canonical index definitions with fresh identifiers."
+backup = "Reject invalid or unsupported index kinds."
+[context]
+id = "1106-like-btree"
+status = "complete"
+branch = "feat/like-btree-1106"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Rebuild LIKE B-tree indexes and unique constraints.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/like_btree.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/LIKE-BTREE.md"]
