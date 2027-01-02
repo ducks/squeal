@@ -292,7 +292,8 @@ fn simple(expr: &Bound) -> bool {
         Kind::Cast(arg, _)
             if (expr.ty.is_numeric() && arg.ty.is_numeric())
                 || (expr.ty.base_type() == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
-                    && arg.ty.base_type() == expr.ty.base_type()) =>
+                    && (arg.ty.base_type() == expr.ty.base_type()
+                        || arg.ty.string_cast_type() == Type::Text)) =>
         {
             simple(arg)
         }
@@ -305,6 +306,8 @@ fn simple(expr: &Bound) -> bool {
             if matches!(
                 op.as_str(),
                 "<->"
+                    | "~~"
+                    | "~~*"
                     | "~"
                     | "~="
                     | "~<~"

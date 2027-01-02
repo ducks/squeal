@@ -192,7 +192,7 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
         target
     };
     if target.base_type() == Type::Scalar(Kind::Bpchar)
-        && source.base_type() == Type::Scalar(Kind::Bpchar)
+        && (source.base_type() == Type::Scalar(Kind::Bpchar) || matches!(source, Type::Collated(_)))
     {
         return Ok(());
     }

@@ -585,7 +585,13 @@ impl Definition {
             }
             if self.order.as_ref().is_some_and(|order| {
                 order[position].class.is_some()
-                    && (order[position].lower || !matches!(key.ty, Type::Text | Type::Varchar(_)))
+                    && (order[position].lower
+                        || !matches!(
+                            key.ty,
+                            Type::Text
+                                | Type::Varchar(_)
+                                | Type::Collated(crate::sql::collation::Locale::C)
+                        ))
             }) {
                 return Err(limit("invalid btree text class"));
             }
@@ -601,6 +607,7 @@ impl Definition {
                         | Type::Float8
                         | Type::Bool
                         | Type::Text
+                        | Type::Collated(crate::sql::collation::Locale::C)
                         | Type::Name
                         | Type::Varchar(_)
                         | INTERVAL
