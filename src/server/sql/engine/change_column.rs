@@ -76,6 +76,16 @@ pub(super) fn execute(
         .hint("Do not specify the ONLY keyword."));
     }
     let mut staged = catalog.clone();
+    if target.is_none()
+        && let Some(t) = catalog.tables.get(&name.name)
+        && let Some(&id) = catalog.relation_oids.get(&name.name)
+        && let Some(i) = t.columns.iter().position(|c| c.name == column)
+    {
+        let key = t.physical_slot(i);
+        staged
+            .statistics
+            .retain(|_, s| s.table != id || !s.keys.contains(&key));
+    }
     let children = if tree {
         catalog.descendants(&name.name)
     } else {
@@ -145,6 +155,7 @@ fn rewrite(
             )
         })?;
     let oid = catalog.relation_oids[key];
+    let bool_text = matches!(target, Some((Type::Text, None))) && table.columns[i].ty == Type::Bool;
     if table.constraint_oids.len()
         != table
             .unique_indexes
@@ -164,10 +175,18 @@ fn rewrite(
                     .column(oid, (table.physical_slot(i) + 1) as i16),
                 Value::Null
             ))
-        || table
-            .unique_indexes
-            .iter()
-            .any(|idx| !idx.matches_key(&idx.columns))
+        || table.unique_indexes.iter().any(|idx| {
+            if bool_text {
+                idx.columns.contains(&i)
+                    || idx.include.contains(&i)
+                    || idx
+                        .concat_keys
+                        .as_deref()
+                        .is_some_and(|keys| keys.iter().any(|(_, right, _)| *right == i))
+            } else {
+                !idx.matches_key(&idx.columns)
+            }
+        })
         || !table.defaults.is_empty()
         || (!tree && !table.parents.is_empty())
         || !table.triggers.is_empty()
@@ -200,7 +219,32 @@ fn rewrite(
             (source, ty),
             (Type::Int2, Type::Int4 | Type::Int8) | (Type::Int4, Type::Int8)
         );
-        if using.is_some() || !widening {
+        if bool_text {
+            if !t.rules.is_empty()
+                || !t.gist_indexes.is_empty()
+                || !t.checks.is_empty()
+                || !t.foreign_keys.is_empty()
+                || catalog.statistics.values().any(|s| s.table == oid)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "cannot convert Boolean column with dependent objects",
+                ));
+            }
+            t.rows = t
+                .rows
+                .iter()
+                .cloned()
+                .map(|mut row| {
+                    if let Value::Bool(value) = row[i] {
+                        row[i] = Value::Text(value.to_string());
+                    }
+                    row
+                })
+                .collect::<Vec<_>>()
+                .into();
+            staged.column_catalogs = Default::default();
+        } else if using.is_some() || !widening {
             if !t.rows.is_empty() || t.index_names().next().is_some() || !t.rules.is_empty() {
                 return Err(SqlError::new(
                     "0A000",

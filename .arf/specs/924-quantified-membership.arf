@@ -1,0 +1,15 @@
+what = "Support SELECT membership with quantified comparisons."
+why = "Equality ANY and inequality ALL share IN and NOT IN semantics, including unknown results."
+how = "Route matching operators through the membership subquery planner."
+backup = "Keep ordering comparisons explicitly unsupported."
+[context]
+id = "924-quantified-membership"
+status = "complete"
+branch = "feat/quantified-membership-924"
+depends_on = ["923-empty-project-set"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/parser/parse_expr.c"]
+acceptance = ["Compare matches, nulls, empty sets and aggregation.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/quantified_membership.py","make lint"]
+evidence = ["docs/QUANTIFIED-MEMBERSHIP.md"]

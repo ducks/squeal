@@ -10,6 +10,7 @@ pub(super) struct Plan {
     pub(super) args: Vec<Bound>,
     pub(super) input_filter: Option<Bound>,
     width: usize,
+    pub(super) after_group: bool,
     pub(super) target_widths: Vec<usize>,
     setof: bool,
     pub(super) lateral: bool,
@@ -318,6 +319,7 @@ pub(super) fn plan<'a>(
             dynamic,
             values,
             input_filter: None,
+            after_group: false,
             target_widths: Vec::new(),
             width,
             setof,
@@ -350,6 +352,7 @@ pub(super) fn element(ty: Type) -> Result<Type> {
 pub(super) fn targets<'a>(
     targets: Vec<Vec<Bound>>,
     input_filter: Option<Bound>,
+    after_group: bool,
 ) -> Result<SourcePlan<'a>> {
     let mut columns = Vec::new();
     let mut args = Vec::new();
@@ -378,6 +381,7 @@ pub(super) fn targets<'a>(
             values: None,
             width: target_widths.len(),
             target_widths,
+            after_group,
             args,
             lateral: true,
             setof: false,

@@ -66,7 +66,8 @@ def qualify():
                     conversations.append(events)
                 assert normalized(conversations[0]) == normalized(conversations[1]), (sql, conversations)
                 report['prepared'] += 1
-            assert error_code(query(clients[1], 'SELECT 1 = ANY(SELECT 1)')) == '0A000'
+            compare('SELECT 1 = ANY(SELECT 1)')
+            assert error_code(query(clients[1], 'SELECT 1 > ANY(SELECT 1)')) == '0A000'
             compare('SELECT 1')
         finally:
             for c in clients: c.close()

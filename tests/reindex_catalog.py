@@ -32,12 +32,21 @@ def observe(port, restart=False):
             assert len(value) == 1, (index, value)
             return value[0][0]
 
+        def storage():
+            data = rows(query(client, "SELECT relname, relfilenode FROM pg_class "
+                                      "WHERE relname IN ('sample','other_sample','sample_idx','other_idx')"))
+            assert len(data) == 4 and all(value for _, value in data), data
+            return dict(data)
+
         for mode in ["", "CONCURRENTLY"]:
+            old_storage = storage()
             before = [identity(i) for i in ("sample_idx", "other_idx")]
             check(f"REINDEX SCHEMA {mode} maintenance")
             after = [identity(i) for i in ("sample_idx", "other_idx")]
             assert (before[0] != after[0]) == bool(mode), (before, after)
             assert before[1] == after[1]
+            current = storage()
+            assert {k for k in old_storage if old_storage[k] != current[k]} == {"sample_idx"}, (old_storage,current)
             check("SELECT * FROM maintenance.sample ORDER BY k")
         if not restart:
             check("CREATE ROLE observer NOLOGIN")

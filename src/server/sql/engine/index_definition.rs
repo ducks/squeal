@@ -113,6 +113,24 @@ pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
     let child = |e: &Expr| render(e, pretty);
     Some(match &expr.kind {
         ExprKind::Column(None, name) => quote(name),
+        ExprKind::Call(name, args) if name == "\0collate_c" && args.len() == 1 => {
+            let arg = child(&args[0])?;
+            if pretty {
+                format!("{arg} COLLATE \"C\"")
+            } else {
+                format!("({arg} COLLATE \"C\")")
+            }
+        }
+        ExprKind::Cast(inner, Type::Text, ..)
+            if matches!(inner.kind, ExprKind::Literal(Value::Integer(_), Type::Int4)) =>
+        {
+            let arg = child(inner)?;
+            if pretty {
+                format!("{arg}::text")
+            } else {
+                format!("({arg})::text")
+            }
+        }
         ExprKind::Call(name, args) if name == "cardinality" => {
             format!("cardinality({})", render_list(args, pretty)?)
         }
@@ -208,6 +226,24 @@ impl Catalog {
                     let ExprKind::Binary(op, left, right) = &mut expr.kind else {
                         return None;
                     };
+                    if let ExprKind::Call(name, args) = &mut right.kind
+                        && name == "\0collate_c"
+                    {
+                        if let [arg] = args.as_mut_slice()
+                            && let ExprKind::Cast(inner, Type::Text, ..) = &arg.kind
+                            && let ExprKind::Column(None, col) = &inner.kind
+                            && table
+                                .columns
+                                .iter()
+                                .any(|c| c.name == *col && c.ty == Type::Text)
+                        {
+                            *arg = inner.as_ref().clone();
+                        }
+                        return Some((
+                            format!("{head} WHERE {}", render(&expr, false)?),
+                            format!("{head} WHERE {}", render(&expr, true)?),
+                        ));
+                    }
                     let ExprKind::Column(None, key) = &left.kind else {
                         return None;
                     };
@@ -337,6 +373,16 @@ impl Catalog {
                                 crate::sql::parser::NumericKey::Constant(n) => {
                                     format!("({n})").into()
                                 }
+                                crate::sql::parser::NumericKey::TextC => IndexKey {
+                                    sql: format!("(({})::text)", column(c)),
+                                    pretty: Some(format!("({}::text)", column(c))),
+                                },
+                                crate::sql::parser::NumericKey::Divide(n) => format!(
+                                    "(({} / {}))",
+                                    integer_literal(i64::from(*n)),
+                                    column(c)
+                                )
+                                .into(),
                                 crate::sql::parser::NumericKey::Abs => {
                                     format!("abs({})", column(c)).into()
                                 }
@@ -412,10 +458,11 @@ impl Catalog {
                     keys.into_iter()
                         .enumerate()
                         .map(|(pos, mut k)| {
-                            if idx
-                                .c_collation
-                                .as_deref()
-                                .is_some_and(|keys| keys.contains(&pos))
+                            if idx.casts_text_c(pos)
+                                || idx
+                                    .c_collation
+                                    .as_deref()
+                                    .is_some_and(|keys| keys.contains(&pos))
                             {
                                 k.sql.push_str(" COLLATE \"C\"");
                             } else if idx
@@ -480,7 +527,7 @@ impl Catalog {
                 add(&idx.name, "btree", false, keys, columns, suffix);
             }
             for idx in &table.gist_indexes {
-                let mut key = column(idx.column);
+                let mut key = idx.signature_key(0, column(idx.column));
                 if !idx.partitioned && table.columns[idx.column].ty == Type::Inet {
                     key.push_str(" inet_ops");
                 }
@@ -489,7 +536,7 @@ impl Catalog {
                     let pretty = Some(format!("int4range({key}, {key} + {offset})"));
                     (sql.clone(), IndexKey { sql, pretty })
                 } else {
-                    (column(idx.column), key.into())
+                    (idx.signature_key(0, column(idx.column)), key.into())
                 };
                 let mut columns = vec![description];
                 let mut keys = vec![first];
@@ -502,9 +549,10 @@ impl Catalog {
                     keys.insert(0, sql.clone());
                     columns.insert(0, sql.into());
                 }
-                for &j in &idx.additional {
-                    keys.push(column(j));
-                    columns.push(column(j).into());
+                for (position, &j) in idx.additional.iter().enumerate() {
+                    let key = idx.signature_key(position + 1, column(j));
+                    keys.push(key.clone());
+                    columns.push(key.into());
                 }
                 if let Some(j) = idx.overlap {
                     keys.push(column(j));

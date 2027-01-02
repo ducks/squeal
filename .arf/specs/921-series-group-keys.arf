@@ -1,0 +1,15 @@
+what = "Group by generated values."
+why = "Expansions referenced as grouping keys run before aggregate transitions."
+how = "Bind grouping expressions alongside targets, then collect grouped keys before validating aggregates."
+backup = "Keep mixed pre-group and post-group expansion unsupported."
+[context]
+id = "921-series-group-keys"
+status = "complete"
+branch = "feat/series-group-keys-921"
+depends_on = ["920-integer-function-targets"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Match named, positional, hidden and repeated grouping keys.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/series_group_keys.py","make lint"]
+evidence = ["docs/SERIES-GROUP-KEYS.md"]

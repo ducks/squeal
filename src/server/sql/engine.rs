@@ -1,6 +1,7 @@
 mod alter_default;
 mod alter_not_null;
 mod attribute_stats;
+mod bitmap_count_join;
 mod brin;
 #[cfg(test)]
 mod capacity_tests;
@@ -10,6 +11,7 @@ pub(super) mod catalog_links;
 mod catalog_tests;
 mod change_column;
 mod checks;
+mod cluster;
 mod column_catalogs;
 mod command_ids;
 mod comments;
@@ -40,6 +42,7 @@ mod lateral_values;
 mod mutation;
 mod ordered_product;
 mod ordered_sum;
+mod parameter_or;
 mod predicate;
 mod project_set;
 pub(super) mod replica;
@@ -81,6 +84,7 @@ pub(super) mod hash_partition;
 #[cfg(test)]
 mod hstore_tests;
 mod index;
+mod index_effects;
 mod index_predicate;
 mod inheritance;
 mod materialized;
@@ -115,6 +119,7 @@ pub(crate) use delta::CatalogDelta;
 mod aggregate;
 #[cfg(test)]
 mod join_tests;
+mod multivariate;
 mod namespaces;
 mod not_null;
 mod privileges;
@@ -140,7 +145,7 @@ mod tablespaces;
 mod temporary;
 #[cfg(test)]
 mod timestamptz_tests;
-mod triggers;
+pub(super) mod triggers;
 mod typed;
 mod union;
 #[cfg(test)]
@@ -206,6 +211,8 @@ pub struct Catalog {
     relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     index_nodes: BTreeMap<u32, u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    statistics: BTreeMap<u32, multivariate::Entry>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -273,6 +280,7 @@ impl Default for Catalog {
             unpopulated: BTreeSet::new(),
             relation_estimates: Default::default(),
             index_nodes: Default::default(),
+            statistics: Default::default(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
@@ -335,6 +343,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
             #[serde(default)]
             index_nodes: BTreeMap<u32, u32>,
+            #[serde(default)]
+            statistics: BTreeMap<u32, multivariate::Entry>,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -400,6 +410,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             unpopulated: stored.unpopulated,
             relation_estimates: stored.relation_estimates,
             index_nodes: stored.index_nodes,
+            statistics: stored.statistics,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
@@ -551,7 +562,7 @@ pub(super) fn collect_query_sources<'a>(
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
             }
-            Source::Function(name, _)
+            Source::PartitionOrdinal(name, ..) | Source::Function(name, _)
                 if matches!(
                     name.as_str(),
                     "pg_partition_ancestors" | "pg_partition_tree"
@@ -561,6 +572,7 @@ pub(super) fn collect_query_sources<'a>(
                 names.insert(&partition_lookup::INHERITS);
             }
             Source::TableFunction(..)
+            | Source::PartitionOrdinal(..)
             | Source::Function(..)
             | Source::Series(..)
             | Source::Subscripts(..) => {}
@@ -1301,6 +1313,7 @@ impl Catalog {
         self.validate_relation_state()?;
         self.validate_estimates()?;
         self.validate_index_nodes()?;
+        self.validate_statistics()?;
         let _ = self.default_ids()?;
         if bytes > MAX_CATALOG_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -1734,6 +1747,7 @@ pub(super) fn execute_from(
             | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
             | Statement::NullConstraint(..)
+            | Statement::ClusterMark(..)
             | Statement::ReplicaIdentity(..)
             | Statement::ColumnStorage(..)
             | Statement::AlterNotNull(..)
@@ -1837,6 +1851,7 @@ pub(super) fn execute_from(
             triggers::drop_trigger(catalog, name, relation, context.search_path)?;
             Ok(Output::command("DROP TRIGGER"))
         }
+        Statement::Statistics(name, def) => catalog.statistics_ddl(name, def.map(|d| *d), context),
         Statement::CreateHashClass(name, input, function, strategy) => {
             catalog.create_hash_class(name, input, function, strategy, context.search_path)?;
             Ok(Output::command("CREATE OPERATOR CLASS"))
@@ -2006,7 +2021,9 @@ pub(super) fn execute_from(
             }
         }
         Statement::GinOptions(name, options) => catalog.alter_gin(name, options, context),
-        Statement::HashMaintenance(name, None) => catalog.reindex_index(name, false, context),
+        Statement::HashMaintenance(name, None) => {
+            catalog.reindex_index(name, false, context, notices)
+        }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
@@ -2053,7 +2070,7 @@ pub(super) fn execute_from(
             "0A000",
             "scope-wide reindex requires a session",
         )),
-        Statement::ReindexIndex(name) => catalog.reindex_index(name, true, context),
+        Statement::ReindexIndex(name) => catalog.reindex_index(name, true, context, notices),
         Statement::ReindexTable(name, concurrent, verbose) => {
             catalog.reindex_table(name, concurrent, verbose, context, notices)
         }
@@ -2094,6 +2111,11 @@ pub(super) fn execute_from(
                         .remove(&catalog.relation_oids[index]);
                 }
                 table.estimated_rows = Some(table.rows.len());
+                if analyze {
+                    for stats in catalog.statistics.values_mut().filter(|s| s.table == oid) {
+                        stats.analyze(table, context)?;
+                    }
+                }
                 if analyze && !table.rows.is_empty() {
                     let mut counts = vec![0; table.columns.len()];
                     for row in table.rows.iter() {
@@ -2103,6 +2125,10 @@ pub(super) fn execute_from(
                     }
                     table.attribute_stats.retain(|s| s.inherited);
                     table.null_counts = Some((table.rows.len(), counts));
+                    for mut index in std::mem::take(&mut table.unique_indexes) {
+                        index.analyze(table)?;
+                        table.unique_indexes.push(index);
+                    }
                     for mut index in std::mem::take(&mut table.ordered_indexes) {
                         index.analyze(table, context.maintenance())?;
                         table.ordered_indexes.push(index);
@@ -2261,6 +2287,16 @@ pub(super) fn execute_from(
                 && !catalog.partitioned(&table.name)
             {
                 index::create_one(catalog, name, table, columns, kind, context, true)
+            } else if matches!(&kind, crate::sql::parser::IndexKind::Ordinary{expressions,..} if !expressions.is_empty())
+            {
+                let key = catalog.index_name(&table, name.as_deref(), &columns, &kind)?;
+                let mut staged = catalog.clone();
+                let result = index::create(&mut staged, name, table, columns, kind, context);
+                if result.is_ok() {
+                    index_effects::run(&mut staged, &key, false, context, notices)?;
+                    *catalog = staged;
+                }
+                result
             } else {
                 index::create(catalog, name, table, columns, kind, context)
             };
@@ -2286,6 +2322,7 @@ pub(super) fn execute_from(
         Statement::NullConstraint(name, label, column) => {
             alter_not_null::validate(catalog, name, label, column, context.search_path)
         }
+        Statement::ClusterMark(name, index) => cluster::alter(catalog, name, index),
         Statement::ReplicaIdentity(name, identity) => replica::alter(catalog, name, identity),
         Statement::AlterNotNull(name, column, set, only) => {
             alter_not_null::execute(catalog, name, column, set, only, context.search_path)
@@ -3423,6 +3460,28 @@ fn bind_source_columns<'a>(
             "0A000",
             "generate_subscripts requires an ARRAY projection",
         )),
+        Source::PartitionOrdinal(name, args, alias, labels) => {
+            add_qualifier(qualifiers, &alias)?;
+            let mut plan = partition_lookup::plan(name, args, catalog, context)?;
+            plan.columns.push(Column {
+                qualifier: None,
+                name: "ordinality".into(),
+                ty: Type::Int8,
+            });
+            if labels.len() > plan.columns.len() {
+                return Err(SqlError::new(
+                    "42P10",
+                    "too many partition function column aliases",
+                ));
+            }
+            for col in &mut plan.columns {
+                col.qualifier = Some(alias.clone())
+            }
+            for (col, label) in plan.columns.iter_mut().zip(labels) {
+                col.name = label
+            }
+            Ok(plan)
+        }
         Source::Function(name, args)
             if matches!(
                 name.as_str(),
@@ -3988,12 +4047,20 @@ fn source_rows(
             "XX000",
             "libnuma initialization failed or NUMA is not supported on this platform",
         )),
-        SourceKind::PartitionLookup(arg, classes, parents, tree) => partition_lookup::rows(
-            bind::evaluate(arg, &[], parameters, context)?,
-            classes,
-            parents,
-            *tree,
-        ),
+        SourceKind::PartitionLookup(arg, classes, parents, tree) => {
+            let mut rows = partition_lookup::rows(
+                bind::evaluate(arg, &[], parameters, context)?,
+                classes,
+                parents,
+                *tree,
+            )?;
+            if plan.columns.len() == if *tree { 5 } else { 2 } {
+                for (i, row) in rows.iter_mut().enumerate() {
+                    row.push(Value::Integer((i + 1) as i64))
+                }
+            }
+            Ok(rows)
+        }
         SourceKind::LateralValues(_) => {
             Err(SqlError::new("0A000", "unsupported lateral VALUES source"))
         }
@@ -4158,6 +4225,7 @@ pub(super) struct PreparedSelect<'a> {
     plans: Vec<SourcePlan<'a>>,
     filter: Option<Bound>,
     aggregates: Vec<aggregate::Plan>,
+    cube: bool,
     group_by: Vec<Bound>,
     having: Option<Bound>,
     projections: Vec<Bound>,
@@ -4557,6 +4625,38 @@ fn prepare_select_arm<'a>(
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
         ..binding
     };
+    if plans.is_empty()
+        && select.filter.is_none()
+        && select
+            .items
+            .iter()
+            .any(|i| matches!(i,Item::Expr(e,_) if project_set::nested(e)))
+    {
+        let lower = project_set::bind_targets(
+            true,
+            &mut [],
+            &mut select.items,
+            &mut [],
+            &mut columns,
+            &aliases,
+            binding,
+        )?;
+        plans.push(table_function::targets(lower, None, false)?);
+    }
+    let cube = grouping::extract_cube(&mut select.group_by)?;
+    let expansions = project_set::bind_targets(
+        false,
+        &mut select.group_by,
+        &mut select.items,
+        &mut select.order,
+        &mut columns,
+        &aliases,
+        binding,
+    )?;
+    let binding = BindingContext {
+        visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
+        ..binding
+    };
     let bind_filter = || {
         select
             .filter
@@ -4573,8 +4673,9 @@ fn prepare_select_arm<'a>(
     };
     let mut aggregates = Vec::new();
     let mut window = None;
+    let mut unordered = Vec::new();
+    let mut partitioned_sum = None;
     let mut window_arithmetic = false;
-    let mut expansions = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
     let mut positions = Vec::new();
     for item in select.items {
@@ -4583,6 +4684,61 @@ fn prepare_select_arm<'a>(
             _ => None,
         };
         match item {
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if matches!(name.as_str(), "\0lag_plain" | "\0count_plain") => {
+                let lag = name == "\0lag_plain";
+                unordered.push((projections.len(), lag));
+                let value = if lag {
+                    let value = bind::bind_with_aliases(&args[0], &columns, &aliases, binding)?;
+                    Bound {
+                        ty: value.ty,
+                        kind: Kind::Lag(Box::new(value)),
+                        label: alias.unwrap_or_else(|| "lag".into()),
+                    }
+                } else {
+                    Bound {
+                        ty: Type::Int8,
+                        kind: Kind::RowNumber,
+                        label: alias.unwrap_or_else(|| "count".into()),
+                    }
+                };
+                projections.push(value);
+            }
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if name == "\0sum_counts" => {
+                if partitioned_sum.is_some() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "multiple partitioned sums are unsupported",
+                    ));
+                }
+                let super::parser::ExprKind::Call(_, inner) = &args[0].kind else {
+                    unreachable!()
+                };
+                let total = aggregate::bind_aggregate(
+                    &inner[0],
+                    &columns,
+                    &aliases,
+                    binding,
+                    &mut aggregates,
+                )?
+                .ok_or_else(|| SqlError::new("0A000", "unsupported window aggregate"))?;
+                let mut total = bind::coerce(total, Type::Numeric)?;
+                total.label = alias.unwrap_or_else(|| "sum".into());
+                let key = |expr: &Expr| bind::bind_with_aliases(expr, &columns, &aliases, binding);
+                partitioned_sum = Some((projections.len(), key(&args[1])?, key(&args[2])?));
+                projections.push(total);
+            }
             Item::Lag(input, alias, _, order) => {
                 window = Some(order);
                 let value = bind::bind_with_aliases(&input, &columns, &aliases, binding)?;
@@ -4707,39 +4863,6 @@ fn prepare_select_arm<'a>(
                     bound.label = alias;
                 }
                 projections.push(bound);
-            }
-            Item::Expr(
-                Expr {
-                    kind: super::parser::ExprKind::Call(name, args),
-                    ..
-                },
-                alias,
-            ) if name == "unnest" && args.len() == 1 => {
-                let arg = bind::bind_with_aliases(&args[0], &columns, &aliases, binding)?;
-                projections.push(Bound {
-                    kind: Kind::Column(columns.len() + expansions.len()),
-                    ty: table_function::element(arg.ty)?,
-                    label: alias.unwrap_or(name),
-                });
-                expansions.push(vec![arg]);
-            }
-            Item::Expr(
-                Expr {
-                    kind: super::parser::ExprKind::Call(name, args),
-                    ..
-                },
-                alias,
-            ) if name == "generate_series" => {
-                let plan = series::plan(name.clone(), args, &columns, binding)?;
-                let (SourceKind::Series(args) | SourceKind::LateralSeries(args)) = plan.kind else {
-                    unreachable!("series plan")
-                };
-                projections.push(Bound {
-                    kind: Kind::Column(columns.len() + expansions.len()),
-                    ty: plan.columns[0].ty,
-                    label: alias.unwrap_or(name),
-                });
-                expansions.push(args);
             }
             Item::Expr(expr, alias) => {
                 let mut bound = match aggregate::bind_aggregate(
@@ -4886,6 +5009,24 @@ fn prepare_select_arm<'a>(
         binding,
     )?;
     let mut group_by = grouping::bind(&select.group_by, &projections, &columns, &aliases, binding)?;
+    if cube {
+        let slots = group_by
+            .iter()
+            .filter_map(|e| {
+                if let Kind::Column(i) = e.kind {
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+            .collect::<BTreeSet<_>>();
+        if slots.len() != select.group_by.len() || !unordered.is_empty() || window.is_some() {
+            return Err(SqlError::new(
+                "0A000",
+                "CUBE requires distinct simple columns without windows",
+            ));
+        }
+    }
     let mut offset = select
         .offset
         .as_ref()
@@ -4897,15 +5038,16 @@ fn prepare_select_arm<'a>(
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases, binding))
         .transpose()?;
     if !expansions.is_empty() {
-        if columns.len() + expansions.len() > MAX_SOURCE_COLUMNS {
+        if columns.len() > MAX_SOURCE_COLUMNS {
             return Err(limit("unnest column limit exceeded"));
         }
+        let grouped = !aggregates.is_empty() || !group_by.is_empty() || having.is_some();
+        let slots = project_set::grouping_slots(&group_by, columns.len(), expansions.len());
+        let after_group = grouped && slots == 0;
         if plans.len() > 1
-            || !aggregates.is_empty()
-            || !group_by.is_empty()
-            || having.is_some()
+            || grouped && slots != 0 && slots != expansions.len()
+            || having.is_some() && aggregates.is_empty() && group_by.is_empty()
             || window.is_some()
-            || distinct_on.is_some()
             || projections
                 .iter()
                 .any(|e| matches!(e.kind, Kind::RowNumber | Kind::Lag(_) | Kind::Txid(..)))
@@ -4915,7 +5057,12 @@ fn prepare_select_arm<'a>(
                 "unsupported unnest projection context",
             ));
         }
-        plans.push(table_function::targets(expansions, filter.take())?);
+        let input_filter = if after_group { None } else { filter.take() };
+        plans.push(table_function::targets(
+            expansions,
+            input_filter,
+            after_group,
+        )?);
     }
     let parameter_count = parameter_types.len();
     let parameter_types = if let Some(context) = inference.filter(|_| !union_arm) {
@@ -4982,9 +5129,45 @@ fn prepare_select_arm<'a>(
             "lag with grouping, views or UNION is unsupported",
         ));
     }
-    let window = window
-        .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
-        .transpose()?;
+    let window = if let Some((slot, partition, sort)) = partitioned_sum {
+        if window.is_some()
+            || window_arithmetic
+            || !unordered.is_empty()
+            || group_by.is_empty()
+            || cube
+            || union_arm
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported partitioned sum context",
+            ));
+        }
+        Some(window::Plan::partitioned(
+            slot,
+            &projections,
+            &partition,
+            &sort,
+        )?)
+    } else if unordered.is_empty() {
+        window
+            .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
+            .transpose()?
+    } else {
+        if window.is_some()
+            || window_arithmetic
+            || !aggregates.is_empty()
+            || !group_by.is_empty()
+            || having.is_some()
+            || union_arm
+            || plans.iter().any(view_cursor::contains_view)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported unordered window context",
+            ));
+        }
+        Some(window::Plan::unordered(unordered))
+    };
     if parameter_types.len() != parameter_count
         && memberships.iter().any(|m| !m.outer_parameters.is_empty())
     {
@@ -5046,6 +5229,7 @@ fn prepare_select_arm<'a>(
         plans,
         filter,
         aggregates,
+        cube,
         group_by,
         having,
         projections,
@@ -5321,6 +5505,7 @@ impl PreparedSelect<'_> {
             plans,
             filter,
             aggregates,
+            cube,
             group_by,
             having,
             projections,
@@ -5356,6 +5541,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
+        let post_group = grouping::post_group(plans).is_some();
         let routine = distinct_routines::Plan::build(self, context);
         let parallel = parallel_distinct::Plan::build(self, context.scans);
         let plain = distinct_on::plain_order(self, context.scans);
@@ -5377,7 +5563,7 @@ impl PreparedSelect<'_> {
             .map(|_| std::collections::HashSet::new());
         let mut visit = |row: &[Value]| -> Result<bool> {
             if let Some(filter) = if grouped {
-                having.as_ref()
+                having.as_ref().filter(|_| !post_group)
             } else {
                 filter
                     .as_ref()
@@ -5466,7 +5652,7 @@ impl PreparedSelect<'_> {
             }
         }
         if let Some(window) = window {
-            window.apply(&mut results, order);
+            window.apply(&mut results, order)?;
         }
         if let Some(plan) = &unique {
             plan.finish(&mut results);
@@ -5501,7 +5687,11 @@ impl PreparedSelect<'_> {
                 }
                 std::cmp::Ordering::Equal
             };
-            super::order::sort(&mut results, order, projections, compare);
+            if *cube && !order.is_empty() {
+                super::order::partition_sort(&mut results, compare);
+            } else {
+                super::order::sort(&mut results, order, projections, compare);
+            }
         }
         if *distinct && physical.is_some() && groups.is_none() && !order.is_empty() {
             // The plan requires the sort keys to cover all distinct columns.

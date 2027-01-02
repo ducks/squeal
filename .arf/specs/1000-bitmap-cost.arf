@@ -1,0 +1,15 @@
+what = "Estimate heap work for ordinary bitmap unions."
+why = "Selective OR ranges on separate indexes can avoid full scans without forcing planner settings."
+how = "Count entries by B-tree endpoints and compare expected touched pages with sequential costs."
+backup = "Keep existing choices for unsupported probes, broad ranges and small relations."
+[context]
+id = "1000-bitmap-cost"
+status = "complete"
+branch = "feat/bitmap-cost-1000"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/bitmap_cost.py","make lint"]
+evidence = ["docs/BITMAP-COST.md"]

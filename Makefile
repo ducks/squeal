@@ -425,6 +425,24 @@ test-numeric-ranges:
 	python3 tests/explain_floating_casts.py
 	python3 tests/ordered_sum.py
 	python3 tests/explain_ordered_sum.py
+	python3 tests/partitioned_window_sum.py
+	python3 tests/cube_groups.py
+	python3 tests/window_set_output.py
+	python3 tests/unordered_windows.py
+	python3 tests/unnest_operators.py
+	python3 tests/constant_set_order.py
+	python3 tests/distinct_set_output.py
+	python3 tests/distinct_set_keys.py
+	python3 tests/quantified_membership.py
+	python3 tests/empty_project_set.py
+	python3 tests/post_group_series.py
+	python3 tests/series_group_keys.py
+	python3 tests/integer_function_targets.py
+	python3 tests/nested_series.py
+	python3 tests/series_expressions.py
+	python3 tests/series_contexts.py
+	python3 tests/explain_nested_series.py
+	python3 tests/explain_series_expressions.py
 	python3 tests/btree_analyze.py
 	python3 tests/scan_filter_order.py
 	python3 tests/values_subqueries.py
@@ -488,10 +506,20 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/trigger_description.py
+	python3 tests/index_ddl.py
+	python3 tests/index_effects.py
+	python3 tests/joint_bitmap.py
+	python3 tests/bitmap_cost.py
+	python3 tests/partition_ordinality.py
+	python3 tests/reindex_description.py
+	python3 tests/bitmap_input.py
+	python3 tests/parameter_or.py
 	python3 tests/oid_join.py
 	python3 tests/mixed_drop.py
 	python3 tests/temp_schema_reindex.py
 	python3 tests/reindex_messages.py
+	python3 tests/mcv_statistics.py
 	python3 tests/reindex_tree.py
 	python3 tests/index_depend.py
 	python3 tests/temp_reindex.py
@@ -543,7 +571,10 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/invalid_unique.py
 	python3 tests/absolute_integer_index.py
 	python3 tests/constant_predicate.py
+	python3 tests/collated_predicate.py
+	python3 tests/boolean_text_rewrite.py
 	python3 tests/reindex_catalog.py
+	python3 tests/cluster_marks.py
 	python3 tests/index_comments.py
 	python3 tests/name_predicates.py
 	python3 tests/drop_signatures.py
@@ -654,6 +685,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/aborted_subtransactions.py
 	python3 tests/login_events.py
 	python3 tests/bitmap_ops.py
+	python3 tests/bitmap_count_join.py
 	python3 tests/ordered_intersections.py
 	python3 tests/bitmap_array.py
 	python3 tests/security_labels.py
@@ -746,6 +778,11 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/index_expression_types.py
 	python3 tests/btree_dedup.py
 	python3 tests/concat_unique.py
+	python3 tests/insert_set_targets.py
+	python3 tests/unique_statistics.py
+	python3 tests/unique_analyze.py
+	python3 tests/division_index.py
+	python3 tests/collated_index.py
 	python3 tests/unique_order.py
 	python3 tests/boolean_prefix.py
 	python3 tests/timetz.py
@@ -862,6 +899,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/heap_options.py
 	python3 tests/plain_heap.py
 	python3 tests/toast_catalog.py
+	python3 tests/toast_indexes.py
 	python3 tests/external_storage.py
 	python3 tests/btree_options.py
 	python3 tests/catalog_options.py
@@ -891,6 +929,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/gist_regions.py
 	python3 tests/gist_nearest.py
 	python3 tests/gist_options.py
+	python3 tests/tsvector_gist.py
 	python3 tests/spatial_null.py
 	python3 tests/lateral_spatial.py
 	python3 tests/gist_multi.py

@@ -12,6 +12,30 @@ pub(super) struct Keys {
     requested: usize,
 }
 
+impl Keys {
+    // With no explicit ORDER BY PostgreSQL expands before selecting
+    // representatives. Otherwise only keys using the set force expansion.
+    pub(super) fn expanded(
+        &self,
+        order: &[(Key, bool)],
+        projections: &[Bound],
+        first: usize,
+    ) -> bool {
+        if self.requested == 0 {
+            return true;
+        }
+        let mut slots = BTreeSet::new();
+        for (key, _) in order {
+            let e = match key {
+                Key::Output(i) => &projections[*i],
+                Key::Expression(e) => e,
+            };
+            view_projection::columns_outside(e, &[], &mut slots);
+        }
+        slots.range(first..).next().is_some()
+    }
+}
+
 pub(super) fn bind(
     expressions: &[Expr],
     order: &mut Vec<(Key, bool)>,
@@ -374,12 +398,72 @@ impl<'a> Plan<'a> {
         self.limit && self.sort.len() == self.presorted
     }
 
+    fn deferred(&self) -> Option<&table_function::Plan> {
+        let (last, inputs) = self.query.plans.split_last()?;
+        let SourceKind::TableFunction(f) = &last.kind else {
+            return None;
+        };
+        let width = inputs.iter().map(|p| p.columns.len()).sum();
+        (!f.target_widths.is_empty()
+            && !self
+                .keys
+                .expanded(self.order, &self.query.projections, width))
+        .then_some(f)
+    }
+
+    fn scan_representatives(
+        &self,
+        f: &table_function::Plan,
+        parameters: &[Value],
+        context: EvaluationContext,
+        visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        let inputs = &self.query.plans[..self.query.plans.len() - 1];
+        let mut rows = Vec::new();
+        let mut bytes = 0;
+        let keys = (0..self.order.len())
+            .map(|i| expression(self.query, self.order, i))
+            .collect::<Vec<_>>();
+        if keys.iter().any(|key| bind::volatile(key))
+            || f.input_filter.as_ref().is_some_and(bind::volatile)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "volatile DISTINCT ON inputs with deferred sets are unsupported",
+            ));
+        }
+        view_execution::scan(inputs, None, parameters, context, &mut |row| {
+            if let Some(filter) = &f.input_filter {
+                if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
+                    return Ok(true);
+                }
+            }
+            let values = keys
+                .iter()
+                .map(|key| bind::evaluate(key, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            bytes = write::budget(bytes, row.iter().chain(&values).map(Value::bytes).sum())?;
+            if rows.len() >= MAX_ROWS {
+                return Err(limit("distinct input row limit exceeded"));
+            }
+            rows.push((values, row.to_vec()));
+            Ok(true)
+        })?;
+        order::partition_sort(&mut rows, |a, b| self.compare(&a.0, &b.0, 0..keys.len()));
+        rows.dedup_by(|a, b| a.0[..self.keys.width] == b.0[..self.keys.width]);
+        let inputs = rows.into_iter().map(|(_, input)| input).collect::<Vec<_>>();
+        f.visit(&inputs, None, parameters, context, &mut |row| visit(&row))
+    }
+
     pub(super) fn scan(
         &self,
         parameters: &[Value],
         context: EvaluationContext,
         visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
+        if let Some(f) = self.deferred() {
+            return self.scan_representatives(f, parameters, context, visit);
+        }
         if let Some(Source {
             table,
             index: Some(index),
@@ -476,10 +560,17 @@ impl<'a> Plan<'a> {
     }
 
     pub(super) fn finish(&self, rows: &mut Vec<materialized_select::Row>) {
+        if self.deferred().is_some() {
+            return;
+        }
         if self.presorted < self.sort.len() {
             let (prefix, rest) = self.sort.split_at(self.presorted);
             for run in rows.chunk_by_mut(|a, b| prefix.iter().all(|&i| a.1[i] == b.1[i])) {
-                run.sort_by(|a, b| self.compare(&a.1, &b.1, rest.iter().copied()));
+                if self.query.plans.last().is_some_and(|p| matches!(&p.kind,SourceKind::TableFunction(f) if !f.target_widths.is_empty())) {
+                    order::partition_sort(run,|a,b|self.compare(&a.1,&b.1,rest.iter().copied()));
+                }else{
+                    run.sort_by(|a, b| self.compare(&a.1, &b.1, rest.iter().copied()));
+                }
             }
         }
         if self.limit {

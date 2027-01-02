@@ -142,12 +142,25 @@ async fn snapshot_budget_counts_only_referenced_tables_and_checks_before_retenti
         .payload_bytes();
     session.sync().await.unwrap();
     session.query("CREATE TABLE t (n text)").await.unwrap();
+    let empty_table = session
+        .prepare_statement("SELECT * FROM t", &[])
+        .await
+        .unwrap();
+    let table_bytes = session
+        .bind_snapshot(&empty_table, 20000)
+        .await
+        .unwrap()
+        .unwrap()
+        .payload_bytes();
+    session.sync().await.unwrap();
+    let text = "x".repeat(10000);
+    let expected = table_bytes + size_of::<Vec<Value>>() + size_of::<Value>() + text.len();
     let insert = session
         .prepare_statement("INSERT INTO t VALUES ($1)", &[])
         .await
         .unwrap();
     session
-        .execute_prepared(&insert, &[Value::Text("x".repeat(10000))])
+        .execute_prepared(&insert, &[Value::Text(text)])
         .await
         .unwrap();
     session.sync().await.unwrap();
@@ -163,11 +176,11 @@ async fn snapshot_budget_counts_only_referenced_tables_and_checks_before_retenti
         .await
         .unwrap();
     let snapshot = session
-        .bind_snapshot(&select, 20000)
+        .bind_snapshot(&select, expected)
         .await
         .unwrap()
         .unwrap();
-    assert!(snapshot.payload_bytes() > 10000);
+    assert_eq!(snapshot.payload_bytes(), expected);
     let aliases = session
         .prepare_statement("SELECT a.n FROM t AS a, t AS b", &[])
         .await

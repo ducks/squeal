@@ -339,7 +339,7 @@ pub(super) fn outer_parameters(
             && !query
                 .sources
                 .iter()
-                .any(|s| matches!(s, Source::Series(..)))
+                .any(|s| matches!(s, Source::Series(..) | Source::PartitionOrdinal(..)))
         || !query.memberships.is_empty()
         || !query.unions.is_empty()
     {
@@ -350,6 +350,16 @@ pub(super) fn outer_parameters(
     for source in &query.sources {
         match source {
             Source::Derived(..) if nested_pages => continue,
+            Source::PartitionOrdinal(name, _, alias, labels) => {
+                let defaults: &[&str] = if name == "pg_partition_tree" {
+                    &["relid", "parentrelid", "isleaf", "level", "ordinality"]
+                } else {
+                    &["relid", "ordinality"]
+                };
+                names.extend(labels.iter().cloned());
+                names.extend(defaults.iter().skip(labels.len()).map(|s| s.to_string()));
+                qualifiers.insert(alias.clone());
+            }
             Source::Series(alias, _) => {
                 names.insert(alias.clone());
                 qualifiers.insert(alias.clone());
@@ -425,7 +435,7 @@ pub(super) fn outer_parameters(
         return Ok(probes);
     }
     for source in &mut query.sources {
-        if let Source::Series(_, args) = source {
+        if let Source::Series(_, args) | Source::PartitionOrdinal(_, args, ..) = source {
             for arg in args {
                 walk(arg, 0, &mut capture)?;
             }

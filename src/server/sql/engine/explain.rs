@@ -137,6 +137,9 @@ pub(super) fn plan(
     context: EvaluationContext,
     verbose: bool,
 ) -> Result<Output> {
+    if query.cube {
+        return Err(unsupported());
+    }
     if verbose {
         if let Some(plan) = ordered_sum::Plan::build(query, context.scans) {
             return plan.explain(query, context);
@@ -179,6 +182,12 @@ pub(super) fn plan(
         node(&mut lines, 0, "Result");
         detail(&mut lines, 0, "One-Time Filter", "false");
         return Ok(output(lines));
+    }
+    if let Some(plan) = bitmap_count_join::Plan::build(query, scans) {
+        return plan.explain(query);
+    }
+    if let Some(plan) = parameter_or::Plan::build(query, scans.indexscan) {
+        return Ok(plan.explain());
     }
     if let Some(plan) = tid_join::Plan::build(query, scans.hashjoin) {
         return plan.explain(query);

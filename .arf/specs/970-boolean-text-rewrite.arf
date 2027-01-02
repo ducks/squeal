@@ -1,0 +1,15 @@
+what = "Rewrite Boolean heap columns to text and validate unaffected unique keys."
+why = "Boolean output casts inside partial indexes preserve the comparison semantics and collation after conversion."
+how = "Stage row conversion and recompile predicates before publishing the new descriptor."
+backup = "Reject conversions involving changed keys, rule dependencies or unsupported casts."
+[context]
+id = "970-boolean-text-rewrite"
+status = "complete"
+branch = "feat/boolean-text-rewrite-970"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Rewrite Boolean heap columns to text and validate unaffected unique keys.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/boolean_text_rewrite.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BOOLEAN-TEXT-REWRITE.md"]

@@ -429,6 +429,7 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
+            Statistics(_, Some(def)) if self.is_temporary(&def.0) => return Err(unsupported()),
             CreateIndex(_, name, ..) => sources.table(self, name),
             AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
                 sources.table(self, name)
@@ -450,6 +451,7 @@ impl Session {
             | ChangeColumn(name, ..)
             | CommentRelation(name, ..)
             | NullConstraint(name, ..)
+            | ClusterMark(name, ..)
             | ReplicaIdentity(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)

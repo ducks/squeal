@@ -43,6 +43,7 @@ def observe(port):
         check("CREATE TABLE oid_test (oid oid, a int DEFAULT 1, b int DEFAULT 2)")
         check("CREATE VIEW oid_test_view AS SELECT a FROM oid_test")
         check("SELECT relname,relfilenode FROM pg_class WHERE relname IN ('pg_stats','oid_test_view') ORDER BY relname")
+        check("SELECT oid=relfilenode FROM pg_class WHERE relname='oid_test'")
         check("SELECT relname,relkind FROM pg_class WHERE relkind IN ('v','c','f','p','I') AND relfilenode<>0")
         check("SELECT indkey FROM pg_index WHERE indrelid='oid_test'::regclass")
         before = rows(query(client, DEFAULTS))
@@ -81,7 +82,7 @@ def main():
             with closing(NamedClient(db.port)) as c:
                 assert rows(query(c, DEFAULTS)) == saved
                 assert rows(query(c, KEYS)) == expected[-1][2]
-                assert rows(query(c, "SELECT relfilenode FROM pg_class WHERE relname='oid_test'")) == [[None]]
+                assert rows(query(c, "SELECT oid=relfilenode FROM pg_class WHERE relname='oid_test'")) == [['t']]
         finally:
             db.kill()
         print(len(expected), 'catalog observations covering 18 OID indexes, rollback and restart matched')

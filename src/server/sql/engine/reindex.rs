@@ -37,6 +37,7 @@ impl Catalog {
         name: RelationName,
         concurrent: bool,
         context: EvaluationContext,
+        notices: &mut Vec<SqlError>,
     ) -> Result<Output> {
         require_writable_with_path(&name, context.search_path, "relation")?;
         let targets = if self.partitioned_index(&name.name) {
@@ -46,10 +47,11 @@ impl Catalog {
         };
         for target in targets {
             context.check_timeout()?;
+            index_effects::run(self, &target.name, false, context, notices)?;
             if concurrent {
                 self.rebuild_single_index(&target, context)?
             } else {
-                gin_array::maintain(self, target, None, context)?;
+                gin_array::maintain(self, target, None, context.maintenance())?;
             }
         }
         Ok(Output::command("REINDEX"))
@@ -80,20 +82,15 @@ impl Catalog {
             context.check_timeout()?;
             let table = table_with_path(self, &target, context.search_path)?;
             let toast = table.options.as_ref().and_then(|o| o.toast_oid);
-            if table.index_names().next().is_none() && toast.is_none() {
-                let reason = if concurrent {
-                    "has no indexes that can be reindexed concurrently"
-                } else {
-                    "has no indexes to reindex"
-                };
-                notices.push(SqlError::new(
-                    "00000",
-                    format!(
-                        "table \"{}\" {reason}",
-                        crate::sql::relation::unqualified(&target.name)
-                    ),
-                ));
-            }
+            let empty = toast.is_none()
+                && table.index_names().all(|index| {
+                    concurrent
+                        && table
+                            .unique_indexes
+                            .iter()
+                            .any(|idx| idx.invalid && idx.name == index)
+                });
+            let label = crate::sql::relation::unqualified(&target.name).to_owned();
             if verbose {
                 for index in table.index_names() {
                     let mut info = SqlError::new(
@@ -107,7 +104,19 @@ impl Catalog {
                     notices.push(info);
                 }
             }
+            index_effects::run(self, &target.name, true, context, notices)?;
             self.reindex_heap(target, concurrent, context, notices)?;
+            if empty {
+                let reason = if concurrent {
+                    "has no indexes that can be reindexed concurrently"
+                } else {
+                    "has no indexes to reindex"
+                };
+                notices.push(SqlError::new(
+                    "00000",
+                    format!(r#"table "{label}" {reason}"#),
+                ));
+            }
         }
         Ok(Output::command("REINDEX"))
     }
@@ -171,6 +180,20 @@ impl Catalog {
             for index in table.index_names() {
                 self.rewrite_index_node(index)?;
             }
+        }
+        if let Some(options) = table
+            .options
+            .as_mut()
+            .filter(|opts| opts.toast_index.is_some())
+        {
+            if concurrent {
+                options.toast_index = Some(self.reserve_relation_oid()?);
+                options.toast_node = None;
+                self.column_catalogs = Default::default();
+            } else {
+                options.toast_node = Some(self.reserve_relation_oid()?);
+            }
+            self.class_catalog.take();
         }
         self.tables.insert(name.name, table);
         self.validate()?;

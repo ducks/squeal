@@ -1,0 +1,15 @@
+what = "Index an integer constant divided by a column in a unique B-tree."
+why = "Evaluation order matters because predicates can guard a zero denominator."
+how = "Add a checked integer division expression to the numeric key representation and expose it through catalog definitions."
+backup = "Reject unsupported expression types and keep zero-denominator failures atomic."
+[context]
+id = "964-integer-division-index"
+status = "complete"
+branch = "feat/integer-division-index-964"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/execIndexing.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Index an integer constant divided by a column in a unique B-tree.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/division_index.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INTEGER-DIVISION-INDEX.md"]

@@ -341,7 +341,7 @@ pub(super) fn create_one(
     let target = table(catalog, &relation)?;
     target.reject_virtual()?;
     let mut columns = columns;
-    let circle = if let IndexKind::Gist(n, _, Some(expr)) = &kind {
+    let circle = if let IndexKind::Gist(n, _, Some(expr), _) = &kind {
         if *n != 2 {
             return Err(SqlError::new(
                 "0A000",
@@ -461,12 +461,12 @@ pub(super) fn create_one(
                 } else {
                     None
                 },
-                if let IndexKind::Gist(keys, options, _) = kind {
-                    (keys - usize::from(circle.is_some()), options)
+                if let IndexKind::Gist(keys, options, _, lengths) = kind {
+                    (keys - usize::from(circle.is_some()), options, lengths)
                 } else if matches!(kind, IndexKind::InetGist) {
-                    (columns.len(), vec![])
+                    (columns.len(), vec![], Vec::new())
                 } else {
-                    (1, Vec::new())
+                    (1, Vec::new(), Vec::new())
                 },
             )?;
             idx.circle_radius = circle.map(|(_, r)| r);
@@ -594,6 +594,8 @@ pub(super) fn create_one(
                 concat_keys: (!concat_keys.is_empty()).then(|| concat_keys.into_boxed_slice()),
                 coalesce_keys: (!coalesce_keys.is_empty())
                     .then(|| coalesce_keys.into_boxed_slice()),
+                statistics: None,
+                attribute_stats: vec![],
                 numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
                 date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
@@ -741,7 +743,7 @@ pub(super) fn drop(
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
-    table.forget_replica_index(&name.name);
+    table.forget_index_marks(&name.name);
     table.gist_indexes.retain(|index| index.name != name.name);
     table.brin_indexes.retain(|index| index.name != name.name);
     table.gin_indexes.retain(|index| index.name != name.name);
@@ -832,6 +834,10 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) date_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) statistics: Option<std::collections::BTreeMap<usize, i16>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) attribute_stats: Vec<attribute_stats::Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) numeric_keys: Option<Box<[(usize, crate::sql::parser::NumericKey)]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) concat_keys: Option<Box<[(usize, usize, crate::sql::parser::ConcatForm)]>>,
@@ -867,6 +873,79 @@ pub(super) fn build_error(mut e: SqlError, name: &str) -> SqlError {
 }
 
 impl Definition {
+    fn numeric_type(&self, table: &Table, k: usize) -> Option<Type> {
+        use crate::sql::parser::NumericKey;
+        let (_, op) = self
+            .numeric_keys
+            .as_deref()?
+            .iter()
+            .find(|(pos, _)| *pos == k)?;
+        Some(match op {
+            NumericKey::TextC => Type::Text,
+            NumericKey::Abs => table.columns.get(*self.columns.get(k)?)?.ty,
+            _ => Type::Int4,
+        })
+    }
+
+    pub(super) fn analyze(&mut self, table: &Table) -> Result<()> {
+        let Some(keys) = &self.numeric_keys else {
+            return Ok(());
+        };
+        if self.invalid {
+            return Ok(());
+        }
+        let filter =
+            index_predicate::Predicate::compile(self.predicate.as_deref(), &table.columns)?;
+        for &(k, op) in keys.iter() {
+            if self.statistics.as_ref().and_then(|s| s.get(&k)) == Some(&0) {
+                continue;
+            }
+            let ty = self
+                .numeric_type(table, k)
+                .ok_or_else(|| limit("missing expression type"))?;
+            let mut values = BTreeSet::new();
+            let (mut total, mut nulls, mut bytes) = (0, 0, 0);
+            for row in &table.rows {
+                if !filter.matches(row)? {
+                    continue;
+                }
+                total += 1;
+                let value = op.evaluate(row.get(self.columns[k]).unwrap_or(&Value::Null))?;
+                if value == Value::Null {
+                    nulls += 1;
+                } else {
+                    if let Value::Text(text) = &value {
+                        bytes += text.len() + 4;
+                    }
+                    values.insert(value);
+                }
+            }
+            if total == 0 {
+                continue;
+            }
+            let width = if ty.size() > 0 {
+                ty.size() as usize
+            } else {
+                bytes.checked_div(total - nulls).unwrap_or(0)
+            };
+            self.attribute_stats
+                .retain(|s| s.column != k || s.inherited);
+            self.attribute_stats.push(attribute_stats::analyzed_key(
+                k,
+                total,
+                nulls,
+                width,
+                values.len(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn casts_text_c(&self, position: usize) -> bool {
+        self.numeric_keys
+            .as_deref()
+            .is_some_and(|keys| keys.contains(&(position, crate::sql::parser::NumericKey::TextC)))
+    }
     pub(super) fn constant_at(&self, position: usize) -> Option<i32> {
         self.numeric_keys
             .as_deref()?
@@ -940,6 +1019,12 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         self.name.len()
+            + self.statistics.as_ref().map_or(0, |s| 64 + s.len() * 32)
+            + self
+                .attribute_stats
+                .iter()
+                .map(attribute_stats::Entry::bytes)
+                .sum::<usize>()
             + self
                 .dedup
                 .as_deref()
@@ -1075,6 +1160,19 @@ impl Definition {
         if let Some(positions) = &self.md5_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Md5)?;
         }
+        if !attribute_stats::valid_entries(&self.attribute_stats, |k| self.numeric_type(table, k)) {
+            return Err(limit("invalid unique index expression statistics"));
+        }
+        if let Some(stats) = &self.statistics {
+            let attrs = self.attributes();
+            if stats.is_empty()
+                || stats.iter().any(|(&k, v)| {
+                    k >= self.columns.len() || attrs[k] != 0 || !(0..=10000).contains(v)
+                })
+            {
+                return Err(limit("invalid unique index statistics target"));
+            }
+        }
         for column in &self.columns {
             if *column == width {
                 continue;
@@ -1090,8 +1188,14 @@ impl Definition {
                 || self.concat_keys.is_some()
                 || self.numeric_keys.is_some())
                 && self.numeric_keys.as_ref().is_none_or(|keys| {
-                    keys.iter()
-                        .all(|(_, key)| matches!(key, crate::sql::parser::NumericKey::Abs))
+                    keys.iter().all(|(_, key)| {
+                        matches!(
+                            key,
+                            crate::sql::parser::NumericKey::Abs
+                                | crate::sql::parser::NumericKey::TextC
+                                | crate::sql::parser::NumericKey::Divide(_)
+                        )
+                    })
                 })
                 && self.date_keys.is_none()
                 && self.coalesce_keys.is_none()
@@ -1315,6 +1419,8 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             upper_keys: None,
             md5_keys: None,
             numeric_keys: None,
+            statistics: None,
+            attribute_stats: vec![],
             date_keys: None,
             concat_keys: None,
             coalesce_keys: None,
@@ -1408,6 +1514,8 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 upper_keys: None,
                 md5_keys: None,
                 numeric_keys: None,
+                statistics: None,
+                attribute_stats: vec![],
                 date_keys: None,
                 concat_keys: None,
                 coalesce_keys: None,

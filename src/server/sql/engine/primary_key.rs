@@ -111,7 +111,7 @@ pub(super) fn drop(
         .tables
         .get_mut(&name.name)
         .expect("resolved table")
-        .forget_replica_index(&constraint);
+        .forget_index_marks(&constraint);
     if let Some(oid) = proposed.relation_oids.remove(&constraint) {
         proposed.relation_comments.remove(&oid);
         proposed.relation_estimates.remove(&oid);
@@ -352,6 +352,35 @@ enum Nulls {
     Equal,
 }
 
+impl NumericKey {
+    pub(super) fn evaluate(self, value: &Value) -> Result<Value> {
+        let overflow = || SqlError::new("22003", "integer out of range");
+        match (self, value) {
+            (Self::Constant(n), _) => Ok(Value::Integer(n.into())),
+            (_, Value::Null) => Ok(Value::Null),
+            (Self::TextC, Value::Integer(n)) => Ok(Value::Text(n.to_string())),
+            (Self::Abs, Value::Float8(n)) => Ok(Value::Float8(crate::sql::float8::Float8::new(
+                n.get().abs(),
+            ))),
+            (op, Value::Integer(n)) => {
+                let n = i32::try_from(*n).map_err(|_| overflow())?;
+                let result = match op {
+                    Self::Divide(_) if n == 0 => {
+                        return Err(SqlError::new("22012", "division by zero"));
+                    }
+                    Self::Divide(numerator) => numerator.checked_div(n),
+                    Self::Add(delta) => n.checked_add(delta),
+                    Self::Abs => n.checked_abs(),
+                    _ => unreachable!(),
+                }
+                .ok_or_else(overflow)?;
+                Ok(Value::Integer(result.into()))
+            }
+            _ => Err(limit("invalid numeric key input")),
+        }
+    }
+}
+
 impl Keys {
     pub(super) fn primary(definition: &Definition, table: &Table) -> Result<Self> {
         let mut keys = Self::new(definition.columns.clone(), table.columns.len())?;
@@ -367,6 +396,14 @@ impl Keys {
                 Expression::Concat(right, form) => {
                     index_definition::concat_call(*form, table, *i, *right)
                 }
+                Expression::Numeric(NumericKey::TextC) => format!(
+                    "({}::text)",
+                    crate::sql::regclass::quote(&table.columns[*i].name)
+                ),
+                Expression::Numeric(NumericKey::Divide(n)) => format!(
+                    "({n} / {})",
+                    crate::sql::regclass::quote(&table.columns[*i].name)
+                ),
                 Expression::Numeric(NumericKey::Abs) => format!(
                     "abs({})",
                     crate::sql::regclass::quote(&table.columns[*i].name)
@@ -455,7 +492,12 @@ impl Keys {
                 .ty;
             match (expression, ty) {
                 (Expression::Numeric(NumericKey::Abs), Type::Float8 | Type::Int4)
-                | (Expression::Numeric(NumericKey::Add(_)), Type::Int4) => (),
+                | (
+                    Expression::Numeric(
+                        NumericKey::Add(_) | NumericKey::TextC | NumericKey::Divide(_),
+                    ),
+                    Type::Int4,
+                ) => {}
                 (Expression::Numeric(_), _) => {
                     return Err(SqlError::new(
                         "0A000",
@@ -535,25 +577,8 @@ impl Keys {
                 has_null = true;
             }
             let charge = match (expression, value) {
-                (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
-                    if i32::try_from(*n)
-                        .ok()
-                        .and_then(|v| v.checked_add(*delta))
-                        .is_none()
-                    {
-                        return Err(SqlError::new("22003", "integer out of range"));
-                    }
-                    value.bytes()
-                }
-                (Expression::Numeric(NumericKey::Abs), Value::Integer(n)) => {
-                    i32::try_from(*n)
-                        .ok()
-                        .and_then(i32::checked_abs)
-                        .ok_or_else(|| SqlError::new("22003", "integer out of range"))?;
-                    value.bytes()
-                }
-                (Expression::Numeric(NumericKey::Abs), Value::Float8(_))
-                | (Expression::Column, _)
+                (Expression::Numeric(op), value) => op.evaluate(value)?.bytes(),
+                (Expression::Column, _)
                 | (Expression::Coalesce(_), Value::Integer(_))
                 | (Expression::Date, Value::Timestamp(_))
                 | (_, Value::Null)
@@ -581,19 +606,10 @@ impl Keys {
             .columns
             .iter()
             .map(|(index, expression)| {
-                if let Expression::Numeric(NumericKey::Constant(n)) = expression {
-                    return Value::Integer(i64::from(*n));
+                if let Expression::Numeric(op) = expression {
+                    return op.evaluate(row.get(*index).unwrap_or(&Value::Null));
                 }
-                match (expression, &row[*index]) {
-                    (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
-                        Value::Integer(n + i64::from(*delta))
-                    }
-                    (Expression::Numeric(NumericKey::Abs), Value::Integer(n)) => {
-                        Value::Integer(n.abs())
-                    }
-                    (Expression::Numeric(NumericKey::Abs), Value::Float8(n)) => {
-                        Value::Float8(crate::sql::float8::Float8::new(n.get().abs()))
-                    }
+                Ok(match (expression, &row[*index]) {
                     (Expression::Coalesce(fallback), Value::Null) => {
                         Value::Integer(i64::from(*fallback))
                     }
@@ -617,9 +633,9 @@ impl Keys {
                         Value::Text(super::super::functions::md5_hex(text.as_bytes()))
                     }
                     (_, value) => value.clone(),
-                }
+                })
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>>>()?;
         if !inserting {
             if !self.values.remove(&key) {
                 return Err(limit("missing original index key"));

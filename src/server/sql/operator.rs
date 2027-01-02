@@ -209,6 +209,12 @@ pub fn validate(r: &Registry) -> Result<()> {
 
 const PATH: Type = Type::Scalar(super::discovery::Kind::Path);
 const FUNCTIONS: &[(u32, &str, [Type; 2], Type)] = &[
+    (
+        2331,
+        "unnest",
+        [Type::Unknown, Type::AnyArray],
+        Type::AnyElement,
+    ),
     (65, "int4eq", [Type::Int4; 2], Type::Bool),
     (144, "int4ne", [Type::Int4; 2], Type::Bool),
     (177, "int4pl", [Type::Int4; 2], Type::Int4),
@@ -365,4 +371,16 @@ pub struct Grant {
 
 fn bootstrap() -> u32 {
     10
+}
+
+pub(super) fn unnest_prefix(name: &str, context: BindingContext) -> bool {
+    let Some(op) = name.strip_prefix("\0prefix.") else {
+        return false;
+    };
+    context.search_path.public_visible(None)
+        && context.routines.is_some_and(|r| {
+            r.operators.values().any(|o| {
+                o.name == op && o.code == 2331 && o.args == [Type::Unknown, Type::AnyArray]
+            })
+        })
 }

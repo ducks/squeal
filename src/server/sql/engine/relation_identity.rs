@@ -174,6 +174,7 @@ impl Catalog {
                     .filter_map(|n| self.relation_oids.get(n).copied())
                     .collect(),
             ),
+            statistics_columns: self.stats_columns(),
             sizes: self.sizes(),
             publishable: self.publishable(),
             indexes: self.index_definitions(),
@@ -248,6 +249,11 @@ impl Catalog {
             .map(|name| entry_bytes(name))
             .sum::<usize>()
             + (self.relation_estimates.len() + self.index_nodes.len()) * 64
+            + self
+                .statistics
+                .values()
+                .map(multivariate::Entry::bytes)
+                .sum::<usize>()
     }
 
     pub(in super::super) fn relation_identity(
@@ -377,9 +383,13 @@ impl Catalog {
             }
         }
         for opts in self.tables.values().filter_map(|t| t.options.as_ref()) {
-            if opts.toast_oid.is_some_and(|id| {
-                !(FIRST_USER_OID..next).contains(&u64::from(id)) || !seen.insert(id)
-            }) || opts.toast_oid.is_none() && !opts.toast.is_empty()
+            if [opts.toast_oid, opts.toast_index, opts.toast_node]
+                .into_iter()
+                .flatten()
+                .any(|id| !(FIRST_USER_OID..next).contains(&u64::from(id)) || !seen.insert(id))
+                || opts.toast_oid.is_none()
+                    && (!opts.toast.is_empty() || opts.toast_index.is_some())
+                || opts.toast_node.is_some() && opts.toast_index.is_none()
                 || opts.main.len() + opts.toast.len() > 64
                 || opts
                     .main

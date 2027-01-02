@@ -1,0 +1,15 @@
+what = "Scan a B-tree with a deduplicated outer key and constant during integer joins."
+why = "A disjunction on the same indexed column can compare the inner key to both a parameter and a constant."
+how = "Recognize lookup-compatible equalities, scan the outer relation and probe matching ranges of the leading B-tree key once per distinct value."
+backup = "Keep existing joins for unsupported filters, complex projections and grouping."
+[context]
+id = "998-parameter-or"
+status = "complete"
+branch = "feat/parameter-or-998"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/parameter_or.py","make lint"]
+evidence = ["docs/PARAMETER-OR.md"]

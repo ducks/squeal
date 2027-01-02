@@ -1,0 +1,271 @@
+// Two-column integer MCV lists. Attribute numbers remain physical across
+// dropped columns, and each ANALYZE samples the current transaction's rows.
+use super::*;
+use crate::sql::array::{Array, Dimension, Element};
+type Key = [Option<i64>; 2];
+const TARGET: usize = 100;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Entry {
+    name: String,
+    pub(super) table: u32,
+    owner: u32,
+    pub(super) keys: [usize; 2],
+    total: usize,
+    common: Vec<(Key, usize)>,
+}
+impl Entry {
+    // With no histogram for the tail, estimate a missing pair as a
+    // singleton unless the MCV list accounts for every sampled row.
+    pub(super) fn estimate(
+        &self,
+        oid: u32,
+        mut slots: [usize; 2],
+        mut keys: [i64; 2],
+    ) -> Option<usize> {
+        if slots[0] > slots[1] {
+            slots.swap(0, 1);
+            keys.swap(0, 1)
+        }
+        if oid != self.table || slots != self.keys || self.total == 0 {
+            return None;
+        }
+        let mut remaining = self.total;
+        for &(pair, n) in &self.common {
+            if pair == keys.map(Some) {
+                return Some(n);
+            }
+            remaining -= n;
+        }
+        Some(usize::from(remaining != 0))
+    }
+    pub(super) fn bytes(&self) -> usize {
+        192 + self.name.len() + std::mem::size_of_val(self.common.as_slice())
+    }
+    fn positions(&self, t: &Table) -> Result<[usize; 2]> {
+        let mut out = [0; 2];
+        for (slot, key) in out.iter_mut().zip(self.keys) {
+            *slot = t
+                .columns
+                .iter()
+                .enumerate()
+                .position(|(i, c)| {
+                    t.physical_slot(i) == key
+                        && matches!(c.ty, Type::Int2 | Type::Int4 | Type::Int8)
+                })
+                .ok_or_else(|| SqlError::new("0A000", "statistics require integer columns"))?;
+        }
+        Ok(out)
+    }
+    pub(super) fn analyze(&mut self, t: &Table, context: EvaluationContext) -> Result<()> {
+        let positions = self.positions(t)?;
+        let mut counts = BTreeMap::new();
+        for (i, row) in t.rows.iter().enumerate() {
+            if i % 1024 == 0 {
+                context.check_timeout()?
+            }
+            let key = positions.map(|slot| match row[slot] {
+                Value::Integer(v) => Some(v),
+                _ => None,
+            });
+            *counts.entry(key).or_insert(0usize) += 1;
+        }
+        let mut pairs: Vec<_> = counts.into_iter().collect();
+        pairs.sort_unstable_by_key(|&(key, n)| (std::cmp::Reverse(n), key));
+        pairs.truncate(TARGET);
+        pairs.shrink_to_fit();
+        self.common = pairs;
+        self.total = t.rows.len();
+        Ok(())
+    }
+}
+impl Catalog {
+    pub(super) fn validate_statistics(&self) -> Result<()> {
+        let mut names = BTreeSet::new();
+        for (&id, s) in &self.statistics {
+            let invalid = || limit("invalid multivariate statistics");
+            let t = self
+                .tables
+                .iter()
+                .find(|(n, _)| self.relation_oids.get(*n) == Some(&s.table))
+                .map(|(_, t)| t)
+                .ok_or_else(invalid)?;
+            s.positions(t)?;
+            if id < 16384
+                || u64::from(id) >= self.next_relation_oid.unwrap_or_default()
+                || self.relation_oids.values().any(|&oid| oid == id)
+                || s.name.is_empty()
+                || s.name.len() > 63
+                || !names.insert(&s.name)
+                || s.keys[0] >= s.keys[1]
+                || s.common.len() > TARGET
+                || s.total > MAX_TABLE_ROWS
+            {
+                return Err(invalid());
+            }
+            let mut remaining = s.total;
+            let mut distinct = BTreeSet::new();
+            for &(key, n) in &s.common {
+                if n == 0 || n > remaining || !distinct.insert(key) {
+                    return Err(invalid());
+                }
+                remaining -= n;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn statistics_ddl(
+        &mut self,
+        name: RelationName,
+        def: Option<(RelationName, Vec<String>)>,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        require_writable_with_path(&name, context.search_path, "statistics object")?;
+        let existing = self
+            .statistics
+            .iter()
+            .find_map(|(&id, s)| (s.name == name.name).then_some(id));
+        let Some((table, columns)) = def else {
+            let oid = existing.ok_or_else(|| {
+                SqlError::new(
+                    "42704",
+                    format!("statistics object \"{}\" does not exist", name.name),
+                )
+            })?;
+            if let Some(role) = context.role_oid
+                && role != 10
+                && role != self.statistics[&oid].owner
+            {
+                return Err(SqlError::new("42501", "must own statistics object"));
+            }
+            self.statistics.remove(&oid);
+            self.column_catalogs = Default::default();
+            return Ok(Output::command("DROP STATISTICS"));
+        };
+        require_writable_with_path(&table, context.search_path, "table")?;
+        let t = table_with_path(self, &table, context.search_path)?;
+        if existing.is_some() {
+            return Err(SqlError::new(
+                "42710",
+                format!("statistics object \"{}\" already exists", name.name),
+            ));
+        }
+        if self.statistics.len() >= 1024 {
+            return Err(limit("too many statistics objects"));
+        }
+        if columns.len() < 2 {
+            return Err(SqlError::new(
+                "42P17",
+                "extended statistics require at least 2 columns",
+            ));
+        }
+        if columns.len() != 2 || self.partitioned(&table.name) {
+            return Err(SqlError::new(
+                "0A000",
+                "only two-column heap statistics are supported",
+            ));
+        }
+        let mut keys = [0; 2];
+        for (slot, col) in keys.iter_mut().zip(columns) {
+            let pos = t
+                .columns
+                .iter()
+                .position(|c| c.name == col)
+                .ok_or_else(|| {
+                    SqlError::new("42703", format!("column \"{col}\" does not exist"))
+                })?;
+            *slot = t.physical_slot(pos);
+        }
+        keys.sort();
+        if keys[0] == keys[1] {
+            return Err(SqlError::new(
+                "42701",
+                "duplicate column name in statistics definition",
+            ));
+        }
+        let owner = context.role_oid.unwrap_or(10);
+        if owner != 10 {
+            self.check_relation_owner(owner, &table.name, "table")?
+        }
+        let s = Entry {
+            name: name.name,
+            table: self.relation_oids[&table.name],
+            owner,
+            keys,
+            total: 0,
+            common: vec![],
+        };
+        s.positions(t)?;
+        let oid = self.reserve_relation_oid()?;
+        self.statistics.insert(oid, s);
+        self.column_catalogs = Default::default();
+        self.validate()?;
+        Ok(Output::command("CREATE STATISTICS"))
+    }
+
+    pub(super) fn stats_columns(&self) -> BTreeMap<u32, String> {
+        self.statistics
+            .iter()
+            .filter_map(|(&id, s)| {
+                let (_, t) = self
+                    .tables
+                    .iter()
+                    .find(|(n, _)| self.relation_oids.get(*n) == Some(&s.table))?;
+                let cols = s
+                    .positions(t)
+                    .ok()?
+                    .map(|pos| crate::sql::regclass::quote(&t.columns[pos].name));
+                Some((id, cols.join(", ")))
+            })
+            .collect()
+    }
+    pub(super) fn statistics_rows(&self) -> Vec<Vec<Value>> {
+        self.statistics
+            .iter()
+            .map(|(&oid, s)| {
+                vec![
+                    Value::Integer(oid.into()),
+                    Value::Integer(s.table.into()),
+                    Value::Text(s.name.clone()),
+                    Value::Integer(2200),
+                    Value::Integer(s.owner.into()),
+                    Value::Scalar(
+                        crate::sql::discovery::Kind::Int2Vector,
+                        format!("{} {}", s.keys[0] + 1, s.keys[1] + 1),
+                    ),
+                    Value::Null,
+                    Value::Array(Box::new(Array {
+                        element: Element::Char,
+                        dimensions: vec![Dimension {
+                            lower: 1,
+                            length: 1,
+                        }],
+                        values: vec![Value::Byte(b'm')],
+                    })),
+                    Value::Null,
+                ]
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn joint_observations_survive_restore() {
+    use crate::sql::run;
+    let mut c = Catalog::default();
+    for sql in [
+        "CREATE TABLE pairs(a int,b int)",
+        "INSERT INTO pairs VALUES(1,2),(1,2),(1,3),(NULL,1)",
+        "CREATE STATISTICS ab (mcv) ON a,b FROM pairs",
+        "ANALYZE pairs",
+    ] {
+        run(sql, &mut c).unwrap();
+    }
+    let mut c: Catalog = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+    let s = c.statistics.values().next().unwrap();
+    assert_eq!(s.total, 4);
+    assert_eq!(s.common[0], ([Some(1), Some(2)], 2));
+    run("ALTER TABLE pairs DROP COLUMN a", &mut c).unwrap();
+    assert!(c.statistics.is_empty());
+}

@@ -34,6 +34,7 @@ def observe(port, native=False):
         check("SELECT n, lag(n) OVER (ORDER BY n) FROM series_data LIMIT 0")
         check("SELECT n,pg_catalog.lag(n) OVER (ORDER BY n) FROM series_data")
         check("SELECT lag(n) FROM series_data", "42809")
+        check("SELECT lag(n) OVER () FROM series_data")
         check("SELECT lag(missing) OVER (ORDER BY n) FROM series_data", "42703")
         check("SELECT lag(n) OVER (ORDER BY missing) FROM series_data", "42703")
         check("""WITH timeline AS (
@@ -66,7 +67,7 @@ def observe(port, native=False):
             record('execute',client.named_execute())
             client.sync()
         if native:
-            for body in ["lag(n) OVER ()", "lag(n,2) OVER (ORDER BY n)",
+            for body in ["lag(n,2) OVER (ORDER BY n)",
                          "lag(n) OVER (ORDER BY n,ts)", "lag(n) OVER (PARTITION BY ts ORDER BY n)",
                          "lag(n) OVER (ORDER BY n),row_number() OVER ()"]:
                 assert error_code(query(client,f"SELECT {body} FROM series_data"))=='0A000',body

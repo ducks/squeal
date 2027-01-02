@@ -141,13 +141,47 @@ impl Expr {
         matches!(&self.kind, ExprKind::Call(name, _) if TableFunction::set_name(name))
     }
 
-    fn require_scalar(&self, clause: &str) -> Result<()> {
+    fn set_position(&self) -> Option<usize> {
+        use ExprKind::*;
         if self.returns_set() {
+            return Some(self.position);
+        }
+        match &self.kind {
+            Cast(e, ..)
+            | Is(e, ..)
+            | UnaryPlus(e)
+            | UnaryMinus(e)
+            | BitNot(e)
+            | Not(e)
+            | Field(e, ..)
+            | ExtractEpoch(e) => e.set_position(),
+            Binary(_, a, b) | ScalarArray(_, a, b, ..) => {
+                a.set_position().or_else(|| b.set_position())
+            }
+            Call(_, args)
+            | Row(args)
+            | Array(args, ..)
+            | RoutineCall(_, args)
+            | AtZone(args)
+            | NullIf(args)
+            | MinMax(_, args) => args.iter().find_map(Self::set_position),
+            _ => None,
+        }
+    }
+
+    fn set_error(message: &str, position: usize) -> SqlError {
+        SqlError::new("0A000", message)
+            .at(position)
+            .hint("You might be able to move the set-returning function into a LATERAL FROM item.")
+    }
+
+    fn require_scalar(&self, clause: &str) -> Result<()> {
+        if let Some(position) = self.set_position() {
             return Err(SqlError::new(
                 "0A000",
                 format!("set-returning functions are not allowed in {clause}"),
             )
-            .at(self.position));
+            .at(position));
         }
         Ok(())
     }
@@ -174,6 +208,8 @@ pub enum Source {
     #[serde(skip)]
     Series(String, Vec<Expr>),
     Function(String, Vec<Expr>),
+    #[serde(skip)]
+    PartitionOrdinal(String, Vec<Expr>, String, Vec<String>),
     #[serde(skip)]
     TableFunction(TableFunction, Vec<Expr>, String, Vec<String>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
@@ -258,6 +294,8 @@ pub enum ConcatForm {
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum NumericKey {
+    TextC,
+    Divide(i32),
     Constant(i32),
     Abs,
     Add(i32),
@@ -294,7 +332,12 @@ impl BtreeDedup {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin(Option<u32>, Vec<BrinClass>, Option<String>),
-    Gist(usize, Vec<(String, String)>, Option<Box<Expr>>),
+    Gist(
+        usize,
+        Vec<(String, String)>,
+        Option<Box<Expr>>,
+        Vec<Option<u16>>,
+    ),
     Rtree,
     InetGist,
     SpGist(Option<u8>, Option<Box<Expr>>),
@@ -776,6 +819,7 @@ pub enum Statement {
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
+    Statistics(RelationName, Option<Box<(RelationName, Vec<String>)>>),
     CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
@@ -817,6 +861,7 @@ pub enum Statement {
         Vec<(Type, Value)>,
     ),
     NullConstraint(RelationName, String, Option<String>),
+    ClusterMark(RelationName, Option<String>),
     ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
@@ -1484,6 +1529,19 @@ impl Parser<'_> {
             }
         };
         self.expect("end")?;
+        if let Some(pos) = test
+            .as_deref()
+            .into_iter()
+            .chain(branches.iter().flat_map(|(c, v)| [c, v]))
+            .chain([&fallback])
+            .rev()
+            .find_map(Expr::set_position)
+        {
+            return Err(Expr::set_error(
+                "set-returning functions are not allowed in CASE",
+                pos,
+            ));
+        }
         Ok(ExprKind::Case(branches, Box::new(fallback), test))
     }
 
@@ -2416,7 +2474,14 @@ impl Parser<'_> {
                 if self.is(")") {
                     return Err(self.fail("syntax error at or near \")\""));
                 }
-                ExprKind::Coalesce(self.arguments()?)
+                let args = self.arguments()?;
+                if let Some(pos) = args.iter().rev().find_map(Expr::set_position) {
+                    return Err(Expr::set_error(
+                        "set-returning functions are not allowed in COALESCE",
+                        pos,
+                    ));
+                }
+                ExprKind::Coalesce(args)
             }
             TokenKind::Word(s)
                 if ["nullif", "greatest", "least"].contains(&s.as_str()) && self.is("(") =>
@@ -3024,7 +3089,10 @@ impl Parser<'_> {
                     })
                     .ok_or_else(unsupported)?;
                 if locale == super::collation::Locale::C
-                    && matches!(left.kind, ExprKind::Column(..))
+                    && matches!(
+                        left.kind,
+                        ExprKind::Column(..) | ExprKind::Cast(_, Type::Text, ..)
+                    )
                 {
                     left = Expr {
                         position,
@@ -3160,10 +3228,16 @@ impl Parser<'_> {
                 let all = self.is("all");
                 self.cursor += 1;
                 self.expect("(")?;
-                if self.is("select") {
+                if self.is("select") || self.is("values") {
+                    // Equality ANY (including SOME) is IN. Inequality ALL
+                    // negates membership, preserving UNKNOWN and empty sets.
+                    if !qualified && matches!((operator, all), ("=", false) | ("<>" | "!=", true)) {
+                        left = self.in_subquery(left, position, all)?;
+                        continue;
+                    }
                     return Err(SqlError::new(
                         "0A000",
-                        "quantified subqueries are not supported",
+                        "quantified operator is not supported for subqueries",
                     ));
                 }
                 let right = self.expr(0)?;
@@ -3350,6 +3424,18 @@ impl Parser<'_> {
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
         let result = self.call_arguments(name)?;
+        if let ExprKind::Call(name, args) = &result {
+            if self.is("over") || aggregate::builtin_name(name) {
+                if let Some(pos) = args.iter().find_map(Expr::set_position) {
+                    let message = if self.is("over") {
+                        "window function calls cannot contain set-returning function calls"
+                    } else {
+                        "aggregate function calls cannot contain set-returning function calls"
+                    };
+                    return Err(Expr::set_error(message, pos));
+                }
+            }
+        }
         // An empty window needs no ordering plan. Parse it before the
         // infix tail so it can itself be an arithmetic operand.
         if matches!(&result,ExprKind::Call(name,args) if name=="row_number" && args.is_empty())
@@ -3848,6 +3934,17 @@ impl Parser<'_> {
         ))
     }
 
+    fn table_arguments(&mut self) -> Result<Vec<Expr>> {
+        let args = self.arguments()?;
+        if let Some(pos) = args.iter().find_map(Expr::set_position) {
+            return Err(SqlError::new(
+                "0A000",
+                "set-returning functions must appear at top level of FROM",
+            )
+            .at(pos));
+        }
+        Ok(args)
+    }
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
             if self.is("values") || self.is("table") || self.is("select") {
@@ -3960,7 +4057,7 @@ impl Parser<'_> {
                     other => TableFunction::single_column(other),
                 };
                 if let Some(mut function) = function {
-                    let args = self.arguments()?;
+                    let args = self.table_arguments()?;
                     if matches!(function, TableFunction::Unnest) && self.eat("with") {
                         self.expect("ordinality")?;
                         function = TableFunction::UnnestOrdinality;
@@ -3976,7 +4073,7 @@ impl Parser<'_> {
                 }
             }
             if lateral && name.name != "generate_series" && name.schema.is_none() {
-                let args = self.arguments()?;
+                let args = self.table_arguments()?;
                 let alias = self.optional_relation_alias()?;
                 let labels = self.column_aliases(alias.is_some())?;
                 return Ok(Source::TableFunction(
@@ -3990,7 +4087,7 @@ impl Parser<'_> {
                 && super::functions::named(&name.name)
                     == Some(super::functions::Function::ShmemAllocationsNuma)
             {
-                if !self.arguments()?.is_empty() {
+                if !self.table_arguments()?.is_empty() {
                     return Err(SqlError::new(
                         "42883",
                         format!("{} requires no arguments", name.name),
@@ -4008,14 +4105,26 @@ impl Parser<'_> {
                     "pg_partition_ancestors" | "pg_partition_tree"
                 )
             {
-                let source = Source::Function(name.name, self.arguments()?);
+                let args = self.table_arguments()?;
+                if self.eat("with") {
+                    self.expect("ordinality")?;
+                    let alias = self.optional_relation_alias()?;
+                    let labels = self.column_aliases(alias.is_some())?;
+                    return Ok(Source::PartitionOrdinal(
+                        name.name.clone(),
+                        args,
+                        alias.unwrap_or(name.name),
+                        labels,
+                    ));
+                }
+                let source = Source::Function(name.name, args);
                 if let Some(alias) = self.optional_relation_alias()? {
                     return self.derived_source(Self::all_columns(source), Some(alias));
                 }
                 return Ok(source);
             }
             if name.catalog_visible() && name.name == "generate_series" {
-                let args = self.arguments()?;
+                let args = self.table_arguments()?;
                 let alias = self.optional_relation_alias()?;
                 let source = Source::Series(alias.clone().unwrap_or(name.name), args);
                 if alias.is_some() && self.is("(") {
@@ -4060,7 +4169,7 @@ impl Parser<'_> {
                     Vec::new(),
                 ));
             }
-            let args = self.arguments()?;
+            let args = self.table_arguments()?;
             if name.name == "generate_subscripts" {
                 let alias = self.optional_relation_alias()?;
                 let labels = self.column_aliases(alias.is_some())?;
@@ -4809,6 +4918,29 @@ impl Parser<'_> {
                         expr.position,
                         window,
                     ));
+                } else if matches!(&expr.kind,ExprKind::Call(name,args) if name=="sum" &&
+                    matches!(args.as_slice(),[Expr{kind:ExprKind::Call(f,a),..}] if f=="count" && a.is_empty()))
+                    && self.eat("over")
+                {
+                    self.expect("(")?;
+                    self.expect("partition")?;
+                    self.expect("by")?;
+                    let partition = self.expr(0)?;
+                    self.expect("order")?;
+                    self.expect("by")?;
+                    let sort = self.expr(0)?;
+                    self.eat("asc");
+                    self.expect(")")?;
+                    items.push(Item::Expr(
+                        Expr {
+                            kind: ExprKind::Call(
+                                "\0sum_counts".into(),
+                                vec![expr, partition, sort],
+                            ),
+                            position: self.tokens[self.cursor - 1].position,
+                        },
+                        self.optional_relation_alias()?,
+                    ));
                 } else if matches!(&expr.kind,ExprKind::Call(name,_) if name=="lag") {
                     if !self.eat("over") {
                         return Err(SqlError::new(
@@ -4826,14 +4958,30 @@ impl Parser<'_> {
                     else {
                         return Err(SqlError::new("0A000", "lag requires one input column"));
                     };
-                    let order = self
-                        .window_order()?
-                        .ok_or_else(|| SqlError::new("0A000", "lag requires an ORDER BY column"))?;
-                    items.push(Item::Lag(
-                        Box::new(arg),
+                    let order = self.window_order()?;
+                    let alias = self.optional_relation_alias()?;
+                    if let Some(order) = order {
+                        items.push(Item::Lag(Box::new(arg), alias, expr.position, order));
+                    } else {
+                        items.push(Item::Expr(
+                            Expr {
+                                kind: ExprKind::Call("\0lag_plain".into(), vec![arg]),
+                                position: expr.position,
+                            },
+                            alias,
+                        ));
+                    }
+                } else if matches!(&expr.kind,ExprKind::Call(name,args) if name=="count" && args.is_empty())
+                    && self.eat("over")
+                {
+                    self.expect("(")?;
+                    self.expect(")")?;
+                    items.push(Item::Expr(
+                        Expr {
+                            kind: ExprKind::Call("\0count_plain".into(), vec![]),
+                            position: expr.position,
+                        },
                         self.optional_relation_alias()?,
-                        expr.position,
-                        order,
                     ));
                 } else {
                     let alias = self.optional_relation_alias()?;
@@ -4908,7 +5056,9 @@ impl Parser<'_> {
             ] = items.as_mut_slice()
             {
                 let table_function = TableFunction::single_column(name);
-                if name == "generate_series" || table_function.is_some() {
+                if (name == "generate_series" || table_function.is_some())
+                    && !args.iter().any(set_target)
+                {
                     let args = std::mem::take(args);
                     sources.push(if let Some(function) = table_function {
                         Source::TableFunction(function, args, name.clone(), Vec::new())
@@ -5279,9 +5429,77 @@ impl Parser<'_> {
         }
         query.memberships = std::mem::replace(&mut self.memberships, outer).unwrap();
         query.order = order;
+        if let Some(n) = &limit {
+            n.require_scalar("LIMIT")?;
+        }
+        if let Some(n) = &offset {
+            n.require_scalar("OFFSET")?;
+        }
         query.limit = limit;
         query.offset = offset;
+        Self::split_window_targets(&mut query);
         Ok(query)
+    }
+
+    // Window functions consume the filtered input before target expansion.
+    // A private derived column carries each window value through ProjectSet.
+    fn split_window_targets(query: &mut Select) {
+        let plain = |e: &Expr| matches!(&e.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"\0lag_plain"|"\0count_plain"));
+        if query.sources.len() != 1
+            || !query.group_by.is_empty()
+            || query.having.is_some()
+            || !query.unions.is_empty()
+            || !query.memberships.is_empty()
+            || !query
+                .items
+                .iter()
+                .all(|item| matches!(item, Item::Expr(..)))
+            || !query
+                .items
+                .iter()
+                .any(|item| matches!(item,Item::Expr(e,_) if plain(e)))
+            || !query
+                .items
+                .iter()
+                .any(|item| matches!(item,Item::Expr(e,_) if set_target(e)))
+        {
+            return;
+        }
+        let mut inner = Self::all_columns(query.sources.pop().unwrap());
+        inner.filter = query.filter.take();
+        for (i, item) in query.items.iter_mut().enumerate() {
+            let Item::Expr(expr, alias) = item else {
+                unreachable!()
+            };
+            if !plain(expr) {
+                continue;
+            }
+            let ExprKind::Call(name, _) = &expr.kind else {
+                unreachable!()
+            };
+            let column = format!("\0window_{i}");
+            alias.get_or_insert_with(|| {
+                if name == "\0lag_plain" {
+                    "lag".into()
+                } else {
+                    "count".into()
+                }
+            });
+            let kind = std::mem::replace(&mut expr.kind, ExprKind::Column(None, column.clone()));
+            inner.items.push(Item::Expr(
+                Expr {
+                    kind,
+                    position: expr.position,
+                },
+                Some(column),
+            ));
+        }
+        query.sources.push(Source::Derived(
+            Box::new(inner),
+            None,
+            DerivedMode::Table,
+            Vec::new(),
+        ));
     }
     fn foreign_key(
         &mut self,
@@ -6839,6 +7057,15 @@ impl Parser<'_> {
                     self.partition_bound()?,
                 ));
             }
+            if self.eat("cluster") {
+                self.expect("on")?;
+                return Ok(Statement::ClusterMark(name, Some(self.identifier()?)));
+            }
+            let before = self.cursor;
+            if self.eat("set") && self.eat("without") && self.eat("cluster") {
+                return Ok(Statement::ClusterMark(name, None));
+            }
+            self.cursor = before;
             if self.eat("replica") {
                 use super::engine::replica::Identity;
                 self.expect("identity")?;
@@ -7417,6 +7644,22 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("statistics") {
+                let name = self.relation_name()?;
+                self.expect("(")?;
+                self.expect("mcv")?;
+                self.expect(")")?;
+                self.expect("on")?;
+                let mut keys = vec![self.identifier()?];
+                while self.eat(",") {
+                    keys.push(self.identifier()?)
+                }
+                self.expect("from")?;
+                return Ok(Statement::Statistics(
+                    name,
+                    Some(Box::new((self.relation_name()?, keys))),
+                ));
+            }
             if self.is("conversion") || self.is("default") {
                 let default = self.eat("default");
                 self.expect("conversion")?;
@@ -7661,6 +7904,7 @@ impl Parser<'_> {
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
                 let mut inet_ops = false;
+                let mut vector_ops = Vec::new();
                 let mut brin_classes = Vec::new();
                 let mut circle_expression = None;
                 let mut range_expression = None;
@@ -7714,6 +7958,19 @@ impl Parser<'_> {
                             columns.push("expr".to_owned());
                         } else {
                             let inner = match key.kind {
+                                ExprKind::Call(name, mut args)
+                                    if name == "\0collate_c" && args.len() == 1 =>
+                                {
+                                    let ExprKind::Cast(inner, Type::Text, ..) = args.remove(0).kind
+                                    else {
+                                        return Err(SqlError::new(
+                                            "0A000",
+                                            "expected an integer cast to text",
+                                        ));
+                                    };
+                                    numeric_keys.push((columns.len(), NumericKey::TextC));
+                                    inner
+                                }
                                 ExprKind::Cast(inner, Type::Date, ..) => {
                                     date_keys.push(columns.len());
                                     inner
@@ -7726,6 +7983,19 @@ impl Parser<'_> {
                                         ));
                                     };
                                     concat_keys.push((columns.len(), right, ConcatForm::Operator));
+                                    inner
+                                }
+                                ExprKind::Binary(op, numerator, inner) if op == "/" => {
+                                    let ExprKind::Literal(Value::Integer(n), Type::Int4) =
+                                        numerator.kind
+                                    else {
+                                        return Err(SqlError::new(
+                                            "0A000",
+                                            "expected integer numerator",
+                                        ));
+                                    };
+                                    numeric_keys
+                                        .push((columns.len(), NumericKey::Divide(n as i32)));
                                     inner
                                 }
                                 ExprKind::Binary(op, inner, offset) if op == "+" => {
@@ -7826,7 +8096,32 @@ impl Parser<'_> {
                             columns.push(name);
                         }
                     }
-                    if method == "gist" && self.eat("inet_ops") {
+                    if method == "gist" && self.eat("tsvector_ops") {
+                        vector_ops.resize(columns.len(), None);
+                        if self.is("(") {
+                            let options = self.storage_options(false)?;
+                            let [(name, value)] = options.as_slice() else {
+                                return Err(SqlError::new(
+                                    "22023",
+                                    "invalid tsvector_ops parameters",
+                                ));
+                            };
+                            if name != "siglen" {
+                                return Err(SqlError::new(
+                                    "22023",
+                                    format!(r#"unrecognized parameter "{name}""#),
+                                ));
+                            }
+                            let length = value
+                                .parse::<u16>()
+                                .ok()
+                                .filter(|n| (1..=2024).contains(n))
+                                .ok_or_else(|| {
+                                    SqlError::new("22023", "invalid signature length")
+                                })?;
+                            vector_ops[columns.len() - 1] = Some(length);
+                        }
+                    } else if method == "gist" && self.eat("inet_ops") {
                         if columns.len() != 1 {
                             return Err(SqlError::new(
                                 "0A000",
@@ -8135,6 +8430,14 @@ impl Parser<'_> {
                     } else if obsolete {
                         IndexKind::Rtree
                     } else if method == "gist" {
+                        if !vector_ops.is_empty()
+                            && (inet_ops || circle_expression.is_some() || include != 0)
+                        {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "unsupported text search GiST keys",
+                            ));
+                        }
                         if inet_ops {
                             IndexKind::InetGist
                         } else {
@@ -8146,6 +8449,7 @@ impl Parser<'_> {
                                     Vec::new()
                                 },
                                 circle_expression,
+                                vector_ops,
                             )
                         }
                     } else if method == "brin" {
@@ -9305,6 +9609,8 @@ impl Parser<'_> {
                     || select.limit.is_some()
                     || select.offset.is_some()
                     || !select.memberships.is_empty()
+                    // Set-valued targets can produce zero or many INSERT inputs.
+                    || select.items.iter().any(|item|matches!(item,Item::Expr(e,_) if set_target(e)))
                     // A row from SELECT arrives as a record. Only VALUES can
                     // coerce its anonymous fields directly to the target.
                     || select.items.iter().any(|item|matches!(item, Item::Expr(Expr{kind:ExprKind::Row(_),..},_)))
@@ -9428,6 +9734,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("statistics") {
+                return Ok(Statement::Statistics(self.relation_name()?, None));
+            }
             return self.drop_statement();
         }
         // Some valid SQL commands have no statement parser yet. Keep those
@@ -10765,6 +11074,7 @@ pub(super) fn validate_enum_references(
         | Statement::Rollback
         | Statement::Empty
         | Statement::NullConstraint(..)
+        | Statement::ClusterMark(..)
         | Statement::ReplicaIdentity(..)
         | Statement::AlterNotNull(..)
         | Statement::AlterDefault(_, _, None)
@@ -10781,6 +11091,7 @@ pub(super) fn validate_enum_references(
         | Statement::AlterSequenceOwner(_, _)
         | Statement::Administration(..)
         | Statement::CreateSchema(_)
+        | Statement::Statistics(..)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
         | Statement::AggregateDdl(..)
@@ -10917,6 +11228,7 @@ fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Resu
         }
         Source::Sample(_, _, _, args)
         | Source::TableFunction(_, args, ..)
+        | Source::PartitionOrdinal(_, args, ..)
         | Source::Function(_, args)
         | Source::Series(_, args)
         | Source::Subscripts(_, args) => {
@@ -11397,4 +11709,8 @@ impl Select {
             && self.limit.is_none()
             && self.offset.is_none()
     }
+}
+
+pub(super) fn set_target(e: &Expr) -> bool {
+    matches!(&e.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"generate_series"|"unnest"))
 }

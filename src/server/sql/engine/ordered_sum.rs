@@ -40,6 +40,7 @@ impl<'a> Plan<'a> {
         };
         if !scans.indexscan
             || !scans.indexonlyscan
+            || query.cube
             || query.count.is_none()
             || query.filter.is_some()
             || query.having.is_some()

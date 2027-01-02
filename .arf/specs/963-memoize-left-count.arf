@@ -1,0 +1,15 @@
+what = "Execute left join counts with indexed and memoized inner matches."
+why = "A condition on the outer join input must qualify matches without discarding unmatched rows."
+how = "Walk the outer integer directory, cache inner cardinalities for matching keys and preserve unmatched rows."
+backup = "Exclude cross-input disjunctions and noninteger joins from this left join path."
+[context]
+id = "963-memoize-left-count"
+status = "complete"
+branch = "feat/memoize-left-count-963"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeMemoize.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Execute left join counts with indexed and memoized inner matches.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/bitmap_count_join.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/MEMOIZE-LEFT-COUNT.md"]

@@ -2777,6 +2777,27 @@ fn bind_scalar(
                     );
                 }
             }
+            if let (Some(op), [a, b]) = (int4_operator(name), args.as_slice()) {
+                let operand = |arg: &Expr| -> Result<Box<Bound>> {
+                    let value = child(arg)?;
+                    if !matches!(
+                        value.ty.domain_base(),
+                        Type::Int2 | Type::Int4 | Type::Unknown
+                    ) {
+                        return Err(SqlError::new(
+                            "42883",
+                            format!("function {name} is not supported for these argument types"),
+                        )
+                        .at(expr.position));
+                    }
+                    Ok(Box::new(coerce_with_context(value, Type::Int4, context)?))
+                };
+                return Ok(Bound {
+                    kind: Kind::Binary(op.into(), operand(a)?, operand(b)?),
+                    ty: Type::Int4,
+                    label: name.clone(),
+                });
+            }
             if name == "int4multirange" {
                 return super::int4range::multirange::constructor(
                     args.iter().map(child).collect::<Result<_>>()?,
@@ -3794,7 +3815,8 @@ fn bind_scalar(
                 }
             }
             if let Some(
-                f @ (Function::PgGetConstraintdef
+                f @ (Function::PgGetTriggerdef
+                | Function::PgGetConstraintdef
                 | Function::PgGetIndexdef
                 | Function::PgGetRuledef),
             ) = named(name)
@@ -5689,10 +5711,13 @@ fn evaluate_scalar(
             _ => return Err(SqlError::new("XX000", "expected function OID")),
         },
         Kind::ColumnFunction(super::functions::Function::StatisticsColumns, args) => {
-            // Missing statistics objects return SQL NULL. There is no CREATE
-            // STATISTICS yet, so every OID misses the pg_statistic_ext catalog.
             match evaluate(&args[0], row, parameters, context)? {
-                Value::Null | Value::Integer(_) => Value::Null,
+                Value::Null => Value::Null,
+                Value::Integer(id) => context
+                    .relations
+                    .and_then(|r| r.statistics_columns.get(&(id as u32)))
+                    .cloned()
+                    .map_or(Value::Null, Value::Text),
                 _ => return Err(SqlError::new("XX000", "expected a statistics object OID")),
             }
         }
@@ -5755,4 +5780,15 @@ fn evaluate_scalar(
         },
     };
     Ok(result)
+}
+
+pub(super) fn int4_operator(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "int4mul" => "*",
+        "int4pl" => "+",
+        "int4mi" => "-",
+        "int4div" => "/",
+        "int4mod" => "%",
+        _ => return None,
+    })
 }

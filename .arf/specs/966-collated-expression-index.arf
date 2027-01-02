@@ -1,0 +1,15 @@
+what = "Support unique indexes on int4 columns cast to C-collated text."
+why = "An explicit collation belongs to the indexed result and must survive restart."
+how = "Evaluate a canonical decimal string and retain collation metadata on the expression."
+backup = "Reject other source types and complex operands."
+[context]
+id = "966-collated-expression-index"
+status = "complete"
+branch = "feat/collated-expression-index-966"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Support unique indexes on int4 columns cast to C-collated text.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/collated_index.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/COLLATED-EXPRESSION-INDEX.md"]

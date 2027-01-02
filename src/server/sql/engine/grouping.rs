@@ -1,3 +1,24 @@
+mod cube;
+pub(super) fn extract_cube(expressions: &mut Vec<Expr>) -> Result<bool> {
+    let [
+        Expr {
+            kind: ExprKind::Call(name, args),
+            ..
+        },
+    ] = expressions.as_mut_slice()
+    else {
+        return Ok(false);
+    };
+    if name != "cube" {
+        return Ok(false);
+    }
+    if !(1..=3).contains(&args.len()) {
+        return Err(SqlError::new("0A000", "CUBE requires one to three columns"));
+    }
+    *expressions = std::mem::take(args);
+    Ok(true)
+}
+
 use super::super::parser::{Expr, ExprKind};
 use super::*;
 use std::collections::btree_map::Entry;
@@ -114,10 +135,17 @@ fn dependent_columns(
     }
 }
 
+pub(super) fn post_group<'a>(plans: &'a [SourcePlan<'_>]) -> Option<&'a table_function::Plan> {
+    match &plans.last()?.kind {
+        SourceKind::TableFunction(f) if f.after_group => Some(f),
+        _ => None,
+    }
+}
+
 pub(super) fn validate<'a>(
     keys: &[Bound],
     projections: impl Iterator<Item = (&'a Bound, Option<usize>)>,
-    plans: &[SourcePlan<'_>],
+    plans: &'a [SourcePlan<'_>],
     columns: &[Column],
 ) -> Result<()> {
     let mut allowed = BTreeSet::new();
@@ -127,7 +155,14 @@ pub(super) fn validate<'a>(
         start += plan.columns.len();
     }
     let mut used = BTreeSet::new();
-    for (expr, position) in projections {
+    let targets = post_group(plans);
+    if let Some(f) = targets {
+        allowed.extend(start - f.target_widths.len()..start);
+    }
+    let arguments = targets
+        .into_iter()
+        .flat_map(|f| f.args.iter().map(|e| (e, None)));
+    for (expr, position) in projections.chain(arguments) {
         used.clear();
         view_projection::columns_outside(expr, keys, &mut used);
         if let Some(column) = used
@@ -164,6 +199,9 @@ pub(super) fn scan(
     context: EvaluationContext,
     visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
 ) -> Result<()> {
+    if plan.cube {
+        return cube::scan(plan, parameters, context, visit);
+    }
     if let Some(count) = distinct_count::Plan::build(plan, context.scans.hashagg) {
         return count.scan(context, visit);
     }
@@ -173,11 +211,13 @@ pub(super) fn scan(
     if let Some(strategy) = sample_group::Plan::build(plan, context.scans.hashagg) {
         return strategy.scan(plan, parameters, context, visit);
     }
+    let targets = post_group(&plan.plans);
+    let inputs = &plan.plans[..plan.plans.len() - usize::from(targets.is_some())];
     let mut groups = BTreeMap::new();
     let mut bytes = 0;
     // The implicit group of an aggregate query exists even on empty input.
     if plan.group_by.is_empty() {
-        let width: usize = plan.plans.iter().map(|p| p.columns.len()).sum();
+        let width: usize = inputs.iter().map(|p| p.columns.len()).sum();
         bytes = charge(bytes, width * std::mem::size_of::<Value>())?;
         groups.insert(
             Vec::new(),
@@ -255,16 +295,50 @@ pub(super) fn scan(
         scan.scan(context, &mut accumulate)?;
     } else {
         view_execution::scan(
-            &plan.plans,
+            inputs,
             plan.filter.as_ref(),
             parameters,
             context,
             &mut accumulate,
         )?;
     }
-    for (mut row, totals) in groups.into_values() {
+    finish(plan, groups.into_values(), parameters, context, visit)
+}
+
+fn finish(
+    plan: &PreparedSelect<'_>,
+    groups: impl Iterator<Item = (Vec<Value>, aggregate::State)>,
+    parameters: &[Value],
+    context: EvaluationContext,
+    visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+) -> Result<()> {
+    let targets = post_group(&plan.plans);
+    let mut generated = 0;
+    for (mut row, totals) in groups {
+        let start = row.len();
+        // Reserve private slots before appending aggregate results. HAVING
+        // can read the latter even when no targets will be generated.
+        if let Some(f) = targets {
+            row.resize(start + f.target_widths.len(), Value::Null);
+        }
         totals.append(&plan.aggregates, &mut row)?;
-        if !visit(&row)? {
+        if let Some(f) = targets {
+            if let Some(test) = &plan.having {
+                if bind::evaluate(test, &row, parameters, context)? != Value::Bool(true) {
+                    continue;
+                }
+            }
+            for values in f.rows(&row, parameters, context)? {
+                generated += 1;
+                if generated > MAX_ROWS {
+                    return Err(limit("projected group row limit exceeded"));
+                }
+                row[start..start + values.len()].clone_from_slice(&values);
+                if !visit(&row)? {
+                    return Ok(());
+                }
+            }
+        } else if !visit(&row)? {
             break;
         }
     }

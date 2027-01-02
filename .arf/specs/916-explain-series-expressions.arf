@@ -1,0 +1,15 @@
+what = "Explain scalar expressions above projected series."
+why = "Verbose plans expose when a repeated target is shared and when a sort references a hidden target."
+how = "Render the scalar result above the shared expansion slots and include hidden sort keys."
+backup = "Keep unsupported expression forms explicit."
+[context]
+id = "916-explain-series-expressions"
+status = "complete"
+branch = "feat/explain-series-expressions-916"
+depends_on = ["915-series-expressions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare repeated and independent targets and projected and hidden ordering expressions.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/explain_series_expressions.py","make lint"]
+evidence = ["docs/EXPLAIN-SERIES-EXPRESSIONS.md"]

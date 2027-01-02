@@ -1,0 +1,15 @@
+what = "Evaluate unordered LAG and COUNT windows."
+why = "Window inputs use filtered relation order independently of final sorting and pagination."
+how = "Bind scalar window destinations and fill each output after materializing the partition."
+backup = "Reject ordered and unordered window mixtures."
+[context]
+id = "929-unordered-windows"
+status = "complete"
+branch = "feat/unordered-windows-929"
+depends_on = ["928-unnest-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/executor/nodeWindowAgg.c"]
+acceptance = ["Compare lag, count, null handling, ordering, filtering and limits.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/unordered_windows.py","make lint"]
+evidence = ["docs/UNORDERED-WINDOWS.md"]

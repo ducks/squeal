@@ -1,4 +1,5 @@
 use super::*;
+mod joint;
 pub(super) mod tree;
 
 struct Alternatives {
@@ -67,6 +68,7 @@ impl Alternatives {
 }
 
 struct Leaf<'a> {
+    second: Option<(&'a Bound, [i64; 2])>,
     alternatives: Option<Alternatives>,
     index: Index<'a>,
     predicate: &'a Bound,
@@ -78,7 +80,7 @@ pub(super) struct Pair<'a> {
     predicate: &'a Bound,
     union: bool,
     recheck: Option<Box<Bound>>,
-    residual: Option<&'a Bound>,
+    residual: Vec<&'a Bound>,
 }
 
 // One logical page covers 64 adjacent row positions. Keep a page flag even
@@ -135,6 +137,7 @@ impl<'a> Leaf<'a> {
                 ((Scalar::Min, false), (Scalar::Null, false))
             };
             Some(Self {
+                second: None,
                 alternatives,
                 index,
                 predicate,
@@ -161,6 +164,22 @@ impl<'a> Leaf<'a> {
         let Access::Ordinary(entries) = self.index.access else {
             unreachable!()
         };
+        if let Some((_, values)) = self.second {
+            let [x, y] = values.map(Scalar::Integer);
+            let key = |&i: &usize| {
+                (
+                    scalar(&rows[i][entries.columns[0]]),
+                    scalar(&rows[i][entries.columns[1]]),
+                )
+            };
+            let start = entries.positions.partition_point(|pos| key(pos) < (x, y));
+            let end = entries.positions.partition_point(|pos| key(pos) <= (x, y));
+            for &pos in &entries.positions[start..end] {
+                context.check_timeout()?;
+                bitmap.mark(pos)
+            }
+            return Ok(bitmap);
+        }
         let entries = &entries.positions;
         let key = |&pos: &usize| (scalar(&rows[pos][self.index.column]), false);
         let ranges = self
@@ -198,7 +217,7 @@ impl<'a> Pair<'a> {
             predicate,
             union,
             recheck: None,
-            residual: None,
+            residual: Vec::new(),
         })
     }
 
@@ -233,6 +252,25 @@ impl<'a> Pair<'a> {
                 if !guard.implied_by(Some(filter)) {
                     continue;
                 }
+                // A guard can provide the entire OR arm. In that case
+                // search the guarded index using the other conjunct.
+                if let Some(key) = shared
+                    && guard.implied_by(Some(arm))
+                    && guard.guarantees(arm)
+                    && let Some(bounds) = range(key, &index)
+                {
+                    let recheck = combine("and", key.clone(), arm.clone());
+                    return Some((
+                        Leaf {
+                            second: None,
+                            alternatives: None,
+                            index,
+                            predicate: key,
+                            bounds,
+                        },
+                        recheck,
+                    ));
+                }
                 for &key in &terms {
                     let Some(bounds) = range(key, &index) else {
                         continue;
@@ -250,6 +288,7 @@ impl<'a> Pair<'a> {
                     };
                     return Some((
                         Leaf {
+                            second: None,
                             alternatives: None,
                             index,
                             predicate: key,
@@ -263,11 +302,14 @@ impl<'a> Pair<'a> {
         };
         let (left, x) = probe(a)?;
         let (right, y) = probe(b)?;
+        let residual = shared.filter(|&key| {
+            !std::ptr::eq(key, left.predicate) || !std::ptr::eq(key, right.predicate)
+        });
         Some(Self {
             leaves: [left, right],
             predicate,
             union: true,
-            residual: shared,
+            residual: residual.into_iter().collect(),
             recheck: Some(Box::new(combine("or", x, y))),
         })
     }
@@ -280,6 +322,49 @@ impl<'a> Pair<'a> {
 
     pub(super) fn array_intersection(&self) -> bool {
         !self.union && self.leaves.iter().any(|l| l.alternatives.is_some())
+    }
+    // Count candidate index entries by seeking both ends, without
+    // materializing tuples or constructing either bitmap at plan time.
+    pub(super) fn selective_union(&self, table: &Table) -> bool {
+        if !self.union
+            || self.leaves[0].index.column == self.leaves[1].index.column
+            || table.estimated_rows.is_none()
+        {
+            return false;
+        }
+        let mut hits = 0;
+        let mut ranges = 0;
+        for leaf in &self.leaves {
+            let Access::Ordinary(def) = leaf.index.access else {
+                return false;
+            };
+            let key = |&pos: &usize| (scalar(&table.rows[pos][leaf.index.column]), false);
+            for (lo, hi) in leaf
+                .alternatives
+                .as_ref()
+                .map_or_else(|| vec![leaf.bounds], Alternatives::ranges)
+            {
+                ranges += 1;
+                let first = def.positions.partition_point(|i| key(i) < lo);
+                let last = def.positions.partition_point(|i| key(i) < hi);
+                hits += last.saturating_sub(first);
+            }
+        }
+        let size = table.heap.as_ref().map_or_else(
+            || table.rows.dense_allocation(table),
+            |heap| heap.allocated(),
+        );
+        let pages = (size / 8192).max(1) as f64;
+        let rows = table.rows.len() as f64;
+        let hits = (hits as f64).min(rows);
+        // Interpolate between random and sequential page costs as
+        // coverage rises, then charge B-tree descents and tuple work.
+        let touched = (2.0 * pages * hits / (2.0 * pages + hits))
+            .ceil()
+            .min(pages);
+        let heap = touched * (4.0 - 3.0 * (touched / pages).sqrt());
+        let bitmap = heap + 4.0 * f64::from(ranges) + 0.025 * hits;
+        bitmap < pages + 0.015 * rows
     }
     pub(super) fn hash_union(&self) -> bool {
         self.union && self.has_hash()
@@ -312,14 +397,14 @@ impl<'a> Pair<'a> {
                     break;
                 }
                 mask &= mask - 1;
-                if !lossy && self.residual.is_none() && count && rows.frozen() {
+                if !lossy && self.residual.is_empty() && count && rows.frozen() {
                     if !visit(&[])? {
                         return Ok(());
                     }
                     continue;
                 }
                 let row = &rows[pos];
-                if (lossy || self.residual.is_some())
+                if (lossy || !self.residual.is_empty())
                     && bind::evaluate(self.predicate, row, parameters, context)?
                         != Value::Bool(true)
                 {
@@ -341,20 +426,34 @@ impl<'a> Pair<'a> {
         depth: usize,
     ) -> Result<()> {
         explain::node(lines, depth, &format!("Bitmap Heap Scan on {target}"));
-        explain::clauses(
-            lines,
-            depth,
-            "Recheck Cond",
-            &[self.recheck.as_deref().unwrap_or(self.predicate)],
-            &query.plans,
-            Some(&query.relations.enums),
-        )?;
-        if let Some(filter) = self.residual {
+        if self.union
+            && self.recheck.is_none()
+            && self.leaves.iter().any(|leaf| leaf.alternatives.is_some())
+        {
+            let left = explain::expression(self.leaves[0].predicate, &query.plans, false)?;
+            let right = explain::expression(self.leaves[1].predicate, &query.plans, false)?;
+            explain::detail(
+                lines,
+                depth,
+                "Recheck Cond",
+                &format!("({left} OR {right})"),
+            );
+        } else {
+            explain::clauses(
+                lines,
+                depth,
+                "Recheck Cond",
+                &[self.recheck.as_deref().unwrap_or(self.predicate)],
+                &query.plans,
+                Some(&query.relations.enums),
+            )?;
+        }
+        if !self.residual.is_empty() {
             explain::clauses(
                 lines,
                 depth,
                 "Filter",
-                &[filter],
+                &self.residual,
                 &query.plans,
                 Some(&query.relations.enums),
             )?;
@@ -386,11 +485,15 @@ impl<'a> Pair<'a> {
                 );
                 continue;
             }
+            let mut keys = vec![leaf.predicate];
+            if let Some((second, _)) = leaf.second {
+                keys.push(second)
+            }
             explain::clauses(
                 lines,
                 depth + 2,
                 "Index Cond",
-                &[leaf.predicate],
+                &keys,
                 &query.plans,
                 Some(&query.relations.enums),
             )?;
