@@ -1,6 +1,6 @@
+use super::distance_queue::Queue;
 use super::*;
 use crate::sql::float8::Float8;
-use std::{cmp::Reverse, collections::BinaryHeap};
 
 impl Probe<'_> {
     pub(in crate::sql::engine) fn can_cover(
@@ -77,16 +77,15 @@ impl Probe<'_> {
             }
         } else if let Some(Value::Scalar(Point, t)) = self.distance {
             let p = spatial::coordinates(t)?;
-            if !tree.nearest(p, &mut |pos| visit(pos, false))? {
-                return Ok(());
-            }
-            if self.op == "<->" {
-                for &pos in &tree.nulls {
-                    if !visit(pos, true)? {
-                        break;
-                    }
-                }
-            }
+            let region = if table.columns[self.index.column].ty == POINT
+                && self.op == "<@"
+                && matches!(self.key, Value::Scalar(BoxType, _))
+            {
+                Some(crate::sql::geometry::polygon::bounds(self.key)?)
+            } else {
+                None
+            };
+            tree.nearest(p, region, self.op == "<->", &mut visit)?;
         } else if self.op == "IS NOT NULL" {
             for &pos in &tree.slots {
                 if !visit(pos, false)? {
@@ -113,7 +112,13 @@ impl Probe<'_> {
 impl Tree {
     // Queue bounding boxes and leaf entries together. The closest box
     // gives a lower bound on all distances of tuples in its subtree.
-    fn nearest(&self, p: [f64; 2], emit: &mut dyn FnMut(usize) -> Result<bool>) -> Result<bool> {
+    fn nearest(
+        &self,
+        p: [f64; 2],
+        region: Option<Rect>,
+        include_nulls: bool,
+        emit: &mut dyn FnMut(usize, bool) -> Result<bool>,
+    ) -> Result<bool> {
         let distance = |[lo, hi]: Rect| {
             let delta = |i: usize| {
                 if p[i].is_nan() || lo[i].is_nan() || hi[i].is_nan() {
@@ -123,18 +128,34 @@ impl Tree {
             };
             Float8::new(delta(0).hypot(delta(1)))
         };
-        let mut queue = BinaryHeap::new();
-        for (i, &rect) in self.levels.last().unwrap().iter().enumerate() {
-            queue.push(Reverse((distance(rect), self.levels.len(), i)));
+        let mut queue = Queue::default();
+        if include_nulls && self.slots.is_empty() {
+            for &pos in &self.nulls {
+                queue.push(None, 0, pos);
+            }
         }
-        while let Some(Reverse((_, level, i))) = queue.pop() {
+        for (i, &rect) in self.levels.last().unwrap().iter().enumerate() {
+            queue.push(Some(distance(rect)), self.levels.len(), i);
+        }
+        while let Some((level, i, null)) = queue.pop() {
             if level == 0 {
-                if !emit(i)? {
+                if !emit(i, null)? {
                     return Ok(false);
                 }
             } else if level == 1 {
                 for &pos in self.slots.iter().skip(i * self.fanout).take(self.fanout) {
-                    queue.push(Reverse((distance(self.keys[pos]), 0, pos)));
+                    let rect = self.keys[pos];
+                    if region.is_none_or(|bounds| {
+                        crate::sql::geometry::polygon::relation("<@", rect, bounds)
+                    }) {
+                        queue.push(Some(distance(rect)), 0, pos);
+                    }
+                }
+                // NULL entries follow bounded keys during a sorted build.
+                if include_nulls && (i + 1) * self.fanout >= self.slots.len() {
+                    for &pos in &self.nulls {
+                        queue.push(None, 0, pos);
+                    }
                 }
             } else {
                 for (j, &rect) in self.levels[level - 2]
@@ -143,7 +164,7 @@ impl Tree {
                     .skip(i * self.fanout)
                     .take(self.fanout)
                 {
-                    queue.push(Reverse((distance(rect), level - 1, j)));
+                    queue.push(Some(distance(rect)), level - 1, j);
                 }
             }
         }
