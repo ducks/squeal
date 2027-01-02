@@ -1,0 +1,15 @@
+what = "Diagnose disallowed custom base type modifiers in routine declarations."
+why = "Shell types and fully defined types without input handlers use distinct errors."
+how = "Resolve the declared type and use its modifier capabilities before function creation."
+backup = "Reject invalid modifiers before publishing a routine."
+[context]
+id = "1079-routine-base-modifiers"
+status = "complete"
+branch = "feat/routine-base-modifiers-1079"
+depends_on = ["1077-base-row-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Verify argument and return declarations with PostgreSQL diagnostics."]
+validation = ["python3 tests/routine_base_modifiers.py","make lint"]
+evidence = ["docs/ROUTINE-BASE-MODIFIERS.md"]
