@@ -1,0 +1,15 @@
+what = "Expose chunk index columns in pg_attribute."
+why = "The index arity must agree with the number of attribute rows."
+how = "Describe both fixed-width keys using OID and integer metadata."
+backup = "Compare the catalog consistency query across restart."
+[context]
+id = "1065-toast-attributes"
+status = "complete"
+branch = "feat/toast-attributes-1065"
+depends_on = ["946-toast-index"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql"]
+acceptance = ["Verify pg_class and pg_attribute arity agreement."]
+validation = ["python3 tests/attribute_layout.py","make lint"]
+evidence = ["docs/TOAST-ATTRIBUTES.md"]
