@@ -110,7 +110,9 @@ impl Parser<'_> {
             .ok_or_else(|| self.fail("expected check expression"))?
             .position
             - 1;
+        self.allow_row_cast = true;
         self.expr(0)?;
+        self.allow_row_cast = false;
         let end = self
             .tokens
             .get(self.cursor)

@@ -86,6 +86,17 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize, context: BindingCont
                 Err(unsupported())
             }
         }
+        ExprKind::Cast(inner, Type::Composite(id), ..)
+            if context
+                .enums
+                .is_some_and(|r| r.base.row_types.values().any(|(_, oid)| oid == id)) =>
+        {
+            match &inner.kind {
+                ExprKind::Literal(_, Type::Unknown) => Ok(()),
+                ExprKind::Row(fields) => fields.iter().try_for_each(child),
+                _ => Err(unsupported()),
+            }
+        }
         ExprKind::Cast(inner, target, ..) if scalar(*target) => {
             child(inner)?;
             let source = bind::bind_with_context(inner, columns, context)?.ty;
@@ -128,7 +139,7 @@ fn bound_bytes(bound: &Bound) -> usize {
         | Kind::Not(inner)
         | Kind::Is(inner, ..) => bound_bytes(inner),
         Kind::Binary(_, left, right) => bound_bytes(left) + bound_bytes(right),
-        Kind::Identifier(_, args, _) => args.iter().map(bound_bytes).sum(),
+        Kind::Row(args) | Kind::Identifier(_, args, _) => args.iter().map(bound_bytes).sum(),
         _ => 0,
     }
 }
@@ -170,7 +181,7 @@ pub(super) fn compile(
             {
                 return Err(limit("invalid or oversized CHECK definition"));
             }
-            let expr = parser::stored_expression(sql)?;
+            let expr = parser::stored_expression_with_types(sql, Some(catalog.enum_types()))?;
             let context = BindingContext {
                 enums: Some(catalog.enum_types()),
                 ..Default::default()
@@ -198,9 +209,21 @@ pub(super) fn compile(
 
 // CHECK names and pg_constraint must agree on references, including
 // arguments of immutable functions. PostgreSQL preserves first-use order.
-pub(super) fn referenced_columns(sql: &str) -> Result<Vec<String>> {
+pub(super) fn row_casts(sql: &str, types: &crate::sql::enums::Registry) -> Result<BTreeSet<u32>> {
+    let mut ids = BTreeSet::new();
+    let mut expr = parser::stored_expression_with_types(sql, Some(types))?;
+    view_query::expressions(&mut expr, &mut |node| {
+        if let ExprKind::Cast(_, Type::Composite(id), ..) = node.kind {
+            ids.insert(id);
+        }
+        Ok(())
+    })?;
+    Ok(ids)
+}
+
+pub(super) fn referenced_columns(sql: &str, catalog: &Catalog) -> Result<Vec<String>> {
     let mut columns = Vec::new();
-    let mut expr = parser::stored_expression(sql)?;
+    let mut expr = parser::stored_expression_with_types(sql, Some(catalog.enum_types()))?;
     view_query::expressions(&mut expr, &mut |node| {
         if let ExprKind::Column(_, name) = &node.kind {
             if !columns.contains(name) {
@@ -217,11 +240,12 @@ pub(super) fn choose(
     explicit: Option<String>,
     sql: &str,
     used: &BTreeSet<String>,
+    catalog: &Catalog,
 ) -> Result<String> {
     if let Some(name) = explicit {
         return Ok(name);
     }
-    let columns = referenced_columns(sql)?;
+    let columns = referenced_columns(sql, catalog)?;
     for n in 0..=used.len() {
         let label = if n == 0 {
             "check".to_owned()
@@ -274,7 +298,13 @@ pub(super) fn add(
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
     table_with_path(catalog, &name, path)?;
-    let constraint = choose(&name.name, constraint, &sql, &catalog.constraint_names())?;
+    let constraint = choose(
+        &name.name,
+        constraint,
+        &sql,
+        &catalog.constraint_names(),
+        catalog,
+    )?;
     let mut staged = catalog.clone();
     for key in std::iter::once(name.name.as_str()).chain(catalog.descendants(&name.name)) {
         let table = &catalog.tables[key];

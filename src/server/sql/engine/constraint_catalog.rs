@@ -1,7 +1,7 @@
 use super::*;
 use crate::sql::{
     array::{Array, Dimension, Element},
-    parser::{DeleteAction, stored_expression},
+    parser::{DeleteAction, stored_expression_with_types},
     regclass::{IndexDefinitions, IndexKey, quote},
 };
 
@@ -298,7 +298,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                             inherited += 1;
                         }
                     }
-                    let columns = checks::referenced_columns(sql)?
+                    let columns = checks::referenced_columns(sql, catalog)?
                         .into_iter()
                         .map(|name| {
                             t.columns
@@ -562,7 +562,7 @@ fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey
             .into()
         }
         Constraint::Check(sql) => {
-            let mut expr = stored_expression(sql)?;
+            let mut expr = stored_expression_with_types(sql, Some(catalog.enum_types()))?;
             comparison_casts(&mut expr, t);
             let render = |pretty| {
                 index_definition::render(&expr, pretty)

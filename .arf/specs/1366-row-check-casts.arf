@@ -1,0 +1,15 @@
+what = "Bind table row casts in CHECK expressions."
+why = "A stored CHECK referencing a row type depends on its descriptor."
+how = "Use registered descriptors to bind literal and row casts and check dependencies on ALTER and DROP."
+backup = "Keep arbitrary functions and unrelated casts unsupported."
+[context]
+id = "1366-row-check-casts"
+status = "complete"
+branch = "feat/row-check-casts-1366"
+depends_on = ["1361-row-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/row_check_casts.py","make lint"]
+evidence = ["docs/ROW-CHECK-CASTS.md"]

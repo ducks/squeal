@@ -180,6 +180,16 @@ fn rewrite(
                     ),
                 ));
             }
+            for (constraint, sql) in &relation.checks {
+                if checks::row_casts(sql, catalog.enum_types())?.contains(id) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        format!(
+                            r#"cannot alter table "{key}" because constraint {constraint} on table {dependent} uses its row type"#
+                        ),
+                    ));
+                }
+            }
             if let Some(field) = relation
                 .columns
                 .iter()

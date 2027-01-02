@@ -1467,6 +1467,7 @@ struct Parser<'a> {
     depth: usize,
     subquery_count: usize,
     subquery_depth: usize,
+    allow_row_cast: bool,
     memberships: Option<Vec<Select>>,
 }
 impl Parser<'_> {
@@ -1697,7 +1698,7 @@ impl Parser<'_> {
 
     fn cast_datatype(&mut self) -> Result<(Type, String)> {
         let start = self.cursor;
-        let ty = self.argument_type(false, false)?;
+        let ty = self.argument_type(self.allow_row_cast, false)?;
         let name_position = if matches!(self.tokens.get(start + 1).map(|token| &token.kind), Some(TokenKind::Symbol(symbol)) if symbol==".")
         {
             start + 2
@@ -11237,6 +11238,7 @@ fn parse_type_name_inner(
         depth: 0,
         subquery_count: 0,
         subquery_depth: 0,
+        allow_row_cast: false,
         warnings: Vec::new(),
         memberships: None,
     };
@@ -11351,6 +11353,7 @@ fn statement_parser_mode<'a>(
         depth: 0,
         subquery_count: 0,
         subquery_depth: 0,
+        allow_row_cast: false,
         warnings: Vec::new(),
         memberships: None,
     })
@@ -11731,8 +11734,15 @@ pub(super) fn parse_with_warnings(
 }
 
 pub(super) fn stored_expression(sql: &str) -> Result<Expr> {
+    stored_expression_with_types(sql, None)
+}
+
+pub(super) fn stored_expression_with_types(
+    sql: &str,
+    enums: Option<&super::enums::Registry>,
+) -> Result<Expr> {
     let mut parser = Parser {
-        enums: None,
+        enums,
         search_path: super::SearchPath::Public,
         source: sql.chars().collect(),
         tokens: tokenize(sql)?,
@@ -11740,9 +11750,11 @@ pub(super) fn stored_expression(sql: &str) -> Result<Expr> {
         depth: 0,
         subquery_count: 0,
         subquery_depth: 0,
+        allow_row_cast: false,
         warnings: Vec::new(),
         memberships: None,
     };
+    parser.allow_row_cast = enums.is_some();
     let expr = parser.expr(0)?;
     if parser.cursor != parser.tokens.len() {
         return Err(SqlError::new(
