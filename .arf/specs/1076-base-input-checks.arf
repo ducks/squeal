@@ -1,0 +1,15 @@
+what = "Respect non-soft errors from regression base input in scalar and array validation."
+why = "Some input functions raise errors instead of returning an invalid indicator."
+how = "Resolve scalar types and decode array elements through the declared codec."
+backup = "Leave unimplemented array storage unsupported."
+[context]
+id = "1076-base-input-checks"
+status = "complete"
+branch = "feat/base-input-checks-1076"
+depends_on = ["1074-temp-base-types"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Match PostgreSQL errors for malformed inputs and valid arrays."]
+validation = ["python3 tests/base_input_checks.py","make lint"]
+evidence = ["docs/BASE-INPUT-CHECKS.md"]
