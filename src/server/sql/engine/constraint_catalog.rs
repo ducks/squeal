@@ -283,7 +283,16 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     (b'n', local_keys(&[i]))
                 }
                 Constraint::Check(sql) => {
-                    inherited = i64::from(!local);
+                    for parent in &t.parents {
+                        if catalog.tables.get(parent).is_some_and(|p| {
+                            p.checks.contains_key(label)
+                                && p.constraint_oids
+                                    .get(label)
+                                    .is_some_and(|id| !id.no_inherit)
+                        }) {
+                            inherited += 1;
+                        }
+                    }
                     let columns = checks::referenced_columns(sql)?
                         .into_iter()
                         .map(|name| {

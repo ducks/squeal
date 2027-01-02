@@ -845,6 +845,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/like_btree.py
 	python3 tests/inherit_compression.py
 	python3 tests/check_enforcement.py
+	python3 tests/merge_inherited_checks.py
 	python3 tests/check_not_valid.py
 	python3 tests/inherited_definitions.py
 	python3 tests/column_compression.py

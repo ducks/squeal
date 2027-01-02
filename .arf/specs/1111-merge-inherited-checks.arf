@@ -1,0 +1,15 @@
+what = "Merge matching local and inherited CHECK definitions."
+why = "A LIKE copy may explicitly restate a parent restriction."
+how = "Coalesce duplicate names only when expressions and enforcement agree, tracking local and inherited scope."
+backup = "Reject conflicts and unsupported inherited attributes."
+[context]
+id = "1111-merge-inherited-checks"
+status = "complete"
+branch = "feat/merge-inherited-checks-1111"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Merge matching local and inherited CHECK definitions.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/merge_inherited_checks.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/MERGE-INHERITED-CHECKS.md"]
