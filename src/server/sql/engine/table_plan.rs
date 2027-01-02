@@ -583,11 +583,12 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        if scans.bitmapscan && !scans.indexscan {
+        if scans.bitmapscan {
             if let Some(pair) = query
                 .filter
                 .as_ref()
                 .and_then(|filter| bitmap::Pair::build(table, filter))
+                .filter(|pair| !scans.indexscan || pair.hash_union())
             {
                 plan.pair = Some(pair);
                 plan.disabled = false;

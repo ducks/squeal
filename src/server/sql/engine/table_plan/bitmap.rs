@@ -52,7 +52,7 @@ impl Bitmap {
 impl<'a> Leaf<'a> {
     fn build(table: &'a Table, predicate: &'a Bound) -> Option<Self> {
         indexes(table).find_map(|index| {
-            if !matches!(index.access, Access::Ordinary(_)) {
+            if !matches!(index.access, Access::Ordinary(_) | Access::Hash(_)) {
                 return None;
             }
             let bounds = range(predicate, &index)?;
@@ -65,14 +65,24 @@ impl<'a> Leaf<'a> {
     }
 
     fn collect(&self, rows: &rows::Rows, context: EvaluationContext) -> Result<Bitmap> {
-        let Access::Ordinary(entries) = self.index.access else {
-            unreachable!()
-        };
-        let entries = &entries.positions;
         let mut bitmap = Bitmap::new(
             rows.len().div_ceil(64),
             context.scans.work_mem_kb as usize * 512,
         );
+        if let Access::Hash(hash) = self.index.access {
+            let Scalar::Hash(value) = self.bounds.0.0 else {
+                unreachable!("hash equality")
+            };
+            for pos in hash.matches(value) {
+                context.check_timeout()?;
+                bitmap.mark(pos);
+            }
+            return Ok(bitmap);
+        }
+        let Access::Ordinary(entries) = self.index.access else {
+            unreachable!()
+        };
+        let entries = &entries.positions;
         let key = |&pos: &usize| (scalar(&rows[pos][self.index.column]), false);
         let start = entries.partition_point(|pos| key(pos) < self.bounds.0);
         let end = entries.partition_point(|pos| key(pos) < self.bounds.1);
@@ -105,6 +115,16 @@ impl<'a> Pair<'a> {
         })
     }
 
+    fn has_hash(&self) -> bool {
+        self.leaves
+            .iter()
+            .any(|l| matches!(l.index.access, Access::Hash(_)))
+    }
+
+    pub(super) fn hash_union(&self) -> bool {
+        self.union && self.has_hash()
+    }
+
     pub(super) fn scan(
         &self,
         rows: &rows::Rows,
@@ -115,6 +135,9 @@ impl<'a> Pair<'a> {
     ) -> Result<()> {
         let a = self.leaves[0].collect(rows, context)?;
         let b = self.leaves[1].collect(rows, context)?;
+        // Hash matches can collide even on exact bitmap pages. Always
+        // recheck such predicates before the frozen count fast path.
+        let hash = self.has_hash();
         for page in 0..a.lossy.len() {
             context.check_timeout()?;
             let mut mask = if self.union {
@@ -122,7 +145,7 @@ impl<'a> Pair<'a> {
             } else {
                 a.bits(page) & b.bits(page)
             };
-            let lossy = a.lossy[page] || b.lossy[page];
+            let lossy = hash || a.lossy[page] || b.lossy[page];
             while mask != 0 {
                 let pos = page * 64 + mask.trailing_zeros() as usize;
                 if pos >= rows.len() {
