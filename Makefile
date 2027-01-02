@@ -615,6 +615,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/planner_settings.py
 	python3 tests/row_comparisons.py
 	python3 tests/constraint_catalog.py
+	python3 tests/bpchar_like.py
 	python3 tests/index_opclasses.py
 	python3 tests/timetz.py
 	python3 tests/time_now.py

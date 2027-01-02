@@ -355,6 +355,15 @@ pub(super) fn typed_expression(
         {
             render(inner)?
         }
+        Kind::Cast(inner, _) if expr.ty == Type::Text && matches!(inner.ty, Type::Collated(_)) => {
+            render(inner)?
+        }
+        Kind::Cast(inner, _)
+            if expr.ty == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
+                && inner.ty.string_cast_type() == Type::Text =>
+        {
+            format!("({})::bpchar", render(inner)?)
+        }
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Network(name, args)
             if name == "inet" && args.len() == 1 && args[0].ty == crate::sql::network::CIDR =>

@@ -2064,6 +2064,15 @@ fn bind_scalar(
             {
                 a = coerce_with_context(a, Type::Bytea, context)?;
                 b = coerce_with_context(b, Type::Bytea, context)?;
+            } else if matches!(op.as_str(), "~~" | "~~*")
+                && a.ty.base_type() == Type::Scalar(super::discovery::Kind::Bpchar)
+                && matches!(
+                    b.ty,
+                    Type::Text | Type::Collated(_) | Type::Varchar(_) | Type::Unknown
+                )
+            {
+                // bpchar LIKE matches the padded datum. Casting to text would trim it.
+                b = coerce_with_context(b, Type::Text, context)?;
             } else if matches!(op.as_str(), "~~" | "~~*" | "~" | "!~" | "~*" | "!~*") {
                 if ![a.ty, b.ty].iter().all(|ty| {
                     matches!(
@@ -4827,7 +4836,11 @@ fn evaluate_scalar(
                     (Value::Bytes(text), Value::Bytes(pattern)) if op == "~~" => {
                         Value::Bool(super::text_like::matches_bytes(&text, &pattern)?)
                     }
-                    (Value::Text(mut text), Value::Text(mut pattern)) => {
+                    (
+                        Value::Text(mut text)
+                        | Value::Scalar(super::discovery::Kind::Bpchar, mut text),
+                        Value::Text(mut pattern),
+                    ) => {
                         // PostgreSQL's C locale folds only ASCII letters.
                         if op == "~~*" {
                             text.make_ascii_lowercase();
