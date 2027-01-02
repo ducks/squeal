@@ -1,0 +1,15 @@
+what = "Carry CREATE MATERIALIZED VIEW output aliases through projection and refresh."
+why = "Column names belong to the view and may differ from the source query."
+how = "Use existing CTAS column names and retain refresh column correspondence by ordinal."
+backup = "Reject excessive aliases and duplicate column names."
+[context]
+id = "987-materialized-column-aliases"
+status = "complete"
+branch = "feat/materialized-column-aliases-987"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/matview.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Carry CREATE MATERIALIZED VIEW output aliases through projection and refresh.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/materialized_column_aliases.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/MATERIALIZED-COLUMN-ALIASES.md"]
