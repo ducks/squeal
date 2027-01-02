@@ -3469,6 +3469,13 @@ impl Parser<'_> {
                 ));
             }
             self.function_call(name)
+        } else if self.eat(".") {
+            let position = self.tokens[self.cursor - 1].position;
+            let inner = Expr {
+                kind: ExprKind::Column(Some(schema), name),
+                position,
+            };
+            Ok(ExprKind::Field(Box::new(inner), self.identifier()?))
         } else {
             Ok(ExprKind::Column(Some(schema), name))
         }

@@ -93,9 +93,23 @@ pub(in crate::sql) fn compile(
             {
                 Operand::Input
             }
-            (ExprKind::Field(inner, n), Type::Composite(id))
-                if matches!(inner.kind, ExprKind::Parameter(1, _)) =>
-            {
+            (expr, Type::Composite(id)) => {
+                let n = match expr {
+                    ExprKind::Field(inner, n)
+                        if matches!(inner.kind, ExprKind::Parameter(1, _)) =>
+                    {
+                        n
+                    }
+                    ExprKind::Field(inner, n) if matches!(&inner.kind,ExprKind::Column(Some(q),a) if q==&def.name && Some(a)==arg_name.as_ref()) => {
+                        n
+                    }
+                    ExprKind::Column(Some(a), n)
+                        if a != qualifier && Some(a) == arg_name.as_ref() =>
+                    {
+                        n
+                    }
+                    _ => return Err(unsupported()),
+                };
                 let slot = registry
                     .base
                     .composites
