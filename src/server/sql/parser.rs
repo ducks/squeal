@@ -303,6 +303,7 @@ pub enum DeleteAction {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TriggerWhen {
     AfterInsertStatement,
+    AfterUpdateStatement(String),
     Truncate {
         after: bool,
         args: Vec<String>,
@@ -7770,13 +7771,29 @@ impl Parser<'_> {
                 };
                 self.expect("on")?;
                 let table = self.relation_name()?;
+                let transition = if after && update && !insert && !delete && self.eat("referencing")
+                {
+                    self.expect("new")?;
+                    self.expect("table")?;
+                    self.eat("as");
+                    Some(self.identifier()?)
+                } else {
+                    None
+                };
                 self.expect("for")?;
                 self.expect("each")?;
-                let statement = after && insert && !update && !delete && self.eat("statement");
+                let statement = if transition.is_some() {
+                    self.expect("statement")?;
+                    true
+                } else {
+                    after && insert && !update && !delete && self.eat("statement")
+                };
                 if !statement {
                     self.expect("row")?;
                 }
-                let condition = if statement {
+                let condition = if let Some(name) = transition {
+                    TriggerWhen::AfterUpdateStatement(name)
+                } else if statement {
                     TriggerWhen::AfterInsertStatement
                 } else if column.is_empty() {
                     TriggerWhen::Events {

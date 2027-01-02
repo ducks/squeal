@@ -27,6 +27,7 @@ struct InsertState {
     progress: Option<(CopyProgress, usize)>,
     // Plain inserts append and conflict updates retain their original slot.
     affected: BTreeSet<(u32, usize)>,
+    updated: Vec<(String, usize)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1283,8 +1284,10 @@ impl PreparedInsert {
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
         effects::preflight(&self.rows, values, context)?;
-        if self.conflict.is_some() && self.rows.len() > 1 {
-            if !target.triggers.is_empty() {
+        let transition = matches!(self.conflict.as_deref(), Some(Conflict::Update(..)))
+            && triggers::has_transition(target);
+        if self.conflict.is_some() && self.rows.len() > 1 || transition {
+            if !triggers::only_transitions(target) {
                 return Err(SqlError::new(
                     "0A000",
                     "multi-row ON CONFLICT requires a table without triggers",
@@ -1398,6 +1401,32 @@ impl PreparedInsert {
                 }
                 output.rows.push(returned);
             }
+        }
+        if matches!(self.conflict.as_deref(), Some(Conflict::Update(..)))
+            && triggers::has_transition(&candidate.tables[&self.target.name])
+        {
+            // The first updated row in each leaf may have the same physical
+            // slot. Preserve command order and the named target descriptor.
+            let mut changed = Vec::with_capacity(state.updated.len());
+            for (leaf, slot) in state.updated {
+                let table = &candidate.tables[&leaf];
+                let row = self
+                    .schema
+                    .iter()
+                    .map(|(name, _)| {
+                        let i = table
+                            .columns
+                            .iter()
+                            .position(|c| c.name == *name)
+                            .ok_or_else(|| limit("missing transition attribute"))?;
+                        let value = &table.rows[slot][i];
+                        retained = budget(retained, value.bytes() + std::mem::size_of::<Value>())?;
+                        Ok(value.clone())
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                changed.push(row);
+            }
+            triggers::after_update(&candidate, &self.target.name, &changed, context)?;
         }
         output.tag = format!("INSERT 0 {}", state.affected.len());
         *catalog = candidate;
@@ -1666,6 +1695,7 @@ impl PreparedInsert {
                         let (output, changed) =
                             update.execute_matching(catalog, values, context, Some((i, row)))?;
                         if changed != 0 {
+                            state.updated.push((self.target.name.clone(), i));
                             state
                                 .affected
                                 .insert((self.target_oid.unwrap_or_default(), i));
