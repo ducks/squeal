@@ -273,6 +273,22 @@ fn create_one(
     require_writable(&RelationName::new(None, name.clone()))?;
     let target = table(catalog, &relation)?;
     target.reject_virtual()?;
+    let mut columns = columns;
+    let circle = if let IndexKind::Gist(n, _, Some(expr)) = &kind {
+        if *n != 2 {
+            return Err(SqlError::new(
+                "0A000",
+                "circle expression requires two GiST keys",
+            ));
+        }
+        columns.remove(0);
+        let key = bind::bind_with_context(expr, &target.columns, context.into())?;
+        Some(gist::expression::circle(&key).ok_or_else(|| {
+            SqlError::new("0A000", "expected circle(point column, constant radius)")
+        })?)
+    } else {
+        None
+    };
     let range_key = if let IndexKind::SpGist(_, Some(expression)) = &kind {
         let key = bind::bind_with_context(expression, &target.columns, context.into())?;
         Some(gist::range::expression(&key).ok_or_else(|| {
@@ -358,7 +374,13 @@ fn create_one(
         .expect("resolved table");
     match kind {
         IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist(..) | IndexKind::SpGist(..) => {
-            owner.gist_indexes.push(gist::Definition::build(
+            if circle.is_some_and(|(i, _)| columns.as_slice() != [i]) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "circle expression requires the same point as second key",
+                ));
+            }
+            let mut idx = gist::Definition::build(
                 name,
                 &columns,
                 target,
@@ -369,14 +391,16 @@ fn create_one(
                 } else {
                     None
                 },
-                if let IndexKind::Gist(keys, options) = kind {
-                    (keys, options)
+                if let IndexKind::Gist(keys, options, _) = kind {
+                    (keys - usize::from(circle.is_some()), options)
                 } else if matches!(kind, IndexKind::InetGist) {
                     (columns.len(), vec![])
                 } else {
                     (1, Vec::new())
                 },
-            )?)
+            )?;
+            idx.circle_radius = circle.map(|(_, r)| r);
+            owner.gist_indexes.push(idx)
         }
         IndexKind::Brin(pages, _, Some(sql)) => {
             owner.brin_indexes.push(brin::Definition::expression(

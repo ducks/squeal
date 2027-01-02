@@ -285,7 +285,7 @@ impl BtreeDedup {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin(Option<u32>, Vec<BrinClass>, Option<String>),
-    Gist(usize, Vec<(String, String)>),
+    Gist(usize, Vec<(String, String)>, Option<Box<Expr>>),
     Rtree,
     InetGist,
     SpGist(Option<u8>, Option<Box<Expr>>),
@@ -7363,6 +7363,7 @@ impl Parser<'_> {
                 };
                 let mut inet_ops = false;
                 let mut brin_classes = Vec::new();
+                let mut circle_expression = None;
                 let mut range_expression = None;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
@@ -7457,6 +7458,14 @@ impl Parser<'_> {
                             numeric_keys.push((columns.len(), NumericKey::Abs));
                             columns.push(self.identifier()?);
                             self.expect(")")?;
+                        } else if method == "gist"
+                            && columns.is_empty()
+                            && name == "circle"
+                            && self.is("(")
+                        {
+                            self.cursor -= 1;
+                            circle_expression = Some(Box::new(self.expr(0)?));
+                            columns.push(name);
                         } else if method == "spgist" && name == "int4range" && self.is("(") {
                             self.cursor -= 1;
                             range_expression = Some(Box::new(self.expr(0)?));
@@ -7814,6 +7823,7 @@ impl Parser<'_> {
                                 } else {
                                     Vec::new()
                                 },
+                                circle_expression,
                             )
                         }
                     } else if method == "brin" {

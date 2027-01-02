@@ -51,6 +51,7 @@ pub(super) struct Plan<'a> {
     distinct_limit: bool,
     ordered_unique: bool,
     dependent_exists: bool,
+    circle: Option<gist::expression::Scan<'a>>,
     spatial: Option<gist::Probe<'a>>,
     regex: Option<regex::Probe<'a>>,
     range: Option<gist::range::Scan<'a>>,
@@ -286,11 +287,12 @@ fn simple(expr: &Bound) -> bool {
             arg,
         ) => simple(arg),
         Kind::Binary(op, a, b)
-            if op == "[]"
-                && matches!(
-                    a.ty,
-                    crate::sql::geometry::spatial::POINT | crate::sql::geometry::spatial::BOX
-                ) =>
+            if op == "circle"
+                || op == "[]"
+                    && matches!(
+                        a.ty,
+                        crate::sql::geometry::spatial::POINT | crate::sql::geometry::spatial::BOX
+                    ) =>
         {
             simple(a) && simple(b)
         }
@@ -440,6 +442,7 @@ impl<'a> Plan<'a> {
             distinct_limit: query.distinct && !ordered_unique,
             ordered_unique,
             dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
+            circle: None,
             spatial: None,
             regex: None,
             range: None,
@@ -494,6 +497,20 @@ impl<'a> Plan<'a> {
                 plan.regex = Some(probe);
                 return Some(plan);
             }
+        }
+        if scans.indexscan
+            && scans.indexonlyscan
+            && query.window.is_none()
+            && let Some(scan) = gist::expression::Scan::resolve(table, query, count_rows)
+        {
+            if let [(Key::Expression(e), false)] = query.order.as_slice() {
+                plan.spatial_order = Some(e);
+            }
+            plan.circle = Some(scan);
+            plan.covering = true;
+            plan.disabled = false;
+            plan.conditions = std::mem::take(&mut plan.filters);
+            return Some(plan);
         }
         if scans.indexscan && query.window.is_none() {
             if let [term] = plan.filters.as_slice() {
@@ -797,6 +814,7 @@ impl<'a> Plan<'a> {
                 || self.dependent_exists
                 || self.spatial.is_some()
                 || self.spatial_order.is_some()
+                || self.circle.is_some()
             {
                 MAX_TABLE_ROWS
             } else {
@@ -876,6 +894,7 @@ impl<'a> Plan<'a> {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
         let recheck = self.ordered_key.is_some()
+            || self.circle.is_some()
             || self.spatial.is_some()
             || self.range.is_some()
             || self.bitmap
@@ -911,6 +930,9 @@ impl<'a> Plan<'a> {
                 }
             }
             return Ok(());
+        }
+        if let Some(scan) = &self.circle {
+            return scan.scan(self.table, &mut emit);
         }
         if let Some(probe) = &self.brin {
             return probe.scan(self.table, context, &mut emit);
@@ -1118,6 +1140,9 @@ impl<'a> Plan<'a> {
         query: &PreparedSelect<'_>,
         context: EvaluationContext,
     ) -> Result<Output> {
+        if let Some(scan) = &self.circle {
+            return scan.explain(query, self.table, self.name, true, self.count_rows);
+        }
         if self.window
             || self.count_rows
             || self.bitmap
@@ -1174,6 +1199,9 @@ impl<'a> Plan<'a> {
         query: &PreparedSelect<'_>,
         context: EvaluationContext,
     ) -> Result<Output> {
+        if let Some(scan) = &self.circle {
+            return scan.explain(query, self.table, self.name, false, self.count_rows);
+        }
         let context = context.with_relations(&query.relations);
         let mut lines = Vec::new();
         let mut depth = 0;

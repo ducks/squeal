@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 mod distance_queue;
 mod exclusion;
+pub(super) mod expression;
 mod multi;
 mod nearest;
 mod network;
@@ -29,6 +30,8 @@ pub(super) struct Definition {
     other: OnceLock<Arc<Vec<Definition>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) range_offset: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) circle_radius: Option<crate::sql::float8::Float8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) include: Vec<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -247,6 +250,7 @@ impl Definition {
             name,
             column,
             range_offset,
+            circle_radius: None,
             include: if keys > 1 {
                 Vec::new()
             } else {
@@ -268,6 +272,18 @@ impl Definition {
     }
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
+        if let Some(r) = self.circle_radius
+            && (!r.get().is_finite()
+                || r.get() < 0.
+                || self.partitioned
+                || self.exclusion
+                || !self.additional.is_empty()
+                || !self.include.is_empty()
+                || self.range_offset.is_some()
+                || table.columns.get(self.column).is_none_or(|c| c.ty != POINT))
+        {
+            return Err(limit("invalid circle expression index"));
+        }
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid GiST index name"));
         }

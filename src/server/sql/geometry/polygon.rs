@@ -18,7 +18,7 @@ fn binary(name: &str, a: Bound, b: Bound, ty: Type, label: &str) -> Bound {
     }
 }
 
-pub(super) fn constant(e: &Bound) -> bool {
+pub(in crate::sql) fn constant(e: &Bound) -> bool {
     match &e.kind {
         bind::Kind::Literal(_) => true,
         bind::Kind::UnaryMinus(x) | bind::Kind::Cast(x, _) => constant(x),
