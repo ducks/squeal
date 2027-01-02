@@ -682,12 +682,14 @@ pub struct CheckDefinition {
     pub name: Option<String>,
     pub sql: String,
     pub unenforced: bool,
+    pub no_inherit: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub base_modifiers: Vec<(String, i32)>,
     pub compression: Vec<(String, String)>,
+    pub local_not_null: Vec<String>,
     pub copied_storage: Vec<(String, StorageStrategy)>,
     pub tuple_bound: Option<TupleBound>,
     pub range_offsets: std::collections::BTreeMap<usize, PartitionExpression>,
@@ -9589,6 +9591,10 @@ impl Parser<'_> {
                         }
                         constraint_name = Some(value);
                     }
+                    if not_null && self.eat("no") {
+                        self.expect("inherit")?;
+                        options.local_not_null.push(column.clone());
+                    }
                     if self.is("no") || self.is("deferrable") || self.is("initially")
                         || (self.is("not") && !self.tokens.get(self.cursor + 1).is_some_and(|token| matches!(&token.kind, TokenKind::Word(word) if word == "null")))
                     {
@@ -9730,7 +9736,6 @@ impl Parser<'_> {
                 if temporary
                     || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
                     || !options.parents.is_empty()
-                    || !options.like.is_empty()
                     || options.primary.is_some() && options.deferred_primary
                 {
                     return Err(SqlError::new(

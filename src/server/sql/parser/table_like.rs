@@ -86,7 +86,12 @@ impl Parser<'_> {
             self.eat("enforced");
             false
         };
+        let no_inherit = self.eat("no");
+        if no_inherit {
+            self.expect("inherit")?;
+        }
         Ok(CheckDefinition {
+            no_inherit,
             name,
             sql,
             unenforced,

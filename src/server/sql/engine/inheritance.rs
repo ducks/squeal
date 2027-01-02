@@ -179,6 +179,7 @@ pub(super) fn definitions(
                 name: Some(label.clone()),
                 sql: sql.clone(),
                 unenforced: identity.unenforced,
+                no_inherit: false,
             });
         }
     }

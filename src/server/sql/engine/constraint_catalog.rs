@@ -551,6 +551,14 @@ pub(super) fn definitions(catalog: &Catalog, out: &mut IndexDefinitions) {
             {
                 let skip = unvalidated && matches!(kind, Constraint::Check(_));
                 let mut key = definition(catalog, t, kind);
+                if t.constraint_oids[label].no_inherit
+                    && let Ok(key) = &mut key
+                {
+                    key.sql.push_str(" NO INHERIT");
+                    if let Some(pretty) = &mut key.pretty {
+                        pretty.push_str(" NO INHERIT")
+                    }
+                }
                 if (unenforced || skip)
                     && let Ok(key) = &mut key
                 {
