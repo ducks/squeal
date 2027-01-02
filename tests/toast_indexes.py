@@ -16,6 +16,9 @@ def snapshot(client):
     [(name, kind, node, method, count)] = execute(client,
         f"SELECT relname,relkind,relfilenode,relam,relnatts FROM pg_class WHERE oid={index}")
     assert name == f'pg_toast_{heap}_index' and kind == 'i', (name, kind)
+    attributes = execute(client, f"SELECT attname,atttypid,attlen,attnotnull FROM pg_attribute WHERE attrelid={index} ORDER BY attnum")
+    assert len(attributes) == 2, attributes
+    metadata.append(attributes)
     return (heap, toast, index, node), [method, count, *metadata]
 
 
