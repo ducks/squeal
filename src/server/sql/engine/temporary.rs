@@ -315,6 +315,11 @@ impl Catalog {
         class.rows = rows.into();
         view.class_catalog = std::sync::OnceLock::from(Box::new(class));
         view.temporary = local.temporary.clone();
+        if let Some(types) = view.enums.as_mut()
+            && !types.base.types.is_empty()
+        {
+            local.result_columns(types);
+        }
         if let Some(id) = local.temp_namespace() {
             let mut namespaces = self.namespaces.table();
             let mut rows = namespaces.rows.to_vec();

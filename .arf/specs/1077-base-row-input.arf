@@ -1,0 +1,15 @@
+what = "Validate temporary rows with user-defined widget fields."
+why = "Row validation must expose hard failures from custom input functions."
+how = "Use current session descriptors to decode quoted records before validating fields."
+backup = "Reject unsupported row descriptors."
+[context]
+id = "1077-base-row-input"
+status = "complete"
+branch = "feat/base-row-input-1077"
+depends_on = ["1076-base-input-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare nulls, quoting and row shape errors."]
+validation = ["python3 tests/base_row_input.py","make lint"]
+evidence = ["docs/BASE-ROW-INPUT.md"]
