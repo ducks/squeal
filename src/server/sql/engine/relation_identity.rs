@@ -485,6 +485,15 @@ impl Catalog {
         self.relation_estimates.remove(&old);
         self.index_nodes.remove(&old);
         self.remap_relation_oid(index, new)?;
+        for foreign in self
+            .tables
+            .values_mut()
+            .flat_map(|table| &mut table.foreign_keys)
+        {
+            if foreign.key == old {
+                foreign.key = new;
+            }
+        }
         if let Some(comments) = self.relation_comments.remove(&old) {
             self.relation_comments.insert(new, comments);
             self.description_catalog.take();

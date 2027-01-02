@@ -2085,6 +2085,10 @@ pub(super) fn execute_from(
                     }
                     catalog.replace_index_identity(index)?;
                 }
+                // Self-references were updated on the catalog copy.
+                table
+                    .foreign_keys
+                    .clone_from(&catalog.tables[&name.name].foreign_keys);
             } else if !catalog.partitioned(&name.name) {
                 for index in table.index_names() {
                     catalog.rewrite_index_node(index)?;

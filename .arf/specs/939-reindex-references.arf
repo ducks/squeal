@@ -1,0 +1,15 @@
+what = "Keep referencing constraints linked to a concurrently replaced key."
+why = "Changing an index identity invalidates foreign keys which point to its old OID."
+how = "Retarget foreign keys inside the staged catalog and rebuild constraint-backed standalone keys."
+backup = "Leave unrelated constraints unchanged."
+[context]
+id = "939-reindex-references"
+status = "complete"
+branch = "feat/reindex-references-939"
+depends_on = ["859-reindex-storage","936-reindex-replacement"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Check enforcement and identity before and after reindex and restart."]
+validation = ["python3 tests/reindex_references.py","make lint"]
+evidence = ["docs/REINDEX-REFERENCES.md"]

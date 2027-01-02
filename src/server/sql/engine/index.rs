@@ -29,6 +29,18 @@ impl Catalog {
         // Unique keys are derived from stored rows. Rebuild and validate them
         // before publishing the replacement identity.
         for table in self.tables.values_mut() {
+            if let Some(primary) = table
+                .primary_key
+                .as_ref()
+                .filter(|primary| primary.name == name.name)
+            {
+                let mut keys = primary_key::Keys::primary(primary, table)?;
+                for row in table.rows.iter() {
+                    keys.insert(row)?;
+                }
+                self.replace_index_identity(&name.name)?;
+                return self.validate();
+            }
             if let Some(pos) = table
                 .unique_indexes
                 .iter()
