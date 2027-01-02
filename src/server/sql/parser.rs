@@ -536,6 +536,12 @@ pub enum PartitionExpression {
     Function(PartitionFunction),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OnCommit {
+    Drop,
+    DeleteRows,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub tuple_bound: Option<TupleBound>,
@@ -564,7 +570,7 @@ pub struct CreateOptions {
     pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
     pub deferred_primary: bool,
-    pub delete_on_commit: bool,
+    pub on_commit: Option<OnCommit>,
 }
 
 #[derive(Clone, Debug)]
@@ -8855,13 +8861,18 @@ impl Parser<'_> {
                         "ON COMMIT can only be used on temporary tables",
                     ));
                 }
-                options.delete_on_commit = if self.eat("delete") {
-                    true
+                options.on_commit = if self.eat("drop") {
+                    Some(OnCommit::Drop)
                 } else {
-                    self.expect("preserve")?;
-                    false
+                    let action = if self.eat("delete") {
+                        Some(OnCommit::DeleteRows)
+                    } else {
+                        self.expect("preserve")?;
+                        None
+                    };
+                    self.expect("rows")?;
+                    action
                 };
-                self.expect("rows")?;
             }
             if self.eat("partition") {
                 self.expect("by")?;

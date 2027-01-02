@@ -1,4 +1,5 @@
 use super::*;
+use crate::sql::parser::OnCommit;
 
 #[derive(Clone, Default)]
 pub(super) struct Temporary {
@@ -7,7 +8,7 @@ pub(super) struct Temporary {
     pub(super) names: BTreeMap<String, u32>,
     pub(super) owners: BTreeMap<u32, u32>,
     pub(super) had_children: BTreeSet<u32>,
-    delete_rows: BTreeSet<u32>,
+    actions: BTreeMap<u32, OnCommit>,
 }
 
 impl Catalog {
@@ -95,16 +96,27 @@ impl Catalog {
             .is_some_and(|t| t.owners.values().any(|id| *id == owner))
     }
 
-    pub(in crate::sql) fn update_temporary(&mut self, owner: u32, delete: Option<&str>) {
+    pub(in crate::sql) fn update_temporary(
+        &mut self,
+        owner: u32,
+        on_commit: Option<(String, OnCommit)>,
+    ) {
         let state = self.temporary.as_mut().expect("session catalog");
         let live = self
             .relation_oids
             .values()
             .copied()
             .collect::<BTreeSet<_>>();
+        if let Some((name, action)) = on_commit {
+            let oid = self.relation_oids[&name];
+            // CREATE IF NOT EXISTS cannot change the existing table's action.
+            if state.names.get(&name) != Some(&oid) {
+                state.actions.insert(oid, action);
+            }
+        }
         state.names.clone_from(&self.relation_oids);
         state.owners.retain(|oid, _| live.contains(oid));
-        state.delete_rows.retain(|oid| live.contains(oid));
+        state.actions.retain(|oid, _| live.contains(oid));
         state.had_children.retain(|oid| live.contains(oid));
         for &oid in &live {
             state.owners.entry(oid).or_insert(owner);
@@ -113,9 +125,6 @@ impl Catalog {
             for p in &t.parents {
                 state.had_children.insert(self.relation_oids[p]);
             }
-        }
-        if let Some(name) = delete {
-            state.delete_rows.insert(self.relation_oids[name]);
         }
         self.class_catalog.take();
     }
@@ -131,14 +140,32 @@ impl Catalog {
 
     pub(in crate::sql) fn finish_temporary(&mut self) -> Result<()> {
         self.end_commands();
+        let mut drop = Vec::new();
         if let Some(state) = &self.temporary {
             for (name, t) in &mut self.tables {
-                if state.delete_rows.contains(&self.relation_oids[name]) {
+                let action = state.actions.get(&self.relation_oids[name]);
+                if action == Some(&OnCommit::Drop) {
+                    drop.push(RelationName::new(None, name.clone()));
+                } else if action == Some(&OnCommit::DeleteRows) {
                     t.rows = Default::default();
                     t.heap = None;
                     t.rebuild_indexes()?;
                 }
             }
+        }
+        if !drop.is_empty() {
+            drop_tables::execute(self, &drop, crate::sql::SearchPath::Public)?;
+            let state = self.temporary.as_mut().expect("session catalog");
+            state.names.clone_from(&self.relation_oids);
+            let live = self
+                .relation_oids
+                .values()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            state.owners.retain(|oid, _| live.contains(oid));
+            state.actions.retain(|oid, _| live.contains(oid));
+            state.had_children.retain(|oid| live.contains(oid));
+            self.class_catalog.take();
         }
         Ok(())
     }
