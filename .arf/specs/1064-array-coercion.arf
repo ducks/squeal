@@ -1,0 +1,15 @@
+what = "Resolve binary coercibility of array types."
+why = "Post-index catalog audits inspect polymorphic array operator classes."
+how = "Use registered array and element type metadata to test array membership."
+backup = "Keep unimplemented polymorphic classes explicit."
+[context]
+id = "1064-array-coercion"
+status = "complete"
+branch = "feat/array-coercion-1064"
+depends_on = ["1006-oid-join"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Compare binary coercions and replay opr_sanity after index creation."]
+validation = ["python3 tests/array_coercion.py","make lint"]
+evidence = ["docs/ARRAY-COERCION.md"]

@@ -78,6 +78,13 @@ pub(super) const FIELDS: [(&str, Type); 12] = [
     ("typdefault", Type::Text),
 ];
 
+pub(super) fn array_type(oid: u32) -> bool {
+    // PostgreSQL type_is_array identifies the array subscript handler.
+    data::TYPES
+        .binary_search_by_key(&oid, |row| row.0)
+        .is_ok_and(|i| data::TYPES[i].1.3[0] == 6179)
+}
+
 fn builtin(oid: u32) -> Layout {
     let index = data::TYPES
         .binary_search_by_key(&oid, |row| row.0)
