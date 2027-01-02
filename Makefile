@@ -650,6 +650,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/aborted_subtransactions.py
 	python3 tests/login_events.py
 	python3 tests/bitmap_ops.py
+	python3 tests/bitmap_count_join.py
 	python3 tests/ordered_intersections.py
 	python3 tests/bitmap_array.py
 	python3 tests/security_labels.py

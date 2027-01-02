@@ -229,6 +229,9 @@ impl PreparedSelect<'_> {
         if let Some(plan) = project_set::Ordered::build(self, context.scans) {
             return plan.execute(self, parameters, context, visit);
         }
+        if let Some(join) = bitmap_count_join::Plan::build(self, context.scans) {
+            return join.execute(context, visit);
+        }
         if let Some(join) = tid_join::Plan::build(self, context.scans.hashjoin) {
             return join.execute(self, parameters, context, visit);
         }
