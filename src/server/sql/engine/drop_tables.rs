@@ -81,6 +81,23 @@ pub(super) fn execute(
         }
     }
     for name in &targets {
+        if let Some((_, id)) = catalog.enum_types().base.row_types.get(*name)
+            && catalog
+                .routines
+                .definitions
+                .values()
+                .filter_map(|d| d.sql.as_ref())
+                .any(|s| {
+                    s.declared_args()
+                        .iter()
+                        .any(|(_, ty, _)| *ty == Type::Composite(*id))
+                })
+        {
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop table {name} because other objects depend on it"),
+            ));
+        }
         foreign_key::require_unreferenced(catalog, name, &targets)?;
     }
     catalog.remove_owned_sequences(&targets)?;
@@ -104,6 +121,10 @@ pub(super) fn execute(
         catalog.range_keys.remove(name);
         if let Some(e) = &mut catalog.enums {
             e.base.tables.remove(name);
+            if let Some((_, id)) = e.base.row_types.remove(name) {
+                e.base.composites.remove(&id);
+                catalog.enum_type_catalog.take();
+            }
         }
         catalog.tables.remove(name);
         if let Some(oid) = catalog.relation_oids.remove(name) {

@@ -77,6 +77,31 @@ impl Parser<'_> {
         self.parse_arguments(None, &mut false, None)
     }
 
+    // Defer allocating a table row type until the staged CREATE. Existing
+    // signatures always resolve to the allocated type, including for DROP.
+    pub(super) fn argument_type(&mut self, procedure: bool, declaration: bool) -> Result<Type> {
+        let start = self.cursor;
+        match self.datatype() {
+            Err(err) if err.code == "42704" && (procedure || !declaration) => {
+                let Some(registry) = self.enums else {
+                    return Err(err);
+                };
+                self.cursor = start;
+                let name = self.relation_name()?;
+                if self.search_path.public_visible(name.schema.as_deref()) {
+                    if let Some((_, ty)) = registry.base.row_types.get(&name.name) {
+                        return Ok(Type::Composite(*ty));
+                    }
+                    if procedure && let Some(relation) = registry.row_candidates.get(&name.name) {
+                        return Ok(Type::Composite(*relation));
+                    }
+                }
+                Err(err)
+            }
+            result => result,
+        }
+    }
+
     fn parse_arguments(
         &mut self,
         mut outputs: Option<&mut Vec<Output>>,
@@ -128,7 +153,7 @@ impl Parser<'_> {
                             Some(n) => n,
                             None => self.identifier()?,
                         };
-                        let ty = self.datatype()?;
+                        let ty = self.argument_type(defaults.is_some(), named)?;
                         out.push(Output {
                             name: name.clone(),
                             ty,
@@ -165,7 +190,7 @@ impl Parser<'_> {
                     } else if self.eat("internal") {
                         Type::Internal
                     } else {
-                        self.datatype()?
+                        self.argument_type(defaults.is_some(), named)?
                     },
                 ));
                 if let Some(values) = defaults.as_deref_mut() {

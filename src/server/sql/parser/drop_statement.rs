@@ -242,7 +242,7 @@ impl Parser<'_> {
                             if out || self.eat("in") || self.eat("inout") {
                                 include_outputs = false;
                             }
-                            let ty = self.datatype()?;
+                            let ty = self.argument_type(false, false)?;
                             if !out {
                                 types.push(ty);
                             }

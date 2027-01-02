@@ -1484,6 +1484,7 @@ fn lookup_table<'a>(
         && name.name == "pg_type"
         && (catalog.enum_types().hstore.is_some()
             || !catalog.enum_types().definitions.is_empty()
+            || !catalog.enum_types().base.row_types.is_empty()
             || catalog.enum_types().vector != super::vector_catalog::State::Absent)
     {
         return Ok(catalog

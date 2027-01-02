@@ -307,6 +307,7 @@ impl Catalog {
         !(u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
             || self.relation_oids.values().any(|id| id == oid)
             || registry.definitions.contains_key(oid)
+            || registry.base.row_types.values().any(|(_, id)| id == oid)
             || registry
                 .hstore
                 .as_ref()
@@ -457,6 +458,10 @@ impl Catalog {
             super::super::plpgsql::Program::compile(&body)?;
         }
         let mut candidate = self.clone();
+        let mut sql = sql;
+        if let Some(signature) = sql.as_mut().filter(|s| s.procedure) {
+            candidate.bind_row_types(signature)?;
+        }
         let oid = match old {
             Some(oid) => oid,
             None => candidate.reserve_relation_oid()?,

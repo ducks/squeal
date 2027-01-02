@@ -14,6 +14,12 @@ pub(super) fn execute(
     let table = table_with_path(catalog, &name, path)?;
     let key = &name.name;
     catalog.require_no_view_dependents(key)?;
+    if catalog.enum_types().base.row_types.contains_key(key) {
+        return Err(SqlError::new(
+            "0A000",
+            "cannot modify registered table row type",
+        ));
+    }
     let i = table
         .columns
         .iter()

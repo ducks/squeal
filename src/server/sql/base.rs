@@ -65,6 +65,8 @@ pub struct Cast {
 #[serde(deny_unknown_fields)]
 pub struct Registry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub row_types: BTreeMap<String, (u32, u32)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub composites: BTreeMap<u32, Vec<(String, Type)>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tables: BTreeMap<String, u32>,
@@ -106,12 +108,14 @@ impl Registry {
     pub fn empty(&self) -> bool {
         self.types.is_empty()
             && self.casts.is_empty()
+            && self.row_types.is_empty()
             && self.composites.is_empty()
             && self.tables.is_empty()
     }
     pub fn bytes(&self) -> usize {
         self.types.len() * 160
             + self.casts.len() * 256
+            + self.row_types.len() * 160
             + self.tables.len() * 160
             + self
                 .composites
@@ -159,6 +163,9 @@ pub fn name(ty: Type, types: &enums::Registry) -> String {
         return format!("{}[]", name(Type::Composite(oid), types));
     }
     if let Type::Base(oid) | Type::Composite(oid) = ty {
+        if let Some((name, _)) = types.base.row_types.iter().find(|(_, pair)| pair.1 == oid) {
+            return super::regclass::quote(name);
+        }
         if let Some(d) = types.definitions.get(&oid) {
             let name = super::regclass::quote(&d.name);
             return match &d.composite_schema {

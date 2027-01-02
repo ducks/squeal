@@ -1,0 +1,15 @@
+what = "Bind ordinary heap row types used as procedure parameters."
+why = "Composite output needs a named descriptor with stable type identity and field coercion."
+how = "Resolve procedure arguments against public heaps and allocate distinct row type OIDs for their descriptors on demand."
+backup = "Reject unsupported relation types and guarded descriptor mutations."
+[context]
+id = "719-procedure-rows"
+status = "complete"
+branch = "feat/procedure-rows-719"
+depends_on = ["718-procedure-acls"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/backend/commands/functioncmds.c"]
+acceptance = ["Compare composite output, dependency, rollback and restart.","Rerun unchanged create_procedure."]
+validation = ["python3 tests/procedure_rows.py","make lint"]
+evidence = ["docs/PROCEDURE-ROWS.md"]

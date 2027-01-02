@@ -212,6 +212,15 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             )),
             Value::Integer(
                 composite
+                    .or_else(|| {
+                        catalog
+                            .enum_types()
+                            .base
+                            .row_types
+                            .get(name)
+                            .filter(|(rel, _)| *rel == oid)
+                            .map(|(_, ty)| *ty)
+                    })
                     .unwrap_or_else(|| type_metadata::row_type(oid))
                     .into(),
             ),
@@ -1010,6 +1019,12 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             b'r' => None,
             _ => registry.definitions.get(&oid),
         };
+        let heap = registry
+            .base
+            .row_types
+            .get(name)
+            .filter(|(_, ty)| *ty == oid)
+            .map(|(rel, _)| *rel);
         let array = if kind == b'r' {
             registry
                 .definitions
@@ -1037,7 +1052,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                     .relation_owner(
                         registry
                             .multirange(oid)
-                            .map_or(oid, |kind| kind.range().oid() as u32),
+                            .map_or(heap.unwrap_or(oid), |kind| kind.range().oid() as u32),
                     )
                     .into(),
             ),
@@ -1046,6 +1061,7 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
                     .definitions
                     .get(&oid)
                     .and_then(|d| d.relation)
+                    .or(heap)
                     .unwrap_or(0)
                     .into(),
             ),
@@ -1071,6 +1087,9 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
         ) {
             add(oid, name, input, b'b');
         }
+    }
+    for (name, (_, ty)) in &registry.base.row_types {
+        add(*ty, name, 2290, b'c');
     }
     for (&oid, definition) in &registry.definitions {
         if registry.base.composites.contains_key(&oid) {
