@@ -1,0 +1,15 @@
+what = "Route hash partitions with compatible differing moduli."
+why = "PostgreSQL permits a series of moduli when each divides its successor."
+how = "Validate neighboring moduli in remainder order, reject intersecting residue classes and group the router by modulus. Recheck stored rows against their assigned leaf."
+backup = "Nested hash roots and unsupported hash classes remain explicit."
+[context]
+id = "1413-mixed-hash-partitions"
+status = "complete"
+branch = "feat/mixed-hash-partitions-1413"
+depends_on = ["1412-range-bound-expressions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/partitioning/partbounds.c"]
+acceptance = ["Compare heterogeneous hashes, default and parent errors, overlap details and restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/mixed_hash_partitions.py"]
+evidence = ["docs/MIXED-HASH-PARTITIONS.md"]
