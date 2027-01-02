@@ -5,7 +5,7 @@ mod correlated_integer;
 mod covering;
 pub(super) mod dependent;
 mod disjunction;
-mod ordered;
+pub(super) mod ordered;
 mod pattern;
 mod regex;
 use crate::sql::{order::Key, regclass::quote};
@@ -373,6 +373,7 @@ fn simple(expr: &Bound) -> bool {
         ) => args.iter().all(simple),
         Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
         Kind::In(list) => ordered::membership(list),
+        Kind::ScalarArray(plan) => ordered::integer_array(plan),
         Kind::Cast(arg, _)
             if ([expr.ty, arg.ty].into_iter().all(|ty| {
                 ty.is_numeric() || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8)
