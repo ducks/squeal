@@ -30,6 +30,9 @@ pub(super) struct Entry {
     summary: Option<Summary>,
     #[serde(default)]
     concat: bool,
+    // Composite attribute position is one-based, like Record::field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    field: Option<(String, usize, bool)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) comment: Option<String>,
     name: String,
@@ -68,6 +71,10 @@ impl Summary {
 }
 
 impl Entry {
+    fn expression(&self) -> bool {
+        self.concat || self.field.is_some()
+    }
+
     // With no histogram for the tail, estimate a missing pair as a
     // singleton unless the MCV list accounts for every sampled row.
     pub(super) fn estimate(
@@ -80,7 +87,7 @@ impl Entry {
             slots.swap(0, 1);
             keys.swap(0, 1)
         }
-        if self.concat || oid != self.table || slots != self.keys || self.total == 0 {
+        if self.expression() || oid != self.table || slots != self.keys || self.total == 0 {
             return None;
         }
         let mut remaining = self.total;
@@ -111,10 +118,18 @@ impl Entry {
                 .enumerate()
                 .position(|(i, c)| {
                     t.physical_slot(i) == key
-                        && matches!(
-                            c.ty,
-                            Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Varchar(_)
-                        )
+                        && if self.field.is_some() {
+                            matches!(c.ty, Type::Composite(_))
+                        } else {
+                            matches!(
+                                c.ty,
+                                Type::Int2
+                                    | Type::Int4
+                                    | Type::Int8
+                                    | Type::Text
+                                    | Type::Varchar(_)
+                            )
+                        }
                 })
                 .ok_or_else(|| {
                     SqlError::new("0A000", "statistics require integer or text columns")
@@ -145,7 +160,19 @@ impl Entry {
                 Value::Text(ref s) => Some(Sample::Text(s.clone())),
                 _ => None,
             });
-            if self.concat {
+            if let Some((_, position, negated)) = &self.field {
+                let null = match &row[positions[0]] {
+                    Value::Null => true,
+                    Value::Record(r) => {
+                        r.field(*position)
+                            .ok_or_else(|| limit("missing statistics field"))?
+                            .1
+                            == &Value::Null
+                    }
+                    _ => return Err(limit("invalid statistics input")),
+                };
+                key = [Some(Sample::Integer(i64::from(null != *negated))), None];
+            } else if self.concat {
                 let string = |sample: Option<Sample>| {
                     sample.map(|v| match v {
                         Sample::Integer(n) => n.to_string(),
@@ -182,14 +209,28 @@ impl Catalog {
                 .map(|(_, t)| t)
                 .ok_or_else(invalid)?;
             let positions = s.positions(t)?;
+            if let Some((name, index, _)) = &s.field {
+                let Type::Composite(oid) = t.columns[positions[0]].ty else {
+                    return Err(invalid());
+                };
+                if s.concat
+                    || s.keys[0] != s.keys[1]
+                    || index
+                        .checked_sub(1)
+                        .and_then(|i| self.enum_types().base.composites.get(&oid)?.get(i))
+                        .is_none_or(|(n, _)| n != name)
+                {
+                    return Err(invalid());
+                }
+            }
             if id < 16384
                 || u64::from(id) >= self.next_relation_oid.unwrap_or_default()
                 || self.relation_oids.values().any(|&oid| oid == id)
                 || s.name.is_empty()
                 || s.name.len() > 63
                 || !names.insert(&s.name)
-                || (!s.concat && s.keys[0] >= s.keys[1])
-                || (s.concat && s.summary.is_some())
+                || (!s.expression() && s.keys[0] >= s.keys[1])
+                || (s.expression() && s.summary.is_some())
                 || s.summary.as_ref().is_some_and(|v| {
                     v.distinct > s.total
                         || v.distinct < s.common.len()
@@ -204,11 +245,15 @@ impl Catalog {
             let mut distinct = BTreeSet::new();
             for (key, n) in &s.common {
                 let n = *n;
-                if s.concat && key[1].is_some() {
+                if s.expression() && key[1].is_some()
+                    || s.field.is_some() && !matches!(key[0], Some(Sample::Integer(0 | 1)))
+                {
                     return Err(invalid());
                 }
                 for (value, slot) in key.iter().zip(positions) {
-                    let ty = if s.concat {
+                    let ty = if s.field.is_some() {
+                        Type::Int2
+                    } else if s.concat {
                         Type::Text
                     } else {
                         t.columns[slot].ty
@@ -270,6 +315,37 @@ impl Catalog {
         if self.statistics.len() >= 1024 {
             return Err(limit("too many statistics objects"));
         }
+        let mut columns = columns;
+        let field = if let StatisticsKind::FieldNull(name, negated) = &kind {
+            let Some(source) = columns.first() else {
+                return Err(limit("missing statistics source"));
+            };
+            let ty = t
+                .columns
+                .iter()
+                .find(|c| c.name == *source)
+                .ok_or_else(|| {
+                    SqlError::new("42703", format!("column \"{source}\" does not exist"))
+                })?
+                .ty;
+            let Type::Composite(id) = ty else {
+                return Err(SqlError::new(
+                    "42809",
+                    "statistics expression requires a composite column",
+                ));
+            };
+            let index = self
+                .enum_types()
+                .base
+                .composites
+                .get(&id)
+                .and_then(|fields| fields.iter().position(|(n, _)| n == name))
+                .ok_or_else(|| SqlError::new("42703", format!("record has no field \"{name}\"")))?;
+            columns.push(source.clone());
+            Some((name.clone(), index + 1, *negated))
+        } else {
+            None
+        };
         if columns.len() < 2 {
             return Err(SqlError::new(
                 "42P17",
@@ -297,7 +373,7 @@ impl Catalog {
         if !concat {
             keys.sort();
         }
-        if !concat && keys[0] == keys[1] {
+        if !concat && field.is_none() && keys[0] == keys[1] {
             return Err(SqlError::new(
                 "42701",
                 "duplicate column name in statistics definition",
@@ -310,6 +386,7 @@ impl Catalog {
         let s = Entry {
             summary: (kind == StatisticsKind::Default).then(Summary::default),
             concat,
+            field,
             comment: None,
             name: name.name,
             table: self.relation_oids[&table.name],
@@ -341,7 +418,7 @@ impl Catalog {
             let columns = entry
                 .positions(table)?
                 .map(|i| table.columns[i].name.clone());
-            let key = if entry.concat {
+            let key = if entry.expression() {
                 "expr".into()
             } else {
                 columns.join("_")
@@ -366,8 +443,14 @@ impl Catalog {
                 RelationName::new(target.schema.clone(), name.clone()),
                 Some(Box::new((
                     target.clone(),
-                    columns.to_vec(),
-                    if entry.concat {
+                    if entry.field.is_some() {
+                        vec![columns[0].clone()]
+                    } else {
+                        columns.to_vec()
+                    },
+                    if let Some((name, _, negated)) = &entry.field {
+                        StatisticsKind::FieldNull(name.clone(), *negated)
+                    } else if entry.concat {
                         StatisticsKind::Concat
                     } else if entry.summary.is_some() {
                         StatisticsKind::Default
@@ -430,7 +513,14 @@ impl Catalog {
                     .map(|pos| crate::sql::regclass::quote(&t.columns[pos].name));
                 Some((
                     id,
-                    if s.concat {
+                    if let Some((name, _, negated)) = &s.field {
+                        format!(
+                            "(({}).{} IS {}NULL)",
+                            cols[0],
+                            crate::sql::regclass::quote(name),
+                            if *negated { "NOT " } else { "" }
+                        )
+                    } else if s.concat {
                         format!("({} || {})", cols[0], cols[1])
                     } else {
                         cols.join(", ")
@@ -452,7 +542,7 @@ impl Catalog {
                     Value::Integer(s.owner.into()),
                     Value::Scalar(
                         crate::sql::discovery::Kind::Int2Vector,
-                        if s.concat {
+                        if s.expression() {
                             String::new()
                         } else {
                             format!("{} {}", s.keys[0] + 1, s.keys[1] + 1)
@@ -465,7 +555,7 @@ impl Catalog {
                             lower: 1,
                             length: if s.summary.is_some() { 3 } else { 1 },
                         }],
-                        values: if s.concat {
+                        values: if s.expression() {
                             vec![Value::Byte(b'e')]
                         } else if s.summary.is_some() {
                             vec![Value::Byte(b'd'), Value::Byte(b'f'), Value::Byte(b'm')]
@@ -473,7 +563,7 @@ impl Catalog {
                             vec![Value::Byte(b'm')]
                         },
                     })),
-                    if s.concat {
+                    if s.expression() {
                         definitions
                             .remove(&oid)
                             .map(Value::Text)
@@ -519,4 +609,25 @@ fn default_dependencies_count_rows_in_consistent_groups() {
     ]);
     assert_eq!(summary.distinct, 3);
     assert_eq!(summary.support, [2, 3]);
+}
+
+#[test]
+fn field_null_samples_distinguish_present_and_absent_values() {
+    use crate::sql::run;
+    let mut c = Catalog::default();
+    for sql in [
+        "CREATE TYPE reading AS (k int, v numeric)",
+        "CREATE TABLE samples(a reading)",
+        "INSERT INTO samples VALUES ('(1,2)'), ('(1,)'), (NULL)",
+        "CREATE STATISTICS present ON ((a).v IS NOT NULL) FROM samples",
+        "ANALYZE samples",
+    ] {
+        run(sql, &mut c).unwrap();
+    }
+    let c: Catalog = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+    c.validate().unwrap();
+    let s = c.statistics.values().next().unwrap();
+    assert_eq!(s.total, 3);
+    assert_eq!(s.common[0], ([Some(Sample::Integer(0)), None], 2));
+    assert_eq!(s.common[1], ([Some(Sample::Integer(1)), None], 1));
 }

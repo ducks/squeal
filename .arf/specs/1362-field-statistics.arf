@@ -1,0 +1,15 @@
+what = "Collect statistics on composite field null tests."
+why = "Stored expressions must continue to address the same composite field."
+how = "Record the physical source and field, verify their identities on reopen, and sample null tests on ANALYZE."
+backup = "Limit expressions to direct field null tests."
+[context]
+id = "1362-field-statistics"
+status = "complete"
+branch = "feat/field-statistics-1362"
+depends_on = ["1355-rowtype-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/field_statistics.py","make lint"]
+evidence = ["docs/FIELD-STATISTICS.md"]
