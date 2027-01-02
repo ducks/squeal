@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 mod distance_queue;
 mod exclusion;
+mod multi;
 mod nearest;
 mod network;
 mod options;
@@ -22,6 +23,10 @@ type Rect = [[f64; 2]; 2];
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) additional: Vec<usize>,
+    #[serde(skip)]
+    other: OnceLock<Arc<Vec<Definition>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) range_offset: Option<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -228,17 +233,23 @@ impl Definition {
         partitioned: bool,
         range_offset: Option<i32>,
         fillfactor: Option<u8>,
-        options: Vec<(String, String)>,
+        (keys, options): (usize, Vec<(String, String)>),
     ) -> Result<Self> {
         let (&column, include) = columns
             .split_first()
             .ok_or_else(|| limit("missing spatial key"))?;
         let mut index = Self {
             buffering: None,
+            other: OnceLock::new(),
+            additional: if keys > 1 { include.to_vec() } else { vec![] },
             name,
             column,
             range_offset,
-            include: include.to_vec(),
+            include: if keys > 1 {
+                Vec::new()
+            } else {
+                include.to_vec()
+            },
             exclusion: false,
             overlap: None,
             tree: OnceLock::new(),
@@ -267,6 +278,7 @@ impl Definition {
             return Err(limit("invalid spatial index options"));
         }
         self.validate_exclusion(table)?;
+        self.validate_extra(table)?;
         if let Some(offset) = self.range_offset {
             if !self.partitioned
                 || offset < 0
@@ -342,6 +354,7 @@ impl Definition {
 
     pub(super) fn invalidate(&mut self) {
         self.tree.take();
+        self.other.take();
         self.space.take();
         self.text.take();
         self.network.take();
@@ -358,7 +371,8 @@ impl Definition {
                 + self.include.len()
                     * (std::mem::size_of::<usize>() + rows * std::mem::size_of::<Payload>());
         }
-        let mut bytes = std::mem::size_of::<Self>()
+        let mut bytes = self.extra_bytes(rows)
+            + std::mem::size_of::<Self>()
             + self.name.len()
             + std::mem::size_of::<Tree>()
             + rows * std::mem::size_of::<usize>();
@@ -468,7 +482,11 @@ impl<'a> Probe<'a> {
             && matches!(op.as_str(), "<<" | "<<=")
             && matches!(key, Value::Inet(_))
         {
-            let index = table.gist_indexes.iter().find(|i| i.column == *column)?;
+            let index = table
+                .gist_indexes
+                .iter()
+                .flat_map(Definition::keys)
+                .find(|i| i.column == *column)?;
             return Some(Self {
                 index,
                 key,
@@ -494,9 +512,14 @@ impl<'a> Probe<'a> {
                     | "@>"
             )
         {
-            let index = table.gist_indexes.iter().find(|i| {
-                (i.partitioned || matches!(op.as_str(), "<@" | "&&" | "@>")) && i.column == *column
-            })?;
+            let index = table
+                .gist_indexes
+                .iter()
+                .flat_map(Definition::keys)
+                .find(|i| {
+                    (i.partitioned || matches!(op.as_str(), "<@" | "&&" | "@>"))
+                        && i.column == *column
+                })?;
             return Some(Self {
                 index,
                 key,
@@ -525,6 +548,7 @@ impl<'a> Probe<'a> {
         let index = table
             .gist_indexes
             .iter()
+            .flat_map(Definition::keys)
             .find(|idx| idx.column == *column)?;
         Some(Self {
             index,
@@ -549,14 +573,18 @@ impl<'a> Probe<'a> {
         if op != "<->" {
             return None;
         }
-        let index = table.gist_indexes.iter().find(|i| {
-            i.column == *column
-                && (i.partitioned
-                    || matches!(
-                        left.ty,
-                        POINT | spatial::BOX | Type::Scalar(Circle | Polygon)
-                    ))
-        })?;
+        let index = table
+            .gist_indexes
+            .iter()
+            .flat_map(Definition::keys)
+            .find(|i| {
+                i.column == *column
+                    && (i.partitioned
+                        || matches!(
+                            left.ty,
+                            POINT | spatial::BOX | Type::Scalar(Circle | Polygon)
+                        ))
+            })?;
         let mut probe = if let Some(condition) = condition {
             let p = Self::resolve(table, condition)?;
             if p.index.column != *column {

@@ -812,6 +812,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/gist_options.py
 	python3 tests/spatial_null.py
 	python3 tests/lateral_spatial.py
+	python3 tests/gist_multi.py
 	python3 tests/index_maintenance.py
 	python3 tests/column_rewrite.py
 	python3 tests/comma_joins.py

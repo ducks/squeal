@@ -526,6 +526,22 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        if scans.indexscan
+            && plan.filters.len() > 1
+            && table
+                .gist_indexes
+                .iter()
+                .any(|idx| !idx.additional.is_empty())
+        {
+            for (i, term) in plan.filters.iter().enumerate() {
+                if let Some(probe) = gist::Probe::resolve(table, term) {
+                    plan.conditions.push(plan.filters.remove(i));
+                    plan.spatial = Some(probe);
+                    plan.disabled = false;
+                    return Some(plan);
+                }
+            }
+        }
         if scans.indexscan || scans.bitmapscan {
             if let [term] = plan.filters.as_slice() {
                 if let Some(scan) =

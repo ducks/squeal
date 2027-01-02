@@ -435,6 +435,10 @@ impl Catalog {
                 };
                 let mut columns = vec![description];
                 let mut keys = vec![first];
+                for &j in &idx.additional {
+                    keys.push(column(j));
+                    columns.push(column(j).into());
+                }
                 if let Some(j) = idx.overlap {
                     keys.push(column(j));
                     columns.push(column(j).into());

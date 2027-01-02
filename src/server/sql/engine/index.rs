@@ -369,10 +369,10 @@ fn create_one(
                 } else {
                     None
                 },
-                if let IndexKind::Gist(options) = kind {
-                    options
+                if let IndexKind::Gist(keys, options) = kind {
+                    (keys, options)
                 } else {
-                    Vec::new()
+                    (1, Vec::new())
                 },
             )?)
         }
