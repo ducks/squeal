@@ -1957,6 +1957,9 @@ pub(super) fn execute_from(
             "25P01",
             "LOCK TABLE can only be used in transaction blocks",
         )),
+        Statement::DetachPartition(parent, child) => {
+            catalog.detach_partition(parent, child, context)
+        }
         Statement::AttachPartition(parent, child, value) => {
             catalog.attach_partition(parent, child, value, context)
         }

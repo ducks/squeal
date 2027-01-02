@@ -2444,6 +2444,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(..)
+        | Statement::DetachPartition(..)
         | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
         | Statement::IndexColumn(..)

@@ -707,6 +707,7 @@ pub enum Statement {
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
     GinOptions(RelationName, Vec<(String, String)>),
+    DetachPartition(RelationName, RelationName),
     AttachPartition(RelationName, RelationName, PartitionBound),
     AttachIndex(RelationName, RelationName),
     IndexColumn(RelationName, IndexColumnAction),
@@ -6554,6 +6555,10 @@ impl Parser<'_> {
                 self.expect("constraint")?;
                 return Ok(Statement::NullConstraint(name, self.identifier()?, None));
             }
+            if self.eat("detach") {
+                self.expect("partition")?;
+                return Ok(Statement::DetachPartition(name, self.relation_name()?));
+            }
             if self.eat("attach") {
                 self.expect("partition")?;
                 let child = self.relation_name()?;
@@ -10487,6 +10492,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::DetachPartition(..)
         | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
         | Statement::IndexColumn(..)

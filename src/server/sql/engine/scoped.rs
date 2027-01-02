@@ -372,7 +372,8 @@ impl Scope<'_> {
                     self.relation(n, false)?;
                 }
             }
-            Statement::AttachPartition(parent, child, _)
+            Statement::DetachPartition(parent, child)
+            | Statement::AttachPartition(parent, child, _)
             | Statement::AttachIndex(parent, child) => {
                 self.relation(parent, false)?;
                 self.relation(child, false)?;
