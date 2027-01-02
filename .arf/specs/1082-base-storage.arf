@@ -1,0 +1,15 @@
+what = "Alter the default storage of supported variable length base types."
+why = "PostgreSQL rejects shell targets and unsafe changes to plain storage."
+how = "Persist storage metadata and validate changes against type layout and dependencies."
+backup = "Reject rewrites of existing columns."
+[context]
+id = "1082-base-storage"
+status = "complete"
+branch = "feat/base-storage-1082"
+depends_on = ["1079-routine-base-modifiers"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare catalog storage before and after ALTER and restart."]
+validation = ["python3 tests/base_storage.py","make lint"]
+evidence = ["docs/BASE-STORAGE.md"]

@@ -112,6 +112,11 @@ impl Catalog {
                 return Err(invalid());
             }
             if let Some(def) = def {
+                if def.storage.is_some_and(|s| {
+                    def.layout.size() != -1 || !matches!(s, b'p' | b'm' | b'x' | b'e')
+                }) {
+                    return Err(invalid());
+                }
                 if def
                     .preference
                     .is_some_and(|p| !p.category.is_ascii_graphic())
@@ -160,6 +165,46 @@ impl Catalog {
         let mut staged = self.clone();
         let mut dropped = Vec::new();
         let tag = match ddl {
+            Ddl::Storage(name, storage) => {
+                name.require_public_write()?;
+                if context.role_oid.is_some_and(|actor| actor != 10) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "changing type storage under SET ROLE is unsupported",
+                    ));
+                }
+                let id = self.enum_types().resolve(None, &name.name).ok_or_else(|| {
+                    SqlError::new("42704", format!(r#"type "{name}" does not exist"#))
+                })?;
+                let def = staged
+                    .enums
+                    .as_mut()
+                    .and_then(|r| r.base.types.get_mut(&id))
+                    .ok_or_else(invalid)?
+                    .as_mut()
+                    .ok_or_else(|| {
+                        SqlError::new("42704", format!(r#"type "{name}" is only a shell"#))
+                    })?;
+                if storage == b'p' && def.storage.is_some_and(|s| s != b'p') {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "cannot change type's storage to PLAIN",
+                    ));
+                }
+                if def.layout.size() != -1
+                    || self
+                        .tables
+                        .values()
+                        .any(|t| t.columns.iter().any(|c| c.ty == Type::Base(id)))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "type storage requires an unused variable-length base type",
+                    ));
+                }
+                def.storage = Some(storage);
+                "ALTER TYPE"
+            }
             Ddl::CommentType(name, text) => {
                 require_writable_with_path(&name, context.search_path, "type")?;
                 let id = staged
@@ -331,6 +376,7 @@ impl Catalog {
                     input,
                     output: self.cast_function(&output, Type::Base(id))?,
                     layout,
+                    storage: (layout == base::Layout::Varchar).then_some(b'm'),
                     preference,
                     default,
                 };

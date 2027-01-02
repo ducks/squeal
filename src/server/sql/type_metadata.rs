@@ -241,11 +241,7 @@ fn append_user_layout(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32
                     base::Layout::Int8 => 20,
                 });
                 // A variable-length base type defaults to plain storage.
-                meta.2 = if def.layout == base::Layout::Varchar {
-                    b'm'
-                } else {
-                    b'p'
-                };
+                meta.2 = def.storage.unwrap_or(b'p');
                 meta.3 = [0, def.output, 0, 0, 0, 0, 0];
                 meta
             }

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 pub enum Ddl {
     AddAttribute(RelationName, String, Type),
     AlterAttribute(RelationName, String, Type),
+    Storage(RelationName, u8),
     CommentType(RelationName, Option<String>),
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
@@ -60,6 +61,8 @@ pub struct Definition {
     pub input: u32,
     pub output: u32,
     pub layout: Layout,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
