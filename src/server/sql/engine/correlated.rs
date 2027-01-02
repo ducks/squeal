@@ -324,6 +324,7 @@ pub(super) fn outer_parameters(
 ) -> Result<Vec<(usize, Type)>> {
     if columns.is_empty()
         || !filter_scalar
+            && query.order.is_empty()
             && query.exists_keys != Some(0)
             && !query
                 .sources
@@ -399,12 +400,26 @@ pub(super) fn outer_parameters(
             }
         }
     }
+    let mut outside = |e: &mut Expr| match &e.kind {
+        ExprKind::Column(Some(q), _) if qualifiers.contains(q) => Ok(()),
+        ExprKind::Column(None, n) if names.contains(n) => Ok(()),
+        _ => capture(e),
+    };
     if let Some(filter) = &mut query.filter {
-        walk(filter, 0, &mut |e| match &e.kind {
-            ExprKind::Column(Some(q), _) if qualifiers.contains(q) => Ok(()),
-            ExprKind::Column(None, n) if names.contains(n) => Ok(()),
-            _ => capture(e),
-        })?;
+        walk(filter, 0, &mut outside)?;
+    }
+    for (expr, _) in &mut query.order {
+        // An unqualified sort alias is visible only as a standalone
+        // key, not as a variable inside a larger expression.
+        if let ExprKind::Column(None, name) = &expr.kind
+            && query
+                .items
+                .iter()
+                .any(|item| matches!(item,Item::Expr(_,Some(alias)) if alias==name))
+        {
+            continue;
+        }
+        walk(expr, 0, &mut outside)?;
     }
     Ok(probes)
 }

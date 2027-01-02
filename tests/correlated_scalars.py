@@ -93,6 +93,9 @@ def observe(port, native=False):
             record('bind', client.bind((threshold,)))
             record('execute', client.execute())
             record('sync', client.sync())
+        check("SELECT (SELECT d.label FROM detail d WHERE d.id=p.id ORDER BY d.id) FROM probe p", "21000")
+        check("SELECT p.id,(SELECT d.label FROM detail d WHERE d.id=p.id ORDER BY d.importance DESC LIMIT 1) "
+              "FROM probe p ORDER BY p.id,p.part")
         if native:
             columns = ", ".join(f"c{i} int" for i in range(33))
             assert not error_code(query(client, f"CREATE TABLE wide ({columns})"))
@@ -100,7 +103,6 @@ def observe(port, native=False):
             sql = f"SELECT (SELECT d.label FROM detail d WHERE {terms}) FROM wide w"
             assert error_code(query(client, sql)) == '54000'
             for body in ['d.label FROM detail d WHERE d.id=p.id LIMIT 1',
-                         'd.label FROM detail d WHERE d.id=p.id ORDER BY d.id',
                          'count(*) FROM detail d WHERE d.id=p.id',
                          'random() FROM detail d WHERE d.id=p.id']:
                 sql = f"SELECT (SELECT {body}) FROM probe p"
