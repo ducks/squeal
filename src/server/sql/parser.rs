@@ -48,6 +48,7 @@ pub enum ExprKind {
     AtZone(Vec<Expr>),
     UnaryPlus(Box<Expr>),
     BitNot(Box<Expr>),
+    ReverseNullOrder(Box<Expr>),
     UnaryMinus(Box<Expr>),
     Not(Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
@@ -5029,6 +5030,24 @@ impl Parser<'_> {
                 } else {
                     self.eat("asc");
                     false
+                };
+                let expr = if self.eat("nulls") {
+                    let first = if self.eat("first") {
+                        true
+                    } else {
+                        self.expect("last")?;
+                        false
+                    };
+                    if first == desc {
+                        expr
+                    } else {
+                        Expr {
+                            position: expr.position,
+                            kind: ExprKind::ReverseNullOrder(Box::new(expr)),
+                        }
+                    }
+                } else {
+                    expr
                 };
                 order.push((expr, desc));
                 if !self.eat(",") {
@@ -10445,6 +10464,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         }
         ExprKind::ExtractEpoch(inner)
         | ExprKind::Field(inner, _)
+        | ExprKind::ReverseNullOrder(inner)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)

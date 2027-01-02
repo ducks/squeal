@@ -204,6 +204,7 @@ pub(super) fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) ->
         ExprKind::Cast(e, ..)
         | ExprKind::ExtractEpoch(e)
         | ExprKind::Field(e, _)
+        | ExprKind::ReverseNullOrder(e)
         | ExprKind::BitNot(e)
         | ExprKind::UnaryPlus(e)
         | ExprKind::UnaryMinus(e)

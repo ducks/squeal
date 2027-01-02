@@ -930,6 +930,7 @@ pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::Cast(inner, ..)
         | ExprKind::ExtractEpoch(inner)
         | ExprKind::Field(inner, _)
+        | ExprKind::ReverseNullOrder(inner)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
@@ -1554,6 +1555,12 @@ fn bind_scalar(
                 Type::Numeric,
                 "extract".into(),
             )
+        }
+        ExprKind::ReverseNullOrder(_) => {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported NULLS ordering in this expression",
+            ));
         }
         ExprKind::BitNot(inner) => {
             let input = child(inner)?;

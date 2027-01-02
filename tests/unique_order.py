@@ -32,6 +32,10 @@ def observe(port, restart=False):
         check("ALTER TABLE pairs ADD PRIMARY KEY USING INDEX pair_reverse", "42809")
         check("INSERT INTO pairs VALUES (1,2)","23505")
         check("SELECT a,b FROM pairs ORDER BY a DESC,b ASC")
+        check("SELECT a,b FROM pairs ORDER BY a DESC NULLS LAST,b ASC NULLS FIRST")
+        check("SELECT a AS val,b FROM pairs ORDER BY val NULLS FIRST,b DESC LIMIT 3")
+        check("SELECT a,b FROM pairs ORDER BY 1 DESC NULLS LAST,2 NULLS LAST")
+        check("SELECT a,b FROM pairs ORDER BY 1 ASC NULLS LAST,2 DESC NULLS FIRST")
     return results
 
 

@@ -124,6 +124,7 @@ pub(super) fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Res
         ExprKind::Cast(inner, ..)
         | ExprKind::ExtractEpoch(inner)
         | ExprKind::Field(inner, _)
+        | ExprKind::ReverseNullOrder(inner)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
