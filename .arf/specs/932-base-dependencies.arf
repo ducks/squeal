@@ -1,0 +1,15 @@
+what = "Explain dependencies between a base type and its input and output routines."
+why = "DROP TYPE and DROP FUNCTION need the names and signatures of dependent objects."
+how = "Traverse stored type and routine identifiers and format the dependency path."
+backup = "Keep restricted dependency handling for relations and unsupported cascades."
+[context]
+id = "932-base-dependencies"
+status = "complete"
+branch = "feat/base-dependencies-932"
+depends_on = ["930-base-default"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare PostgreSQL error messages, details and hints for reciprocal type dependencies."]
+validation = ["python3 tests/base_dependencies.py","make lint"]
+evidence = ["docs/BASE-DEPENDENCIES.md"]
