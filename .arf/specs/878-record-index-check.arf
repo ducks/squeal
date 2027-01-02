@@ -1,0 +1,15 @@
+what = "Validate text concatenations and reject anonymous record expression keys."
+why = "An anonymous record cannot be stored as an index column even after a valid text key."
+how = "Bind direct text-column concatenation operands for ordered expression keys and reject bound row constructors with the pseudo-type diagnostic."
+backup = "Keep arbitrary concatenation, nested records and unsupported key types outside the expression subset."
+[context]
+id = "878-record-index-check"
+status = "complete"
+branch = "feat/record-index-check-878"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/heap.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Check atomic rejection of anonymous row keys with a valid preceding expression.","Compare ordinary concatenation key definitions and updates with PostgreSQL."]
+validation = ["python3 tests/index_expression_types.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INDEX-EXPRESSION-TYPES.md"]

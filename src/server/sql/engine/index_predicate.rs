@@ -8,7 +8,7 @@ impl Predicate {
         let Some(sql) = sql else {
             return Ok(Self(None));
         };
-        let predicate = bind::boolean_expr(compile(sql, columns, Default::default())?)?;
+        let predicate = bind::boolean_expr(compile(sql, columns, Default::default(), false)?)?;
         Ok(Self(Some(predicate)))
     }
 
@@ -84,11 +84,36 @@ fn integer_comparison(expr: &Bound) -> Option<(&Bound, &str, i64)> {
     Some((left, op, n))
 }
 
-fn compile(sql: &str, columns: &[Column], context: BindingContext) -> Result<Bound> {
+fn compile(sql: &str, columns: &[Column], context: BindingContext, key: bool) -> Result<Bound> {
     if sql.is_empty() || sql.len() > 8192 || sql.contains('\0') {
         return Err(limit("invalid or oversized index expression"));
     }
     let expr = parser::stored_expression(sql)?;
+    if key {
+        match &expr.kind {
+            ExprKind::Row(_) => {
+                let bound = bind::bind_with_context(&expr, columns, context)?;
+                return Err(SqlError::new(
+                    "42P16",
+                    format!(
+                        "column \"{}\" has pseudo-type {}",
+                        bound.label,
+                        bound.ty.name()
+                    ),
+                ));
+            }
+            ExprKind::Binary(op, left, right)
+                if op == "||"
+                    && matches!(left.kind, ExprKind::Column(..))
+                    && matches!(right.kind, ExprKind::Column(..))
+                    && bind::bind(left, columns)?.ty == Type::Text
+                    && bind::bind(right, columns)?.ty == Type::Text =>
+            {
+                return bind::bind_with_context(&expr, columns, context);
+            }
+            _ => {}
+        }
+    }
     supported(&expr, columns, 0, context)?;
     bind::bind_with_context(&expr, columns, context)
 }
@@ -105,6 +130,7 @@ pub(super) fn key(
             enums,
             ..Default::default()
         },
+        true,
     )?;
     if !matches!(
         bound.ty,
