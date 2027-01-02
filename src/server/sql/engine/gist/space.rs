@@ -7,6 +7,7 @@ const LEAF: usize = 16;
 
 pub(super) struct Partition {
     entries: Vec<Entry>,
+    nulls: Vec<usize>,
     payload: Vec<Payload>,
 }
 
@@ -97,7 +98,8 @@ impl Partition {
     }
 
     pub(super) fn bytes(rows: usize) -> usize {
-        std::mem::size_of::<Self>() + rows * std::mem::size_of::<Entry>()
+        std::mem::size_of::<Self>()
+            + rows * (std::mem::size_of::<Entry>() + std::mem::size_of::<usize>())
     }
 }
 impl Definition {
@@ -109,6 +111,7 @@ impl Definition {
             return Ok(p);
         }
         let mut entries = Vec::with_capacity(table.rows.len());
+        let mut nulls = Vec::new();
         let mut payload = Vec::with_capacity(table.rows.len() * self.include.len());
         for (slot, row) in table.rows.iter().enumerate() {
             Payload::append(&mut payload, row, &self.include)?;
@@ -129,6 +132,8 @@ impl Definition {
                     ));
                 }
                 entries.push((bounds, slot));
+            } else if table.columns[self.column].ty == POINT {
+                nulls.push(slot);
             }
         }
         // Point envelopes repeat the two coordinates. Starting at the
@@ -138,9 +143,13 @@ impl Definition {
             usize::from(self.kd_points),
             self.leaf_capacity(),
         );
-        Ok(self
-            .space
-            .get_or_init(|| Arc::new(Partition { entries, payload })))
+        Ok(self.space.get_or_init(|| {
+            Arc::new(Partition {
+                entries,
+                payload,
+                nulls,
+            })
+        }))
     }
 }
 
@@ -159,6 +168,73 @@ impl Probe<'_> {
                 .all(|i| self.index.column == i || self.index.include.contains(&i))
             && table.columns[self.index.column].ty == Type::Scalar(BoxType)
             && self.distance.is_none()
+    }
+
+    pub(in crate::sql::engine) fn partitioned_point(&self, table: &Table) -> bool {
+        self.index.partitioned && table.columns[self.index.column].ty == POINT
+    }
+
+    pub(in crate::sql::engine) fn point_scan(
+        &self,
+        table: &Table,
+        bitmap: bool,
+        cover: bool,
+        emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        let p = self.index.partition(table)?;
+        let mut candidates = Vec::new();
+        if matches!(self.op, "all" | "IS NULL" | "<->") {
+            candidates.extend(p.nulls.iter().map(|&slot| (slot, None)));
+        }
+        if matches!(self.op, "all" | "IS NOT NULL" | "<->") {
+            candidates.extend(p.entries.iter().map(|&(key, slot)| (slot, Some(key[0]))));
+        } else if self.op != "IS NULL" {
+            let bounds = polygon::bounds(self.key)?;
+            walk(
+                &p.entries,
+                usize::from(self.index.kd_points),
+                self.index.leaf_capacity(),
+                &search_range(self.op, bounds),
+                &mut |&(rect, slot)| {
+                    if polygon::relation(self.op, rect, bounds) {
+                        candidates.push((slot, Some(rect[0])));
+                    }
+                },
+            );
+        }
+        if let Some(target) = self.distance {
+            let mut ranked = Vec::with_capacity(candidates.len());
+            for (slot, point) in candidates.drain(..) {
+                let distance = match point {
+                    Some(key) => spatial::evaluate(
+                        "<->",
+                        crate::sql::geometry::point_value(key),
+                        target.clone(),
+                    )?,
+                    None => Value::Null,
+                };
+                ranked.push((distance, slot, point));
+            }
+            ranked.sort_unstable_by(|a, b| {
+                crate::sql::order::compare(&a.0, &b.0).then_with(|| a.1.cmp(&b.1))
+            });
+            candidates.extend(ranked.into_iter().map(|(_, slot, point)| (slot, point)));
+        } else if bitmap {
+            candidates.sort_unstable_by_key(|(slot, _)| *slot);
+        }
+        let mut row = vec![Value::Null; table.columns.len()];
+        for (slot, point) in candidates {
+            if cover {
+                row[self.index.column] =
+                    point.map_or(Value::Null, crate::sql::geometry::point_value);
+                if !emit(&row)? {
+                    break;
+                }
+            } else if !emit(&table.rows[slot])? {
+                break;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn space_scan(

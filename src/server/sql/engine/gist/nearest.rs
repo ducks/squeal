@@ -29,14 +29,14 @@ impl Probe<'_> {
         fn available(key: usize, expr: &Bound) -> bool {
             match &expr.kind {
                 Kind::Column(n) => *n == key,
-                Kind::Literal(_) => true,
+                Kind::Literal(_) | Kind::RowNumber => true,
                 Kind::Binary(op, a, b) if matches!(op.as_str(), "[]" | "<->") => {
                     available(key, a) && available(key, b)
                 }
                 _ => false,
             }
         }
-        !self.index.partitioned
+        (!self.index.partitioned || table.columns[self.index.column].ty == POINT)
             && matches!(table.columns[self.index.column].ty, POINT | spatial::BOX)
             && (counts
                 || query
