@@ -1,0 +1,15 @@
+what = "Measure actual row counts and lossy heap blocks for simple analyzed BRIN bitmap scans."
+why = "The BRIN multi-range exercise verifies elimination of nonmatching groups through actual execution."
+how = "Instrument the ordinary scan, count candidate tuples and pages, recheck the condition, and report measured rows."
+backup = "Reject analyze targets that need unsupported timing, buffer or projection instrumentation."
+[context]
+id = "730-brin-analyze"
+status = "complete"
+branch = "feat/brin-analyze-730"
+depends_on = ["711-brin-minmax"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin.c","src/backend/commands/explain.c","src/test/regress/sql/brin_multi.sql"]
+acceptance = ["Compare forced analyzed bitmap scans for hits, lossy misses and fully pruned ranges.","Confirm supported projections and reject other plans explicitly."]
+validation = ["python3 tests/brin_analyze.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-ANALYZE.md"]

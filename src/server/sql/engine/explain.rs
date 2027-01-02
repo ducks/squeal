@@ -25,7 +25,12 @@ fn result_expression(expr: &Bound, context: EvaluationContext) -> Result<String>
     let render = |expr| result_expression(expr, context);
     Ok(match &expr.kind {
         Kind::Literal(Value::Bool(value)) => value.to_string(),
-        Kind::Literal(value @ (Value::Date(_) | Value::Timestamptz(_) | Value::Range(_))) => {
+        Kind::Literal(
+            value @ (Value::Date(_)
+            | Value::Timestamptz(_)
+            | Value::Range(_)
+            | Value::Scalar(crate::sql::discovery::Kind::Interval, _)),
+        ) => {
             let value = value.wire_with_context(context).ok_or_else(unsupported)?;
             format!(
                 "'{}'::{}",
@@ -274,13 +279,14 @@ pub(super) fn typed_expression(
                 name
             }
         }
-        Kind::Literal(Value::Date(_)) => result_expression(expr, context)?,
+        Kind::Literal(Value::Date(_) | Value::Scalar(crate::sql::discovery::Kind::Interval, _)) => {
+            result_expression(expr, context)?
+        }
         Kind::Literal(Value::Scalar(
             crate::sql::discovery::Kind::Point
             | crate::sql::discovery::Kind::Box
             | crate::sql::discovery::Kind::Circle
-            | crate::sql::discovery::Kind::Polygon
-            | crate::sql::discovery::Kind::Interval,
+            | crate::sql::discovery::Kind::Polygon,
             value,
         )) => {
             format!("'{value}'::{}", expr.ty.name())

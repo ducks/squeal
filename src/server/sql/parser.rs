@@ -596,6 +596,13 @@ impl RoutineKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ExplainMode {
+    Costs,
+    Plan,
+    Analyze,
+}
+
 #[derive(Clone, Debug)]
 pub enum Statement {
     Prepared(Box<SqlPrepared>),
@@ -656,7 +663,7 @@ pub enum Statement {
     Empty,
     LockRows(Box<Select>),
     Select(Select),
-    Explain(Select, bool, bool),
+    Explain(Select, bool, ExplainMode),
     Create(
         RelationName,
         Vec<ColumnDefinition>,
@@ -6575,6 +6582,12 @@ impl Parser<'_> {
                     ctas.explain = true;
                     return Ok(statement);
                 }
+                if options.len() == 4 && self.eat("select") {
+                    let query = self.project(Some(&mut None))?;
+                    return self
+                        .select_tail(query)
+                        .map(|q| Statement::Explain(q, false, ExplainMode::Analyze));
+                }
                 if options.len() != 4 || !self.eat("update") {
                     return Err(SqlError::new(
                         "0A000",
@@ -6588,7 +6601,7 @@ impl Parser<'_> {
                 let query = self.project(Some(&mut None))?;
                 return self
                     .select_tail(query)
-                    .map(|q| Statement::Explain(q, false, true));
+                    .map(|q| Statement::Explain(q, false, ExplainMode::Costs));
             }
             let parenthesized = self.eat("(");
             let verbose = parenthesized && self.eat("verbose");
@@ -6618,13 +6631,13 @@ impl Parser<'_> {
                 let q = self.project(Some(&mut None))?;
                 return self
                     .select_tail(q)
-                    .map(|q| Statement::Explain(q, verbose, false));
+                    .map(|q| Statement::Explain(q, verbose, ExplainMode::Plan));
             }
             if self.is("create") {
                 match self.statement()? {
                     Statement::CreateAs(_, _, q, ..)
                     | Statement::Materialized(_, Materialize::Create(q, _)) => {
-                        return Ok(Statement::Explain(*q, false, false));
+                        return Ok(Statement::Explain(*q, false, ExplainMode::Plan));
                     }
                     Statement::Prepared(cmd) => {
                         if let SqlPrepared::Execute(name, args, Some(_)) = *cmd {
