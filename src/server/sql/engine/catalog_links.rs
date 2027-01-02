@@ -223,7 +223,15 @@ fn partitions(c: &Catalog) -> Result<Table> {
                 } else {
                     operator_data::CLASSES.iter().find_map(
                         |&(_, default, [id, method, _, input, _])| {
-                            (default && method == 405 && input == col.ty.oid() as u32).then_some(id)
+                            (default
+                                && method == 405
+                                && input
+                                    == if matches!(col.ty, Type::Varchar(_)) {
+                                        25
+                                    } else {
+                                        col.ty.oid() as u32
+                                    })
+                            .then_some(id)
                         },
                     )
                 }

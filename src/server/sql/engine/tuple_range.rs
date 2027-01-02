@@ -314,6 +314,7 @@ impl Catalog {
         name: &str,
         bound: &TupleBound,
         key: &TupleKey,
+        positions: &[usize],
     ) -> Result<()> {
         key.check(&bound.lower, "FROM")?;
         key.check(&bound.upper, "TO")?;
@@ -327,22 +328,59 @@ impl Catalog {
                 "empty range bound specified for partition",
             ));
         }
-        for (other, b) in self.tuple_bounds(parent) {
-            if other != name
-                && self
-                    .partitions
-                    .compare(parent, &b.lower, &bound.upper)
-                    .is_lt()
-                && self
-                    .partitions
-                    .compare(parent, &bound.lower, &b.upper)
-                    .is_lt()
+        if let Some((other, b)) = self
+            .tuple_bounds(parent)
+            .filter(|(other, b)| {
+                *other != name
+                    && self
+                        .partitions
+                        .compare(parent, &b.lower, &bound.upper)
+                        .is_lt()
+                    && self
+                        .partitions
+                        .compare(parent, &bound.lower, &b.upper)
+                        .is_lt()
+            })
+            .min_by(|(_, a), (_, b)| self.partitions.compare(parent, &a.lower, &b.lower))
+        {
+            let error = SqlError::new(
+                "42P17",
+                format!(r#"partition "{name}" would overlap partition "{other}""#),
+            );
+            let index = if self
+                .partitions
+                .compare(parent, &bound.lower, &b.lower)
+                .is_lt()
             {
-                return Err(SqlError::new(
-                    "42P17",
-                    format!(r#"partition "{name}" would overlap partition "{other}""#),
-                ));
-            }
+                bound.lower.len()
+                    + bound
+                        .upper
+                        .iter()
+                        .zip(&b.lower)
+                        .position(|(x, y)| x != y)
+                        .unwrap_or(0)
+            } else {
+                // Adjacent partitions share a boundary, represented by the exclusive upper end.
+                bound
+                    .lower
+                    .iter()
+                    .zip(&b.lower)
+                    .position(|(x, y)| x != y)
+                    .unwrap_or_else(|| {
+                        if self
+                            .tuple_bounds(parent)
+                            .any(|(_, other)| other.upper == b.lower)
+                        {
+                            b.lower.len() - 1
+                        } else {
+                            0
+                        }
+                    })
+            };
+            return Err(match positions.get(index) {
+                Some(pos) => error.at(*pos),
+                None => error,
+            });
         }
         Ok(())
     }
@@ -353,11 +391,21 @@ impl Catalog {
         parents: &[String],
         bound: TupleBound,
     ) -> Result<()> {
+        self.add_tuple_child_at(name, parents, bound, &[])
+    }
+
+    pub(super) fn add_tuple_child_at(
+        &mut self,
+        name: &str,
+        parents: &[String],
+        bound: TupleBound,
+        positions: &[usize],
+    ) -> Result<()> {
         let [parent] = parents else {
             return Err(limit("missing partition parent"));
         };
         let key = self.tuple_key(parent)?;
-        self.check_tuple_bound(parent, name, &bound, &key)?;
+        self.check_tuple_bound(parent, name, &bound, &key, positions)?;
         if let Some(default) = self.default_child(parent) {
             for name in std::iter::once(default.as_str()).chain(self.descendants(default)) {
                 let layout = self.tuple_key_for(parent, name)?;
@@ -438,6 +486,7 @@ impl Catalog {
                 name,
                 self.partitions.tuple_bounds.get(name).ok_or_else(invalid)?,
                 &key,
+                &[],
             )?;
         }
         Ok(())

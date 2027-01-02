@@ -1,0 +1,15 @@
+what = "Check composite RANGE overlaps in key order and support varchar hash keys."
+why = "Range conflict positions depend on the endpoint that intersects a sibling. Varchar shares text hashing."
+how = "Use registered comparison order for overlap checks and pass varchar through the existing bounded text hash implementation."
+backup = "Reject unsupported hash operator classes."
+[context]
+id = "1416-partition-key-comparators"
+status = "complete"
+branch = "feat/partition-key-comparators-1416"
+depends_on = ["1415-partition-overlap"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/partitioning/partbounds.c"]
+acceptance = ["Compare conflicting tuples, SQL cursor positions and varchar hash assignments through recovery.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_key_comparators.py"]
+evidence = ["docs/PARTITION-KEY-COMPARATORS.md"]

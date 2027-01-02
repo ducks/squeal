@@ -2535,6 +2535,7 @@ pub(super) fn execute_from(
             let mut list_bound = false;
             let mut bound_value_position = None;
             let mut bound_position = None;
+            let mut bound_positions = Vec::new();
             let mut default_bound = false;
             let mut range_bound = None;
             let mut tuple_bound = None;
@@ -2563,6 +2564,7 @@ pub(super) fn execute_from(
                         catalog.normalize_bound(&name.name, &mut options)?;
                         bound_value_position = options.bound_value_position;
                         bound_position = options.bound_position;
+                        bound_positions = options.bound_positions;
                         if definitions.iter().any(|d| matches!(d.1, Type::AclItem)) {
                             return Err(SqlError::new("0A000", "unsupported complex table column"));
                         }
@@ -3174,7 +3176,7 @@ pub(super) fn execute_from(
             }
             let tuple_child = tuple_bound.is_some();
             if let Some(bound) = tuple_bound {
-                catalog.add_tuple_child(&name, &parents, bound)?;
+                catalog.add_tuple_child_at(&name, &parents, bound, &bound_positions)?;
             }
             if let Some(bound) = range_bound {
                 catalog
