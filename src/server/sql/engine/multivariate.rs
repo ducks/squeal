@@ -1,8 +1,25 @@
-// Two-column integer statistics. Attribute numbers remain physical across
+// Two-column integer and text statistics. Attribute numbers remain physical across
 // dropped columns, and each ANALYZE samples the current transaction's rows.
 use super::*;
 use crate::sql::array::{Array, Dimension, Element};
-type Key = [Option<i64>; 2];
+// Preserve the serialized representation of existing integer samples.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum Sample {
+    Integer(i64),
+    Text(String),
+}
+type Key = [Option<Sample>; 2];
+fn text_bytes(key: &Key) -> usize {
+    key.iter()
+        .flatten()
+        .map(|v| match v {
+            Sample::Integer(_) => 0,
+            Sample::Text(s) => s.len(),
+        })
+        .sum()
+}
+
 const TARGET: usize = 100;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -30,11 +47,11 @@ impl Summary {
     fn collect(pairs: &[(Key, usize)]) -> Self {
         let support = [0, 1].map(|slot| {
             let mut groups = BTreeMap::new();
-            for &(key, count) in pairs {
+            for (key, count) in pairs {
                 groups
-                    .entry(key[slot])
+                    .entry(&key[slot])
                     .and_modify(|n| *n = 0usize)
-                    .or_insert(count);
+                    .or_insert(*count);
             }
             groups.into_values().sum()
         });
@@ -62,16 +79,23 @@ impl Entry {
             return None;
         }
         let mut remaining = self.total;
-        for &(pair, n) in &self.common {
-            if pair == keys.map(Some) {
-                return Some(n);
+        let requested = keys.map(|key| Some(Sample::Integer(key)));
+        for (pair, n) in &self.common {
+            if *pair == requested {
+                return Some(*n);
             }
             remaining -= n;
         }
         Some(usize::from(remaining != 0))
     }
     pub(super) fn bytes(&self) -> usize {
-        192 + self.name.len() + std::mem::size_of_val(self.common.as_slice())
+        192 + self.name.len()
+            + self
+                .common
+                .iter()
+                .map(|(key, _)| text_bytes(key))
+                .sum::<usize>()
+            + std::mem::size_of_val(self.common.as_slice())
     }
     fn positions(&self, t: &Table) -> Result<[usize; 2]> {
         let mut out = [0; 2];
@@ -82,30 +106,38 @@ impl Entry {
                 .enumerate()
                 .position(|(i, c)| {
                     t.physical_slot(i) == key
-                        && matches!(c.ty, Type::Int2 | Type::Int4 | Type::Int8)
+                        && matches!(
+                            c.ty,
+                            Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Varchar(_)
+                        )
                 })
-                .ok_or_else(|| SqlError::new("0A000", "statistics require integer columns"))?;
+                .ok_or_else(|| {
+                    SqlError::new("0A000", "statistics require integer or text columns")
+                })?;
         }
         Ok(out)
     }
     pub(super) fn analyze(&mut self, t: &Table, context: EvaluationContext) -> Result<()> {
         let positions = self.positions(t)?;
         let mut counts = BTreeMap::new();
+        let mut bytes = 0;
         for (i, row) in t.rows.iter().enumerate() {
             if i % 1024 == 0 {
                 context.check_timeout()?
             }
             let key = positions.map(|slot| match row[slot] {
-                Value::Integer(v) => Some(v),
+                Value::Integer(v) => Some(Sample::Integer(v)),
+                Value::Text(ref s) => Some(Sample::Text(s.clone())),
                 _ => None,
             });
+            bytes = write::budget(bytes, std::mem::size_of::<Key>() + text_bytes(&key))?;
             *counts.entry(key).or_insert(0usize) += 1;
         }
         let mut pairs: Vec<_> = counts.into_iter().collect();
         if self.summary.is_some() {
             self.summary = Some(Summary::collect(&pairs));
         }
-        pairs.sort_unstable_by_key(|&(key, n)| (std::cmp::Reverse(n), key));
+        pairs.sort_unstable_by(|(ka, a), (kb, b)| b.cmp(a).then_with(|| ka.cmp(kb)));
         pairs.truncate(TARGET);
         pairs.shrink_to_fit();
         self.common = pairs;
@@ -124,7 +156,7 @@ impl Catalog {
                 .find(|(n, _)| self.relation_oids.get(*n) == Some(&s.table))
                 .map(|(_, t)| t)
                 .ok_or_else(invalid)?;
-            s.positions(t)?;
+            let positions = s.positions(t)?;
             if id < 16384
                 || u64::from(id) >= self.next_relation_oid.unwrap_or_default()
                 || self.relation_oids.values().any(|&oid| oid == id)
@@ -144,7 +176,19 @@ impl Catalog {
             }
             let mut remaining = s.total;
             let mut distinct = BTreeSet::new();
-            for &(key, n) in &s.common {
+            for (key, n) in &s.common {
+                let n = *n;
+                for (value, slot) in key.iter().zip(positions) {
+                    let ty = t.columns[slot].ty;
+                    if value.as_ref().is_some_and(|value| match value {
+                        Sample::Text(s) => {
+                            !matches!(ty, Type::Text | Type::Varchar(_)) || s.contains('\0')
+                        }
+                        Sample::Integer(_) => !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8),
+                    }) {
+                        return Err(invalid());
+                    }
+                }
                 if n == 0 || n > remaining || !distinct.insert(key) {
                     return Err(invalid());
                 }
@@ -351,7 +395,10 @@ fn joint_observations_survive_restore() {
     let mut c: Catalog = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
     let s = c.statistics.values().next().unwrap();
     assert_eq!(s.total, 4);
-    assert_eq!(s.common[0], ([Some(1), Some(2)], 2));
+    assert_eq!(
+        s.common[0],
+        ([Some(Sample::Integer(1)), Some(Sample::Integer(2))], 2)
+    );
     run("ALTER TABLE pairs DROP COLUMN a", &mut c).unwrap();
     assert!(c.statistics.is_empty());
 }
@@ -359,9 +406,9 @@ fn joint_observations_survive_restore() {
 #[test]
 fn default_dependencies_count_rows_in_consistent_groups() {
     let summary = Summary::collect(&[
-        ([Some(1), Some(2)], 3),
-        ([Some(1), Some(3)], 1),
-        ([None, Some(3)], 2),
+        ([Some(Sample::Integer(1)), Some(Sample::Integer(2))], 3),
+        ([Some(Sample::Integer(1)), Some(Sample::Integer(3))], 1),
+        ([None, Some(Sample::Integer(3))], 2),
     ]);
     assert_eq!(summary.distinct, 3);
     assert_eq!(summary.support, [2, 3]);
