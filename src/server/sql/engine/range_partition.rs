@@ -1085,3 +1085,100 @@ impl Catalog {
         Ok(Output::command("ALTER TABLE"))
     }
 }
+
+impl Catalog {
+    pub(super) fn normalize_bound(
+        &self,
+        name: &str,
+        options: &mut crate::sql::parser::CreateOptions,
+    ) -> Result<()> {
+        let [parent] = options.parents.as_slice() else {
+            return Ok(());
+        };
+        let Some(position) = options.bound_position else {
+            return Ok(());
+        };
+        let root = &parent.name;
+        if options.default_bound {
+            if let Some(other) = self.default_child(root) {
+                return Err(SqlError::new(
+                    "42P17",
+                    format!(
+                        r#"partition "{name}" conflicts with existing default partition "{other}""#
+                    ),
+                )
+                .at(position));
+            }
+            return Ok(());
+        }
+        if !self.partitioned(root) {
+            return Ok(());
+        }
+        let list = self.partitions.lists.contains(root);
+        let hash = self.partitions.roots.contains_key(root);
+        if list != (options.list_bound || options.text_bound.is_some())
+            || hash != options.hash_bound.is_some()
+        {
+            let strategy = if list {
+                "list"
+            } else if hash {
+                "hash"
+            } else {
+                "range"
+            };
+            return Err(SqlError::new(
+                "42P16",
+                format!("invalid bound specification for a {strategy} partition"),
+            )
+            .at(position));
+        }
+        if !list
+            || self.partitions.text_keys.contains_key(root)
+            || self.partitions.row_keys.contains_key(root)
+        {
+            return Ok(());
+        }
+        let Some(values) = options.text_bound.as_ref() else {
+            return Ok(());
+        };
+        if values.as_slice() == [None] {
+            return Ok(());
+        }
+        let ty = self.tables[root].columns[self.range_key(root)?].ty;
+        let mut first = None;
+        let mut last = None;
+        for raw in values {
+            let Some(raw) = raw else {
+                return Err(SqlError::new(
+                    "0A000",
+                    "mixed NULL and integer list bounds are unsupported",
+                ));
+            };
+            let Value::Integer(n) =
+                crate::sql::types::cast(Value::Text(raw.clone()), Type::Unknown, ty)?
+            else {
+                return Err(limit("invalid integer bound"));
+            };
+            if let Some(prev) = last
+                && Some(prev) != n.checked_sub(1)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "integer LIST bounds must be consecutive",
+                ));
+            }
+            first.get_or_insert(n);
+            last = Some(n);
+        }
+        if values.len() > 128 {
+            return Err(limit("too many integer list bounds"));
+        }
+        let upper = last
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| SqlError::new("22003", "list bound exceeds supported range"))?;
+        options.text_bound = None;
+        options.list_bound = true;
+        options.range_bound = Some((first.ok_or_else(|| limit("empty list bound"))?, upper));
+        Ok(())
+    }
+}

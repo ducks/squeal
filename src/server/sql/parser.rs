@@ -10,6 +10,7 @@ mod anonymous;
 mod casts;
 pub(super) mod local_sql;
 mod number;
+mod partition_bound;
 mod partition_key;
 pub(super) mod portal;
 pub(super) mod scalar_block;
@@ -139,6 +140,9 @@ impl TableFunction {
 
 impl Expr {
     fn check_column_default(&self, tokens: &[Token]) -> Result<()> {
+        self.check_restricted(tokens, false)
+    }
+    fn check_restricted(&self, tokens: &[Token], partition: bool) -> Result<()> {
         use ExprKind::*;
         let invalid = |code, message| {
             let position = if matches!(&self.kind, Column(..) | Call(..)) {
@@ -156,11 +160,19 @@ impl Expr {
         match &self.kind {
             Column(..) | WholeRow(..) | Attribute(..) => Err(invalid(
                 "0A000",
-                "cannot use column reference in DEFAULT expression",
+                if partition {
+                    "cannot use column reference in partition bound expression"
+                } else {
+                    "cannot use column reference in DEFAULT expression"
+                },
             )),
             ScalarSelect(..) | Exists(..) | InSelect(..) | ArrayProbe(..) => Err(invalid(
                 "0A000",
-                "cannot use subquery in DEFAULT expression",
+                if partition {
+                    "cannot use subquery in partition bound"
+                } else {
+                    "cannot use subquery in DEFAULT expression"
+                },
             )),
             Cast(e, ..)
             | Is(e, ..)
@@ -169,24 +181,25 @@ impl Expr {
             | BitNot(e)
             | Not(e)
             | Field(e, ..)
-            | ExtractEpoch(e) => e.check_column_default(tokens),
+            | ExtractEpoch(e) => e.check_restricted(tokens, partition),
             Binary(_, a, b) | ScalarArray(_, a, b, ..) => {
-                a.check_column_default(tokens)?;
-                b.check_column_default(tokens)
+                a.check_restricted(tokens, partition)?;
+                b.check_restricted(tokens, partition)
             }
             In(e, args, ..) => {
-                e.check_column_default(tokens)?;
-                args.iter().try_for_each(|e| e.check_column_default(tokens))
+                e.check_restricted(tokens, partition)?;
+                args.iter()
+                    .try_for_each(|e| e.check_restricted(tokens, partition))
             }
             Case(arms, otherwise, test) => {
                 if let Some(expr) = test {
-                    expr.check_column_default(tokens)?;
+                    expr.check_restricted(tokens, partition)?;
                 }
                 for (a, b) in arms {
-                    a.check_column_default(tokens)?;
-                    b.check_column_default(tokens)?;
+                    a.check_restricted(tokens, partition)?;
+                    b.check_restricted(tokens, partition)?;
                 }
-                otherwise.check_column_default(tokens)
+                otherwise.check_restricted(tokens, partition)
             }
             Call(_, args)
             | RoutineCall(_, args)
@@ -198,17 +211,25 @@ impl Expr {
             | MinMax(_, args) => {
                 // The arguments are transformed before the function is classified.
                 args.iter()
-                    .try_for_each(|e| e.check_column_default(tokens))?;
+                    .try_for_each(|e| e.check_restricted(tokens, partition))?;
                 if matches!(&self.kind,Call(name,_) if aggregate::builtin_name(name)) {
                     return Err(invalid(
                         "42803",
-                        "aggregate functions are not allowed in DEFAULT expressions",
+                        if partition {
+                            "aggregate functions are not allowed in partition bound"
+                        } else {
+                            "aggregate functions are not allowed in DEFAULT expressions"
+                        },
                     ));
                 }
                 if self.returns_set() {
                     return Err(invalid(
                         "0A000",
-                        "set-returning functions are not allowed in DEFAULT expressions",
+                        if partition {
+                            "set-returning functions are not allowed in partition bound"
+                        } else {
+                            "set-returning functions are not allowed in DEFAULT expressions"
+                        },
                     ));
                 }
                 Ok(())
@@ -711,6 +732,8 @@ pub struct CreateOptions {
     pub range_keys: Vec<String>,
     pub row_key: Option<bool>,
     pub row_bound: bool,
+    pub bound_position: Option<usize>,
+    pub bound_value_position: Option<usize>,
     pub key_positions: Vec<usize>,
     pub key_collations: std::collections::BTreeMap<usize, String>,
     pub key_classes: std::collections::BTreeMap<usize, IndexClass>,
@@ -3242,6 +3265,7 @@ impl Parser<'_> {
                 continue;
             }
             if minimum <= 9 && self.eat("collate") {
+                let collate_position = self.tokens[self.cursor - 1].position;
                 // Text comparisons already use C ordering.
                 let unsupported = || {
                     SqlError::new(
@@ -3272,6 +3296,18 @@ impl Parser<'_> {
                     continue;
                 }
                 let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
+                    if let Ok(bound) = super::bind::bind(&left, &[])
+                        && matches!(bound.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool)
+                    {
+                        return Err(SqlError::new(
+                            "42804",
+                            format!(
+                                "collations are not supported by type {}",
+                                bound.ty.display_name()
+                            ),
+                        )
+                        .at(collate_position));
+                    }
                     return Err(unsupported());
                 };
                 *ty = if locale == super::collation::Locale::C {
@@ -9285,6 +9321,7 @@ impl Parser<'_> {
                     let mut options = CreateOptions {
                         parents: vec![parent],
                         default_bound: true,
+                        bound_position: Some(self.tokens[self.cursor - 1].position),
                         keys,
                         ..Default::default()
                     };
@@ -10343,6 +10380,8 @@ impl Parser<'_> {
             parents: vec![parent],
             ..Default::default()
         };
+        options.bound_position = self.tokens.get(self.cursor).map(|t| t.position);
+        options.bound_value_position = self.tokens.get(self.cursor + 2).map(|t| t.position);
         match self.partition_bound(Some(&mut options))? {
             PartitionBound::Number(bounds, list) => {
                 options.range_bound = Some(bounds);
@@ -10403,10 +10442,13 @@ impl Parser<'_> {
                 self.expect(")")?;
                 Ok(PartitionBound::Text(values))
             } else {
-                let lo = self.sequence_integer()?;
+                if self.is(")") {
+                    return Err(self.syntax());
+                }
+                let lo = self.partition_integer()?;
                 let mut last = lo;
                 while self.eat(",") {
-                    let next = self.sequence_integer()?;
+                    let next = self.partition_integer()?;
                     if last.checked_add(1) != Some(next) || next.abs_diff(lo) >= 128 {
                         return Err(SqlError::new(
                             "0A000",

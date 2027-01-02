@@ -1,0 +1,15 @@
+what = "Evaluate integer LIST partition expressions and coerce unknown literals."
+why = "Quoted integer bounds and arithmetic are valid. A column, subquery, aggregate or set-returning expression is invalid in partition bounds."
+how = "Parse expressions with the SQL grammar and check allowed inputs. Bind bounded constant integer arithmetic and coerce unknown text to the parent integer type. Preserve clause and value locations for errors."
+backup = "Reject unsupported expression kinds, methods and nonconsecutive integer lists."
+[context]
+id = "1410-list-bound-expressions"
+status = "complete"
+branch = "feat/list-bound-expressions-1410"
+depends_on = ["1409-partition-key-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/parser/parse_utilcmd.c"]
+acceptance = ["Compare quoted bounds, arithmetic, forbidden expressions, duplicate defaults and mismatched strategies through restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/list_bound_expressions.py"]
+evidence = ["docs/LIST-BOUND-EXPRESSIONS.md"]

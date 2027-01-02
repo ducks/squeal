@@ -2533,6 +2533,7 @@ pub(super) fn execute_from(
             let mut list_lower = false;
             let mut text_bound = None;
             let mut list_bound = false;
+            let mut bound_value_position = None;
             let mut default_bound = false;
             let mut range_bound = None;
             let mut tuple_bound = None;
@@ -2557,7 +2558,9 @@ pub(super) fn execute_from(
             let mut sequences = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
-                    Statement::Create(name, definitions, mut checks, options) => {
+                    Statement::Create(name, definitions, mut checks, mut options) => {
+                        catalog.normalize_bound(&name.name, &mut options)?;
+                        bound_value_position = options.bound_value_position;
                         if definitions.iter().any(|d| matches!(d.1, Type::AclItem)) {
                             return Err(SqlError::new("0A000", "unsupported complex table column"));
                         }
@@ -3164,7 +3167,12 @@ pub(super) fn execute_from(
                 catalog.add_tuple_child(&name, &parents, bound)?;
             }
             if let Some(bound) = range_bound {
-                catalog.add_range_child(&name, &parents, bound, list_bound)?;
+                catalog
+                    .add_range_child(&name, &parents, bound, list_bound)
+                    .map_err(|err| match (err.code, bound_value_position) {
+                        ("42P17", Some(pos)) if list_bound => err.at(pos),
+                        _ => err,
+                    })?;
             }
             if let Some(bound) = hash_bound {
                 catalog.add_hash_child(&name, &parents, bound)?;
