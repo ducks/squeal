@@ -97,8 +97,8 @@ impl Probe<'_> {
             let query = match self.key {
                 Value::Scalar(Point, s) => {
                     let p = spatial::coordinates(s)?;
-                    let eps = crate::sql::geometry::EPSILON * 2.;
-                    [p.map(|x| x - eps), p.map(|x| x + eps)]
+                    let [min, max] = space::search_range(self.op, [p, p]);
+                    [[min[0], min[1]], [max[2], max[3]]]
                 }
                 key => crate::sql::geometry::polygon::bounds(key)?,
             };
