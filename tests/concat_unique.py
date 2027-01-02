@@ -30,6 +30,7 @@ def observe(port, restart=False):
                 check(f"CREATE UNIQUE INDEX {name} ON {table} ({key})")
             check(f"SELECT pg_get_indexdef('{name}'::regclass)")
             check(f"SELECT pg_get_indexdef('{name}'::regclass,1,true)")
+            check(f"SELECT pg_get_indexdef('{name}'::regclass,0,true)")
             check(f"SELECT attname,atttypid FROM pg_attribute WHERE attrelid='{name}'::regclass AND attnum>0")
             check(f"INSERT INTO {table} VALUES ('ab','c')","23505")
             check(f"INSERT INTO {table} VALUES ('abc',NULL)")

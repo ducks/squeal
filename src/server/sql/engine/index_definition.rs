@@ -227,13 +227,29 @@ impl Catalog {
                         format!("{head} WHERE {}", render(&expr, true)?),
                     ))
                 });
-                let public_offset = ((!suffix.contains(" WHERE ") || predicate.is_some())
-                    && columns.iter().all(|k| k.pretty.is_none()))
-                .then_some(prefix.len());
-                let pretty_suffix = predicate
+                let public_offset =
+                    (!suffix.contains(" WHERE ") || predicate.is_some()).then_some(prefix.len());
+                let mut pretty_suffix = predicate
                     .as_ref()
                     .map(|(plain, s)| (plain.len(), s.clone()));
                 let suffix = predicate.map_or(suffix, |(s, _)| s);
+                if columns.iter().any(|key| key.pretty.is_some()) {
+                    let formatted = keys
+                        .iter()
+                        .zip(&columns)
+                        .map(|(key, column)| {
+                            match (&column.pretty, key.strip_prefix(&column.sql)) {
+                                (Some(expr), Some(rest)) => format!("{expr}{rest}"),
+                                _ => key.clone(),
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let tail = pretty_suffix.as_ref().map_or(&suffix, |(_, s)| s);
+                    pretty_suffix = Some((
+                        keys.join(", ").len() + 2 + suffix.len(),
+                        format!("({}){tail}", formatted.join(", ")),
+                    ));
+                }
                 let sql = format!(
                     "{prefix}public.{} USING {method} ({}){suffix}",
                     quote(name),
