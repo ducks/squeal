@@ -53,13 +53,7 @@ impl Catalog {
         Ok(())
     }
 
-    // cast_ddl validates the staged registry and rewritten rows before publication.
-    pub(super) fn append_attribute(
-        &mut self,
-        name: RelationName,
-        field: String,
-        ty: Type,
-    ) -> Result<()> {
+    fn mutable_composite(&mut self, name: &RelationName, ty: Type) -> Result<u32> {
         let registry = self
             .enums
             .as_mut()
@@ -67,23 +61,9 @@ impl Catalog {
         let id = registry
             .resolve(name.schema.as_deref(), &name.name)
             .ok_or_else(|| SqlError::new("42704", format!("type \"{name}\" does not exist")))?;
-        let fields =
-            registry.base.composites.get_mut(&id).ok_or_else(|| {
-                SqlError::new("42809", format!("\"{name}\" is not a composite type"))
-            })?;
-        if fields.iter().any(|(key, _)| key == &field) {
-            return Err(SqlError::new(
-                "42701",
-                format!(
-                    "column \"{field}\" of relation \"{}\" already exists",
-                    name.name
-                ),
-            ));
-        }
         if !crate::sql::record::composite_field(ty) {
             return Err(SqlError::new("0A000", "unsupported composite field type"));
         }
-        crate::sql::record::check_width(fields.len() + 1)?;
         if registry.base.tables.values().any(|t| *t == id) {
             return Err(SqlError::new(
                 "2BP01",
@@ -97,6 +77,90 @@ impl Catalog {
         }) {
             return Err(SqlError::new("0A000", "cannot extend composite with dependent types"));
         }
+        if !registry.base.composites.contains_key(&id) {
+            return Err(SqlError::new(
+                "42809",
+                format!("\"{name}\" is not a composite type"),
+            ));
+        }
+        Ok(id)
+    }
+
+    pub(super) fn alter_attribute(
+        &mut self,
+        name: RelationName,
+        field: &str,
+        ty: Type,
+    ) -> Result<()> {
+        let id = self.mutable_composite(&name, ty)?;
+        let base = &mut self.enums.as_mut().unwrap().base;
+        let fields = base.composites.get_mut(&id).unwrap();
+        let pos = fields
+            .iter()
+            .position(|(key, _)| key == field)
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42703",
+                    format!(
+                        "column \"{field}\" of relation \"{}\" does not exist",
+                        name.name
+                    ),
+                )
+            })?;
+        for (table_name, table) in &self.tables {
+            for col in &table.columns {
+                if col.ty == Type::Composite(id)
+                    || matches!(col.ty, Type::Array(crate::sql::array::Element::Composite(oid, _)) if oid == id)
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        format!(
+                            "cannot alter type \"{}\" because column \"{table_name}.{}\" uses it",
+                            name.name, col.name
+                        ),
+                    ));
+                }
+            }
+        }
+        fields[pos].1 = ty;
+        // Changing a field to its current type also invalidates prior tuples.
+        let stamps = base.attribute_changes.entry(id).or_default();
+        stamps.resize(fields.len(), 0);
+        stamps[pos] = stamps
+            .iter()
+            .max()
+            .unwrap()
+            .checked_add(1)
+            .ok_or_else(|| limit("composite generation overflow"))?;
+        Ok(())
+    }
+
+    // cast_ddl validates the staged registry and rewritten rows before publication.
+    pub(super) fn append_attribute(
+        &mut self,
+        name: RelationName,
+        field: String,
+        ty: Type,
+    ) -> Result<()> {
+        let id = self.mutable_composite(&name, ty)?;
+        let fields = self
+            .enums
+            .as_mut()
+            .unwrap()
+            .base
+            .composites
+            .get_mut(&id)
+            .unwrap();
+        if fields.iter().any(|(key, _)| key == &field) {
+            return Err(SqlError::new(
+                "42701",
+                format!(
+                    "column \"{field}\" of relation \"{}\" already exists",
+                    name.name
+                ),
+            ));
+        }
+        crate::sql::record::check_width(fields.len() + 1)?;
         fields.push((field, ty));
         for table in self.tables.values_mut() {
             let mut slots = Vec::new();
@@ -226,6 +290,18 @@ impl Catalog {
                     })
             {
                 return Err(limit("invalid table row type"));
+            }
+        }
+        for (id, changes) in &registry.base.attribute_changes {
+            if !registry.definitions.contains_key(id)
+                || changes.is_empty()
+                || registry
+                    .base
+                    .composites
+                    .get(id)
+                    .is_none_or(|fields| changes.len() > fields.len())
+            {
+                return Err(limit("invalid composite attribute generations"));
             }
         }
         for (oid, fields) in &registry.base.composites {
@@ -445,6 +521,7 @@ impl Catalog {
         }
         self.description_catalog.take();
         e.base.composites.remove(&id);
+        e.base.attribute_changes.remove(&id);
         e.definitions.remove(&id);
         Ok(())
     }
