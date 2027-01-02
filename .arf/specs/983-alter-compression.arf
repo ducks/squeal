@@ -1,0 +1,15 @@
+what = "Alter a column compression setting independently of storage policy."
+why = "Changing compression should leave existing storage policy and tuples in place."
+how = "Validate the codec after relation lookup and preserve current layout before the metadata change."
+backup = "Reject unsupported recursive changes."
+[context]
+id = "983-alter-compression"
+status = "complete"
+branch = "feat/alter-compression-983"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Alter a column compression setting independently of storage policy.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/alter_compression.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ALTER-COMPRESSION.md"]
