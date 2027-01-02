@@ -2069,6 +2069,18 @@ pub(super) fn execute_from(
             if concurrent {
                 // The replacement indexes have new identities but retain their comments.
                 for index in table.index_names() {
+                    if table.exclusion_index(index) {
+                        let schema = name.schema.as_deref().unwrap_or("public");
+                        let mut warning = SqlError::new(
+                            "0A000",
+                            format!(
+                                "cannot reindex exclusion constraint index \"{schema}.{index}\" concurrently, skipping"
+                            ),
+                        );
+                        warning.warning = true;
+                        notices.push(warning);
+                        continue;
+                    }
                     if table
                         .unique_indexes
                         .iter()
