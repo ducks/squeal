@@ -2971,7 +2971,7 @@ pub(super) fn execute_from(
                 context.into(),
             )?
             .with_conflict(conflict)
-            .explain_conflict(catalog)
+            .explain_conflict(catalog, context)
         }
         Statement::Explain(select, verbose, mode) => {
             use crate::sql::parser::ExplainMode;
