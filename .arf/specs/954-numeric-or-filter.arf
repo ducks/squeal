@@ -1,0 +1,15 @@
+what = "Explain mixed integral and numeric comparisons in disjunction filters."
+why = "A cast applied to a key can prevent index access without disabling a selective leading column."
+how = "Preserve the original comparison argument types for integer comparisons and plan bitmap rechecks on leading equality predicates."
+backup = "Do not push narrowed column casts into index bounds."
+[context]
+id = "954-numeric-or-filter"
+status = "complete"
+branch = "feat/numeric-or-filter-954"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Explain mixed integral and numeric comparisons in disjunction filters.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/numeric_or_filter.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/NUMERIC-OR-FILTER.md"]

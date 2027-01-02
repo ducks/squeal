@@ -713,6 +713,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/enum_add_value.py
 	python3 tests/correlated_scalars.py
 	python3 tests/scalar_order.py
+	python3 tests/numeric_or_filter.py
 	python3 tests/correlated_integer.py
 	python3 tests/correlated_where.py
 	python3 tests/correlated_exists.py
