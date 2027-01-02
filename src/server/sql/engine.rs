@@ -1726,8 +1726,8 @@ pub(super) fn execute_from(
         ));
     }
     match statement {
-        Statement::CreateView(name, query, columns, replace, invoker) => {
-            catalog.create_view(name, query, columns, replace, invoker, context.into())?;
+        Statement::CreateView(name, query, columns, replace, options) => {
+            catalog.create_view(name, query, columns, replace, options, context.into())?;
             Ok(Output::command("CREATE VIEW"))
         }
         Statement::Materialized(name, cmd) => catalog.materialize(name, cmd, context),
