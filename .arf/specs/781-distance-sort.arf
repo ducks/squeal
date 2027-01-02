@@ -1,0 +1,15 @@
+what = "Sort floating spatial distance keys with PostgreSQL partition tie ordering."
+why = "Sequential distance sorts can reorder equal keys when null and infinite distances share the same input."
+how = "Reuse bound-key partition sorting for single geometric distance expressions, including output aliases."
+backup = "Keep ordinary sorting for unrelated scalar expressions and preserve explicit secondary keys."
+[context]
+id = "781-distance-sort"
+status = "complete"
+branch = "feat/distance-sort-781"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/lib/sort_template.h","src/backend/utils/sort/tuplesort.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare equal, infinite, null and distinct spatial distances.","Verify explicit secondary ordering and reverse sorting."]
+validation = ["python3 tests/distance_sort.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DISTANCE-SORT.md"]
