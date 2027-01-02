@@ -53,6 +53,7 @@ pub(super) fn check(
     }
     let target = &block.target;
     match block.action {
+        DdlAction::Perform | DdlAction::DropIndex { .. } => Err(unsupported()),
         DdlAction::AlterColumnType => {
             let schema = target.schema.as_deref().unwrap_or("public");
             if target.schema.is_none() && context.search_path != crate::sql::SearchPath::Public {
