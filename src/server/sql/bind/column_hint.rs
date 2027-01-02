@@ -27,7 +27,7 @@ fn distance(actual: &str, requested: &[char], limit: usize) -> Option<usize> {
     (result <= limit).then_some(result)
 }
 
-pub(super) fn missing(
+pub(in crate::sql) fn missing(
     columns: &[Column],
     visible: Option<&[usize]>,
     qualifier: Option<&str>,

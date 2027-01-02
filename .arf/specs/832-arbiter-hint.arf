@@ -1,0 +1,15 @@
+what = "Suggest matching fields for misspelled inference columns."
+why = "A missing arbiter column currently loses the original token position and candidate names."
+how = "Reuse the ordinary column hint search with the target and EXCLUDED scopes."
+backup = "Suppress ambiguous or distant suggestions."
+[context]
+id = "832-arbiter-hint"
+status = "complete"
+branch = "feat/arbiter-hint-832"
+depends_on = ["831-conflict-errors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/parse_relation.c"]
+acceptance = ["Compare DO UPDATE and DO NOTHING suggestions with and without aliases."]
+validation = ["python3 tests/conflict_binding.py","make lint"]
+evidence = ["docs/ARBITER-HINT.md"]
