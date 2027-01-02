@@ -4958,9 +4958,6 @@ fn prepare_select_arm<'a>(
             || grouped && slots != 0 && slots != expansions.len()
             || having.is_some() && aggregates.is_empty() && group_by.is_empty()
             || window.is_some()
-            || distinct_on.is_some_and(|keys| {
-                !keys.expanded(&order, &projections, columns.len() - expansions.len())
-            })
             || projections
                 .iter()
                 .any(|e| matches!(e.kind, Kind::RowNumber | Kind::Lag(_) | Kind::Txid(..)))

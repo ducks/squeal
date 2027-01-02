@@ -1,0 +1,15 @@
+what = "Defer unreferenced set outputs until DISTINCT ON selects representatives."
+why = "Generating rows first can discard valid outputs and evaluate discarded inputs."
+how = "Sort and deduplicate scalar inputs by bound keys before invoking the set function."
+backup = "Reject volatile re-evaluations."
+[context]
+id = "926-distinct-set-output"
+status = "complete"
+branch = "feat/distinct-set-output-926"
+depends_on = ["925-distinct-set-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Match ordered representatives, filters, pagination and discarded errors.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/distinct_set_output.py","make lint"]
+evidence = ["docs/DISTINCT-SET-OUTPUT.md"]

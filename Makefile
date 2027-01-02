@@ -425,6 +425,7 @@ test-numeric-ranges:
 	python3 tests/explain_floating_casts.py
 	python3 tests/ordered_sum.py
 	python3 tests/explain_ordered_sum.py
+	python3 tests/distinct_set_output.py
 	python3 tests/distinct_set_keys.py
 	python3 tests/quantified_membership.py
 	python3 tests/empty_project_set.py
