@@ -232,7 +232,7 @@ fn rewrite(
             return Err(SqlError::new("0A000", "zero-column tables are unsupported"));
         }
         for idx in &t.gist_indexes {
-            if idx.column == i || idx.include.contains(&i) {
+            if idx.column == i || idx.additional.contains(&i) || idx.include.contains(&i) {
                 catalog.require_no_view_dependents(&idx.name)?;
                 let oid = staged
                     .relation_oids
@@ -242,10 +242,15 @@ fn rewrite(
                 staged.relation_estimates.remove(&oid);
             }
         }
-        t.gist_indexes
-            .retain(|idx| idx.column != i && !idx.include.contains(&i));
+        t.gist_indexes.retain(|idx| {
+            idx.column != i && !idx.additional.contains(&i) && !idx.include.contains(&i)
+        });
         for idx in &mut t.gist_indexes {
-            for slot in std::iter::once(&mut idx.column).chain(&mut idx.include) {
+            idx.invalidate();
+            for slot in std::iter::once(&mut idx.column)
+                .chain(&mut idx.additional)
+                .chain(&mut idx.include)
+            {
                 if *slot > i {
                     *slot -= 1;
                 }

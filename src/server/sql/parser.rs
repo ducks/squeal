@@ -260,7 +260,7 @@ pub struct BrinClass {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin(Option<u32>, Vec<BrinClass>, Option<String>),
-    Gist(Vec<(String, String)>),
+    Gist(usize, Vec<(String, String)>),
     Rtree,
     InetGist,
     SpGist(Option<u8>, Option<Box<Expr>>),
@@ -7430,7 +7430,9 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
-                if matches!(method.as_str(), "gist" | "spgist") && columns.len() != 1 {
+                if (method == "spgist" || method == "gist" && (inet_ops || self.is("include")))
+                    && columns.len() != 1
+                {
                     return Err(SqlError::new("0A000", "GiST requires one key column"));
                 }
                 // Generated names use the complete list. Only key columns have order entries.
@@ -7570,11 +7572,14 @@ impl Parser<'_> {
                         if inet_ops {
                             IndexKind::InetGist
                         } else {
-                            IndexKind::Gist(if self.eat("with") {
-                                self.storage_options(false)?
-                            } else {
-                                Vec::new()
-                            })
+                            IndexKind::Gist(
+                                key_count,
+                                if self.eat("with") {
+                                    self.storage_options(false)?
+                                } else {
+                                    Vec::new()
+                                },
+                            )
                         }
                     } else if method == "brin" {
                         let pages = if self.eat("with") {

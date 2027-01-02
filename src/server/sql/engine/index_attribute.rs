@@ -43,6 +43,7 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
             }]);
         }
         std::iter::once(&i.column)
+            .chain(&i.additional)
             .chain(&i.overlap)
             .chain(&i.include)
             .map(|x| x + 1)

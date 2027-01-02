@@ -40,7 +40,7 @@ pub(in crate::sql::engine) fn exclude(
         Some(name.clone()),
         table,
         columns,
-        crate::sql::parser::IndexKind::Gist(Vec::new()),
+        crate::sql::parser::IndexKind::Gist(1, Vec::new()),
         context,
     )?;
     let owner = catalog.tables.get_mut(&key).unwrap();
