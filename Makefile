@@ -127,6 +127,7 @@ test-unique-indexes:
 	python3 tests/char_length.py
 	python3 tests/text_like.py
 	python3 tests/index_predicate_text.py
+	python3 tests/field_index.py
 	python3 tests/date_btree.py
 	python3 tests/date_input_order.py
 	python3 tests/timestamp_input.py

@@ -200,7 +200,8 @@ pub(super) fn key(
     if !matches!(
         bound.ty,
         Type::Bool | Type::Text | Type::Int2 | Type::Int4 | Type::Int8
-    ) {
+    ) && !(bound.ty.is_numeric() && matches!(bound.kind, Kind::Field(..)))
+    {
         return Err(SqlError::new("0A000", "unsupported index expression type"));
     }
     Ok(bound)
@@ -217,8 +218,10 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize, context: BindingCont
             if matches!(inner.kind, ExprKind::Column(..))
                 && matches!(bind::bind(inner, columns)?.ty, Type::Composite(_))
                 && matches!(
-                    bind::bind_with_context(expr, columns, context)?.ty,
-                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool
+                    bind::bind_with_context(expr, columns, context)?
+                        .ty
+                        .numeric_base(),
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool | Type::Numeric
                 ) =>
         {
             Ok(())

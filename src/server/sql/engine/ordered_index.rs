@@ -455,6 +455,38 @@ impl Definition {
         Ok(index)
     }
 
+    // Rebuilding an index over the changed attribute would read
+    // pre-alteration composite tuples before the column check.
+    pub(super) fn check_record_change(
+        &self,
+        table: &Table,
+        registry: &crate::sql::enums::Registry,
+        id: u32,
+        attr: usize,
+    ) -> Result<()> {
+        if self.routine.is_none() && self.predicate.is_none() {
+            for sql in self.expressions.as_deref().unwrap_or_default() {
+                if let Kind::Field(value, position) =
+                    index_predicate::key(sql, &table.columns, Some(registry))?.kind
+                    && value.ty == Type::Composite(id)
+                    && position == attr
+                    && let Kind::Column(slot) = value.kind
+                    && table
+                        .rows
+                        .iter()
+                        .any(|r| matches!(r[slot], Value::Record(_)))
+                {
+                    return Err(SqlError::new(
+                        "22P07",
+                        "row type of datum tuple was altered after the datum's creation",
+                    )
+                    .hint("See server log for additional details."));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn bind_composites(
         &self,
         table: &Table,
