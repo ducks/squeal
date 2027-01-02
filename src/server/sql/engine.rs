@@ -5025,14 +5025,36 @@ fn prepare_select_arm<'a>(
                             "column compression requires a single heap",
                         ));
                     };
-                    let (SourceKind::Table(t, _) | SourceKind::Heap(t, ..)) = &plan.kind else {
-                        return Err(SqlError::new(
-                            "0A000",
-                            "column compression requires a direct heap attribute",
-                        ));
+                    let allowed = |table: &Table, index| {
+                        toast::compressible(args[0].ty)
+                            && !table.external(index)
+                            && !table.plain(index)
                     };
-                    let eligible =
-                        toast::compressible(args[0].ty) && !t.external(slot) && !t.plain(slot);
+                    let eligible = match &plan.kind {
+                        SourceKind::Table(t, _) | SourceKind::Heap(t, ..) => allowed(t, slot),
+                        SourceKind::Inherited(parts) => {
+                            let mut common = None;
+                            for part in parts {
+                                let policy = part
+                                    .indexes
+                                    .get(slot)
+                                    .is_some_and(|&index| allowed(part.table, index));
+                                if common.replace(policy).is_some_and(|p| p != policy) {
+                                    return Err(SqlError::new(
+                                        "0A000",
+                                        "mixed inherited column compression policies are unsupported",
+                                    ));
+                                }
+                            }
+                            common.unwrap_or(false)
+                        }
+                        _ => {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "column compression requires a direct heap attribute",
+                            ));
+                        }
+                    };
                     args.push(Bound {
                         kind: Kind::Literal(Value::Bool(eligible)),
                         ty: Type::Bool,
