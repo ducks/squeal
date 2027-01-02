@@ -30,6 +30,8 @@ def observe(port, restart=False):
         check(insert.replace("(key)", "(keyy)")+"excluded.data","42703")
         check(insert.replace("items VALUES","items AS x VALUES").replace("(key)", "(keyy)")+"excluded.data","42703")
         check("INSERT INTO items VALUES(1) ON CONFLICT(keyy) DO NOTHING","42703")
+        check("INSERT INTO items AS x VALUES(1) ON CONFLICT(keyy) DO NOTHING","42703")
+        check("INSERT INTO items AS x VALUES(1) ON CONFLICT(key,dataa) DO NOTHING","42703")
         check("INSERT INTO items VALUES(1) ON CONFLICT(lower(dataa)) DO NOTHING","42703")
         check("INSERT INTO items VALUES(1) ON CONFLICT(nonexistent) DO NOTHING","42703")
         for field in ("ctid", "xmin", "tableoid", "no_such_column"):
