@@ -1,0 +1,15 @@
+what = "Read a box corner through a zero-based subscript and support nested point coordinates."
+why = "create_index orders overlapping box results by one coordinate of the upper corner."
+how = "Use typed geometric binding, canonical box corners and nullable point evaluation."
+backup = "Reject unsupported assignment and slicing forms."
+[context]
+id = "733-box-subscript"
+status = "complete"
+branch = "feat/box-subscript-733"
+depends_on = ["160-point-regression"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/backend/utils/adt/arraysubs.c","src/include/catalog/pg_type.dat"]
+acceptance = ["Compare nested point access, canonical orientation, out of range indexes, NULLs and ordering."]
+validation = ["python3 tests/box_subscript.py","make lint"]
+evidence = ["docs/BOX-SUBSCRIPT.md"]

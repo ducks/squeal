@@ -4,7 +4,7 @@ pub(in crate::sql) const POINT: Type = Type::Scalar(Kind::Point);
 const POLYGON: Type = Type::Scalar(Kind::Polygon);
 const LINE: Type = Type::Scalar(Kind::Line);
 const SEGMENT: Type = Type::Scalar(Kind::Lseg);
-const BOX: Type = Type::Scalar(Kind::Box);
+pub(in crate::sql) const BOX: Type = Type::Scalar(Kind::Box);
 const PATH: Type = Type::Scalar(Kind::Path);
 
 pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, position: usize) -> Result<Bound> {
@@ -23,6 +23,7 @@ pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, position: usize) -> 
         "+" | "-" | "*" | "/" => (POINT, POINT, POINT),
         "?-" | "?|" | "<>" | "!=" => (POINT, POINT, Type::Bool),
         "slope" => (POINT, POINT, Type::Float8),
+        "[]" if a.ty == BOX => (BOX, Type::Int4, POINT),
         "[]" => (POINT, Type::Int4, Type::Float8),
         "<<" | ">>" | "<<|" | "|>>" | "~=" => (POINT, POINT, Type::Bool),
         "<->" if matches!(b.ty, LINE | SEGMENT | BOX | POLYGON | PATH) => {
@@ -97,6 +98,13 @@ pub(in crate::sql) fn evaluate(op: &str, a: Value, b: Value) -> Result<Value> {
     use Kind::{Box, Path, Point};
     let (p, q) = match (&a, &b) {
         (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Scalar(Box, t), Value::Integer(i)) if op == "[]" => {
+            let (_, corners) = reader(t, "box").path(2, false)?;
+            return Ok(corners
+                .get(*i as usize)
+                .copied()
+                .map_or(Value::Null, |p| Value::Scalar(Point, point(p))));
+        }
         (Value::Scalar(Point, t), Value::Integer(i)) if op == "[]" => {
             return Ok(reader(t, "point")
                 .pair()?

@@ -469,6 +469,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/dropped_columns.py
 	python3 tests/partition_checks.py
 	python3 tests/polygon_operators.py
+	python3 tests/box_subscript.py
 	python3 tests/reg_aliases.py
 	python3 tests/role_attributes.py
 	python3 tests/role_passwords.py

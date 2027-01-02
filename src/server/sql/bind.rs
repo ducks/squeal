@@ -1827,7 +1827,12 @@ fn bind_scalar(
                     label: "array".into(),
                 });
             }
-            if op == "[]" && a.ty == super::geometry::spatial::POINT {
+            if op == "[]"
+                && matches!(
+                    a.ty,
+                    super::geometry::spatial::POINT | super::geometry::spatial::BOX
+                )
+            {
                 return super::geometry::spatial::bind_op(op, a, child(b)?, expr.position);
             }
             if op == "[]" {
@@ -4647,7 +4652,8 @@ fn evaluate_scalar(
                     )?
                 }
                 "[]" | "<<" | ">>" | "<<|" | "|>>" | "~=" | "<->" | "<@" | "@>"
-                    if types.0 == super::geometry::spatial::POINT
+                    if (op == "[]" && types.0 == super::geometry::spatial::BOX)
+                        || types.0 == super::geometry::spatial::POINT
                         || types.1 == super::geometry::spatial::POINT =>
                 {
                     super::geometry::spatial::evaluate(
