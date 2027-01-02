@@ -1,0 +1,15 @@
+what = "Track explicit table locks on local temporary tables."
+why = "Locking a session table must disallow transaction preparation."
+how = "Resolve local identities and reuse transaction lock and savepoint tracking."
+backup = "Reject missing tables and unauthorized access."
+[context]
+id = "1460-temp-locks"
+status = "complete"
+branch = "feat/temp-locks-1460"
+depends_on = ["1458-prepare-temp"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare locks, rollback and rejected preparation."]
+validation = ["python3 tests/temp_locks.py","make lint"]
+evidence = ["docs/TEMP-LOCKS.md"]

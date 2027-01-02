@@ -240,7 +240,10 @@ impl Session {
         let hub = &mut tx.committed.advisory;
         hub.clean();
         let output = if view {
-            let mut catalog = tx.working.clone();
+            let mut catalog = tx.temporary.as_ref().map_or_else(
+                || tx.working.clone(),
+                |local| tx.working.with_temporary_classes(local),
+            );
             let mut rows = hub.rows(self.endpoint.id, &tx.held, catalog.database_oid);
             for &(relation, mode) in &tx.relations {
                 rows.push(vec![

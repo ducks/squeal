@@ -1048,6 +1048,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/dynamic_temp.py
 	python3 tests/hash_functions.py
 	python3 tests/relation_locks.py
+	python3 tests/temp_locks.py
 	python3 tests/view_subqueries.py
 	python3 tests/temp_keys.py
 	python3 tests/heap_options.py

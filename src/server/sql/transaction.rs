@@ -2031,18 +2031,32 @@ impl Session {
                     "LOCK TABLE can only be used in transaction blocks",
                 ));
             }
-            if self.is_temporary(name) {
-                return Err(SqlError::new(
-                    "0A000",
-                    "locking temporary tables is not supported",
-                ));
-            }
+            let temporary = self.is_temporary(name);
             self.start_extended_command().await?;
             let context = self.command_context();
             let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership else {
                 unreachable!()
             };
-            let ids = tx.working.lock_targets(name, *only, mode, context)?;
+            let ids = if temporary {
+                let mut local = name.clone();
+                local.schema = None;
+                let catalog = tx.temporary.as_ref().ok_or_else(|| {
+                    SqlError::new("42P01", format!("relation \"{name}\" does not exist"))
+                })?;
+                let ids = catalog.lock_targets(
+                    &local,
+                    *only,
+                    mode,
+                    super::EvaluationContext {
+                        search_path: super::SearchPath::Public,
+                        ..context
+                    },
+                )?;
+                tx.accessed_temp = true;
+                ids
+            } else {
+                tx.working.lock_targets(name, *only, mode, context)?
+            };
             tx.lock_relations(ids, mode);
             tx.executed = true;
             return Ok((Output::command("LOCK TABLE"), None));
