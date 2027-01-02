@@ -2242,7 +2242,7 @@ pub(super) fn execute_from(
                 (result, _) => result,
             }
         }
-        Statement::DropIndex(names) => {
+        Statement::DropIndex(names, _) => {
             let mut staged = catalog.clone();
             for name in names {
                 index::drop(&mut staged, name, context)?;

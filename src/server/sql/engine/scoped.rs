@@ -367,7 +367,7 @@ impl Scope<'_> {
             | Statement::CommentIndex(n, _) => {
                 self.relation(n, false)?;
             }
-            Statement::DropIndex(names) => {
+            Statement::DropIndex(names, _) => {
                 for n in names {
                     self.relation(n, false)?;
                 }

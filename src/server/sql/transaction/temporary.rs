@@ -142,7 +142,7 @@ impl Session {
             Drop(names, _) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
             WriteRule(_, n, _) => !self.is_temporary(n),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
-            DropIndex(_) | DropView(..) | LockTable(..) => true,
+            DropIndex(..) | DropView(..) | LockTable(..) => true,
             CreateView(_, q, _, false, _) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(q, &mut names)?;
@@ -375,7 +375,7 @@ impl Session {
                     return Err(unsupported());
                 }
             }
-            DropIndex(names) => {
+            DropIndex(names, _) => {
                 let mut local = 0;
                 for name in names.iter_mut() {
                     if name.schema.as_deref() == Some("pg_temp")

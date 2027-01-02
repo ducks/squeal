@@ -21,6 +21,18 @@ def observe(port, restart=False):
             records.append((sql, fields if code is None else [], rows(events), notices, [e['command'] for e in events if e['tag'] == 'C']))
 
         if not restart:
+            check("CREATE TABLE catalog_items(k int)")
+            check("CREATE UNIQUE INDEX item_key ON catalog_items(k)")
+            check("INSERT INTO catalog_items VALUES (1)")
+            check("DROP INDEX CONCURRENTLY item_key, other", "0A000")
+            check("DROP INDEX CONCURRENTLY item_key CASCADE", "0A000")
+            check("BEGIN")
+            check("DROP INDEX CONCURRENTLY item_key", "25001")
+            check("ROLLBACK")
+            check("INSERT INTO catalog_items VALUES (1)", "23505")
+            check("DROP INDEX CONCURRENTLY item_key")
+            check("DROP INDEX CONCURRENTLY item_key", "42704")
+            check("DROP INDEX CONCURRENTLY IF EXISTS item_key")
             check("CREATE TABLE marks(p point)")
             for idx in ["ia","ib","ic"]:
                 check("CREATE INDEX " + idx + " ON marks USING gist(p)")
@@ -36,7 +48,11 @@ def observe(port, restart=False):
             check("CREATE TEMP TABLE tmp(p point)")
             check("CREATE INDEX ia ON tmp USING gist(p)")
             check("CREATE INDEX ib ON tmp USING gist(p)")
+            check("CREATE INDEX extra ON tmp USING gist(p)")
+            check("DROP INDEX CONCURRENTLY extra")
             check("DROP INDEX ia, ib")
+            check("INSERT INTO catalog_items VALUES (1)")
+            check("SELECT count(*) FROM catalog_items")
     return records
 
 

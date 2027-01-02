@@ -248,9 +248,16 @@ impl Parser<'_> {
             return Ok(Statement::DropTrigger(name, table));
         }
         if self.eat("index") {
+            let concurrently = self.eat("concurrently");
             self.drop_condition(conditional, "DROP INDEX")?;
             let mut names = vec![self.relation_name()?];
             while self.eat(",") {
+                if concurrently {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "DROP INDEX CONCURRENTLY does not support dropping multiple objects",
+                    ));
+                }
                 if conditional.is_some() {
                     return Err(SqlError::new(
                         "0A000",
@@ -259,8 +266,14 @@ impl Parser<'_> {
                 }
                 names.push(self.relation_name()?);
             }
+            if concurrently && self.eat("cascade") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "DROP INDEX CONCURRENTLY does not support CASCADE",
+                ));
+            }
             self.eat("restrict");
-            return Ok(Statement::DropIndex(names));
+            return Ok(Statement::DropIndex(names, concurrently));
         }
         if self.eat("view") {
             self.drop_condition(conditional, "DROP VIEW")?;

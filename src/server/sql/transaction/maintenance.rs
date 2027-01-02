@@ -9,6 +9,7 @@ impl Session {
         let command = match statement {
             Statement::Vacuum(..) | Statement::Rewrite(_, None) => "VACUUM",
             Statement::ReindexTable(_, true) | Statement::ReindexIndex(_) => "REINDEX CONCURRENTLY",
+            Statement::DropIndex(_, true) => "DROP INDEX CONCURRENTLY",
             Statement::CreateIndex(_, _, _, _, true, _) => "CREATE INDEX CONCURRENTLY",
             _ => unreachable!(),
         };
@@ -53,15 +54,22 @@ impl Session {
             db.catalog.compact_rows(target.as_ref());
             output
         } else {
-            // Rebuild off-lock. Never replace a newer catalog with our snapshot.
+            // Stage index changes off-lock. Never replace a newer catalog with our snapshot.
             let name = match &statement {
+                Statement::DropIndex(names, true) => names[0].clone(),
                 Statement::ReindexTable(name, _)
                 | Statement::ReindexIndex(name)
                 | Statement::CreateIndex(_, name, ..) => name.clone(),
                 _ => unreachable!(),
             };
             let retry = statement.clone();
-            let identity = working.relation_identity(&name)?;
+            let identity = working.relation_identity(&name).map_err(|error| {
+                if matches!(statement, Statement::DropIndex(..)) && error.code == "42P01" {
+                    SqlError::new("42704", format!("index \"{}\" does not exist", name.name))
+                } else {
+                    error
+                }
+            })?;
             let generation = db.generation;
             drop(db);
             let (rebuilt, output) = tokio::task::spawn_blocking(move || {
