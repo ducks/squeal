@@ -1,0 +1,15 @@
+what = "Support starts_with via radix prefix scans."
+why = "The text function can use a prefix operator condition and check its filter on each result."
+how = "Translate constant prefix support to a radix probe and preserve the bound function in filters and EXPLAIN."
+backup = "Keep dynamic prefixes on the generic expression path."
+[context]
+id = "1151-starts-with"
+status = "complete"
+branch = "feat/starts-with-1151"
+depends_on = ["1019-radix-range"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
+validation = ["python3 tests/starts_with.py","make lint"]
+evidence = ["docs/STARTS-WITH.md"]

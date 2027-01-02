@@ -2829,6 +2829,26 @@ fn bind_scalar(
                     expr.position,
                 );
             }
+            if let ("starts_with", [text, prefix]) = (name.as_str(), args.as_slice()) {
+                let as_text = |arg| {
+                    let value = child(arg)?;
+                    if value.ty != Type::Unknown
+                        && value.ty.domain_base().string_cast_type() != Type::Text
+                    {
+                        return Err(SqlError::new(
+                            "42883",
+                            "starts_with requires two text arguments",
+                        )
+                        .at(expr.position));
+                    }
+                    coerce_with_context(value, Type::Text, context).map(Box::new)
+                };
+                return Ok(Bound {
+                    kind: Kind::Binary(name.clone(), as_text(text)?, as_text(prefix)?),
+                    ty: Type::Bool,
+                    label: name.clone(),
+                });
+            }
             if let ("array_append", [array, item]) = (name.as_str(), args.as_slice()) {
                 let array = child(array)?;
                 let item = child(item)?;
@@ -5067,11 +5087,11 @@ fn evaluate_scalar(
                     }
                 }
                 "and" if a == Value::Bool(false) => Value::Bool(false),
-                "~<~" | "~>~" | "~<=~" | "~>=~" | "^@" => {
+                "~<~" | "~>~" | "~<=~" | "~>=~" | "^@" | "starts_with" => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
                         (Value::Text(a), Value::Text(b)) => Value::Bool(match op.as_str() {
-                            "^@" => a.starts_with(&b),
+                            "^@" | "starts_with" => a.starts_with(&b),
                             "~<~" => a < b,
                             "~>~" => a > b,
                             "~<=~" => a <= b,
