@@ -110,9 +110,11 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 catalog.namespaces.acls.relation(oid)
             },
-            // No user relation has a PostgreSQL heap file. Zero denotes a
-            // storage-less view or a mapped PostgreSQL bootstrap catalog.
-            if matches!(kind, b'v' | b'f')
+            // Index generations begin with the relation OID. An in-place
+            // rebuild replaces storage while preserving logical identity.
+            if kind == b'i' && namespace != 11 {
+                Value::Integer(catalog.index_nodes.get(&oid).copied().unwrap_or(oid).into())
+            } else if matches!(kind, b'v' | b'f' | b'I' | b'p')
                 || matches!(
                     oid,
                     1213 | 1247 | 1249 | 1255 | 1259 | 1260 | 2697 | 2703 | 2690 | 2662 | 2677
@@ -1130,7 +1132,12 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
         if registry.base.composites.contains_key(&oid) {
             add(oid, &definition.name, 2290, b'c');
         } else if let Some(def) = registry.base.types.get(&oid) {
-            add(oid, &definition.name, def.map_or(2398, |d| d.input), b'b')
+            add(
+                oid,
+                &definition.name,
+                def.as_ref().map_or(2398, |d| d.input),
+                b'b',
+            )
         } else if definition.scalar_domain.is_some()
             || definition.varchar_domain
             || definition.text_domain

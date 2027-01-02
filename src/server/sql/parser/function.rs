@@ -435,7 +435,13 @@ impl Parser<'_> {
                 language == "internal"
                     && !matches!(
                         b.as_str(),
-                        "textout" | "int4out" | "int8out" | "hashint4" | "contsel" | "contjoinsel"
+                        "boolout"
+                            | "textout"
+                            | "int4out"
+                            | "int8out"
+                            | "hashint4"
+                            | "contsel"
+                            | "contjoinsel"
                     )
                     && crate::sql::functions::named(b).is_none()
             }) {
@@ -463,6 +469,9 @@ impl Parser<'_> {
         };
         if setof
             && !table
+            && !(language.as_deref() == Some("sql")
+                && matches!(args.as_slice(), [(_, Type::Int4)])
+                && result == Some(Type::Int4))
             && !(language.as_deref() == Some("plpgsql")
                 && matches!(args.as_slice(), [(Some(_), Type::Text)])
                 && result == Some(Type::Text))
@@ -540,6 +549,7 @@ impl Parser<'_> {
 // the local assignment to its declared cast and return that value once.
 pub(in crate::sql) struct ScalarBody {
     pub execute_into: bool,
+    pub discard: Option<Expr>,
     pub value: Expr,
     pub notice: Option<(String, Expr)>,
 }
@@ -654,7 +664,18 @@ pub(in crate::sql) fn scalar_body(
     } else {
         None
     };
-    if parser.eat("execute") {
+    let discard = if local.is_none() && notice.is_none() && parser.eat("execute") {
+        let command = parser.string_literal()?;
+        parser.expect(";")?;
+        Some(discard_select(
+            &command,
+            crate::sql::SearchPath::Public,
+            true,
+        )?)
+    } else {
+        None
+    };
+    if discard.is_none() && parser.eat("execute") {
         let Some((name, Type::Text)) = local else {
             return Err(unsupported());
         };
@@ -692,6 +713,7 @@ pub(in crate::sql) fn scalar_body(
             value,
             notice: None,
             execute_into: true,
+            discard: None,
         });
     }
     let result = if let Some((name, ty)) = local {
@@ -747,9 +769,55 @@ pub(in crate::sql) fn scalar_body(
     }
     Ok(ScalarBody {
         execute_into: false,
+        discard,
         value: result,
         notice,
     })
+}
+
+pub(in crate::sql) fn integer_values(source: &str) -> Result<Vec<crate::sql::bind::Bound>> {
+    use crate::sql::bind::{self, Kind};
+    fn supported(expr: &crate::sql::bind::Bound) -> bool {
+        match &expr.kind {
+            Kind::Literal(Value::Integer(_) | Value::Null) | Kind::Parameter(0) => true,
+            Kind::UnaryMinus(arg) | Kind::UnaryPlus(arg) => supported(arg),
+            Kind::Binary(op, a, b) if matches!(op.as_str(), "+" | "-" | "*") => {
+                supported(a) && supported(b)
+            }
+            _ => false,
+        }
+    }
+    let mut p = statement_parser(source, None, crate::sql::SearchPath::Public)?;
+    let mut rows = Vec::new();
+    p.expect("values")?;
+    loop {
+        if rows.len() >= 512 {
+            return Err(SqlError::new(
+                "54000",
+                "SQL function VALUES row limit exceeded",
+            ));
+        }
+        p.expect("(")?;
+        let mut args = vec![p.expr(0)?];
+        p.expect(")")?;
+        crate::sql::parameters::resolve_rows(std::slice::from_mut(&mut args), &[Type::Int4])?;
+        let bound = bind::bind(&args[0], &[])?;
+        if bound.ty != Type::Int4 || !supported(&bound) {
+            return Err(SqlError::new(
+                "0A000",
+                "SQL function VALUES requires integer expressions",
+            ));
+        }
+        rows.push(bound);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.syntax());
+    }
+    Ok(rows)
 }
 
 pub(in crate::sql) fn return_query(
@@ -830,6 +898,10 @@ pub(in crate::sql) fn perform_handler(
 
 /// Parse a source-free scalar SELECT, never a command or a statement batch.
 pub(in crate::sql) fn dynamic_select(source: &str, path: crate::sql::SearchPath) -> Result<Expr> {
+    discard_select(source, path, false)
+}
+
+fn discard_select(source: &str, path: crate::sql::SearchPath, discard: bool) -> Result<Expr> {
     let unsupported = || SqlError::new("0A000", "EXECUTE requires one supported scalar SELECT");
     if source.len() > 16384 {
         return Err(SqlError::new("54000", "dynamic expression limit exceeded"));
@@ -882,10 +954,49 @@ pub(in crate::sql) fn dynamic_select(source: &str, path: crate::sql::SearchPath)
             _ => false,
         }
     }
+    // A discarded transaction ID still assigns the caller's transaction.
+    // Only permit the direct zero-argument built-in behind this guard.
+    if discard
+        && matches!(&expr.kind, ExprKind::Call(name, args)
+        if args.is_empty() && matches!(crate::sql::txid::Function::named(name),
+            Some(crate::sql::txid::Function::Current | crate::sql::txid::Function::Assigned)))
+    {
+        return Ok(expr);
+    }
     if !allowed(&expr, 0) {
         return Err(unsupported());
     }
     Ok(expr)
+}
+
+pub(in crate::sql) fn return_from(body: &str) -> Result<Option<Select>> {
+    let mut p = statement_parser(body, None, crate::sql::SearchPath::Public)?;
+    if !p.eat("begin")
+        || !p.eat("return")
+        || !p
+            .tokens
+            .iter()
+            .any(|t| matches!(&t.kind,TokenKind::Word(w) if w=="from"))
+    {
+        return Ok(None);
+    }
+    let query = p.nested_select()?;
+    if query.sources.is_empty() {
+        return Ok(None);
+    }
+    if !matches!(query.items.as_slice(), [Item::Expr(_, _)]) {
+        return Err(SqlError::new(
+            "0A000",
+            "scalar RETURN requires one expression",
+        ));
+    }
+    p.expect(";")?;
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.fail("trailing function body clauses"));
+    }
+    Ok(Some(query))
 }
 
 pub(in crate::sql) fn insert_block(

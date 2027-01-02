@@ -1,0 +1,15 @@
+what = "Combine indexed equality alternatives by operand type and null test."
+why = "A common leading equality can participate in each bitmap branch even when the later comparisons require different operators."
+how = "Group homogeneous comparisons into array probes, scan each group within the leading key range and recheck the combined bitmap."
+backup = "Casted indexed columns stay outside the grouped bitmap plan."
+[context]
+id = "955-grouped-bitmap-or"
+status = "complete"
+branch = "feat/grouped-bitmap-or-955"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Combine indexed equality alternatives by operand type and null test.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/numeric_or_filter.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/GROUPED-BITMAP-OR.md"]

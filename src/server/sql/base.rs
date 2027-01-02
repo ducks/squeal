@@ -15,7 +15,13 @@ pub enum Ddl {
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
     Shell(RelationName),
-    Complete(RelationName, RelationName, RelationName, Layout),
+    Complete(
+        RelationName,
+        RelationName,
+        RelationName,
+        Layout,
+        Option<String>,
+    ),
     Internal(RelationName, routines::Body, usize),
     Create(Type, Type, MethodSpec, bool),
     Drop(Type, Type),
@@ -32,17 +38,20 @@ pub enum MethodSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
+    VariableBool,
     Text,
     Int4,
     Int8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub input: u32,
     pub output: u32,
     pub layout: Layout,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -87,15 +96,14 @@ impl enums::Registry {
 impl Layout {
     pub(super) fn size(self) -> i16 {
         match self {
-            Self::Text => -1,
+            Self::Text | Self::VariableBool => -1,
             Self::Int4 => 4,
             Self::Int8 => 8,
         }
     }
 }
 
-// check_column restricts stored base types to the int4 layout. Projected
-// expressions may also return text and int8 layouts, resolved at Describe.
+// Fixed-width estimates use int4. Heap cells with text payloads carry their own length.
 pub(super) fn column_size(ty: Type) -> i16 {
     if matches!(ty, Type::Base(_)) {
         Layout::Int4.size()
@@ -114,6 +122,13 @@ impl Registry {
     }
     pub fn bytes(&self) -> usize {
         self.types.len() * 160
+            + self
+                .types
+                .values()
+                .flatten()
+                .filter_map(|d| d.default.as_ref())
+                .map(String::len)
+                .sum::<usize>()
             + self.casts.len() * 256
             + self.row_types.len() * 160
             + self.tables.len() * 160
@@ -129,15 +144,26 @@ impl Registry {
             .find(|(_, c)| c.source == from && c.target == to)
             .map(|(id, c)| (*id, *c))
     }
-    // Only completed int4 I/O types use the signed 32-bit table representation.
     pub(super) fn check_column(&self, ty: Type) -> Result<()> {
-        if matches!(ty, Type::Base(_)) && self.layout(ty)? != Layout::Int4 {
+        if matches!(ty, Type::Base(_))
+            && matches!(self.layout(ty)?, Layout::Int8 | Layout::VariableBool)
+        {
             return Err(SqlError::new(
                 "0A000",
                 "unsupported base type column layout",
             ));
         }
         Ok(())
+    }
+    pub fn default_literal(&self, ty: Type) -> Option<&str> {
+        let Type::Base(id) = ty else { return None };
+        self.types.get(&id)?.as_ref()?.default.as_deref()
+    }
+    pub fn default_value(&self, ty: Type) -> Result<Value> {
+        match self.default_literal(ty) {
+            Some(text) => input(self.layout(ty)?, text.to_owned()),
+            None => Ok(Value::Null),
+        }
     }
     pub fn layout(&self, ty: Type) -> Result<Layout> {
         match ty {
@@ -203,6 +229,12 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         return Err(invalid());
     }
     match (body, sig.types().as_slice(), sig.result) {
+        ("boolin", [Type::Cstring], Type::Base(oid)) => {
+            Ok((oid, Layout::VariableBool, Internal::Input))
+        }
+        ("boolout", [Type::Base(oid)], Type::Cstring) => {
+            Ok((*oid, Layout::VariableBool, Internal::Output))
+        }
         ("textin", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Text, Internal::Input)),
         ("textout", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Text, Internal::Output)),
         ("int8in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int8, Internal::Input)),
@@ -216,6 +248,7 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
 
 fn input(layout: Layout, text: String) -> Result<Value> {
     Ok(match layout {
+        Layout::VariableBool => Value::Bool(boolean(&text)?),
         Layout::Text => Value::Text(text),
         Layout::Int8 => Value::Integer(super::integer::input(&text, Type::Int8)?),
         Layout::Int4 => Value::Integer(super::integer::input(&text, Type::Int4)?),
@@ -366,11 +399,48 @@ pub fn describe(class: i64, obj: i64, sub: i64, context: EvaluationContext) -> R
     let err = || SqlError::new("0A000", "unsupported object description");
     let types = context.enums.ok_or_else(err)?;
     let id = obj as u32;
+    if class == 2606 && sub == 0 {
+        let r = context.relations.ok_or_else(err)?;
+        let (key, owner) = r.constraint_owners.get(&id).ok_or_else(err)?;
+        let table = super::regclass::output_with_path(*owner, Some(r), context.search_path);
+        return Ok(Value::Text(format!(
+            "constraint {} on table {table}",
+            super::regclass::quote(key)
+        )));
+    }
+    if class == 1259 {
+        let r = context.relations.ok_or_else(err)?;
+        let name = super::regclass::output_with_path(id, Some(r), context.search_path);
+        if sub == 0 && r.materialized_views.contains(&id) {
+            return Ok(Value::Text(format!("materialized view {name}")));
+        }
+        if let Some(columns) = r.table_columns.get(&id) {
+            return Ok(Value::Text(if sub == 0 {
+                format!("table {name}")
+            } else {
+                let col = columns.get(&(sub as usize)).ok_or_else(err)?;
+                format!("column {} of table {name}", super::regclass::quote(col))
+            }));
+        }
+        if sub == 0 && r.indexes.entries.contains_key(&id) {
+            return Ok(Value::Text(format!("index {name}")));
+        }
+    }
     if sub != 0 {
         return Err(err());
     }
     Ok(Value::Text(match class {
         2615 if id == 2200 => "schema public".to_string(),
+        2615 => {
+            let (name, _) = context
+                .relations
+                .ok_or_else(err)?
+                .schema_oids
+                .iter()
+                .find(|(_, n)| **n == id)
+                .ok_or_else(err)?;
+            format!("schema {}", super::regclass::quote(name))
+        }
         2617 => format!(
             "operator {}",
             context

@@ -204,6 +204,9 @@ pub(super) fn collations(catalog: &Catalog, table: &Table, index: &str, keys: &[
         if let Some(idx) = unique {
             let has =
                 |keys: &Option<Box<[usize]>>| keys.as_deref().is_some_and(|keys| keys.contains(&i));
+            if has(&idx.posix_collation) {
+                return Some(951);
+            }
             if has(&idx.c_collation) {
                 return Some(950);
             }

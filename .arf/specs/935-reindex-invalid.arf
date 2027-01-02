@@ -1,0 +1,15 @@
+what = "Warn when concurrent table reindex skips invalid unique indexes."
+why = "Users need to know when table rebuild leaves a failed index invalid."
+how = "Report the ignored index with its schema and repair hint during table maintenance."
+backup = "Retain the existing repair path for individual indexes."
+[context]
+id = "935-reindex-invalid"
+status = "complete"
+branch = "feat/reindex-invalid-935"
+depends_on = ["883-invalid-concurrent-index"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare a skipped index warning and validation flags with PostgreSQL."]
+validation = ["python3 tests/invalid_unique.py","make lint"]
+evidence = ["docs/REINDEX-INVALID.md"]

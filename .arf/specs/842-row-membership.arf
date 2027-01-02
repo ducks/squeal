@@ -1,0 +1,15 @@
+what = "Support row-valued membership in VALUES and SELECT subqueries."
+why = "Multi-column IN needs per-column coercion and SQL null semantics."
+how = "Bind the row against subquery output types and materialize bounded tuples once per execution."
+backup = "Preserve empty-set and NOT IN behavior and reject width or type mismatches."
+[context]
+id = "842-row-membership"
+status = "complete"
+branch = "feat/row-membership-842"
+depends_on = ["841-lateral-stars"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/executor/nodeSubplan.c"]
+acceptance = ["Compare exact, null, empty and negated row matches, duplicates and invalid widths.","Rerun unchanged upstream select."]
+validation = ["python3 tests/row_membership.py","make lint"]
+evidence = ["docs/ROW-MEMBERSHIP.md"]

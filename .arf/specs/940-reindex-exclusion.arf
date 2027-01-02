@@ -1,0 +1,15 @@
+what = "Skip exclusion indexes during concurrent table rebuilds."
+why = "The exclusion constraint stays active and its index retains identity."
+how = "Check the backing index flag on direct and table-wide rebuilds."
+backup = "Return explicit unsupported diagnostics for individual concurrent requests."
+[context]
+id = "940-reindex-exclusion"
+status = "complete"
+branch = "feat/reindex-exclusion-940"
+depends_on = ["935-reindex-invalid"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare error, warning and constraint enforcement before and after restart."]
+validation = ["python3 tests/reindex_exclusion.py","make lint"]
+evidence = ["docs/REINDEX-EXCLUSION.md"]

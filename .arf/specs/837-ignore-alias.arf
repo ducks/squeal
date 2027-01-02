@@ -1,0 +1,15 @@
+what = "Use the visible target alias in DO NOTHING inference errors."
+why = "DO NOTHING retains an alias after the JSON plan work, but its column suggestions still show the hidden table name."
+how = "Resolve the qualifier from the bound action and include EXCLUDED only for updates."
+backup = "Keep distant misspellings without suggestions."
+[context]
+id = "837-ignore-alias"
+status = "complete"
+branch = "feat/ignore-alias-837"
+depends_on = ["830-conflict-json","832-arbiter-hint"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/parse_relation.c"]
+acceptance = ["Compare aliased and unaliased missing inference columns across conflict actions."]
+validation = ["python3 tests/conflict_binding.py","make lint"]
+evidence = ["docs/IGNORE-ALIAS.md"]

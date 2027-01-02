@@ -1,0 +1,15 @@
+what = "Implement SQL FETCH FIRST or NEXT with ordered peers."
+why = "FETCH WITH TIES must preserve complete peer groups even for cursor and set-operation inputs."
+how = "Retain ties in stored syntax and extend bounded slices over equal sort keys."
+backup = "Reject absent ordering and incompatible lock options."
+[context]
+id = "903-fetch-ties"
+status = "complete"
+branch = "feat/fetch-ties-903"
+depends_on = ["901-btree-analyze"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/executor/nodeLimit.c"]
+acceptance = ["Compare nulls, offset, duplicate sort keys, set operations and scrollable cursor results.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/fetch_ties.py","make lint"]
+evidence = ["docs/FETCH-TIES.md"]

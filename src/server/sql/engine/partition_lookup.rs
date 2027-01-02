@@ -191,6 +191,40 @@ impl Catalog {
         }
         roots
     }
+    pub(in crate::sql) fn partitioned_index(&self, index: &str) -> bool {
+        self.tables
+            .iter()
+            .any(|(name, t)| self.partitioned(name) && t.index_names().any(|i| i == index))
+    }
+    pub(in crate::sql) fn check_partition_reindex_block(
+        &self,
+        statement: &Statement,
+    ) -> Result<()> {
+        let (kind, name) = match statement {
+            Statement::HashMaintenance(n, None) if self.partitioned_index(&n.name) => ("index", n),
+            Statement::ReindexTable(n, false, _) if self.partitioned(&n.name) => ("table", n),
+            _ => return Ok(()),
+        };
+        if !name.public_visible() {
+            return Ok(());
+        }
+        let mut error = SqlError::new(
+            "25001",
+            format!(
+                "REINDEX {} cannot run inside a transaction block",
+                kind.to_ascii_uppercase()
+            ),
+        );
+        error.context = Some(
+            format!(
+                r#"while reindexing partitioned {kind} "public.{}""#,
+                name.name
+            )
+            .into(),
+        );
+        Err(error)
+    }
+
     fn index_owner(&self, name: &str) -> Result<(&str, IndexKey<'_>)> {
         for (owner, t) in &self.tables {
             if let Some(key) = t.primary_key.as_ref().filter(|k| k.name == name) {

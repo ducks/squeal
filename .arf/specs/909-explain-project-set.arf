@@ -1,0 +1,15 @@
+what = "Explain target-list series and input ordering in verbose plans."
+why = "The expansion point determines whether sorting precedes or follows generation."
+how = "Describe supported ordered scans and expression results with the same bound target list as execution."
+backup = "Reject shapes outside the implemented plans."
+[context]
+id = "909-explain-project-set"
+status = "complete"
+branch = "feat/explain-project-set-909"
+depends_on = ["908-ordered-project-set"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare verbose plans for standalone, index-ordered and sorted input.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/explain_project_set.py","make lint"]
+evidence = ["docs/EXPLAIN-PROJECT-SET.md"]

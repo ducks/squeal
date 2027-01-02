@@ -250,6 +250,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                             order: Vec::new(),
                             offset: None,
                             count: None,
+                            with_ties: false,
                             group_by: Vec::new(),
                             having: None,
                             distinct_on: None,
@@ -451,6 +452,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                         order: Vec::new(),
                         offset: None,
                         count: None,
+                        with_ties: false,
                         group_by: Vec::new(),
                         having: None,
                         distinct_on: None,
@@ -660,6 +662,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
         | Kind::BackendPid
+        | Kind::TempNamespace
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_) => {}
@@ -820,6 +823,7 @@ fn rewrite(
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
         | Kind::BackendPid
+        | Kind::TempNamespace
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)

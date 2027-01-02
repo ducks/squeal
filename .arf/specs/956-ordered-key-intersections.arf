@@ -1,0 +1,15 @@
+what = "Plan same-key array, null and multicolumn suffix intersections."
+why = "Redundant and contradictory conditions must be applied under the same index order."
+how = "Extend ordered B-tree scans to evaluate stored integer array comparisons and repeated null conditions on index entries."
+backup = "Retain the existing fallback for noninteger arrays and unsupported operators."
+[context]
+id = "956-ordered-key-intersections"
+status = "complete"
+branch = "feat/ordered-key-intersections-956"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/nbtree/nbtpreprocesskeys.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Plan same-key array, null and multicolumn suffix intersections.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/ordered_intersections.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ORDERED-KEY-INTERSECTIONS.md"]

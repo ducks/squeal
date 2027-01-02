@@ -1,0 +1,15 @@
+what = "Store base type literal defaults and apply them to omitted fields."
+why = "Type defaults affect inserts and updates even without a column default."
+how = "Persist the literal with the type and parse through its input layout on assignment."
+backup = "Reject unsupported default syntax explicitly."
+[context]
+id = "930-base-default"
+status = "complete"
+branch = "feat/base-default-930"
+depends_on = ["838-base-width"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql","src/backend/rewrite/rewriteHandler.c"]
+acceptance = ["Check DEFAULT, omission, NULL and restart with PostgreSQL."]
+validation = ["python3 tests/base_int_storage.py","make lint"]
+evidence = ["docs/BASE-DEFAULT.md"]

@@ -1,0 +1,15 @@
+what = "Charge a partial integer directory entry in exact staging budget tests."
+why = "Partial integer indexes now retain integer directory entries alongside row positions."
+how = "Keep one-byte-short failure checks and verify skipped rows charge neither positions nor directory entries."
+backup = "The existing staging charge remains conservative when duplicate values share a directory entry."
+[context]
+id = "896-partial-directory-budget"
+status = "complete"
+branch = "feat/partial-directory-budget-896"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Charge a partial integer directory entry in exact staging budget tests.","Verify exact, one-byte-short and zero-position budgets."]
+validation = ["make lint","cargo test --bin squeal"]
+evidence = ["docs/PARTIAL-DIRECTORY-BUDGET.md"]

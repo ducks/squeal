@@ -96,6 +96,10 @@ impl Session {
                     .is_none_or(|targets| targets.iter().all(|col| col.path.is_empty()))
         };
         let allowed = match statement {
+            ReindexTable(name, false, _) | HashMaintenance(name, None) => {
+                name.schema.as_deref() == Some("pg_toast")
+            }
+            ReindexScope(parser::ReindexScope::Schema(_), _) => true,
             Administration(
                 crate::sql::parser::Administration::Owner(..)
                 | crate::sql::parser::Administration::RangeOwner(..)
@@ -142,7 +146,7 @@ impl Session {
             Drop(names, _) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
             WriteRule(_, n, _) => !self.is_temporary(n),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
-            DropIndex(_) | DropView(..) | LockTable(..) => true,
+            DropIndex(..) | DropView(..) | LockTable(..) => true,
             CreateView(_, q, _, false, _) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(q, &mut names)?;
@@ -235,7 +239,11 @@ impl Session {
     }
 
     pub fn has_temporary_tables(&self) -> bool {
-        self.local_catalog().is_some()
+        self.local_catalog().is_some_and(|c| !c.tables_empty())
+    }
+
+    pub(super) fn mixed_drop(&self, statement: &Statement) -> bool {
+        matches!(statement,Statement::Drop(names,_) if names.len()>1 && names.iter().any(|n|self.is_temporary(n)) && names.iter().any(|n|!self.is_temporary(n)))
     }
 
     pub(super) fn is_temporary(&self, name: &RelationName) -> bool {
@@ -351,7 +359,7 @@ impl Session {
             CreateView(name, query, ..) => {
                 sources.select(self, query);
                 if name.schema.as_deref() == Some("pg_temp") {
-                    if sources.persistent {
+                    if sources.persistent && sources.local {
                         return Err(unsupported());
                     }
                     name.schema = None;
@@ -375,7 +383,7 @@ impl Session {
                     return Err(unsupported());
                 }
             }
-            DropIndex(names) => {
+            DropIndex(names, _) => {
                 let mut local = 0;
                 for name in names.iter_mut() {
                     if name.schema.as_deref() == Some("pg_temp")
@@ -393,7 +401,25 @@ impl Session {
                 }
                 return Ok(local != 0);
             }
-            CommentIndex(name, _)
+            ReindexScope(parser::ReindexScope::Schema(name), _)
+                if self
+                    .local_catalog()
+                    .and_then(Catalog::temp_namespace)
+                    .is_some_and(|id| *name == format!("pg_temp_{id}")) =>
+            {
+                let actor = self.command_context().role_oid.unwrap_or(10);
+                if actor != 10 {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("must be owner of schema {name}"),
+                    ));
+                }
+                return Ok(true);
+            }
+            ReindexTable(name, _, _)
+            | ReindexIndex(name)
+            | HashMaintenance(name, None)
+            | CommentIndex(name, _)
                 if name.schema.as_deref() == Some("pg_temp")
                     || name.schema.is_none()
                         && self
@@ -432,20 +458,9 @@ impl Session {
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
             | Rewrite(name, _)
-            | ReindexTable(name, _)
-            | ReindexIndex(name)
             | LockTable(name, ..)
             | CopyFrom(name, ..)
                 if self.is_temporary(name) =>
-            {
-                return Err(unsupported());
-            }
-            ReindexIndex(name)
-                if name.schema.is_none()
-                    && self
-                        .local_catalog()
-                        .as_ref()
-                        .is_some_and(|c| c.relation_identity(name).is_ok()) =>
             {
                 return Err(unsupported());
             }
@@ -552,6 +567,16 @@ impl Session {
         &mut self,
         mut statement: Statement,
     ) -> Result<Output, SqlError> {
+        // CONCURRENTLY still rejects explicit transactions in maintenance().
+        // Once inside this session's private catalog there are no other
+        // readers and the ordinary rebuild retains the index OID.
+        statement = match statement {
+            Statement::ReindexTable(name, true, verbose) => {
+                Statement::ReindexTable(name, false, verbose)
+            }
+            Statement::ReindexIndex(name) => Statement::HashMaintenance(name, None),
+            other => other,
+        };
         let shared = self.shared_join_input(&statement);
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
@@ -576,6 +601,9 @@ impl Session {
             statement,
             Statement::Create(..)
                 | Statement::CreateSequence(..)
+                | Statement::ReindexTable(..)
+                | Statement::ReindexScope(..)
+                | Statement::HashMaintenance(_, None)
                 | Statement::CreateView(..)
                 | Statement::AddKey(..)
                 | Statement::AddPrimaryKey(..)
@@ -584,9 +612,9 @@ impl Session {
                 | Statement::ColumnStorage(..)
                 | Statement::StorageOptions(..)
         );
-        let delete = match &statement {
-            Statement::Create(name, _, _, options) if options.delete_on_commit => {
-                Some(name.name.clone())
+        let on_commit = match &statement {
+            Statement::Create(name, _, _, options) => {
+                options.on_commit.map(|action| (name.name.clone(), action))
             }
             _ => None,
         };
@@ -602,6 +630,7 @@ impl Session {
             return Ok(output);
         }
         let public = snapshot.unwrap_or(&db.catalog);
+        let borrowed = working.borrow_view_inputs(public, &statement, context.role_oid)?;
         let source = match &mut statement {
             Statement::Create(..) => Some(public),
             Statement::CreateAs(name, ..) if name.schema.as_deref() == Some("pg_temp") => {
@@ -618,9 +647,22 @@ impl Session {
             Statement::LockRows(_) => Some(None),
             _ => None,
         };
+        let mut messages = Vec::new();
         let result = working.with_public_ranges(public, |catalog| {
-            engine::execute_from(statement, catalog, context, &mut Vec::new(), source)
+            if matches!(
+                statement,
+                Statement::ReindexScope(parser::ReindexScope::Schema(_), _)
+            ) {
+                // The temporary catalog stores names unqualified. Reuse its
+                // ordinary index maintenance and publish the staged copy once.
+                for target in catalog.reindex_targets("public")? {
+                    catalog.reindex_table(target, false, false, context, &mut messages)?;
+                }
+                return Ok(Output::command("REINDEX"));
+            }
+            engine::execute_from(statement, catalog, context, &mut messages, source)
         });
+        working.release_view_inputs(borrowed);
         let output = match result {
             Ok(output) => output,
             Err(error) => {
@@ -638,7 +680,7 @@ impl Session {
         }
         crate::sql::encoding::check_output(&output, encoding, context)?;
         context.check_timeout()?;
-        working.update_temporary(context.role_oid.unwrap_or(10), delete.as_deref());
+        working.update_temporary(context.role_oid.unwrap_or(10), on_commit);
         if idle {
             working.finish_temporary()?;
         }
@@ -649,7 +691,11 @@ impl Session {
             reserved.merge_relation_allocator(&working);
             db.publish(reserved)?;
         }
-        *slot = (!working.tables_empty()).then_some(working);
+        // The namespace outlives its last table until the session ends.
+        *slot = Some(working);
+        if self.settings.allows_notice() {
+            self.notices.extend(messages)
+        }
         Ok(output)
     }
 

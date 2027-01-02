@@ -1,0 +1,15 @@
+what = "Preserve backwards tuple order among equal nullable unique keys."
+why = "The direction of the B-tree scan determines row order when LIMIT clips a null group."
+how = "Reverse the input traversal when a unique index supplies descending order."
+backup = "Keep ordinary sorting when no index matches."
+[context]
+id = "894-backward-unique-ties"
+status = "complete"
+branch = "feat/backward-unique-ties-894"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/nbtree/nbtsearch.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Preserve backwards tuple order among equal nullable unique keys.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/unique_order.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BACKWARD-UNIQUE-TIES.md"]

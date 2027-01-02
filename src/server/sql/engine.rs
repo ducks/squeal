@@ -39,7 +39,9 @@ mod lateral_spatial;
 mod lateral_values;
 mod mutation;
 mod ordered_product;
+mod ordered_sum;
 mod predicate;
+mod project_set;
 pub(super) mod replica;
 mod sample;
 mod sample_group;
@@ -93,6 +95,7 @@ pub(super) mod partition_constraint;
 mod partition_lookup;
 mod primary_key;
 mod range_partition;
+mod reindex;
 mod table_like;
 #[cfg(test)]
 mod trigram_tests;
@@ -201,6 +204,8 @@ pub struct Catalog {
     range_keys: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    index_nodes: BTreeMap<u32, u32>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -267,6 +272,7 @@ impl Default for Catalog {
             materializations: BTreeMap::new(),
             unpopulated: BTreeSet::new(),
             relation_estimates: Default::default(),
+            index_nodes: Default::default(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
@@ -327,6 +333,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             events: login::Events,
             #[serde(default)]
             relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
+            #[serde(default)]
+            index_nodes: BTreeMap<u32, u32>,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -391,6 +399,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             materializations: stored.materializations,
             unpopulated: stored.unpopulated,
             relation_estimates: stored.relation_estimates,
+            index_nodes: stored.index_nodes,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
@@ -576,7 +585,7 @@ pub(super) fn collect_query_sources<'a>(
 
 impl Catalog {
     pub(super) fn tables_empty(&self) -> bool {
-        self.tables.is_empty() && self.sequences.is_empty()
+        self.tables.is_empty() && self.views.is_empty() && self.sequences.is_empty()
     }
     pub(super) fn copy_estimates(&mut self, source: &Self, target: Option<&RelationName>) {
         for (name, table) in &mut self.tables {
@@ -1259,6 +1268,15 @@ impl Catalog {
                                 .composites
                                 .get(&id)
                                 .is_some_and(|desc| record.matches_descriptor(desc)),
+                            (value, ty @ Type::Base(_)) => {
+                                let physical = match self.enum_types().base.layout(ty)? {
+                                    super::base::Layout::VariableBool => Type::Bool,
+                                    super::base::Layout::Text => Type::Text,
+                                    super::base::Layout::Int4 => Type::Int4,
+                                    super::base::Layout::Int8 => Type::Int8,
+                                };
+                                stored_value_valid(value, physical)
+                            }
                             _ => {
                                 stored_value_valid(value, column.ty)
                                     && super::enums::valid_members(value, self.enum_types())
@@ -1282,6 +1300,7 @@ impl Catalog {
         foreign_key::validate_metadata(self)?;
         self.validate_relation_state()?;
         self.validate_estimates()?;
+        self.validate_index_nodes()?;
         let _ = self.default_ids()?;
         if bytes > MAX_CATALOG_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -1625,6 +1644,15 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
+    execute_using(statement, catalog, context, notices, None)
+}
+pub(super) fn execute_using(
+    statement: Statement,
+    catalog: &mut Catalog,
+    context: EvaluationContext,
+    notices: &mut Vec<crate::sql::Notice>,
+    source: Option<&Catalog>,
+) -> Result<Output> {
     if let Some(actor) = context.role_oid.filter(|_| catalog.temporary.is_none()) {
         catalog.authorize_ddl(&statement, actor)?;
         let new = match &statement {
@@ -1637,14 +1665,14 @@ pub(super) fn execute_with_notices(
             }
             _ => None,
         };
-        let output = execute_from(statement, catalog, context, notices, None)?;
+        let output = execute_from(statement, catalog, context, notices, source)?;
         if let Some(name) = new {
             catalog.own_relation(&name, actor)?;
             catalog.apply_default_grants(&name, actor);
         }
         return Ok(output);
     }
-    execute_from(statement, catalog, context, notices, None)
+    execute_from(statement, catalog, context, notices, source)
 }
 
 pub(super) fn execute_from(
@@ -1696,6 +1724,9 @@ pub(super) fn execute_from(
             | Statement::DropSequence(..)
             | Statement::CreateIndex(..)
             | Statement::DropIndex(..)
+            | Statement::ReindexScope(..)
+            | Statement::ReindexTable(..)
+            | Statement::ReindexIndex(..)
             | Statement::CreateView(..)
             | Statement::DropView(..)
             | Statement::AddKey(..)
@@ -1975,6 +2006,7 @@ pub(super) fn execute_from(
             }
         }
         Statement::GinOptions(name, options) => catalog.alter_gin(name, options, context),
+        Statement::HashMaintenance(name, None) => catalog.reindex_index(name, false, context),
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
@@ -2017,24 +2049,13 @@ pub(super) fn execute_from(
             catalog.validate()?;
             Ok(Output::command(tag))
         }
-        Statement::ReindexIndex(name) => {
-            require_writable_with_path(&name, context.search_path, "relation")?;
-            catalog.rebuild_single_index(&name, context)?;
-            Ok(Output::command("REINDEX"))
-        }
-        Statement::ReindexTable(name, concurrent) => {
-            require_writable_with_path(&name, context.search_path, "relation")?;
-            let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
-            table.rebuild_with_context(context.maintenance())?;
-            if concurrent {
-                // The replacement indexes have new identities but retain their comments.
-                for index in table.index_names() {
-                    catalog.replace_index_identity(index)?;
-                }
-            }
-            catalog.tables.insert(name.name, table);
-            catalog.validate()?;
-            Ok(Output::command("REINDEX"))
+        Statement::ReindexScope(..) => Err(SqlError::new(
+            "0A000",
+            "scope-wide reindex requires a session",
+        )),
+        Statement::ReindexIndex(name) => catalog.reindex_index(name, true, context),
+        Statement::ReindexTable(name, concurrent, verbose) => {
+            catalog.reindex_table(name, concurrent, verbose, context, notices)
         }
         statement @ (Statement::Vacuum(..) | Statement::Analyze(_)) => {
             let (target, vacuum, analyze, parallel) = match statement {
@@ -2213,11 +2234,17 @@ pub(super) fn execute_from(
             reloptions::apply(catalog, &name.name, settings, reset)?;
             Ok(Output::command("ALTER TABLE"))
         }
-        Statement::AddKey(name, spec) => table_key::add(catalog, name, *spec, context),
+        Statement::AddKey(name, spec) => {
+            let notice = spec.using_index.as_ref().zip(spec.name.as_ref()).filter(|(old,new)|old!=new)
+                .map(|(old,new)| SqlError::new("00000", format!(r#"ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "{old}" to "{new}""#)));
+            let output = table_key::add(catalog, name, *spec, context)?;
+            notices.extend(notice);
+            Ok(output)
+        }
         Statement::AddPrimaryKey(name, constraint, columns, _) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
-        Statement::CreateIndex(name, table, columns, kind, _, if_not_exists) => {
+        Statement::CreateIndex(name, table, columns, kind, concurrent, if_not_exists) => {
             if matches!(kind, crate::sql::parser::IndexKind::Rtree) {
                 notices.push(SqlError::new(
                     "00000",
@@ -2228,10 +2255,16 @@ pub(super) fn execute_from(
                 .as_deref()
                 .filter(|n| if_not_exists && catalog.relation_name_in_use(n))
                 .map(|n| scoped::unpack(n).map_or(n, |(_, local)| local).to_owned());
-            match (
-                index::create(catalog, name, table, columns, kind, context),
-                existing,
-            ) {
+            let result = if concurrent
+                && matches!(kind, crate::sql::parser::IndexKind::Unique { .. })
+                && catalog.temporary.is_none()
+                && !catalog.partitioned(&table.name)
+            {
+                index::create_one(catalog, name, table, columns, kind, context, true)
+            } else {
+                index::create(catalog, name, table, columns, kind, context)
+            };
+            match (result, existing) {
                 (Err(error), Some(existing)) if error.code == "42P07" => {
                     notices.push(SqlError::new(
                         "42P07",
@@ -2242,7 +2275,7 @@ pub(super) fn execute_from(
                 (result, _) => result,
             }
         }
-        Statement::DropIndex(names) => {
+        Statement::DropIndex(names, _) => {
             let mut staged = catalog.clone();
             for name in names {
                 index::drop(&mut staged, name, context)?;
@@ -2865,7 +2898,11 @@ pub(super) fn execute_from(
                     ));
                 }
             }
-            drop_tables::execute(catalog, &names, context.search_path)?;
+            if cascade && catalog.temporary.is_some() {
+                drop_tables::temporary_cascade(catalog, &names, context.search_path, notices)?;
+            } else {
+                drop_tables::execute(catalog, &names, context.search_path)?;
+            }
             Ok(Output::command("DROP TABLE"))
         }
         Statement::CreateSequence(name, options) => {
@@ -2996,6 +3033,11 @@ pub(super) fn execute_from(
             use crate::sql::parser::ExplainMode;
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
+            if mode == ExplainMode::LockRows {
+                return table_plan::Plan::locking(&query, context.scans)
+                    .ok_or_else(explain::unsupported)?
+                    .explain(&query, context);
+            }
             if mode == ExplainMode::AnalyzeJson {
                 return table_plan::Plan::build(&query, context.scans)
                     .ok_or_else(explain::unsupported)?
@@ -3004,7 +3046,7 @@ pub(super) fn execute_from(
             if mode == ExplainMode::Analyze {
                 return table_plan::Plan::build(&query, context.scans)
                     .ok_or_else(explain::unsupported)?
-                    .analyze_brin(&query, context);
+                    .analyze_text(&query, context);
             }
             let costs = mode == ExplainMode::Costs;
             if !verbose && let Some(scan) = brin::HeapAggregate::build(&query, context.scans) {
@@ -3040,6 +3082,23 @@ pub(super) fn execute_from(
             "COPY requires the simple-query COPY protocol",
         )),
     }
+}
+
+fn page_end<T>(
+    rows: &[T],
+    start: usize,
+    length: usize,
+    ties: bool,
+    peers: impl Fn(&T, &T) -> bool,
+) -> usize {
+    let mut end = start + length;
+    if ties && length != 0 {
+        let last = &rows[end - 1];
+        while end < rows.len() && peers(last, &rows[end]) {
+            end += 1;
+        }
+    }
+    end
 }
 
 fn page_count(
@@ -4105,6 +4164,7 @@ pub(super) struct PreparedSelect<'a> {
     order: Vec<(super::order::Key, bool)>,
     offset: Option<Bound>,
     count: Option<Bound>,
+    with_ties: bool,
     distinct: bool,
 }
 
@@ -4193,6 +4253,7 @@ fn prepare_select_arm<'a>(
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(&catalog.routines);
     binding.database = Some(&catalog.database_name);
+    table_function::expand_integer_target(&mut select, binding);
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
     let mut aliases = BTreeMap::new();
@@ -4209,6 +4270,33 @@ fn prepare_select_arm<'a>(
     let mut system = BTreeSet::new();
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = match source {
+            Source::TableFunction(
+                super::parser::TableFunction::Routine(name),
+                args,
+                alias,
+                labels,
+            ) if binding.search_path.public_visible(None)
+                && let Some(oid) = catalog.routines.resolve_signature(
+                    "public",
+                    &name,
+                    &vec![Type::Text; args.len()],
+                )
+                && let definition = &catalog.routines.definitions[&oid]
+                && let Some(sig) = definition.sql.as_ref().filter(|s| s.setof)
+                && let Some(format) = super::parser::local_sql::Formatted::parse(definition)? =>
+            {
+                let plan = table_function::formatted(
+                    &format,
+                    sig,
+                    args,
+                    (alias, labels),
+                    catalog,
+                    &mut qualifiers,
+                    binding,
+                )?;
+                let indices = (0..plan.columns.len()).collect();
+                (plan, indices)
+            }
             Source::TableFunction(function, args, alias, labels) => {
                 add_qualifier(&mut qualifiers, &alias)?;
                 let plan = table_function::plan(function, args, alias, labels, &columns, binding)?;
@@ -4264,10 +4352,12 @@ fn prepare_select_arm<'a>(
                 (plan, indices)
             }
             Source::Derived(query, alias, super::parser::DerivedMode::LateralValues, labels) => {
+                let mut query = *query;
+                lateral_values::expand_stars(&mut query, &columns, &qualifiers, &system)?;
                 if let Some(alias) = &alias {
                     add_qualifier(&mut qualifiers, alias)?;
                 }
-                let plan = lateral_values::plan(*query, alias, labels, &columns, binding)?;
+                let plan = lateral_values::plan(query, alias, labels, &columns, binding)?;
                 let indices = (0..plan.columns.len()).collect();
                 (plan, indices)
             }
@@ -4449,7 +4539,9 @@ fn prepare_select_arm<'a>(
                     "volatile EXISTS predicates are not supported",
                 ));
             }
-        } else if inner.projections.len() != width {
+        } else if inner.projections.len() != width
+            && (array || scalar || probe || inner.projections.is_empty())
+        {
             return Err(SqlError::new("42601", "subquery has too many columns"));
         }
         types.push(inner.projections.iter().map(|p| p.ty).collect());
@@ -4577,6 +4669,9 @@ fn prepare_select_arm<'a>(
             }
             Item::Star(qualifier) => {
                 let start = projections.len();
+                let known = qualifier
+                    .as_ref()
+                    .map_or(!plans.is_empty(), |name| qualifiers.contains(name));
                 let indices: Vec<_> = match qualifier {
                     Some(q) => columns
                         .iter()
@@ -4596,7 +4691,7 @@ fn prepare_select_arm<'a>(
                         label: column.name.clone(),
                     });
                 }
-                if projections.len() == start {
+                if projections.len() == start && !known {
                     return Err(SqlError::new("42P01", "wildcard has no matching source"));
                 }
             }
@@ -4626,7 +4721,25 @@ fn prepare_select_arm<'a>(
                     ty: table_function::element(arg.ty)?,
                     label: alias.unwrap_or(name),
                 });
-                expansions.push(arg);
+                expansions.push(vec![arg]);
+            }
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if name == "generate_series" => {
+                let plan = series::plan(name.clone(), args, &columns, binding)?;
+                let (SourceKind::Series(args) | SourceKind::LateralSeries(args)) = plan.kind else {
+                    unreachable!("series plan")
+                };
+                projections.push(Bound {
+                    kind: Kind::Column(columns.len() + expansions.len()),
+                    ty: plan.columns[0].ty,
+                    label: alias.unwrap_or(name),
+                });
+                expansions.push(args);
             }
             Item::Expr(expr, alias) => {
                 let mut bound = match aggregate::bind_aggregate(
@@ -4940,6 +5053,7 @@ fn prepare_select_arm<'a>(
         offset,
         count,
         distinct: select.distinct,
+        with_ties: select.with_ties,
     })?;
     if plan.scalar_result() {
         for projection in &mut plan.projections {
@@ -5213,6 +5327,7 @@ impl PreparedSelect<'_> {
             order,
             offset,
             count,
+            with_ties,
             distinct,
         } = self;
         let relations = context
@@ -5327,6 +5442,7 @@ impl PreparedSelect<'_> {
             }
             Ok(true)
         };
+        let ordered_sum = ordered_sum::Plan::build(self, context.scans);
         if count != Some(0) {
             if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
                 // A single implicit group without aggregates needs no input rows.
@@ -5341,6 +5457,8 @@ impl PreparedSelect<'_> {
                 plan.scan(parameters, context, &mut visit)?;
             } else if let Some(plan) = &table {
                 plan.scan(parameters, context, &mut visit)?;
+            } else if let Some(scan) = &ordered_sum {
+                scan.execute(self, parameters, context, &mut visit)?;
             } else if !grouped {
                 view_execution::scan(plans, filter.as_ref(), parameters, context, &mut visit)?;
             } else {
@@ -5364,7 +5482,10 @@ impl PreparedSelect<'_> {
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
-        if unique.is_none() && !table.as_ref().is_some_and(|plan| plan.ordered()) {
+        if ordered_sum.is_none()
+            && unique.is_none()
+            && !table.as_ref().is_some_and(|plan| plan.ordered())
+        {
             let compare = |(_, a, _): &materialized_select::Row,
                            (_, b, _): &materialized_select::Row| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
@@ -5391,6 +5512,18 @@ impl PreparedSelect<'_> {
         let length = count
             .unwrap_or(u64::MAX)
             .min((results.len() - start) as u64) as usize;
+        let end = page_end(
+            &results,
+            start,
+            length,
+            *with_ties,
+            |(_, a, _), (_, b, _)| {
+                a.iter()
+                    .zip(b)
+                    .take(order.len())
+                    .all(|(left, right)| super::order::compare(left, right).is_eq())
+            },
+        );
         Ok(materialized_select::Rows {
             relations,
             projections,
@@ -5400,7 +5533,7 @@ impl PreparedSelect<'_> {
             input: results.into_iter(),
             position: 0,
             start,
-            end: start + length,
+            end,
             bytes,
             failure: None,
         })

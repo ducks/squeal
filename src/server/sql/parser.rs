@@ -8,6 +8,7 @@ pub(super) use drop_statement::{missing_signature, missing_target};
 pub(super) mod administration;
 mod anonymous;
 mod casts;
+pub(super) mod local_sql;
 mod number;
 pub(super) mod portal;
 pub(super) mod scalar_block;
@@ -219,6 +220,8 @@ pub struct Select {
     pub having: Option<Expr>,
     pub order: Vec<(Expr, bool)>,
     pub limit: Option<Expr>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_ties: bool,
     pub offset: Option<Expr>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -318,6 +321,7 @@ pub enum IndexKind {
         classes: Vec<IndexClass>,
         nulls_not_distinct: bool,
         c_collation: Vec<usize>,
+        posix_collation: Vec<usize>,
         lower_keys: Vec<usize>,
         upper_keys: Vec<usize>,
         md5_keys: Vec<usize>,
@@ -498,6 +502,8 @@ pub struct TableKey {
     pub columns: Vec<String>,
     pub include: Vec<String>,
     pub using_index: Option<String>,
+    pub drop_constraint: Option<String>,
+    pub position: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -543,6 +549,12 @@ pub enum PartitionExpression {
     Function(PartitionFunction),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OnCommit {
+    Drop,
+    DeleteRows,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub tuple_bound: Option<TupleBound>,
@@ -571,7 +583,7 @@ pub struct CreateOptions {
     pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
     pub deferred_primary: bool,
-    pub delete_on_commit: bool,
+    pub on_commit: Option<OnCommit>,
 }
 
 #[derive(Clone, Debug)]
@@ -626,7 +638,7 @@ impl Ctas {
 
 #[derive(Clone, Debug)]
 pub enum SqlPrepared {
-    Explain(String),
+    Explain(String, Vec<Expr>),
     Prepare(String, Vec<Type>, Box<Statement>),
     Execute(String, Vec<Expr>, Option<(RelationName, Vec<String>, Ctas)>),
     Deallocate(Option<String>),
@@ -707,6 +719,7 @@ impl RoutineKind {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ExplainMode {
+    LockRows,
     AnalyzeJson,
     Costs,
     Plan,
@@ -719,7 +732,15 @@ pub enum IndexColumnAction {
     SetOptions,
 }
 #[derive(Clone, Debug)]
+pub enum ReindexScope {
+    Schema(String),
+    Database(Option<String>),
+    System(Option<String>),
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    ReindexScope(ReindexScope, bool),
     InsertCte(Box<Statement>, Vec<String>, Box<Statement>),
     Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
@@ -730,7 +751,7 @@ pub enum Statement {
     SchemaGrant(String, u8, bool),
     GrantSelect(RelationName, Vec<String>, bool, bool, String),
     LoginEvent(login::Command, String),
-    ReindexTable(RelationName, bool),
+    ReindexTable(RelationName, bool, bool),
     ReindexIndex(RelationName),
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
@@ -818,7 +839,7 @@ pub enum Statement {
         bool,
         bool,
     ),
-    DropIndex(Vec<RelationName>),
+    DropIndex(Vec<RelationName>, bool),
     DropConstraint(RelationName, String),
     CatalogOptions(Box<(Expr, Expr)>),
     DatabaseAcl(Box<(Expr, Expr)>),
@@ -2758,7 +2779,12 @@ impl Parser<'_> {
         }
     }
     fn in_subquery(&mut self, left: Expr, operator_position: usize, negated: bool) -> Result<Expr> {
-        let query = self.nested_select()?;
+        let query = if self.eat("values") {
+            self.values_query(false)?
+        } else {
+            self.expect("select")?;
+            self.nested_select()?
+        };
         self.expect(")")?;
         let plans = self
             .memberships
@@ -2948,7 +2974,7 @@ impl Parser<'_> {
                 }
                 self.expect("in")?;
                 self.expect("(")?;
-                if self.eat("select") {
+                if self.is("select") || self.is("values") {
                     left = self.in_subquery(left, operator_position, negated)?;
                     continue;
                 }
@@ -3642,7 +3668,16 @@ impl Parser<'_> {
                 return Err(SqlError::new("54000", "VALUES row limit exceeded"));
             }
             self.expect("(")?;
-            let args = self.arguments()?;
+            let (args, memberships) = if lateral {
+                (self.arguments()?, Vec::new())
+            } else {
+                // Each VALUES row is its own query arm, so a scalar subquery
+                // belongs to the arm rather than the surrounding SELECT.
+                let outer = self.memberships.replace(Vec::new());
+                let args = self.arguments()?;
+                let nested = std::mem::replace(&mut self.memberships, outer).unwrap();
+                (args, nested)
+            };
             if args.is_empty() || !rows.is_empty() && args.len() != types.len() {
                 return Err(self.fail("VALUES lists must all be the same length"));
             }
@@ -3680,6 +3715,7 @@ impl Parser<'_> {
                             break cast.unwrap_or(&Type::Int4Range);
                         }
                         ExprKind::Row(_) => break cast.unwrap_or(&Type::Record),
+                        ExprKind::ScalarSelect(_) => break cast.unwrap_or(&Type::Unknown),
                         _ => {
                             let bound = super::bind::bind_with_context(
                                 inner,
@@ -3748,7 +3784,7 @@ impl Parser<'_> {
                 unions: vec![],
                 exists_keys: None,
                 array_probe: false,
-                memberships: vec![],
+                memberships,
                 items,
                 sources: vec![],
                 filter: None,
@@ -3756,6 +3792,7 @@ impl Parser<'_> {
                 having: None,
                 order: vec![],
                 limit: None,
+                with_ties: false,
                 offset: None,
             });
             if !self.eat(",") {
@@ -4015,6 +4052,7 @@ impl Parser<'_> {
                         having: None,
                         order: Vec::new(),
                         limit: None,
+                        with_ties: false,
                         offset: None,
                     }),
                     Some(alias),
@@ -4505,6 +4543,7 @@ impl Parser<'_> {
             having: None,
             order: vec![],
             limit: None,
+            with_ties: false,
             offset: None,
         }))
     }
@@ -4939,8 +4978,42 @@ impl Parser<'_> {
             having,
             order: Vec::new(),
             limit: None,
+            with_ties: false,
             offset: None,
         })
+    }
+
+    fn for_update(&mut self, select: &Select) -> Result<bool> {
+        if !self.eat("for") {
+            return Ok(false);
+        }
+        self.expect("update")?;
+
+        if !matches!(
+            select.sources.as_slice(),
+            [Source::Table(..) | Source::Only(..)]
+        ) || select.distinct
+            || !select.unions.is_empty()
+            || !select.group_by.is_empty()
+            || select.having.is_some()
+            || !select.items.iter().all(|i| {
+                matches!(
+                    i,
+                    Item::Star(_)
+                        | Item::Expr(
+                            Expr {
+                                kind: ExprKind::Column(..),
+                                ..
+                            },
+                            _
+                        )
+                )
+            })
+        {
+            return Err(SqlError::new("0A000", "unsupported locking read"));
+        }
+
+        Ok(true)
     }
 
     fn select(&mut self) -> Result<Select> {
@@ -5017,6 +5090,7 @@ impl Parser<'_> {
             having: None,
             order: Vec::new(),
             limit: None,
+            with_ties: false,
             offset: None,
         }
     }
@@ -5070,6 +5144,8 @@ impl Parser<'_> {
                         vec![],
                     ))
                 }
+            } else if self.eat("table") {
+                Self::all_columns(self.table_scan()?)
             } else if self.eat("(") {
                 self.parenthesized_arm()?
             } else {
@@ -5138,9 +5214,62 @@ impl Parser<'_> {
                 if !self.eat("all") {
                     limit = Some(self.expr(0)?);
                 }
+            } else if !seen_limit && self.eat("fetch") {
+                seen_limit = true;
+                if !self.eat("first") {
+                    self.expect("next")?;
+                }
+                let value = if self.is("row") || self.is("rows") {
+                    Expr {
+                        position: self.tokens[self.cursor].position,
+                        kind: ExprKind::Literal(Value::Integer(1), Type::Int4),
+                    }
+                } else {
+                    self.expr(0)?
+                };
+                if !self.eat("row") {
+                    self.expect("rows")?;
+                }
+                if self.eat("with") {
+                    let position = self.tokens[self.cursor - 1].position;
+                    self.expect("ties")?;
+                    if order.is_empty() {
+                        return Err(SqlError::new(
+                            "42601",
+                            "WITH TIES cannot be specified without ORDER BY clause",
+                        )
+                        .at(position));
+                    }
+                    let mark = self.cursor;
+                    if self.eat("for")
+                        && self.eat("update")
+                        && self.eat("skip")
+                        && self.eat("locked")
+                    {
+                        return Err(SqlError::new(
+                            "42601",
+                            "SKIP LOCKED and WITH TIES options cannot be used together",
+                        )
+                        .at(position));
+                    }
+                    self.cursor = mark;
+                    if matches!(value.kind, ExprKind::Literal(Value::Null, _)) {
+                        return Err(SqlError::new(
+                            "2201W",
+                            "row count cannot be null in FETCH FIRST ... WITH TIES clause",
+                        ));
+                    }
+                    query.with_ties = true;
+                } else {
+                    self.expect("only")?;
+                }
+                limit = Some(value);
             } else if !seen_offset && self.eat("offset") {
                 seen_offset = true;
                 offset = Some(self.expr(0)?);
+                if !self.eat("row") {
+                    self.eat("rows");
+                }
             } else {
                 break;
             }
@@ -6334,15 +6463,60 @@ impl Parser<'_> {
             return Ok(Statement::Rewrite(name, Some(self.identifier()?)));
         }
         if self.eat("reindex") {
+            let concurrent = self.eat("(");
+            if concurrent {
+                if self.eat("verbose") {
+                    self.expect(")")?;
+                    self.expect("table")?;
+                    if self.is("concurrently") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "verbose concurrent reindex is unsupported",
+                        ));
+                    }
+                    return Ok(Statement::ReindexTable(self.relation_name()?, false, true));
+                }
+                self.expect("concurrently")?;
+                self.expect(")")?;
+            }
+            if self.eat("schema") {
+                let concurrent = self.eat("concurrently") || concurrent;
+                return Ok(Statement::ReindexScope(
+                    ReindexScope::Schema(self.identifier()?),
+                    concurrent,
+                ));
+            }
+            if self.is("system") || self.is("database") {
+                let system = self.eat("system");
+                if !system {
+                    self.expect("database")?;
+                }
+                let concurrent = self.eat("concurrently") || concurrent;
+                let name = if self.cursor == self.tokens.len() || self.is(";") {
+                    None
+                } else {
+                    Some(self.identifier()?)
+                };
+                let scope = if system {
+                    ReindexScope::System(name)
+                } else {
+                    ReindexScope::Database(name)
+                };
+                return Ok(Statement::ReindexScope(scope, concurrent));
+            }
             if self.eat("index") {
-                if self.eat("concurrently") {
+                if self.eat("concurrently") || concurrent {
                     return self.relation_name().map(Statement::ReindexIndex);
                 }
                 return Ok(Statement::HashMaintenance(self.relation_name()?, None));
             }
             self.expect("table")?;
-            let concurrent = self.eat("concurrently");
-            return Ok(Statement::ReindexTable(self.relation_name()?, concurrent));
+            let concurrent = self.eat("concurrently") || concurrent;
+            return Ok(Statement::ReindexTable(
+                self.relation_name()?,
+                concurrent,
+                false,
+            ));
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
@@ -6723,6 +6897,20 @@ impl Parser<'_> {
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
                 self.eat("restrict");
+                if self.eat(",") {
+                    self.expect("add")?;
+                    let label = if self.eat("constraint") {
+                        Some(self.identifier()?)
+                    } else {
+                        None
+                    };
+                    let mut spec = self.table_key(label, true)?;
+                    if !spec.primary || spec.using_index.is_none() {
+                        return Err(SqlError::new("0A000", "unsupported replacement constraint"));
+                    }
+                    spec.drop_constraint = Some(constraint);
+                    return Ok(Statement::AddKey(name, Box::new(spec)));
+                }
                 return Ok(Statement::DropConstraint(name, constraint));
             }
             if self.eat("add") {
@@ -6974,23 +7162,36 @@ impl Parser<'_> {
         }
         if self.eat("explain") {
             let start = self.cursor;
-            if self.eat("(") && self.eat("analyze") {
+            if self.eat("(")
+                && self.tokens[self.cursor..]
+                    .iter()
+                    .take_while(|t| !matches!(&t.kind,TokenKind::Symbol(s) if s==")"))
+                    .any(|t| matches!(&t.kind,TokenKind::Word(s) if s=="analyze"))
+            {
                 let mut options = std::collections::BTreeSet::new();
-                while self.eat(",") {
+                let mut analyze = false;
+                loop {
                     let key = self.identifier()?;
-                    if options.is_empty() && key == "format" && self.eat("json") {
+                    if key == "analyze" && !analyze {
+                        analyze = true;
+                        if !self.eat("on") {
+                            self.eat("true");
+                        }
+                    } else if analyze && options.is_empty() && key == "format" && self.eat("json") {
                         self.expect(")")?;
                         self.expect("select")?;
                         let query = self.project(Some(&mut None))?;
                         return self
                             .select_tail(query)
                             .map(|q| Statement::Explain(q, false, ExplainMode::AnalyzeJson));
-                    }
-                    if !matches!(key.as_str(), "costs" | "timing" | "summary" | "buffers")
+                    } else if !matches!(key.as_str(), "costs" | "timing" | "summary" | "buffers")
                         || !options.insert(key)
                         || !(self.eat("off") || self.eat("false"))
                     {
                         return Err(SqlError::new("0A000", "unsupported EXPLAIN ANALYZE option"));
+                    }
+                    if !self.eat(",") {
+                        break;
                     }
                 }
                 self.expect(")")?;
@@ -7064,11 +7265,21 @@ impl Parser<'_> {
                 self.expect("cursor")?;
                 self.expect("for")?;
             }
+            if !json && self.eat("execute") {
+                let (name, args) = self.execution()?;
+                return Ok(Statement::Prepared(Box::new(SqlPrepared::Explain(
+                    name, args,
+                ))));
+            }
             if self.eat("select") {
                 let q = self.project(Some(&mut None))?;
-                return self
-                    .select_tail(q)
-                    .map(|q| Statement::Explain(q, verbose, ExplainMode::Plan));
+                let select = self.select_tail(q)?;
+                let mode = if !verbose && self.for_update(&select)? {
+                    ExplainMode::LockRows
+                } else {
+                    ExplainMode::Plan
+                };
+                return Ok(Statement::Explain(select, verbose, mode));
             }
             if self.is("insert") {
                 let insert = self.statement()?;
@@ -7089,7 +7300,7 @@ impl Parser<'_> {
                         if let SqlPrepared::Execute(name, args, Some(_)) = *cmd {
                             if args.is_empty() {
                                 return Ok(Statement::Prepared(Box::new(SqlPrepared::Explain(
-                                    name,
+                                    name, args,
                                 ))));
                             }
                         }
@@ -7129,31 +7340,7 @@ impl Parser<'_> {
                     Vec::new(),
                 ));
             }
-            if self.eat("for") {
-                self.expect("update")?;
-                if !matches!(
-                    select.sources.as_slice(),
-                    [Source::Table(..) | Source::Only(..)]
-                ) || select.distinct
-                    || !select.unions.is_empty()
-                    || !select.group_by.is_empty()
-                    || select.having.is_some()
-                    || !select.items.iter().all(|i| {
-                        matches!(
-                            i,
-                            Item::Star(_)
-                                | Item::Expr(
-                                    Expr {
-                                        kind: ExprKind::Column(..),
-                                        ..
-                                    },
-                                    _
-                                )
-                        )
-                    })
-                {
-                    return Err(SqlError::new("0A000", "unsupported locking read"));
-                }
+            if self.for_update(&select)? {
                 return Ok(Statement::LockRows(Box::new(select)));
             }
             return Ok(Statement::Select(select));
@@ -7484,6 +7671,7 @@ impl Parser<'_> {
                 let mut order = Vec::new();
                 let mut expressions = Vec::new();
                 let mut c_collation = Vec::new();
+                let mut posix_collation = Vec::new();
                 let mut lower_keys = Vec::new();
                 let mut upper_keys = Vec::new();
                 let mut md5_keys = Vec::new();
@@ -7700,13 +7888,17 @@ impl Parser<'_> {
                     }
                     if unique && method == "btree" && self.eat("collate") {
                         let name = self.relation_name()?;
-                        if !name.catalog_visible() || name.name != "C" {
+                        if !name.catalog_visible() || !matches!(name.name.as_str(), "C" | "POSIX") {
                             return Err(SqlError::new(
                                 "0A000",
                                 "unsupported unique index collation",
                             ));
                         }
-                        c_collation.push(columns.len() - 1);
+                        if name.name == "C" {
+                            c_collation.push(columns.len() - 1);
+                        } else {
+                            posix_collation.push(columns.len() - 1);
+                        }
                     }
                     if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
@@ -7993,6 +8185,7 @@ impl Parser<'_> {
                             include,
                             classes,
                             c_collation,
+                            posix_collation,
                             lower_keys,
                             upper_keys,
                             md5_keys,
@@ -8367,6 +8560,8 @@ impl Parser<'_> {
                             deferrable: false,
                             exclusion: false,
                             using_index: None,
+                            drop_constraint: None,
+                            position: None,
                             include: Vec::new(),
                         });
                         if self.eat(")") {
@@ -8713,6 +8908,8 @@ impl Parser<'_> {
                             columns: vec![column.clone()],
                             include: Vec::new(),
                             using_index: None,
+                            drop_constraint: None,
+                            position: None,
                         });
                         continue;
                     }
@@ -8892,13 +9089,18 @@ impl Parser<'_> {
                         "ON COMMIT can only be used on temporary tables",
                     ));
                 }
-                options.delete_on_commit = if self.eat("delete") {
-                    true
+                options.on_commit = if self.eat("drop") {
+                    Some(OnCommit::Drop)
                 } else {
-                    self.expect("preserve")?;
-                    false
+                    let action = if self.eat("delete") {
+                        Some(OnCommit::DeleteRows)
+                    } else {
+                        self.expect("preserve")?;
+                        None
+                    };
+                    self.expect("rows")?;
+                    action
                 };
-                self.expect("rows")?;
             }
             if self.eat("partition") {
                 self.expect("by")?;
@@ -9243,6 +9445,7 @@ impl Parser<'_> {
     }
 
     fn table_key(&mut self, name: Option<String>, alter: bool) -> Result<TableKey> {
+        let position = self.tokens.get(self.cursor).map(|t| t.position);
         let exclusion = self.eat("exclude");
         let primary = if exclusion {
             self.expect("using")?;
@@ -9263,10 +9466,13 @@ impl Parser<'_> {
             columns: Vec::new(),
             include: Vec::new(),
             using_index: None,
+            drop_constraint: None,
+            position: None,
         };
         if alter && !exclusion && self.eat("using") {
             self.expect("index")?;
             spec.using_index = Some(self.identifier()?);
+            spec.position = position;
             return Ok(spec);
         }
         self.expect("(")?;
@@ -10613,6 +10819,7 @@ pub(super) fn validate_enum_references(
         | Statement::GinOptions(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
+        | Statement::ReindexScope(..)
         | Statement::ReindexTable(..)
         | Statement::ReindexIndex(_)
         | Statement::LockTable(..)

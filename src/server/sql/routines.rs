@@ -129,6 +129,41 @@ impl Registry {
         self.portals.take();
     }
 
+    pub(super) fn constant_boolean(&self, oid: u32) -> Result<bool> {
+        let unsupported =
+            || SqlError::new("0A000", "index predicate requires a literal Boolean return");
+        let sig = self
+            .definitions
+            .get(&oid)
+            .and_then(|d| d.sql.as_ref())
+            .ok_or_else(unsupported)?;
+        if sig.volatility != b'i' {
+            return Err(SqlError::new(
+                "42P17",
+                "functions in index predicate must be marked IMMUTABLE",
+            ));
+        }
+        let program = self
+            .programs
+            .get()
+            .and_then(|p| p.get(&oid))
+            .ok_or_else(unsupported)?;
+        if sig.result != Type::Bool
+            || !sig.types().is_empty()
+            || sig.setof
+            || program.fold.is_some()
+            || program.block.is_some()
+            || program.notice.is_some()
+            || program.execute_into
+        {
+            return Err(unsupported());
+        }
+        match &program.value.kind {
+            Kind::Literal(Value::Bool(value)) => Ok(*value),
+            _ => Err(unsupported()),
+        }
+    }
+
     // Partition validation runs during recovery without a session. Permit only
     // immutable scalar expressions that can be evaluated from the key and seed.
     pub(super) fn partition_hash_safe(&self, oid: u32) -> bool {
@@ -423,6 +458,9 @@ impl Registry {
                     continue;
                 }
                 if sql.plpgsql && sql.setof && !sql.args.is_empty() {
+                    if parser::local_sql::Formatted::parse(definition)?.is_some() {
+                        continue;
+                    }
                     parser::function::dynamic(&definition.body, sql)?;
                     continue;
                 }
@@ -430,7 +468,9 @@ impl Registry {
                     parser::function::return_query(&definition.body, enums)?;
                     continue;
                 }
-                if sql.setof && sql.outputs.is_empty() {
+                if sql.integer_values() {
+                    parser::function::integer_values(&definition.body)?;
+                } else if sql.setof && sql.outputs.is_empty() {
                     sql.set_source(&definition.body, enums)?;
                 } else if sql.internal {
                     if !super::operator::support(definition) {
@@ -456,7 +496,12 @@ impl Registry {
                     {
                         continue;
                     }
-                    if definition.ddl_block()?.is_some() {
+                    if parser::local_sql::compile(definition)?.is_some()
+                        || parser::local_sql::notice_loop(definition)?.is_some()
+                        || parser::local_sql::Formatted::parse(definition)?.is_some()
+                        || definition.return_from()?.is_some()
+                        || definition.ddl_block()?.is_some()
+                    {
                         continue;
                     }
                     if let Some(program) = parser::portal::compile(&definition.body, sql)? {
@@ -737,6 +782,19 @@ impl Signature {
         args
     }
 
+    pub(super) fn integer_values(&self) -> bool {
+        self.setof
+            && self.result == Type::Int4
+            && self.types() == [Type::Int4]
+            && self.outputs.is_empty()
+            && !self.internal
+            && !self.plpgsql
+            && self.module.is_none()
+            && !self.procedure
+            && !self.variadic
+            && self.defaults.is_empty()
+    }
+
     pub(super) fn set_source(
         &self,
         body: &str,
@@ -872,6 +930,7 @@ impl Signature {
                 parser::function::ScalarBody {
                     value: expr,
                     execute_into: false,
+                    discard: None,
                     notice: None,
                 },
                 Some(fold),
@@ -892,6 +951,7 @@ impl Signature {
                 columns,
                 parser::function::ScalarBody {
                     execute_into: false,
+                    discard: None,
                     value: parser::Expr {
                         position: 1,
                         kind: parser::ExprKind::Row(fields),
@@ -908,6 +968,7 @@ impl Signature {
             columns,
             parser::function::ScalarBody {
                 execute_into: false,
+                discard: None,
                 value: expr,
                 notice: None,
             },
@@ -935,6 +996,7 @@ impl Signature {
                     block: Some(block),
                     value,
                     execute_into: false,
+                    discard: None,
                     notice: None,
                 });
             }
@@ -945,6 +1007,7 @@ impl Signature {
                     fold: None,
                     block: None,
                     execute_into: false,
+                    discard: None,
                     notice: None,
                     value: Bound {
                         ty: Type::Void,
@@ -981,6 +1044,7 @@ impl Signature {
                 fold: None,
                 block: None,
                 execute_into: false,
+                discard: None,
                 notice: None,
                 value: Bound {
                     ty: Type::Void,
@@ -1066,6 +1130,10 @@ impl Signature {
             fold,
             block: None,
             execute_into: body.execute_into,
+            discard: body
+                .discard
+                .map(|expr| bind::bind(&expr, &[]).map(Box::new))
+                .transpose()?,
             value: bind::coerce(bound, self.result)?,
             notice,
         })
@@ -1077,6 +1145,7 @@ struct ScalarProgram {
     fold: Option<Box<subscript_fold::Plan>>,
     block: Option<parser::scalar_block::Block>,
     execute_into: bool,
+    discard: Option<Box<Bound>>,
     notice: Option<(String, Bound)>,
     value: Bound,
 }
@@ -1559,6 +1628,15 @@ impl Call {
             .and_then(|programs| programs.get(&self.oid))
         {
             program
+        } else if parser::local_sql::compile(definition)?.is_some()
+            || parser::local_sql::notice_loop(definition)?.is_some()
+            || parser::local_sql::Formatted::parse(definition)?.is_some()
+            || definition.return_from()?.is_some()
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "a relation-reading RETURN requires a standalone function call",
+            ));
         } else if definition.ddl_block()?.is_some() {
             return Err(SqlError::new(
                 "0A000",
@@ -1597,6 +1675,10 @@ impl Call {
             if let Some(tx) = context.txid {
                 tx.notice(&template.replacen('%', text, 1))?;
             }
+        }
+        if let Some(discard) = &program.discard {
+            context.check_timeout()?;
+            bind::evaluate(discard, &[], &[], context)?;
         }
         if !program.execute_into {
             return bind::evaluate(&program.value, values, values, context);
@@ -1704,6 +1786,26 @@ impl Definition {
             }
         }
         Ok(block)
+    }
+
+    pub(super) fn return_from(&self) -> Result<Option<(parser::Select, Type)>> {
+        let Some(sig) = &self.sql else {
+            return Ok(None);
+        };
+        if !sig.plpgsql
+            || sig.procedure
+            || sig.setof
+            || !sig.args.is_empty()
+            || !sig.outputs.is_empty()
+            || sig.volatility != b'v'
+            || !matches!(
+                sig.result,
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Float8 | Type::Bool
+            )
+        {
+            return Ok(None);
+        }
+        Ok(parser::function::return_from(&self.body)?.map(|q| (q, sig.result)))
     }
 
     pub(super) fn table_commands(

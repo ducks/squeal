@@ -1,0 +1,15 @@
+what = "Report the constraint and table preventing DROP INDEX."
+why = "Constraint dependencies require a reason and a hint."
+how = "Resolve owner metadata before checking primary, exclusion and unique constraints."
+backup = "Preserve unsupported partition hierarchy diagnostics."
+[context]
+id = "890-drop-constraint-index-error"
+status = "complete"
+branch = "feat/drop-constraint-index-error-890"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/dependency.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Report the constraint and table preventing DROP INDEX.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/drop_indexes.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DROP-CONSTRAINT-INDEX-ERROR.md"]

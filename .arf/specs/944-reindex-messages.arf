@@ -1,0 +1,15 @@
+what = "Report empty tables and verbose rebuild information."
+why = "Index maintenance of an empty table must explain why no rebuild occurred."
+how = "Propagate a verbose option to the table rebuild and report actual index names."
+backup = "Leave unsupported verbose modes explicit."
+[context]
+id = "944-reindex-messages"
+status = "complete"
+branch = "feat/reindex-messages-944"
+depends_on = ["861-reindex-tree"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare notice and info severities and names."]
+validation = ["python3 tests/reindex_messages.py","make lint"]
+evidence = ["docs/REINDEX-MESSAGES.md"]

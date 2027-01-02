@@ -1,0 +1,15 @@
+what = "Use proved disjunctive partial btree indexes for constrained integer scans."
+why = "Queries with stronger integer bounds can safely visit a subset of indexed rows."
+how = "Prove at least one disjunct for each filter and restrict candidate generation to supported keys."
+backup = "Retain complete scans when implication is uncertain."
+[context]
+id = "846-partial-index-scan"
+status = "complete"
+branch = "feat/partial-index-scan-846"
+depends_on = ["845-values-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/optimizer/path/indxpath.c"]
+acceptance = ["Check integer bounds, disjunctions and nonimplication before and after restart.","Rerun unchanged upstream select."]
+validation = ["python3 tests/partial_index_scan.py","make lint"]
+evidence = ["docs/PARTIAL-INDEX-SCAN.md"]

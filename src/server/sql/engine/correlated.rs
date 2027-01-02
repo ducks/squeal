@@ -322,8 +322,18 @@ pub(super) fn outer_parameters(
     offset: usize,
     filter_scalar: bool,
 ) -> Result<Vec<(usize, Type)>> {
+    let nested_pages = query.sources.iter().all(|s| {
+        matches!(
+            s,
+            Source::Derived(_, _, crate::sql::parser::DerivedMode::Table, _)
+        )
+    }) && query.sources.iter().any(|s| {
+        matches!(s,Source::Derived(inner,..)
+            if inner.limit.is_some() || inner.offset.is_some())
+    });
     if columns.is_empty()
         || !filter_scalar
+            && !nested_pages
             && query.order.is_empty()
             && query.exists_keys != Some(0)
             && !query
@@ -339,6 +349,7 @@ pub(super) fn outer_parameters(
     let mut qualifiers = BTreeSet::new();
     for source in &query.sources {
         match source {
+            Source::Derived(..) if nested_pages => continue,
             Source::Series(alias, _) => {
                 names.insert(alias.clone());
                 qualifiers.insert(alias.clone());
@@ -393,6 +404,26 @@ pub(super) fn outer_parameters(
         e.kind = ExprKind::Parameter(offset + probes.len(), Some(bound.ty));
         Ok(())
     };
+    if nested_pages {
+        // Non-lateral FROM subqueries cannot see sibling sources. A page
+        // expression can still refer to an outer level when not shadowed.
+        for source in &mut query.sources {
+            let Source::Derived(inner, ..) = source else {
+                unreachable!();
+            };
+            let [Source::Series(alias, _)] = inner.sources.as_slice() else {
+                continue;
+            };
+            for expr in inner.offset.iter_mut().chain(&mut inner.limit) {
+                walk(expr, 0, &mut |e| match &e.kind {
+                    ExprKind::Column(Some(q), _) if q == alias => Ok(()),
+                    ExprKind::Column(None, n) if n == alias => Ok(()),
+                    _ => capture(e),
+                })?;
+            }
+        }
+        return Ok(probes);
+    }
     for source in &mut query.sources {
         if let Source::Series(_, args) = source {
             for arg in args {
@@ -405,8 +436,13 @@ pub(super) fn outer_parameters(
         ExprKind::Column(None, n) if names.contains(n) => Ok(()),
         _ => capture(e),
     };
-    if let Some(filter) = &mut query.filter {
-        walk(filter, 0, &mut outside)?;
+    for expr in query
+        .filter
+        .iter_mut()
+        .chain(&mut query.offset)
+        .chain(&mut query.limit)
+    {
+        walk(expr, 0, &mut outside)?;
     }
     for (expr, _) in &mut query.order {
         // An unqualified sort alias is visible only as a standalone

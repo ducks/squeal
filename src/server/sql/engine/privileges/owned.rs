@@ -32,6 +32,31 @@ impl Catalog {
         if self.effective_role(Some(actor))?.1 {
             return Ok(());
         }
+        if let ReindexTable(name, false, _) | HashMaintenance(name, None) = statement
+            && name.schema.as_deref() == Some("pg_toast")
+        {
+            if !self
+                .namespaces
+                .acls
+                .schema_privilege(actor, "pg_toast", &self.namespaces, 1)
+            {
+                let mut error = SqlError::new("42501", "permission denied for schema pg_toast");
+                error.position = name.position;
+                return Err(error);
+            }
+            let index = matches!(statement, HashMaintenance(..));
+            let suffix = if index { "_index" } else { "" };
+            if crate::sql::regclass::bootstrap::TOAST
+                .iter()
+                .any(|(id, _)| name.name == format!("pg_toast_{id}{suffix}"))
+            {
+                let kind = if index { "index" } else { "table" };
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied for {kind} {}", name.name),
+                ));
+            }
+        }
         if let CreateRange(_, spec) = statement {
             if let Some(schema) = spec.companion.as_ref().and_then(|c| c.schema.as_deref()) {
                 if self.namespaces.oid(schema).is_none() {
@@ -183,7 +208,7 @@ impl Catalog {
             CommentIndex(..) | DropIndex(..) => {
                 let names = match statement {
                     CommentIndex(index, _) => std::slice::from_ref(index),
-                    DropIndex(names) => names.as_slice(),
+                    DropIndex(names, _) => names.as_slice(),
                     _ => unreachable!(),
                 };
                 for index in names {

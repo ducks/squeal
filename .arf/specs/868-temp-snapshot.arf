@@ -1,0 +1,15 @@
+what = "Read temporary catalog entries when creating a persistent snapshot."
+why = "CREATE TABLE AS SELECT FROM pg_class needs the same metadata visible to ordinary queries."
+how = "Bind the source against the combined catalog while writing to the shared catalog transactionally."
+backup = "Mixed data sources outside catalog reads still require explicit routing support."
+[context]
+id = "868-temp-snapshot"
+status = "complete"
+branch = "feat/temp-snapshot-868"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/temp_snapshot.py","make lint"]
+evidence = ["docs/TEMP-SNAPSHOT.md"]

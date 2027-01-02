@@ -3,6 +3,14 @@ use super::*;
 pub(super) const MAX_INDEXES: usize = 1024;
 
 impl Catalog {
+    pub(in crate::sql) fn invalid_unique_count(&self) -> usize {
+        self.tables
+            .values()
+            .flat_map(|t| &t.unique_indexes)
+            .filter(|i| i.invalid)
+            .count()
+    }
+
     pub(super) fn rebuild_single_index(
         &mut self,
         name: &RelationName,
@@ -18,15 +26,59 @@ impl Catalog {
         if let Some(actor) = context.role_oid {
             self.check_relation_owner(actor, &name.name, "index")?;
         }
+        if self.tables.values().any(|t| t.exclusion_index(&name.name)) {
+            return Err(SqlError::new(
+                "0A000",
+                "concurrent index creation for exclusion constraints is not supported",
+            ));
+        }
         // Unique keys are derived from stored rows. Rebuild and validate them
         // before publishing the replacement identity.
-        for table in self.tables.values() {
-            if let Some(index) = table
+        for table in self.tables.values_mut() {
+            if let Some(primary) = table
+                .primary_key
+                .as_ref()
+                .filter(|primary| primary.name == name.name)
+            {
+                let mut keys = primary_key::Keys::primary(primary, table)?;
+                for row in table.rows.iter() {
+                    keys.insert(row)?;
+                }
+                self.replace_index_identity(&name.name)?;
+                return self.validate();
+            }
+            if let Some(pos) = table
                 .unique_indexes
                 .iter()
-                .find(|idx| idx.name == name.name)
+                .position(|idx| idx.name == name.name)
             {
-                index.keys(table).map_err(|e| build_error(e, &index.name))?;
+                let mut replacement = table.unique_indexes[pos].clone();
+                replacement.invalid = false;
+                if let Err(error) = replacement.keys(table) {
+                    if error.code != "23505" || !table.unique_indexes[pos].invalid {
+                        return Err(build_error(error, &replacement.name));
+                    }
+                    let base = &replacement.name;
+                    let mut suffix = "_ccnew".to_owned();
+                    let mut n = 0usize;
+                    let failed = loop {
+                        let key = format!("{}{suffix}", clip_identifier(base, 63 - suffix.len()));
+                        if !self.relation_oids.contains_key(&key) {
+                            break key;
+                        }
+                        n += 1;
+                        suffix = format!("_ccnew{n}");
+                    };
+                    replacement.name = failed.clone();
+                    replacement.invalid = true;
+                    replacement.constraint = None;
+                    table.unique_indexes.push(replacement);
+                    let oid = self.reserve_relation_oid()?;
+                    self.relation_oids.insert(failed.clone(), oid);
+                    self.validate()?;
+                    return Err(build_error(error, &failed));
+                }
+                table.unique_indexes[pos] = replacement;
                 self.replace_index_identity(&name.name)?;
                 return self.validate();
             }
@@ -212,6 +264,7 @@ pub(super) fn create(
                 columns.clone(),
                 kind.clone(),
                 context,
+                false,
             )?;
             let mut parents = BTreeMap::from([(relation.name.clone(), root)]);
             // Descendants are in parent-first order. Install links only in the
@@ -254,6 +307,7 @@ pub(super) fn create(
                         columns.clone(),
                         kind.clone(),
                         context,
+                        false,
                     )?;
                     index
                 };
@@ -268,17 +322,19 @@ pub(super) fn create(
             return Ok(Output::command("CREATE INDEX"));
         }
     }
-    create_one(catalog, name, relation, columns, kind, context)
+    create_one(catalog, name, relation, columns, kind, context, false)
 }
 
-fn create_one(
+pub(super) fn create_one(
     catalog: &mut Catalog,
     name: Option<String>,
     relation: RelationName,
     columns: Vec<String>,
     kind: IndexKind,
     context: EvaluationContext,
+    retain_invalid: bool,
 ) -> Result<Output> {
+    let mut failure = None;
     require_writable_with_path(&relation, context.search_path, "table")?;
     let name = catalog.index_name(&relation, name.as_deref(), &columns, &kind)?;
     require_writable(&RelationName::new(None, name.clone()))?;
@@ -328,6 +384,9 @@ fn create_one(
                 if let Some(slot) = expressions.iter().position(|(key, _)| *key == position) {
                     return Ok(target.columns.len() + slot);
                 }
+            }
+            if inheritance::system_column(name) {
+                index_predicate::check_system_key(&kind, position, name)?;
             }
             target
                 .columns
@@ -465,6 +524,7 @@ fn create_one(
             include,
             classes,
             c_collation,
+            posix_collation,
             lower_keys,
             upper_keys,
             md5_keys,
@@ -519,7 +579,8 @@ fn create_one(
             }
             let mut columns = columns;
             let payload = columns.split_off(columns.len() - include);
-            let definition = Definition {
+            let mut definition = Definition {
+                invalid: false,
                 order: order
                     .iter()
                     .any(|o| o.descending || o.nulls_first)
@@ -536,15 +597,22 @@ fn create_one(
                 numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
                 date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
+                posix_collation: (!posix_collation.is_empty())
+                    .then(|| posix_collation.into_boxed_slice()),
                 c_collation: (!c_collation.is_empty()).then(|| c_collation.into_boxed_slice()),
                 pattern_keys: (!pattern_keys.is_empty()).then(|| pattern_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
                 upper_keys: (!upper_keys.is_empty()).then(|| upper_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
             };
-            definition
-                .keys(target)
-                .map_err(|e| build_error(e, &definition.name))?;
+            if let Err(error) = definition.keys(target) {
+                let error = build_error(error, &definition.name);
+                if !retain_invalid || error.code != "23505" {
+                    return Err(error);
+                }
+                definition.invalid = true;
+                failure = Some(error);
+            }
             owner.unique_indexes.push(definition);
         }
         IndexKind::Ordinary {
@@ -603,6 +671,9 @@ fn create_one(
     }
     proposed.validate()?;
     *catalog = proposed;
+    if let Some(error) = failure {
+        return Err(error);
+    }
     Ok(Output::command("CREATE INDEX"))
 }
 
@@ -637,11 +708,7 @@ pub(super) fn drop(
     let owner = catalog
         .tables
         .iter()
-        .find(|(_, table)| {
-            table
-                .secondary_index_names()
-                .any(|index| index == name.name)
-        })
+        .find(|(_, table)| table.index_names().any(|index| index == name.name))
         .map(|(owner, _)| owner)
         .ok_or_else(|| {
             SqlError::new(
@@ -650,18 +717,25 @@ pub(super) fn drop(
             )
         })?;
     if catalog.tables[owner]
-        .unique_indexes
-        .iter()
-        .any(|i| i.name == name.name && i.constraint.is_some())
+        .primary_key
+        .as_ref()
+        .is_some_and(|pk| pk.name == name.name)
+        || catalog.tables[owner]
+            .unique_indexes
+            .iter()
+            .any(|i| i.name == name.name && i.constraint.is_some())
         || catalog.tables[owner]
             .gist_indexes
             .iter()
             .any(|i| i.exclusion && i.name == name.name)
     {
+        let index = crate::sql::regclass::quote(&name.name);
+        let constraint = &name.name;
+        let relation = crate::sql::regclass::quote(owner);
         return Err(SqlError::new(
             "2BP01",
-            "cannot drop index because a constraint requires it",
-        ));
+            format!("cannot drop index {index} because constraint {constraint} on table {relation} requires it"),
+        ).hint(format!("You can drop constraint {constraint} on table {relation} instead.")));
     }
     catalog.require_no_view_dependents(&name.name)?;
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
@@ -678,6 +752,7 @@ pub(super) fn drop(
     proposed.relation_oids.remove(&name.name);
     proposed.relation_comments.remove(&identity.oid);
     proposed.relation_estimates.remove(&identity.oid);
+    proposed.index_nodes.remove(&identity.oid);
     proposed.description_catalog.take();
     proposed.validate()?;
     *catalog = proposed;
@@ -696,6 +771,15 @@ impl Table {
                     .find(|i| i.name == name)
                     .and_then(|i| i.order.as_deref())
             })
+    }
+    pub(super) fn exclusion_index(&self, name: &str) -> bool {
+        self.gist_indexes
+            .iter()
+            .any(|i| i.exclusion && i.name == name)
+            || self
+                .unique_indexes
+                .iter()
+                .any(|i| i.constraint == Some(table_key::Kind::Exclusion) && i.name == name)
     }
     pub(super) fn index_names(&self) -> impl Iterator<Item = &str> {
         self.primary_key
@@ -728,11 +812,15 @@ pub(super) struct Definition {
     pub(super) include: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) constraint: Option<table_key::Kind>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) invalid: bool,
     pub(super) nulls_not_distinct: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) predicate: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) c_collation: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) posix_collation: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pattern_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -831,12 +919,14 @@ impl Definition {
             && self.include.is_empty()
             && !self.nulls_not_distinct
             && self.c_collation.is_none()
+            && self.posix_collation.is_none()
             && self.pattern_keys.is_none()
             && self.constraint != Some(table_key::Kind::Exclusion)
     }
 
     pub(super) fn matches_key(&self, key: &[usize]) -> bool {
-        self.columns.len() == key.len()
+        !self.invalid
+            && self.columns.len() == key.len()
             && self.columns.iter().all(|k| key.contains(k))
             && self.predicate.is_none()
             && self.lower_keys.is_none()
@@ -859,6 +949,7 @@ impl Definition {
             + 64
             + [
                 self.c_collation.as_deref(),
+                self.posix_collation.as_deref(),
                 self.pattern_keys.as_deref(),
                 self.lower_keys.as_deref(),
                 self.upper_keys.as_deref(),
@@ -915,7 +1006,12 @@ impl Definition {
             primary_key::Keys::unique(self.columns.clone(), width + 1, self.nulls_not_distinct)?;
         // In the supported deterministic text ordering, pattern and
         // default operators use the same exact string equality.
-        for positions in [&self.c_collation, &self.pattern_keys]
+        if let (Some(c), Some(posix)) = (&self.c_collation, &self.posix_collation)
+            && c.iter().any(|key| posix.contains(key))
+        {
+            return Err(limit("duplicate key collation"));
+        }
+        for positions in [&self.c_collation, &self.posix_collation, &self.pattern_keys]
             .into_iter()
             .flatten()
         {
@@ -925,7 +1021,7 @@ impl Definition {
                     self.columns
                         .get(*p)
                         .and_then(|i| table.columns.get(*i))
-                        .is_none_or(|col| col.ty != Type::Text)
+                        .is_none_or(|col| !matches!(col.ty, Type::Text | Type::Varchar(_)))
                 })
             {
                 return Err(limit("invalid text key positions"));
@@ -991,8 +1087,12 @@ impl Definition {
         if self.matches_key(&self.columns)
             || ((self.lower_keys.is_some()
                 || self.upper_keys.is_some()
-                || self.concat_keys.is_some())
-                && self.numeric_keys.is_none()
+                || self.concat_keys.is_some()
+                || self.numeric_keys.is_some())
+                && self.numeric_keys.as_ref().is_none_or(|keys| {
+                    keys.iter()
+                        .all(|(_, key)| matches!(key, crate::sql::parser::NumericKey::Abs))
+                })
                 && self.date_keys.is_none()
                 && self.coalesce_keys.is_none()
                 && self.md5_keys.is_none())
@@ -1002,6 +1102,12 @@ impl Definition {
         }
         let predicate =
             index_predicate::Predicate::compile(self.predicate.as_deref(), &table.columns)?;
+        if self.invalid {
+            if self.constraint.is_some() {
+                return Err(limit("invalid unique index cannot back a constraint"));
+            }
+            return Ok((predicate, keys));
+        }
         for row in &table.rows {
             if row.len() != table.columns.len() {
                 return Err(limit("invalid stored row width"));
@@ -1198,7 +1304,9 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             constraint: None,
             name: "indexed_pair".into(),
             columns: vec![0, 1],
+            invalid: false,
             nulls_not_distinct: false,
+            posix_collation: None,
             c_collation: None,
             pattern_keys: None,
             order: None,
@@ -1289,7 +1397,9 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 constraint: None,
                 name,
                 columns: vec![0],
+                invalid: false,
                 nulls_not_distinct: false,
+                posix_collation: None,
                 c_collation: None,
                 pattern_keys: None,
                 order: None,

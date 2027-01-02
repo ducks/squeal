@@ -1,0 +1,15 @@
+what = "Run temporary DDL and FOR SELECT loops in volatile void PL/pgSQL functions."
+why = "Recreating a view should resolve its new source on each call."
+how = "Validate private table and view dependencies, execute DDL and iterate actual rows for RAISE NOTICE."
+backup = "Reject unrelated dynamic SQL and unsupported block shapes."
+[context]
+id = "854-ddl-loop"
+status = "complete"
+branch = "feat/ddl-loop-854"
+depends_on = ["853-temp-cascade"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/ddl_loop.py","make lint"]
+evidence = ["docs/DDL-LOOP.md"]

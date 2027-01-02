@@ -1,0 +1,15 @@
+what = "Expose primary key, unique and partial index dependencies and materialized view descriptions."
+why = "Concurrent rebuilds replace ordinary indexes but their ownership links must still refer to live constraints, relations and columns."
+how = "Derive object addresses from constraint OIDs and physical index columns, including predicate and expression references."
+backup = "Limit coverage to supported index methods and relation classes."
+[context]
+id = "864-index-depend"
+status = "complete"
+branch = "feat/index-depend-864"
+depends_on = ["858-partition-depend"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/index_depend.py","make lint"]
+evidence = ["docs/INDEX-DEPEND.md"]

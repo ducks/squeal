@@ -67,6 +67,7 @@ impl Namespaces {
         let mut grants = BTreeMap::from([
             ("public".into(), 1),
             ("pg_catalog".into(), 1),
+            ("pg_toast".into(), 0),
             ("information_schema".into(), 1),
         ]);
         for name in self.entries.keys() {
@@ -429,6 +430,43 @@ pub(super) struct ScopedTable {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn reindex_targets(&self, name: &str) -> Result<Vec<RelationName>> {
+        let oid = self
+            .namespaces
+            .oid(name)
+            .ok_or_else(|| limit("schema missing after reindex check"))?;
+        if matches!(oid, 11 | 99) || name == "information_schema" {
+            return Err(SqlError::new(
+                "0A000",
+                "reindex of a system schema is unsupported",
+            ));
+        }
+        Ok(self
+            .tables
+            .iter()
+            .filter(|(key, table)| {
+                scoped::unpack(key).map_or(2200, |(id, _)| id) == oid
+                    && table.index_names().next().is_some()
+            })
+            .map(|(key, _)| RelationName::new(Some("public".to_owned()), key.clone()))
+            .collect())
+    }
+
+    pub(in crate::sql) fn check_reindex_schema(&self, name: &str, actor: u32) -> Result<()> {
+        let id = self
+            .namespaces
+            .oid(name)
+            .ok_or_else(|| SqlError::new("3F000", format!("schema \"{name}\" does not exist")))?;
+        let acl = &self.namespaces.acls;
+        if actor != 10 && !acl.inherits(actor, acl.schema_owner(id)) {
+            return Err(SqlError::new(
+                "42501",
+                format!("must be owner of schema {name}"),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn schema_command(
         &mut self,
         cmd: crate::sql::parser::SchemaCommand,

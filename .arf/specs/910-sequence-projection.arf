@@ -1,0 +1,15 @@
+what = "Execute nextval in bounded ordered table projections."
+why = "Sequence effects belong to rows returned after sorting and LIMIT."
+how = "Resolve the sequence through ordinary session lookup, plan pure source columns, and advance state for each selected row."
+backup = "Reject unsupported aliases, volatile order and mixed target functions."
+[context]
+id = "910-sequence-projection"
+status = "complete"
+branch = "feat/sequence-projection-910"
+depends_on = ["909-explain-project-set"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/executor/execExprInterp.c"]
+acceptance = ["Check no-row, rollback, currval and restart behavior.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/sequence_projection.py","make lint"]
+evidence = ["docs/SEQUENCE-PROJECTION.md"]

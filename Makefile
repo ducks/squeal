@@ -77,6 +77,8 @@ test-brin:
 	cargo build --bin squeal
 	python3 tests/brin.py
 	python3 tests/brin_integer.py
+	python3 tests/composite_or.py
+	python3 tests/row_filter_membership.py
 	python3 tests/brin_maintenance.py
 	python3 tests/brin_reindex.py
 	python3 tests/reindex_btree.py
@@ -404,6 +406,30 @@ test-core-release:
 test-numeric-ranges:
 	cargo build --bin squeal
 	python3 tests/width_bucket.py
+	python3 tests/table_union.py
+	python3 tests/values_functions.py
+	python3 tests/partial_index_scan.py
+	python3 tests/name_index_guards.py
+	python3 tests/partial_index_only.py
+	python3 tests/partial_bitmap.py
+	python3 tests/lock_rows_plan.py
+	python3 tests/fetch_ties.py
+	python3 tests/fetch_view.py
+	python3 tests/correlated_page.py
+	python3 tests/indexed_ties.py
+	python3 tests/series_targets.py
+	python3 tests/ordered_project_set.py
+	python3 tests/explain_project_set.py
+	python3 tests/sequence_projection.py
+	python3 tests/explain_sequence_projection.py
+	python3 tests/explain_floating_casts.py
+	python3 tests/ordered_sum.py
+	python3 tests/explain_ordered_sum.py
+	python3 tests/btree_analyze.py
+	python3 tests/scan_filter_order.py
+	python3 tests/values_subqueries.py
+	python3 tests/row_membership.py
+	python3 tests/lateral_stars.py
 	python3 tests/lateral_values.py
 	python3 tests/numeric_infinity.py
 	python3 tests/numeric_input.py
@@ -462,15 +488,40 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/mixed_drop.py
+	python3 tests/temp_schema_reindex.py
+	python3 tests/reindex_messages.py
+	python3 tests/reindex_tree.py
+	python3 tests/index_depend.py
+	python3 tests/temp_reindex.py
+	python3 tests/temp_snapshot.py
+	python3 tests/temp_namespace.py
+	python3 tests/partition_depend.py
+	python3 tests/reindex_exclusion.py
+	python3 tests/reindex_storage.py
+	python3 tests/reindex_references.py
+	python3 tests/reindex_check.py
+	python3 tests/format_query.py
+	python3 tests/format_ctas.py
+	python3 tests/ddl_loop.py
+	python3 tests/temp_cascade.py
+	python3 tests/plan_mode.py
+	python3 tests/execute_plan.py
 	python3 tests/prepared_path.py
 	python3 tests/temp_replan.py
 	python3 tests/list_detach.py
 	python3 tests/scoped_columns.py
+	python3 tests/prepared_sequence.py
 	python3 tests/temp_sequence.py
+	python3 tests/local_sql.py
+	python3 tests/return_from.py
+	python3 tests/temp_view_inputs.py
 	python3 tests/text_spgist.py
 	python3 tests/tid_join.py
 	python3 tests/tid_probes.py
 	python3 tests/txid.py
+	python3 tests/discard_select.py
+	python3 tests/index_build_txid.py
 	python3 tests/varchar_domains.py
 	python3 tests/box_regression.py
 	python3 tests/catalog_sanity.py
@@ -486,7 +537,12 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/returning_loop.py
 	python3 tests/dynamic_select.py
 	python3 tests/conditional_drop.py
+	python3 tests/adopt_index.py
 	python3 tests/index_if_absent.py
+	python3 tests/invalid_unique.py
+	python3 tests/absolute_integer_index.py
+	python3 tests/constant_predicate.py
+	python3 tests/reindex_catalog.py
 	python3 tests/index_comments.py
 	python3 tests/name_predicates.py
 	python3 tests/drop_signatures.py
@@ -531,6 +587,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/unique_attach.py
 	python3 tests/integer_list.py
 	python3 tests/unique_partition.py
+	python3 tests/partition_leaf_scan.py
 	python3 tests/partition_conflict.py
 	python3 tests/insert_visibility.py
 	python3 tests/writable_insert.py
@@ -552,6 +609,8 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/unlogged_tables.py
 	python3 tests/create_cast.py
 	python3 tests/base_int_storage.py
+	python3 tests/base_dependencies.py
+	python3 tests/boolean_io.py
 	python3 tests/enum_lifecycle.py
 	python3 tests/schema_roles.py
 	python3 tests/schema_elements.py
@@ -594,6 +653,8 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/aborted_subtransactions.py
 	python3 tests/login_events.py
 	python3 tests/bitmap_ops.py
+	python3 tests/ordered_intersections.py
+	python3 tests/bitmap_array.py
 	python3 tests/security_labels.py
 	python3 tests/psql_crosstab.py
 	python3 tests/md5_function.py
@@ -665,6 +726,8 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/enum_add_value.py
 	python3 tests/correlated_scalars.py
 	python3 tests/scalar_order.py
+	python3 tests/numeric_or_filter.py
+	python3 tests/correlated_integer.py
 	python3 tests/correlated_where.py
 	python3 tests/correlated_exists.py
 	python3 tests/regtype_arrays.py
@@ -676,12 +739,14 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/row_comparisons.py
 	python3 tests/constraint_catalog.py
 	python3 tests/bpchar_like.py
+	python3 tests/text_pattern_comparison.py
 	python3 tests/btree_like.py
 	python3 tests/index_opclasses.py
 	python3 tests/index_expression_types.py
 	python3 tests/btree_dedup.py
 	python3 tests/concat_unique.py
 	python3 tests/unique_order.py
+	python3 tests/boolean_prefix.py
 	python3 tests/timetz.py
 	python3 tests/time_now.py
 	python3 tests/integer_gcd_lcm.py
@@ -819,6 +884,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/portal_startup.py
 	python3 tests/gist_include.py
 	python3 tests/drop_indexes.py
+	python3 tests/drop_temp_commit.py
 	python3 tests/gist_series.py
 	python3 tests/gist_distance_order.py
 	python3 tests/gist_regions.py

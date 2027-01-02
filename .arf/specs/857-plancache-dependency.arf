@@ -1,0 +1,15 @@
+what = "Audit plancache against its test_setup prerequisite."
+why = "The temporary CTAS statements need int8_tbl and a replacement view reads tenk1."
+how = "Run both unchanged scripts on fresh PostgreSQL and Squeal, then require test_setup for the plancache result."
+backup = "Keep the pass blocked whenever setup fails or an unchanged output differs."
+[context]
+id = "857-plancache-dependency"
+status = "complete"
+branch = "feat/plancache-dependency-857"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Verify unchanged test_setup and plancache in each engine.","Check dependency eligibility with missing setup."]
+validation = ["make lint","cargo test --bin squeal-regress"]
+evidence = ["docs/PLANCACHE-DEPENDENCY.md"]

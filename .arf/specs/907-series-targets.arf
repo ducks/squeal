@@ -1,0 +1,15 @@
+what = "Run multiple generate_series targets in lockstep."
+why = "A target-list series expands after filtering alongside other target functions."
+how = "Use the existing typed series binder and emit each expansion into the shared output with NULL padding."
+backup = "Retain explicit errors for unsupported combinations."
+[context]
+id = "907-series-targets"
+status = "complete"
+branch = "feat/series-targets-907"
+depends_on = ["906-indexed-ties"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/executor/nodeProjectSet.c"]
+acceptance = ["Compare unequal lengths, lateral references, nulls, mixed unnest and ordered output.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/series_targets.py","make lint"]
+evidence = ["docs/SERIES-TARGETS.md"]

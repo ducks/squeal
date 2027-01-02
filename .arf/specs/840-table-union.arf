@@ -1,0 +1,15 @@
+what = "Accept TABLE scans as right arms of UNION or EXCEPT."
+why = "TABLE has the same projection and inheritance semantics as SELECT star."
+how = "Reuse table_scan and all_columns with the existing set operation planner and pairwise type resolution."
+backup = "Preserve arm counts and reject incompatible row widths."
+[context]
+id = "840-table-union"
+status = "complete"
+branch = "feat/table-union-840"
+depends_on = ["828-conflict-heap-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/parser/gram.y"]
+acceptance = ["Compare TABLE, ONLY, inheritance, column widening and ordered set operations.","Rerun unchanged upstream select."]
+validation = ["python3 tests/table_union.py","make lint"]
+evidence = ["docs/TABLE-UNION.md"]

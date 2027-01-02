@@ -226,6 +226,9 @@ impl PreparedSelect<'_> {
             memberships: Some(&inputs),
             ..context
         };
+        if let Some(plan) = project_set::Ordered::build(self, context.scans) {
+            return plan.execute(self, parameters, context, visit);
+        }
         if let Some(join) = tid_join::Plan::build(self, context.scans.hashjoin) {
             return join.execute(self, parameters, context, visit);
         }
@@ -250,6 +253,7 @@ impl PreparedSelect<'_> {
             return Ok(());
         }
         let mut seen = 0u64;
+        let mut boundary: Option<Vec<Value>> = None;
         let mut bytes = relations.bytes();
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
@@ -280,10 +284,31 @@ impl PreparedSelect<'_> {
                 projected.push(value);
             }
             seen += 1;
+            // An index can satisfy ORDER BY without the materialized sort.
+            // Continue through the last peer group in that stream as well.
+            if self.with_ties && count.is_some_and(|n| seen >= offset.saturating_add(n)) {
+                let keys = self
+                    .order
+                    .iter()
+                    .map(|(key, _)| key.evaluate(row, &projected, parameters, context))
+                    .collect::<Result<Vec<_>>>()?;
+                if let Some(last) = &boundary {
+                    if last
+                        .iter()
+                        .zip(&keys)
+                        .any(|(a, b)| !crate::sql::order::compare(a, b).is_eq())
+                    {
+                        return Ok(false);
+                    }
+                } else {
+                    bytes = write::budget(bytes, keys.iter().map(Value::bytes).sum())?;
+                    boundary = Some(keys);
+                }
+            }
             if seen > offset && !visit(&projected)? {
                 return Ok(false);
             }
-            Ok(count.is_none_or(|count| seen < offset.saturating_add(count)))
+            Ok(self.with_ties || count.is_none_or(|count| seen < offset.saturating_add(count)))
         };
         if let Some(rows) = &restricted {
             for row in rows {

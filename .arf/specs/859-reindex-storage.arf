@@ -1,0 +1,15 @@
+what = "Track persistent index storage generations across rebuilds."
+why = "REINDEX must distinguish a new index generation from a changed relation OID and from a partitioned parent without storage."
+how = "Record an OID-sized storage identity for nonconcurrent index rebuilds and expose it in pg_class. Preserve and validate generation changes across snapshots."
+backup = "Storage identifiers refer to Squeal index generations. They are not PostgreSQL file paths."
+[context]
+id = "859-reindex-storage"
+status = "complete"
+branch = "feat/reindex-storage-859"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/reindex_storage.py","make lint"]
+evidence = ["docs/REINDEX-STORAGE.md"]

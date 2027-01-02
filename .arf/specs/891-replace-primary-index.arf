@@ -1,0 +1,15 @@
+what = "Replace a primary key with a unique index in one ALTER TABLE."
+why = "The original key must survive any failure in the replacement."
+how = "Stage constraint removal and index adoption in the same catalog candidate."
+backup = "Reject other multi-action ALTER TABLE forms."
+[context]
+id = "891-replace-primary-index"
+status = "complete"
+branch = "feat/replace-primary-index-891"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Replace a primary key with a unique index in one ALTER TABLE.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/adopt_index.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/REPLACE-PRIMARY-INDEX.md"]

@@ -318,13 +318,19 @@ fn pagination_preserves_schema_errors_and_resource_limits() {
     assert!(output.rows.is_empty());
     assert_eq!(output.columns[0].ty.oid(), 23);
     assert_eq!(output.tag, "SELECT 0");
+    let first = run(
+        "SELECT n FROM pages ORDER BY n FETCH FIRST 1 ROW ONLY",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(first.rows, vec![vec![Value::Integer(1)]]);
+    assert_eq!(first.tag, "SELECT 1");
     for (query, code) in [
         ("SELECT * FROM pages LIMIT -1", "2201W"),
         ("SELECT * FROM pages OFFSET -1", "2201X"),
         ("SELECT * FROM pages LIMIT true", "42804"),
         ("SELECT * FROM pages LIMIT n", "42P10"),
         ("SELECT * FROM pages LIMIT 1 LIMIT 2", "0A000"),
-        ("SELECT * FROM pages FETCH FIRST 1 ROW ONLY", "0A000"),
         ("SELECT * FROM pages LIMIT 1 WITH TIES", "0A000"),
         ("SELECT missing FROM pages LIMIT 0", "42703"),
     ] {

@@ -8,6 +8,7 @@ mod lock_timeout_tests;
 mod login;
 mod maintenance;
 mod restore_stats;
+mod sequence_projection;
 mod sql_prepare;
 mod temp_sequence;
 mod temporary;
@@ -157,6 +158,7 @@ impl Database {
     fn execute_working(
         &mut self,
         working: &mut Catalog,
+        temporary: Option<&Catalog>,
         statement: Statement,
         notices: &mut Vec<crate::sql::Notice>,
         context: super::EvaluationContext,
@@ -167,7 +169,7 @@ impl Database {
                 statement,
                 working,
                 context.search_path,
-                |step, staged| self.execute_working(staged, step, notices, context),
+                |step, staged| self.execute_working(staged, temporary, step, notices, context),
             );
         }
         let partition_index = matches!(&statement,Statement::CreateIndex(_,table,_,parser::IndexKind::Ordinary{only:false,..},..) if working.partitioned(&table.name));
@@ -271,7 +273,14 @@ impl Database {
         if reserve_ids {
             working.merge_relation_allocator(&self.catalog);
         }
-        let output = engine::execute_with_notices(statement, working, context, notices)?;
+        // Keep shared writes and ownership checks on the staged catalog.
+        // Only the SELECT source sees the additional session catalog rows.
+        let source = if matches!(statement, Statement::CreateAs(..)) {
+            temporary.map(|local| working.with_temporary_classes(local))
+        } else {
+            None
+        };
+        let output = engine::execute_using(statement, working, context, notices, source.as_ref())?;
         if let Some(oid) = existing_enum {
             working.mark_enum_additions(oid, &self.catalog);
         }
@@ -715,6 +724,10 @@ impl Session {
             context.isolation = tx.isolation;
         }
         context.backend_pid = self.endpoint.id;
+        context.temp_namespace = self
+            .local_catalog()
+            .and_then(Catalog::temp_namespace)
+            .unwrap_or_default();
         context.statement_deadline = self.statement_deadline;
         context.statement_timestamp = self.message_time.map(super::clock::MessageTime::micros);
         context.transaction_timestamp = match &self.ownership {
@@ -1212,12 +1225,51 @@ impl Session {
 
     async fn execute_table_call(
         &mut self,
-        call: TableCall,
+        mut call: TableCall,
         idle: bool,
         failure: &mut Option<SqlError>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         for command in call.commands {
-            if let Err(error) = Box::pin(self.execute_statement(command)).await {
+            let is_return = matches!(command, Statement::Select(_));
+            let result = Box::pin(self.execute_statement(command)).await;
+            if let Ok((out, _)) = &result
+                && is_return
+            {
+                let [column] = out.columns.as_slice() else {
+                    return Err(SqlError::new("42601", "expected one RETURN column"));
+                };
+                if let Some(format) = &call.notice_loop {
+                    if column.ty != super::Type::Int4 {
+                        return Err(SqlError::new("42804", "expected integer loop input"));
+                    }
+                    if self.settings.allows_notice() {
+                        for row in &out.rows {
+                            self.command_context().check_timeout()?;
+                            let value = match row.first() {
+                                Some(super::Value::Integer(n)) => n.to_string(),
+                                _ => "<NULL>".to_owned(),
+                            };
+                            self.notices
+                                .push(SqlError::new("00000", format.replacen('%', &value, 1)));
+                        }
+                    }
+                    continue;
+                }
+                let value = out
+                    .rows
+                    .first()
+                    .and_then(|r| r.first())
+                    .cloned()
+                    .unwrap_or(super::Value::Null);
+                call.value = super::types::cast_context(
+                    value,
+                    column.ty,
+                    call.ty,
+                    false,
+                    self.command_context(),
+                )?;
+            }
+            if let Err(error) = result {
                 *failure = Some(match &call.ddl {
                     Some(block) => block.with_context(error),
                     None => error,
@@ -1678,6 +1730,9 @@ impl Session {
         let Statement::ConditionalDrop(target, tag) = statement else {
             return self.execute_command(statement, failure).await;
         };
+        if self.mixed_drop(&target) {
+            return Err(temporary::unsupported());
+        }
         let signature = parser::missing_signature(&target);
         match self.execute_command(*target, failure).await {
             Err(e) if parser::missing_target(tag, e.code) => {
@@ -1787,6 +1842,12 @@ impl Session {
         let in_block = self.simple_batch
             || matches!(self.ownership, Ownership::Explicit(_))
             || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
+        if in_block
+            && matches!(&statement,Statement::HashMaintenance(name,None)|Statement::ReindexTable(name,false,_) if !self.is_temporary(name))
+        {
+            self.prepare_extended(|c| c.check_partition_reindex_block(&statement))
+                .await?;
+        }
         if let Statement::LockTable(name, mode, only) = &statement {
             if !in_block {
                 return Err(SqlError::new(
@@ -1814,8 +1875,10 @@ impl Session {
             statement,
             Statement::Vacuum(..)
                 | Statement::Rewrite(_, None)
-                | Statement::ReindexTable(_, true)
+                | Statement::ReindexScope(..)
+                | Statement::ReindexTable(_, true, _)
                 | Statement::ReindexIndex(_)
+                | Statement::DropIndex(_, true)
                 | Statement::CreateIndex(_, _, _, _, true, _)
         ) {
             return self
@@ -1951,6 +2014,22 @@ impl Session {
             }
             return Ok((Output::command(tag), None));
         }
+        if self.mixed_drop(&statement) {
+            let Statement::Drop(names, false) = statement else {
+                return Err(temporary::unsupported());
+            };
+            let (local, public) = names.into_iter().partition(|n| self.is_temporary(n));
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            // One implicit transaction spans both catalogs. Each group still
+            // checks dependencies against all other targets in its namespace.
+            Box::pin(self.execute_statement(Statement::Drop(local, false))).await?;
+            let result = Box::pin(self.execute_statement(Statement::Drop(public, false))).await?;
+            if idle {
+                self.sync().await?;
+            }
+            return Ok(result);
+        }
         if matches!(statement, Statement::Analyze(None)) && self.has_temporary_tables() {
             self.execute_temporary(Statement::Analyze(None)).await?;
         }
@@ -1971,6 +2050,17 @@ impl Session {
                 .execute_temporary(statement)
                 .await
                 .map(|out| (out, None));
+        }
+        if let Statement::Drop(names, _) = &statement
+            && let Some(local) = self.local_catalog()
+        {
+            match &self.ownership {
+                Ownership::Idle => local.guard_view_inputs(&self.lock().await?.catalog, names)?,
+                Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                    local.guard_view_inputs(&tx.working, names)?
+                }
+                Ownership::FailedExplicit => return Err(Self::aborted()),
+            }
         }
         if let Statement::Mutation(_, _, _, scope, _) = &mut statement {
             if let Some(current) = &mut scope.current {
@@ -2107,7 +2197,15 @@ impl Session {
             }
             return Ok((output, None));
         }
+        if let Statement::Explain(select, true, parser::ExplainMode::Plan) = &statement
+            && let Some(projection) = sequence_projection::Projection::bind(select)
+        {
+            return Box::pin(self.project_sequence(projection, true, failure)).await;
+        }
         if let Statement::Select(select) = &statement {
+            if let Some(projection) = sequence_projection::Projection::bind(select) {
+                return Box::pin(self.project_sequence(projection, false, failure)).await;
+            }
             if let Some(out) = Box::pin(self.lateral_stats(select, failure)).await? {
                 return Ok((out, None));
             }
@@ -2309,6 +2407,7 @@ impl Session {
                 | Statement::GinOptions(..)
                 | Statement::HashMaintenance(..)
                 | Statement::Rewrite(..)
+                | Statement::ReindexScope(..)
                 | Statement::ReindexTable(..)
                 | Statement::ReindexIndex(_)
                 | Statement::Analyze(_)
@@ -2482,6 +2581,7 @@ impl Session {
                 )?;
                 let result = tx.committed.execute_working(
                     &mut tx.working,
+                    tx.temporary.as_deref(),
                     statement,
                     &mut notices,
                     super::EvaluationContext {
@@ -2549,6 +2649,7 @@ impl Session {
                     let mut identity = super::txid::Transaction::for_session(&self.random);
                     let output = catalog.execute_working(
                         &mut working,
+                        self.temporary.as_deref(),
                         statement,
                         &mut notices,
                         super::EvaluationContext {
@@ -2583,6 +2684,7 @@ impl Session {
 }
 
 struct TableCall {
+    notice_loop: Option<String>,
     commands: Vec<Statement>,
     label: String,
     ty: super::Type,
@@ -2632,7 +2734,9 @@ fn table_call(
             .sql
             .as_ref()
             .is_some_and(|sig| sig.args.len() == args.len())
-            && routine.ddl_block()?.is_some()
+            && (routine.ddl_block()?.is_some()
+                || parser::local_sql::compile(routine)?.is_some()
+                || parser::local_sql::Formatted::parse(routine)?.is_some())
         {
             has_ddl = true;
             break;
@@ -2650,6 +2754,50 @@ fn table_call(
             return Ok(None);
         };
         let definition = &registry.definitions[&call.oid];
+        if let Some(format) = parser::local_sql::Formatted::parse(definition)? {
+            let mut inputs = Vec::new();
+            for value in values {
+                if !super::routines::scalar(&value) {
+                    return Err(SqlError::new("0A000", "unsupported dynamic SQL argument"));
+                }
+                inputs.push(bind::evaluate(&value, &[], &[], context)?);
+            }
+            let statement = format.render(&inputs, context)?;
+            if !matches!(statement, Statement::CreateAs(..)) {
+                return Err(SqlError::new("0A000", "expected dynamic CREATE TABLE AS"));
+            }
+            return Ok(Some(TableCall {
+                commands: vec![statement],
+                label: alias.clone().unwrap_or(bound.label),
+                ty: super::Type::Void,
+                value: super::Value::Text(String::new()),
+                ddl: None,
+                notice_loop: None,
+            }));
+        }
+        if let Some(block) = parser::local_sql::compile(definition)? {
+            let mut inputs = Vec::new();
+            for value in values {
+                if !super::routines::scalar(&value) {
+                    return Err(SqlError::new("0A000", "unsupported local SQL argument"));
+                }
+                inputs.push((bind::evaluate(&value, &[], &[], context)?, value.ty));
+            }
+            let sig = definition.sql.as_ref().unwrap();
+            let commands = if sig.strict && inputs.iter().any(|(v, _)| *v == super::Value::Null) {
+                vec![]
+            } else {
+                block.instantiate(&inputs)?
+            };
+            return Ok(Some(TableCall {
+                notice_loop: None,
+                commands,
+                label: alias.clone().unwrap_or(bound.label),
+                ty: sig.result,
+                value: super::Value::Null,
+                ddl: None,
+            }));
+        }
         let Some(block) = definition.ddl_block()? else {
             return Ok(None);
         };
@@ -2669,6 +2817,7 @@ fn table_call(
             )
         };
         return Ok(Some(TableCall {
+            notice_loop: None,
             commands,
             label: alias.clone().unwrap_or(bound.label),
             ty: super::Type::Bool,
@@ -2683,8 +2832,35 @@ fn table_call(
         return Ok(None);
     };
     let routine = &registry.definitions[&oid];
+    if let Some(block) = parser::local_sql::notice_loop(routine)? {
+        if catalog.contains_table(&block.table) {
+            return Err(SqlError::new(
+                "0A000",
+                "persistent table conflicts with local SQL block",
+            ));
+        }
+        return Ok(Some(TableCall {
+            commands: block.commands,
+            label: alias.clone().unwrap_or_else(|| name.clone()),
+            ty: super::Type::Void,
+            value: super::Value::Text(String::new()),
+            ddl: None,
+            notice_loop: Some(block.format),
+        }));
+    }
+    if let Some((query, ty)) = routine.return_from()? {
+        return Ok(Some(TableCall {
+            notice_loop: None,
+            commands: vec![Statement::Select(query)],
+            label: alias.clone().unwrap_or_else(|| name.clone()),
+            ty,
+            value: super::Value::Null,
+            ddl: None,
+        }));
+    }
     let commands = routine.table_commands(Some(catalog.enum_types()), context.search_path)?;
     Ok(commands.map(|commands| TableCall {
+        notice_loop: None,
         commands,
         label: alias.clone().unwrap_or_else(|| name.clone()),
         ty: super::Type::Void,

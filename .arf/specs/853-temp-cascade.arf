@@ -1,0 +1,15 @@
+what = "Cascade temporary table drops through dependent views."
+why = "Procedural DDL can rebuild a temporary table and views within one session."
+how = "Follow view dependency identities on a staged private catalog and emit cascade notices only for successful drops."
+backup = "Keep ordinary DROP RESTRICT checks and reject cross-catalog cascades."
+[context]
+id = "853-temp-cascade"
+status = "complete"
+branch = "feat/temp-cascade-853"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/temp_cascade.py","make lint"]
+evidence = ["docs/TEMP-CASCADE.md"]

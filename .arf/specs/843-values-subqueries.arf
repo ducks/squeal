@@ -1,0 +1,15 @@
+what = "Bind scalar subqueries in non-lateral VALUES rows."
+why = "A nested VALUES arm must own its scalar subquery slots even inside another SELECT."
+how = "Capture each row scope independently and defer scalar subquery typing to query preparation."
+backup = "Retain bounded subquery nesting and reject unsupported lateral correlations."
+[context]
+id = "843-values-subqueries"
+status = "complete"
+branch = "feat/values-subqueries-843"
+depends_on = ["842-row-membership"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/parser/analyze.c"]
+acceptance = ["Compare nested scalar VALUES, ordering, empty results, independent arms and cardinality failures.","Rerun unchanged upstream select."]
+validation = ["python3 tests/values_subqueries.py","make lint"]
+evidence = ["docs/VALUES-SUBQUERIES.md"]

@@ -1,0 +1,15 @@
+what = "Bind scalar PL/pgSQL RETURN expressions over a FROM source."
+why = "A function must see changes to a view definition on subsequent calls."
+how = "Parse the SELECT fragment, invoke it against the calling session and cast the first row to the declared scalar result."
+backup = "Restrict to directly invoked volatile parameterless scalar PL/pgSQL functions."
+[context]
+id = "850-return-from"
+status = "complete"
+branch = "feat/return-from-850"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/return_from.py","make lint"]
+evidence = ["docs/RETURN-FROM.md"]

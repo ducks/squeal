@@ -1,0 +1,15 @@
+what = "Diagnose unsupported index-backed constraints with PostgreSQL error positions and SQLSTATEs."
+why = "A partitioned target, incompatible null semantics or non-default key order can prevent adoption."
+how = "Capture the constraint keyword position and validate each unsupported property before changing index identity."
+backup = "Leave failed adoption atomic and retain existing unsupported behavior for other combinations."
+[context]
+id = "888-index-adoption-errors"
+status = "complete"
+branch = "feat/index-adoption-errors-888"
+depends_on = ["821-unique-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/backend/catalog/index.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare messages, positions and details against PostgreSQL.","Check partitioned tables and descending and NULLS NOT DISTINCT keys."]
+validation = ["python3 tests/unique_order.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INDEX-ADOPTION-ERRORS.md"]

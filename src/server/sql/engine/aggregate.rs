@@ -43,6 +43,14 @@ impl Plan {
             .chain(self.filter.iter_mut())
     }
 
+    pub(super) fn integer_sum(&self) -> Option<usize> {
+        let Kind::Column(col) = self.argument.as_ref()?.kind else {
+            return None;
+        };
+        (matches!(self.operation, Operation::Sum(Type::Int8)) && self.filter.is_none())
+            .then_some(col)
+    }
+
     pub(super) fn decimal(&self) -> bool {
         matches!(
             self.operation,

@@ -18,6 +18,10 @@ impl Predicate {
             .is_none_or(|stored| inference.is_some_and(|filter| implies(filter, stored)))
     }
 
+    pub(super) fn guarantees(&self, term: &Bound) -> bool {
+        self.0.as_ref().is_some_and(|stored| implies(stored, term))
+    }
+
     pub(super) fn matches(&self, row: &[Value]) -> Result<bool> {
         let Some(predicate) = &self.0 else {
             return Ok(true);
@@ -42,15 +46,41 @@ fn implies(filter: &Bound, stored: &Bound) -> bool {
     {
         return implies(a, stored) || implies(b, stored);
     }
+    if let bind::Kind::Binary(op, a, b) = &filter.kind
+        && op == "or"
+    {
+        return implies(a, stored) && implies(b, stored);
+    }
+    if let bind::Kind::Binary(op, a, b) = &stored.kind
+        && op == "or"
+    {
+        return implies(filter, a) || implies(filter, b);
+    }
+    if let (Some((left, op, n)), Some((right, required, k))) =
+        (name_comparison(filter), name_comparison(stored))
+    {
+        return left == right && stronger(op, required, n, k);
+    }
     let Some((left, op, n)) = integer_comparison(filter) else {
         return false;
     };
     let Some((right, required, k)) = integer_comparison(stored) else {
         return false;
     };
-    if left != right {
-        return false;
-    }
+    left == right && stronger(op, required, n, k)
+}
+
+fn name_comparison(expr: &Bound) -> Option<(&Bound, &str, &str)> {
+    let bind::Kind::Binary(op, left, right) = &expr.kind else {
+        return None;
+    };
+    let bind::Kind::Literal(Value::Text(s)) = &right.kind else {
+        return None;
+    };
+    (left.ty == Type::Name && right.ty == Type::Name).then_some((left, op, s))
+}
+
+fn stronger<T: Ord>(op: &str, required: &str, n: T, k: T) -> bool {
     match (op, required) {
         (">", ">") | (">" | ">=" | "=", ">=") => n >= k,
         (">=" | "=", ">") => n > k,
@@ -84,11 +114,46 @@ fn integer_comparison(expr: &Bound) -> Option<(&Bound, &str, i64)> {
     Some((left, op, n))
 }
 
+pub(super) fn check_system_key(
+    kind: &parser::IndexKind,
+    position: usize,
+    name: &str,
+) -> Result<()> {
+    // Default operator class lookup precedes rejection of system keys.
+    if let parser::IndexKind::Ordinary { classes, order, .. }
+    | parser::IndexKind::Unique { classes, order, .. } = kind
+        && position < order.len()
+        && !classes.iter().any(|c| c.position == position)
+        && matches!(name, "xmin" | "xmax" | "cmin" | "cmax")
+    {
+        let ty = if name.starts_with('x') { "xid" } else { "cid" };
+        return Err(SqlError::new("42704", format!(r#"data type {ty} has no default operator class for access method "btree""#))
+            .hint("You must specify an operator class for the index or define a default operator class for the data type."));
+    }
+    check_column(name)
+}
+
+fn check_column(name: &str) -> Result<()> {
+    if inheritance::system_column(name) {
+        return Err(SqlError::new(
+            "0A000",
+            "index creation on system columns is not supported",
+        ));
+    }
+    Ok(())
+}
+
 fn compile(sql: &str, columns: &[Column], context: BindingContext, key: bool) -> Result<Bound> {
     if sql.is_empty() || sql.len() > 8192 || sql.contains('\0') {
         return Err(limit("invalid or oversized index expression"));
     }
-    let expr = parser::stored_expression(sql)?;
+    let mut expr = parser::stored_expression(sql)?;
+    view_query::expressions(&mut expr, &mut |part| {
+        if let ExprKind::Column(_, name) = &part.kind {
+            check_column(name)?;
+        }
+        Ok(())
+    })?;
     if key {
         match &expr.kind {
             ExprKind::Row(_) => {

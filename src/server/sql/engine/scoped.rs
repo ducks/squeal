@@ -351,6 +351,8 @@ impl Scope<'_> {
                     self.select(query)?;
                 }
             }
+            Statement::ReindexTable(n, _, _) | Statement::ReindexIndex(n)
+                if n.schema.as_deref() == Some("pg_toast") => {}
             Statement::Mutation(n, ..)
             | Statement::DropView(n, ..)
             | Statement::ChangeColumn(n, ..)
@@ -367,7 +369,7 @@ impl Scope<'_> {
             | Statement::CommentIndex(n, _) => {
                 self.relation(n, false)?;
             }
-            Statement::DropIndex(names) => {
+            Statement::DropIndex(names, _) => {
                 for n in names {
                     self.relation(n, false)?;
                 }

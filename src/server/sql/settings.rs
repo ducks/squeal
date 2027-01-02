@@ -115,6 +115,7 @@ pub struct Settings {
     scram_iterations: String,
     md5_password_warnings: bool,
     client_encoding: &'static str,
+    pub(super) plan_cache_mode: &'static str,
     client_min_messages: String,
     lc_numeric: &'static str,
     pub(super) standard_conforming_strings: String,
@@ -149,6 +150,7 @@ impl Default for Settings {
             scram_iterations: "4096".into(),
             md5_password_warnings: true,
             client_encoding: "UTF8",
+            plan_cache_mode: "auto",
             client_min_messages: "notice".into(),
             lc_numeric: "C",
             extra_float_digits: "1".into(),
@@ -219,6 +221,7 @@ impl Settings {
         super::types::EvaluationContext {
             isolation: Default::default(),
             backend_pid: 0,
+            temp_namespace: 0,
             resolver: None,
             role_oid: self
                 .role
@@ -287,6 +290,7 @@ impl Settings {
             "default_tablespace" => Ok("default_tablespace"),
             "default_toast_compression" => Ok("default_toast_compression"),
             "default_table_access_method" => Ok("default_table_access_method"),
+            "plan_cache_mode" => Ok("plan_cache_mode"),
             "client_min_messages" => Ok("client_min_messages"),
             "lc_numeric" => Ok("lc_numeric"),
             "client_encoding" => Ok("client_encoding"),
@@ -339,6 +343,7 @@ impl Settings {
             "default_tablespace" => &self.default_tablespace,
             "default_toast_compression" => "pglz",
             "default_table_access_method" => "heap",
+            "plan_cache_mode" => self.plan_cache_mode,
             "client_min_messages" => &self.client_min_messages,
             "lc_numeric" => self.lc_numeric,
             "client_encoding" => self.client_encoding,
@@ -750,6 +755,18 @@ impl Settings {
                     "POSIX" => "POSIX",
                     _ => return Err(invalid()),
                 };
+            }
+            "plan_cache_mode" => {
+                self.plan_cache_mode = match lower.as_str() {
+                    "auto" => "auto",
+                    "force_custom_plan" => "force_custom_plan",
+                    "force_generic_plan" => "force_generic_plan",
+                    _ => {
+                        return Err(invalid().hint(
+                            "Available values: auto, force_generic_plan, force_custom_plan.",
+                        ));
+                    }
+                }
             }
             "client_min_messages" => {
                 if ![

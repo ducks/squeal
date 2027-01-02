@@ -1,0 +1,15 @@
+what = "Rebuild physical indexes below partitioned table and index targets."
+why = "Storage-less partitioned parents preserve their identifiers while ordinary descendants receive new storage."
+how = "Walk attached children breadth first and reuse the maintenance implementation for each physical target. Stage changes in one catalog transaction."
+backup = "Reject unsupported leaf access methods and preserve diagnostics for invalid indexes."
+[context]
+id = "861-reindex-tree"
+status = "complete"
+branch = "feat/reindex-tree-861"
+depends_on = ["859-reindex-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/reindex_tree.py","make lint"]
+evidence = ["docs/REINDEX-TREE.md"]

@@ -1,0 +1,15 @@
+what = "Resolve internal boolin and boolout for shell types with implicit variable length."
+why = "The upstream dependency test creates both routines before completing its type."
+how = "Distinguish variable-length boolean I/O from text and check both routine signatures."
+backup = "Reject column storage of variable-length boolean definitions."
+[context]
+id = "933-boolean-io"
+status = "complete"
+branch = "feat/boolean-io-933"
+depends_on = ["931-text-base"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Verify implicit length, dependency restrictions and cascade cleanup against PostgreSQL."]
+validation = ["python3 tests/boolean_io.py","make lint"]
+evidence = ["docs/BOOLEAN-IO.md"]

@@ -979,8 +979,19 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                         !table.deferrable(index)
                             && (!primary || !primary_key.is_some_and(|key| key.deferred)),
                     ),
-                    Value::Bool(catalog.partition_index_valid(name, index)),
-                    Value::Bool(true),
+                    Value::Bool(
+                        catalog.partition_index_valid(name, index)
+                            && !table
+                                .unique_indexes
+                                .iter()
+                                .any(|i| i.name == index && i.invalid),
+                    ),
+                    Value::Bool(
+                        !table
+                            .unique_indexes
+                            .iter()
+                            .any(|i| i.name == index && i.invalid),
+                    ),
                     Value::Bool(true),
                     Value::Bool(
                         table

@@ -6,9 +6,11 @@ use crate::sql::parser::TableFunction;
 pub(super) struct Plan {
     function: TableFunction,
     dynamic: Option<Box<crate::sql::parser::function::Dynamic>>,
+    values: Option<(Vec<Bound>, bool)>,
     pub(super) args: Vec<Bound>,
     pub(super) input_filter: Option<Bound>,
     width: usize,
+    pub(super) target_widths: Vec<usize>,
     setof: bool,
     pub(super) lateral: bool,
 }
@@ -42,6 +44,126 @@ pub(super) fn scalar_sources<'a>(
     result
 }
 
+fn integer_function<'a>(
+    name: &str,
+    context: BindingContext<'a>,
+) -> Option<&'a crate::sql::routines::Definition> {
+    if !context.search_path.public_visible(None) {
+        return None;
+    }
+    let registry = context.routines?;
+    let oid = registry.resolve_signature("public", name, &[Type::Int4])?;
+    let def = &registry.definitions[&oid];
+    if !def.sql.as_ref()?.integer_values() || registry.named("public", name).count() != 1 {
+        return None;
+    }
+    Some(def)
+}
+
+pub(super) fn expand_integer_target(query: &mut Select, context: BindingContext) {
+    use crate::sql::parser::ExprKind;
+    let [Item::Expr(expr, _)] = query.items.as_mut_slice() else {
+        return;
+    };
+    let ExprKind::Call(name, args) = &mut expr.kind else {
+        return;
+    };
+    if !query.sources.is_empty()
+        || query.filter.is_some()
+        || args.len() != 1
+        || integer_function(name, context).is_none()
+    {
+        return;
+    }
+    // The source owns the call and evaluates its argument once. Projection,
+    // ORDER BY and LIMIT then operate on the emitted rows.
+    query.sources.push(Source::TableFunction(
+        TableFunction::Routine(name.clone()),
+        std::mem::take(args),
+        name.clone(),
+        vec![],
+    ));
+    expr.kind = ExprKind::Column(Some(name.clone()), name.clone());
+}
+
+pub(super) fn formatted<'a>(
+    format: &crate::sql::parser::local_sql::Formatted,
+    sig: &crate::sql::routines::Signature,
+    args: Vec<Expr>,
+    (alias, labels): (String, Vec<String>),
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    context: BindingContext,
+) -> Result<SourcePlan<'a>> {
+    // Binding a derived source requires the relation names at plan time.
+    // Never recursively expand dynamically generated function calls.
+    fn relation(source: &Source) -> bool {
+        match source {
+            Source::Table(..) | Source::Only(..) => true,
+            Source::Join(left, right, ..) | Source::Using(left, right, ..) => {
+                relation(left) && relation(right)
+            }
+            _ => false,
+        }
+    }
+    let unsupported = || SqlError::new("0A000", "unsupported formatted RETURN QUERY");
+    let inputs = args
+        .into_iter()
+        .map(|a| match a.kind {
+            crate::sql::parser::ExprKind::Literal(
+                v @ Value::Text(_),
+                Type::Text | Type::Unknown,
+            ) => Ok(v),
+            _ => Err(unsupported()),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let evaluation = EvaluationContext {
+        enums: Some(catalog.enum_types()),
+        search_path: context.search_path,
+        ..Default::default()
+    };
+    let Statement::Select(query) = format.render(&inputs, evaluation)? else {
+        return Err(unsupported());
+    };
+    if query.sources.is_empty()
+        || !query.sources.iter().all(relation)
+        || !query.unions.is_empty()
+        || !query.memberships.is_empty()
+    {
+        return Err(unsupported());
+    }
+    if labels.len() > sig.outputs.len() {
+        return Err(SqlError::new("42P10", "too many column aliases"));
+    }
+    let names = sig
+        .outputs
+        .iter()
+        .enumerate()
+        .map(|(i, o)| labels.get(i).unwrap_or(&o.name).clone())
+        .collect();
+    let plan = bind_derived(
+        query,
+        Some(alias),
+        crate::sql::parser::DerivedMode::Table,
+        names,
+        catalog,
+        qualifiers,
+        context,
+    )?;
+    if plan
+        .columns
+        .iter()
+        .map(|c| c.ty)
+        .ne(sig.outputs.iter().map(|o| o.ty))
+    {
+        return Err(SqlError::new(
+            "42804",
+            "structure of query does not match function result type",
+        ));
+    }
+    Ok(plan)
+}
+
 pub(super) fn plan<'a>(
     function: TableFunction,
     args: Vec<Expr>,
@@ -60,6 +182,7 @@ pub(super) fn plan<'a>(
     };
     let mut setof = false;
     let mut dynamic = None;
+    let mut values = None;
     let (mut columns, args) = match (&function, args.as_slice()) {
         (TableFunction::CatalogForeignKeys, []) => {
             let names = Type::Array(crate::sql::array::Element::Text);
@@ -74,6 +197,24 @@ pub(super) fn plan<'a>(
                 ],
                 vec![],
             )
+        }
+        (TableFunction::Routine(name), [expr])
+            if let Some(def) = integer_function(name, context) =>
+        {
+            let arg = bind::bind_with_context(expr, preceding, context)?;
+            if !matches!(arg.ty, Type::Int4 | Type::Int2 | Type::Unknown) {
+                return Err(SqlError::new(
+                    "42883",
+                    "integer function requires an integer argument",
+                ));
+            }
+            let arg = bind::coerce_with_context(arg, Type::Int4, context)?;
+            values = Some((
+                crate::sql::parser::function::integer_values(&def.body)?,
+                def.sql.as_ref().unwrap().strict,
+            ));
+            setof = true;
+            (vec![column(&alias, Type::Int4)], vec![arg])
         }
         (TableFunction::Routine(name), [expr])
             if context.search_path.public_visible(None)
@@ -175,7 +316,9 @@ pub(super) fn plan<'a>(
         kind: SourceKind::TableFunction(Plan {
             function,
             dynamic,
+            values,
             input_filter: None,
+            target_widths: Vec::new(),
             width,
             setof,
             args,
@@ -204,21 +347,37 @@ pub(super) fn element(ty: Type) -> Result<Type> {
 
 // Target-list functions run together after WHERE. Their output slots are
 // private to the projection, so they cannot leak into star expansion.
-pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Result<SourcePlan<'a>> {
+pub(super) fn targets<'a>(
+    targets: Vec<Vec<Bound>>,
+    input_filter: Option<Bound>,
+) -> Result<SourcePlan<'a>> {
     let mut columns = Vec::new();
-    for arg in &args {
+    let mut args = Vec::new();
+    let mut target_widths = Vec::new();
+    for target in targets {
+        // A single argument is an unnest input. Typed series always
+        // have two to four arguments, with the result type of the first.
+        let (name, ty) = if let [arg] = target.as_slice() {
+            ("unnest", element(arg.ty)?)
+        } else {
+            ("generate_series", target[0].ty)
+        };
         columns.push(Column {
             qualifier: None,
-            name: "unnest".into(),
-            ty: element(arg.ty)?,
+            name: name.into(),
+            ty,
         });
+        target_widths.push(target.len());
+        args.extend(target);
     }
     Ok(SourcePlan {
         columns,
         kind: SourceKind::TableFunction(Plan {
             function: TableFunction::Unnest,
             dynamic: None,
-            width: args.len(),
+            values: None,
+            width: target_widths.len(),
+            target_widths,
             args,
             lateral: true,
             setof: false,
@@ -227,8 +386,9 @@ pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Resu
     })
 }
 
-fn expand_arrays(
+fn expand_targets(
     args: &[Bound],
+    widths: &[usize],
     ordinality: bool,
     input: &[Value],
     parameters: &[Value],
@@ -236,45 +396,63 @@ fn expand_arrays(
 ) -> Result<Vec<Vec<Value>>> {
     let mut rows: Vec<Vec<Value>> = Vec::new();
     let mut bytes = 0;
-    for (i, arg) in args.iter().enumerate() {
-        let values = match bind::evaluate(arg, input, parameters, context)? {
-            Value::Null => Vec::new(),
-            Value::Array(array) => array.values,
-            Value::TsVector(v) => crate::sql::tsvector::edit::rows(v)
-                .into_iter()
-                .map(|row| {
-                    crate::sql::record::build(
-                        [
-                            Type::Text,
-                            Type::Array(crate::sql::array::Element::Int2),
-                            Type::Array(crate::sql::array::Element::Text),
-                        ]
-                        .into_iter()
-                        .zip(row)
-                        .map(Ok),
-                        context,
-                    )
-                })
-                .collect::<Result<_>>()?,
-            Value::Scalar(kind, text)
-                if crate::sql::discovery::vector_element(Type::Scalar(kind)).is_some() =>
-            {
-                crate::sql::discovery::vector_values(&text)?
+    let width = if widths.is_empty() {
+        args.len()
+    } else {
+        widths.len()
+    };
+    let mut start = 0;
+    for i in 0..width {
+        let size = widths.get(i).copied().unwrap_or(1);
+        let target = &args[start..start + size];
+        start += size;
+        let values = if let [arg] = target {
+            match bind::evaluate(arg, input, parameters, context)? {
+                Value::Null => Vec::new(),
+                Value::Array(array) => array.values,
+                Value::TsVector(v) => crate::sql::tsvector::edit::rows(v)
+                    .into_iter()
+                    .map(|row| {
+                        crate::sql::record::build(
+                            [
+                                Type::Text,
+                                Type::Array(crate::sql::array::Element::Int2),
+                                Type::Array(crate::sql::array::Element::Text),
+                            ]
+                            .into_iter()
+                            .zip(row)
+                            .map(Ok),
+                            context,
+                        )
+                    })
+                    .collect::<Result<_>>()?,
+                Value::Scalar(kind, text)
+                    if crate::sql::discovery::vector_element(Type::Scalar(kind)).is_some() =>
+                {
+                    crate::sql::discovery::vector_values(&text)?
+                }
+                value @ (Value::MultiRange(_) | Value::Int4MultiRange(_)) => {
+                    crate::sql::ranges::multirange::components(value)?
+                }
+                _ => return Err(SqlError::new("XX000", "invalid unnest input")),
             }
-            value @ (Value::MultiRange(_) | Value::Int4MultiRange(_)) => {
-                crate::sql::ranges::multirange::components(value)?
-            }
-            _ => return Err(SqlError::new("XX000", "invalid unnest input")),
+        } else {
+            let mut values = Vec::new();
+            series::visit(target, input, parameters, context, MAX_ROWS, |value| {
+                values.push(value);
+                Ok(())
+            })?;
+            values
         };
         if values.len() > MAX_ROWS {
             return Err(limit("unnest row limit exceeded"));
         }
         while rows.len() < values.len() {
-            let width = args.len() + usize::from(ordinality);
-            bytes = write::budget(bytes, width * std::mem::size_of::<Value>())?;
-            let mut row = vec![Value::Null; width];
+            let row_width = width + usize::from(ordinality);
+            bytes = write::budget(bytes, row_width * std::mem::size_of::<Value>())?;
+            let mut row = vec![Value::Null; row_width];
             if ordinality {
-                row[args.len()] = Value::Integer(rows.len() as i64 + 1);
+                row[width] = Value::Integer(rows.len() as i64 + 1);
             }
             rows.push(row);
         }
@@ -380,6 +558,23 @@ impl Plan {
         }
         if matches!(self.function, TableFunction::Routine(_)) {
             let value = bind::evaluate(&args[0], input, parameters, context)?;
+            if let Some((expressions, strict)) = &self.values {
+                if *strict && value == Value::Null {
+                    return Ok(Vec::new());
+                }
+                return expressions
+                    .iter()
+                    .map(|expr| {
+                        context.check_timeout()?;
+                        Ok(vec![bind::evaluate(
+                            expr,
+                            &[],
+                            std::slice::from_ref(&value),
+                            context,
+                        )?])
+                    })
+                    .collect();
+            }
             if let Some(body) = &self.dynamic {
                 return dynamic::execute(body, value, context);
             }
@@ -426,8 +621,9 @@ impl Plan {
                     _ => Err(SqlError::new("XX000", "invalid tsvector unnest input")),
                 };
             }
-            return expand_arrays(
+            return expand_targets(
                 args,
+                &self.target_widths,
                 matches!(self.function, TableFunction::UnnestOrdinality),
                 input,
                 parameters,

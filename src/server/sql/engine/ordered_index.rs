@@ -4,8 +4,11 @@ use crate::sql::clock_types::INTERVAL;
 use std::cmp::Ordering;
 use std::sync::{Arc, OnceLock};
 
+pub(super) type Pair = (Option<i32>, Option<i32>);
+
 #[derive(Clone)]
 enum Directory {
+    Pairs(Box<[Pair]>),
     Integers(Vec<(i64, usize)>),
     // Preserve the stored fields, even when different representations compare equal.
     Intervals(Box<[Option<Box<str>>]>),
@@ -128,6 +131,20 @@ impl Routine {
             null_counts: None,
         })))
     }
+    fn predicate_call(sql: &str, context: EvaluationContext) -> Result<Option<(u32, Bound)>> {
+        use crate::sql::parser::ExprKind;
+        let expr = crate::sql::parser::stored_expression(sql)?;
+        if !matches!(&expr.kind, ExprKind::Call(_, args) | ExprKind::RoutineCall(_, args) if args.is_empty())
+        {
+            return Ok(None);
+        }
+        let bound = bind::bind_with_context(&expr, &[], context.into())?;
+        let Kind::SqlCall(call, _) = &bound.kind else {
+            return Ok(None);
+        };
+        Ok(Some((call.oid, bound)))
+    }
+
     fn registry(&self) -> Result<crate::sql::routines::Registry> {
         let mut registry = crate::sql::routines::Registry::default();
         registry
@@ -197,14 +214,58 @@ impl Definition {
             && self.columns.len() == 1
     }
 
+    fn integer_key(&self, columns: &[Column]) -> bool {
+        self.expressions.is_none()
+            && self.order.is_none()
+            && self.columns.len() == 1
+            && matches!(
+                columns[self.columns[0]].ty,
+                Type::Int2 | Type::Int4 | Type::Int8
+            )
+    }
+
+    fn pair_key(&self, columns: &[Column]) -> bool {
+        self.columns.len() == 2
+            && self.expressions.is_none()
+            && self.predicate.is_none()
+            && self.order.is_none()
+            && self
+                .columns
+                .iter()
+                .all(|&i| matches!(columns[i].ty, Type::Int2 | Type::Int4))
+    }
+
+    pub(super) fn pairs(&self) -> Option<&[Pair]> {
+        match self.directory.get()?.as_ref() {
+            Directory::Pairs(keys) => Some(keys),
+            _ => None,
+        }
+    }
+
     fn index_keys(
         &self,
         rows: &[Vec<Value>],
         columns: &[Column],
         reserved: usize,
     ) -> Arc<Directory> {
+        if self.pair_key(columns) {
+            let key = |v: &Value| match v {
+                Value::Null => None,
+                Value::Integer(n) => Some(*n as i32),
+                _ => unreachable!("validated integer key"),
+            };
+            let keys = self
+                .positions
+                .iter()
+                .map(|&pos| {
+                    let row = &rows[pos];
+                    (key(&row[self.columns[0]]), key(&row[self.columns[1]]))
+                })
+                .collect();
+            return Arc::new(Directory::Pairs(keys));
+        }
         let mut groups = Vec::new();
-        if self.simple_key() {
+        if self.simple_key() || self.integer_key(columns) {
             let column = self.columns[0];
             if columns[column].ty == INTERVAL {
                 let keys = self
@@ -240,6 +301,19 @@ impl Definition {
         Arc::new(Directory::Integers(groups))
     }
 
+    pub(super) fn integer_hits(&self, n: i64) -> Option<usize> {
+        let groups = self.groups()?;
+        let start = |i: usize| {
+            groups
+                .get(i)
+                .map_or(self.positions.len(), |&(_, offset)| offset)
+        };
+        Some(
+            start(groups.partition_point(|&(x, _)| x <= n))
+                - start(groups.partition_point(|&(x, _)| x < n)),
+        )
+    }
+
     pub(super) fn groups(&self) -> Option<&[(i64, usize)]> {
         match self.directory.get()?.as_ref() {
             Directory::Integers(g) if !g.is_empty() => Some(g),
@@ -256,6 +330,7 @@ impl Definition {
 
     fn directory_bytes(&self) -> usize {
         match self.directory.get().map(Arc::as_ref) {
+            Some(Directory::Pairs(keys)) => std::mem::size_of_val(keys.as_ref()),
             Some(Directory::Integers(g)) => g.capacity() * std::mem::size_of::<(i64, usize)>(),
             Some(Directory::Intervals(keys)) => {
                 std::mem::size_of_val(keys.as_ref())
@@ -319,6 +394,24 @@ impl Definition {
                 }
                 routine = Some(key);
             }
+        }
+        if expressions.is_empty()
+            && let Some(sql) = &predicate
+            && let Some((id, call)) = Routine::predicate_call(sql, context)?
+        {
+            let registry = context
+                .routines
+                .ok_or_else(|| limit("missing predicate registry"))?;
+            let expected = registry.constant_boolean(id)?;
+            // Constant predicates can still raise exceptions during construction.
+            if bind::evaluate(&call, &[], &[], context)? != Value::Bool(expected) {
+                return Err(limit("inconsistent constant predicate"));
+            }
+            routine = Some(Box::new(Routine {
+                id,
+                definition: registry.definitions[&id].clone(),
+                null_counts: None,
+            }));
         }
         let include = (columns.len() > order.len()).then(|| {
             Box::new(Included {
@@ -477,7 +570,7 @@ impl Definition {
         self.positions = positions;
         let reserved = self.directory.take().map_or(0, |dir| match dir.as_ref() {
             Directory::Integers(g) => g.capacity(),
-            Directory::Intervals(_) => 0,
+            Directory::Intervals(_) | Directory::Pairs(_) => 0,
         });
         self.directory = OnceLock::from(self.index_keys(&table.rows, &table.columns, reserved));
         self.refresh_payloads(&table.rows);
@@ -654,6 +747,25 @@ impl Definition {
         let Some(sql) = &self.predicate else {
             return Ok((offset..offset + rows.len()).collect());
         };
+        if self.expressions.is_none()
+            && let Some(routine) = &self.routine
+        {
+            // Rebind the stored function, but never replay an EXECUTE or other
+            // transaction action merely to validate index membership.
+            let registry = routine.registry()?;
+            let context = EvaluationContext {
+                routines: Some(&registry),
+                ..Default::default()
+            };
+            if Routine::predicate_call(sql, context)?.map(|(id, _)| id) != Some(routine.id) {
+                return Err(limit("invalid predicate routine dependency"));
+            }
+            return if registry.constant_boolean(routine.id)? {
+                Ok((offset..offset + rows.len()).collect())
+            } else {
+                Ok(Vec::new())
+            };
+        }
         let predicate = index_predicate::Predicate::compile(Some(sql), columns)?;
         let mut positions = Vec::new();
         for (i, row) in rows.iter().enumerate() {
@@ -888,12 +1000,12 @@ pub(super) fn stage(
                         .ok_or_else(|| limit("btree key directory budget exceeded"))?;
                 }
             }
-            if index.simple_key()
-                && matches!(
-                    table.columns[index.columns[0]].ty,
-                    Type::Int2 | Type::Int4 | Type::Int8
-                )
-            {
+            if index.pair_key(&table.columns) {
+                *available = available
+                    .checked_sub(positions.len() * std::mem::size_of::<Pair>())
+                    .ok_or_else(|| limit("btree key directory budget exceeded"))?;
+            }
+            if index.integer_key(&table.columns) {
                 // Each incoming row can add at most one distinct key.
                 *available = available
                     .checked_sub(positions.len() * std::mem::size_of::<(i64, usize)>())
@@ -1088,7 +1200,13 @@ fn partial_position_budget_only_charges_matching_rows() {
         vec![Value::Integer(0)],
         vec![Value::Integer(1)],
     ];
-    let bytes = 2 * std::mem::size_of::<usize>();
+    // Each matching integer key retains a position and reserves one group.
+    let bytes = 2 * (std::mem::size_of::<usize>() + std::mem::size_of::<(i64, usize)>());
+    let mut available = 0;
+    assert_eq!(
+        stage(table, &rows[1..3], &mut available).unwrap(),
+        [Vec::<usize>::new(), Vec::new()]
+    );
     let mut available = bytes - 1;
     assert_eq!(
         stage(table, &rows, &mut available).unwrap_err().code,
@@ -1205,8 +1323,10 @@ fn included_bytes_are_charged_only_for_matching_rows() {
         vec![Value::Integer(1), Value::Text("one".into())],
         vec![Value::Integer(0), Value::Text("unused".into())],
     ];
-    let bytes =
-        std::mem::size_of::<usize>() + std::mem::size_of::<Vec<Value>>() + rows[0][1].bytes();
+    let bytes = std::mem::size_of::<usize>()
+        + std::mem::size_of::<(i64, usize)>()
+        + std::mem::size_of::<Vec<Value>>()
+        + rows[0][1].bytes();
     let mut short = bytes - 1;
     assert_eq!(stage(table, &rows, &mut short).unwrap_err().code, "54000");
     let mut exact = bytes;

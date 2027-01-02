@@ -110,6 +110,8 @@ impl Catalog {
                         deferrable: false,
                         exclusion: false,
                         using_index: None,
+                        drop_constraint: None,
+                        position: None,
                         include: Vec::new(),
                     },
                     context,

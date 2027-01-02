@@ -1,0 +1,15 @@
+what = "Recheck partial btree bitmap scans and combine disjunctive probes."
+why = "Partial membership may establish a guard for only one branch of an OR."
+how = "Bind each branch against its local condition and any shared guard then retain residual filters at heap visits."
+backup = "Fall back to existing paths when either arm lacks a valid probe."
+[context]
+id = "849-partial-bitmap"
+status = "complete"
+branch = "feat/partial-bitmap-849"
+depends_on = ["848-partial-index-only"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/executor/nodeBitmapHeapscan.c"]
+acceptance = ["Compare shared and branch-specific guards, duplicate matches and recovery.","Rerun unchanged upstream select."]
+validation = ["python3 tests/partial_bitmap.py","make lint"]
+evidence = ["docs/PARTIAL-BITMAP.md"]

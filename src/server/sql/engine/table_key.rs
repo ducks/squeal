@@ -16,6 +16,12 @@ pub(super) fn add(
     require_writable_with_path(&name, context.search_path, "table")?;
     let t = table(catalog, &name)?;
     let owner = &name.name;
+    if catalog.partitioned(owner) && spec.using_index.is_some() {
+        return Err(SqlError::new(
+            "0A000",
+            "ALTER TABLE / ADD CONSTRAINT USING INDEX is not supported on partitioned tables",
+        ));
+    }
     if catalog.partitioned(owner) || catalog.partitions.children.contains_key(owner) {
         if spec.primary
             || spec.exclusion
@@ -50,40 +56,97 @@ pub(super) fn add(
         ));
     }
     let mut staged = catalog.clone();
-    let mut adopted = None;
-    if let Some(existing) = &spec.using_index {
-        if spec.name.as_ref().is_some_and(|n| n != existing) {
+    if let Some(previous) = spec.drop_constraint.take() {
+        if t.primary_key
+            .as_ref()
+            .is_none_or(|key| key.name != previous)
+        {
             return Err(SqlError::new(
                 "0A000",
-                "renaming an adopted index is unsupported",
+                "only replacement of an existing primary key is supported",
             ));
         }
+        primary_key::drop(&mut staged, name.clone(), previous, context)?;
+    }
+    let mut adopted = None;
+    if let Some(existing) = &spec.using_index {
         let index = t
             .unique_indexes
             .iter()
             .find(|i| &i.name == existing)
             .ok_or_else(|| SqlError::new("42809", "expected a unique index on this table"))?;
+        if spec.primary && index.nulls_not_distinct {
+            return Err(SqlError::new(
+                "42P16",
+                "primary keys cannot use NULLS NOT DISTINCT indexes",
+            ));
+        }
         if index.constraint.is_some()
             || !index.matches_key(&index.columns)
             || index.nulls_not_distinct
         {
             return Err(SqlError::new("0A000", "cannot adopt this index"));
         }
-        if let Some(pos) = index.order.as_ref().and_then(|keys| {
-            keys.iter()
-                .position(|key| key.descending || key.nulls_first)
+        if let Some(pos) = (0..index.columns.len()).find(|&i| {
+            index
+                .order
+                .as_ref()
+                .is_some_and(|keys| keys[i].descending || keys[i].nulls_first)
+                || [
+                    &index.c_collation,
+                    &index.posix_collation,
+                    &index.pattern_keys,
+                ]
+                .into_iter()
+                .flatten()
+                .any(|keys| keys.contains(&i))
         }) {
-            return Err(SqlError::new(
+            let error = SqlError::new(
                 "42809",
                 format!(
                     r#"index "{existing}" column number {} does not have default sorting behavior"#,
                     pos + 1
                 ),
             )
-            .detail("Cannot create a primary key or unique constraint using such an index."));
+            .detail("Cannot create a primary key or unique constraint using such an index.");
+            return Err(match spec.position {
+                Some(position) => error.at(position),
+                None => error,
+            });
         }
         let names = |cols: &[usize]| cols.iter().map(|&i| t.columns[i].name.clone()).collect();
-        spec.name = Some(existing.clone());
+        let requested = spec.name.get_or_insert_with(|| existing.clone());
+        if requested != existing {
+            if staged.relation_name_in_use(requested) {
+                return Err(SqlError::new(
+                    "42P07",
+                    format!(r#"relation "{requested}" already exists"#),
+                ));
+            }
+            if t.replica_index() == Some(existing) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "renaming a replica identity index is unsupported",
+                ));
+            }
+            catalog.require_no_view_dependents(existing)?;
+            if !spec.primary {
+                let oid = staged
+                    .relation_oids
+                    .remove(existing)
+                    .ok_or_else(|| limit("missing unique index identity"))?;
+                staged.relation_oids.insert(requested.clone(), oid);
+                let entry = staged
+                    .tables
+                    .get_mut(owner)
+                    .unwrap()
+                    .unique_indexes
+                    .iter_mut()
+                    .find(|i| &i.name == existing)
+                    .expect("resolved unique index");
+                entry.name.clone_from(requested);
+            }
+        }
         spec.columns = names(&index.columns);
         spec.include = names(&index.include);
         if spec.primary {
@@ -224,6 +287,7 @@ pub(super) fn unique_index(include: usize) -> IndexKind {
         classes: vec![],
         include,
         c_collation: vec![],
+        posix_collation: vec![],
         lower_keys: vec![],
         upper_keys: vec![],
         md5_keys: vec![],

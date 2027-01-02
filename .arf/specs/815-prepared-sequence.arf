@@ -1,0 +1,15 @@
+what = "Rebind prepared SQL sequence calls across relation replacement."
+why = "Stored sequence identities cease to be valid after DROP and CREATE."
+how = "Resolve an unmodified stored call against the current local or shared catalog on execution and preserve the published type."
+backup = "Exclude protocol-level cached OID handling and unsupported sequence call expressions."
+[context]
+id = "815-prepared-sequence"
+status = "complete"
+branch = "feat/prepared-sequence-815"
+depends_on = ["813-prepared-path","814-temp-sequence"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/prepared_sequence.py","make lint"]
+evidence = ["docs/PREPARED-SEQUENCE.md"]

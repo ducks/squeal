@@ -1,0 +1,15 @@
+what = "Execute analyzed btree index scans with explicit boolean options."
+why = "Selected and filtered row counts must reflect actual index traversal."
+how = "Bind EXPLAIN ANALYZE options and instrument a single forward ordinary btree scan."
+backup = "Reject unsupported shapes and option combinations."
+[context]
+id = "901-btree-analyze"
+status = "complete"
+branch = "feat/btree-analyze-901"
+depends_on = ["900-lock-rows-plan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare row counts, zero matches and residual rejections after restart.","Rerun unchanged upstream select."]
+validation = ["python3 tests/btree_analyze.py","make lint"]
+evidence = ["docs/BTREE-ANALYZE.md"]

@@ -20,6 +20,7 @@ pub struct Bound {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     BackendPid,
+    TempNamespace,
     RowNumber,
     Lag(Box<Bound>),
     TransactionTimestamp(Option<u8>),
@@ -452,6 +453,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::InferredParameter(_)
         | Kind::Parameter(_)
         | Kind::BackendPid
+        | Kind::TempNamespace
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
@@ -1303,7 +1305,17 @@ pub(super) fn comparison(
             ));
         }
     };
-    if !mixed_datetime(a.ty, b.ty) {
+    // Preserve typed integer constants for cross-width comparisons.
+    // Two variable expressions still need a common join key type.
+    let constant = |e: &Bound| {
+        matches!(e.kind, Kind::Literal(Value::Integer(_)))
+            || matches!(&e.kind,Kind::Cast(inner,_) if matches!(inner.kind,Kind::Literal(Value::Integer(_))))
+    };
+    let integer_pair = (constant(&a) || constant(&b))
+        && [a.ty, b.ty]
+            .into_iter()
+            .all(|ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8));
+    if !mixed_datetime(a.ty, b.ty) && !integer_pair {
         a = coerce_with_context(a, target, context)?;
         b = coerce_with_context(b, target, context)?;
     }
@@ -2097,6 +2109,16 @@ fn bind_scalar(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
+            } else if matches!(op.as_str(), "~<~" | "~>~" | "~<=~" | "~>=~")
+                && [a.ty, b.ty].into_iter().all(|ty| {
+                    matches!(
+                        ty,
+                        Type::Text | Type::Unknown | Type::Varchar(_) | Type::Collated(_)
+                    )
+                })
+            {
+                a = coerce_with_context(a, Type::Text, context)?;
+                b = coerce_with_context(b, Type::Text, context)?;
             } else if op == "~~"
                 && [a.ty, b.ty].contains(&Type::Bytea)
                 && [a.ty, b.ty]
@@ -2409,12 +2431,34 @@ fn bind_scalar(
                 .membership_types
                 .get(*slot)
                 .ok_or_else(|| SqlError::new("0A000", "subquery outside its SELECT"))?;
-            let &[ty] = types.as_slice() else {
-                return Err(
-                    SqlError::new("42601", "subquery has too many columns").at(expr.position)
-                );
+            let needle = if let Kind::Row(fields) = needle.kind {
+                if fields.len() != types.len() {
+                    let message = if fields.len() > types.len() {
+                        "subquery has too few columns"
+                    } else {
+                        "subquery has too many columns"
+                    };
+                    return Err(SqlError::new("42601", message).at(expr.position));
+                }
+                let fields = fields
+                    .into_iter()
+                    .zip(types)
+                    .map(|(field, &ty)| {
+                        super::engine::membership::bind(field, ty, context, expr.position)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Bound {
+                    kind: Kind::Row(fields),
+                    ..needle
+                }
+            } else {
+                let &[ty] = types.as_slice() else {
+                    return Err(
+                        SqlError::new("42601", "subquery has too many columns").at(expr.position)
+                    );
+                };
+                super::engine::membership::bind(needle, ty, context, expr.position)?
             };
-            let needle = super::engine::membership::bind(needle, ty, context, expr.position)?;
             (
                 Kind::InSelect(Box::new(needle), *slot, *negate),
                 Type::Bool,
@@ -2427,6 +2471,15 @@ fn bind_scalar(
                 .iter()
                 .map(|arg| Ok((child(arg)?, arg.position, variable_position(arg).is_some())))
                 .collect::<Result<Vec<_>>>()?;
+            if matches!(left_bound.kind, Kind::Row(_)) {
+                return super::record::membership(
+                    left_bound,
+                    args,
+                    *negate,
+                    expr.position,
+                    context,
+                );
+            }
             return super::in_list::bind(
                 left_bound,
                 left.position,
@@ -2829,6 +2882,13 @@ fn bind_scalar(
                     kind: Kind::HashPartition(values, variadic),
                     ty: Type::Bool,
                     label: "satisfies_hash_partition".into(),
+                });
+            }
+            if name == "pg_my_temp_schema" && args.is_empty() {
+                return Ok(Bound {
+                    kind: Kind::TempNamespace,
+                    ty: Type::Oid,
+                    label: name.clone(),
                 });
             }
             if name == "pg_backend_pid" && args.is_empty() {
@@ -4389,6 +4449,7 @@ fn evaluate_scalar(
         }
         Kind::Literal(value) => value.clone(),
         Kind::Lag(input) => evaluate(input, row, parameters, context)?,
+        Kind::TempNamespace => Value::Integer(context.temp_namespace.into()),
         Kind::BackendPid => Value::Integer(context.backend_pid.into()),
         Kind::RowNumber => Value::Integer(
             context

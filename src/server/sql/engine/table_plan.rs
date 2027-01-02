@@ -1,9 +1,14 @@
 use super::*;
 mod analyze;
 mod bitmap;
+mod boolean;
+mod correlated_integer;
 mod covering;
 pub(super) mod dependent;
-mod ordered;
+mod disjunction;
+mod grouped_or;
+pub(super) mod ordered;
+mod pattern;
 mod regex;
 use crate::sql::{order::Key, regclass::quote};
 
@@ -17,6 +22,7 @@ enum Access<'a> {
     Primary,
     Ordinary(&'a ordered_index::Definition),
     Unique,
+    Pattern(&'a ordered_index::Definition),
     Gin(&'a gin_array::Definition),
     Hash(&'a gin_array::Definition),
 }
@@ -47,6 +53,7 @@ pub(super) struct Plan<'a> {
     network: Option<(usize, bool, crate::sql::inet::Inet)>,
     direction: Option<bool>,
     covering: bool,
+    locking: bool,
     bitmap: bool,
     count_rows: bool,
     distinct_limit: bool,
@@ -55,22 +62,46 @@ pub(super) struct Plan<'a> {
     circle: Option<gist::expression::Scan<'a>>,
     spatial: Option<gist::Probe<'a>>,
     dependent: Option<dependent::Target<'a>>,
+    correlated_integer: Option<correlated_integer::Scan<'a>>,
     regex: Option<regex::Probe<'a>>,
     range: Option<gist::range::Scan<'a>>,
     window: bool,
     spatial_order: Option<&'a Bound>,
     brin: Option<brin::Probe<'a>>,
+    grouped_or: Option<grouped_or::Scan<'a>>,
     pair: Option<bitmap::Pair<'a>>,
+    disjunction: Option<disjunction::Scan<'a>>,
+    nested_bitmap: Option<bitmap::tree::Tree<'a>>,
     composite: Option<covering::Scan<'a>>,
+    boolean: Option<boolean::Scan<'a>>,
     ordered_key: Option<&'a ordered_index::Definition>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
     conditions: Vec<&'a Bound>,
     filters: Vec<&'a Bound>,
+    rechecks: Vec<&'a Bound>,
 }
 
 pub(super) fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
+    fn null_branch(expr: &Bound) -> bool {
+        match &expr.kind {
+            Kind::Binary(op, a, b) if op == "and" => null_branch(a) && null_branch(b),
+            Kind::Binary(op, a, b) if op == "=" && matches!(a.kind, Kind::Column(_)) => {
+                matches!(b.kind, Kind::Literal(Value::Null))
+                    || matches!(&b.kind,Kind::Cast(inner,_) if matches!(inner.kind,Kind::Literal(Value::Null)))
+            }
+            _ => false,
+        }
+    }
     if let Kind::Binary(op, a, b) = &expr.kind {
+        // WHERE rejects both false and unknown. Preserve three-valued
+        // logic in projections by simplifying only the filter clauses.
+        if op == "or" && null_branch(a) {
+            return clauses(b, terms);
+        }
+        if op == "or" && null_branch(b) {
+            return clauses(a, terms);
+        }
         if op == "and" {
             clauses(a, terms);
             clauses(b, terms);
@@ -218,7 +249,11 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         let &[column] = idx.columns.as_slice() else {
             return None;
         };
-        (matches!(table.columns[column].ty, Type::Enum(_) | Type::Character(_))
+        (matches!(
+            table.columns[column].ty,
+            Type::Enum(_) | Type::Character(_) | Type::Int2 | Type::Int4 | Type::Int8
+        ) && idx.order.is_none()
+            && !idx.invalid
             && idx.predicate.is_none()
             && idx.attributes() == [column + 1])
         .then_some(Index {
@@ -250,6 +285,145 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         .chain(hashes)
 }
 
+fn partial_indexes<'a>(
+    table: &'a Table,
+) -> impl Iterator<Item = (Index<'a>, index_predicate::Predicate)> {
+    table.ordered_indexes.iter().filter_map(move |index| {
+        let &[column] = index.columns.as_ref() else {
+            return None;
+        };
+        if index.expressions.is_some()
+            || index.order.is_some()
+            || !matches!(
+                table.columns[column].ty,
+                Type::Int2 | Type::Int4 | Type::Int8
+            )
+        {
+            return None;
+        }
+        let sql = index.predicate.as_deref()?;
+        let predicate = index_predicate::Predicate::compile(Some(sql), &table.columns).ok()?;
+        Some((
+            Index {
+                name: &index.name,
+                column,
+                access: Access::Ordinary(index),
+            },
+            predicate,
+        ))
+    })
+}
+
+// PostgreSQL adds equality-class restrictions after ordinary restrictions.
+// Only reorder simple comparisons where evaluation cannot fail.
+fn order_equalities(terms: &mut [&Bound]) {
+    if terms.iter().all(|term| {
+        let Kind::Binary(op, left, right) = &term.kind else {
+            return false;
+        };
+        matches!(op.as_str(), "=" | ">" | "<" | ">=" | "<=" | "<>" | "!=")
+            && matches!(left.kind, Kind::Column(_))
+            && matches!(
+                (left.ty, right.ty, &right.kind),
+                (
+                    Type::Int2 | Type::Int4 | Type::Int8,
+                    Type::Int2 | Type::Int4 | Type::Int8,
+                    Kind::Literal(Value::Integer(_))
+                ) | (Type::Name, Type::Name, Kind::Literal(Value::Text(_)))
+            )
+    }) {
+        terms.sort_by_key(|term| matches!(&term.kind, Kind::Binary(op,_,_) if op=="="));
+    }
+}
+
+impl Catalog {
+    pub(crate) fn explain_nextval(
+        &self,
+        input: Select,
+        slot: usize,
+        sequence: &str,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        use explain::{detail, node, unsupported};
+        let query = prepare_select_with_parameters_with_context(input, self, &[], context.into())?;
+        let plan = Plan::build(&query, context.scans).ok_or_else(unsupported)?;
+        if plan.bitmap || plan.covering || plan.ordered_key.is_some() {
+            return Err(unsupported());
+        }
+        let [(key, descending)] = query.order.as_slice() else {
+            return Err(unsupported());
+        };
+        let sort = match key {
+            Key::Output(i) => &query.projections[*i],
+            Key::Expression(e) => e,
+        };
+        let Kind::Column(sort) = sort.kind else {
+            return Err(unsupported());
+        };
+        let column = |i: usize| quote(&plan.table.columns[i].name);
+        let mut input = Vec::new();
+        let mut outputs = Vec::new();
+        let mut wrapped = Vec::new();
+        for (i, expr) in query.projections.iter().enumerate() {
+            if i == slot {
+                let next = format!(
+                    "nextval('{}'::regclass)",
+                    quote(sequence).replace(char::from(39), "''")
+                );
+                wrapped.push(format!("({next})"));
+                outputs.push(next);
+            } else {
+                let Kind::Column(col) = expr.kind else {
+                    return Err(unsupported());
+                };
+                let name = column(col);
+                if !input.contains(&name) {
+                    input.push(name.clone());
+                }
+                outputs.push(name.clone());
+                wrapped.push(name);
+            }
+        }
+        let key = column(sort);
+        if !input.contains(&key) {
+            input.push(key.clone());
+            outputs.push(key.clone());
+            wrapped.push(key.clone());
+        }
+        let table = quote(plan.name);
+        let mut lines = Vec::new();
+        node(&mut lines, 0, "Limit");
+        detail(&mut lines, 0, "Output", &wrapped.join(", "));
+        let direction = if *descending { " DESC" } else { "" };
+        if let Some(index) = plan.index {
+            let backward = if *descending { " Backward" } else { "" };
+            node(
+                &mut lines,
+                1,
+                &format!(
+                    "Index Scan{backward} using {} on public.{table}",
+                    quote(index.name)
+                ),
+            );
+            detail(&mut lines, 1, "Output", &outputs.join(", "));
+        } else {
+            node(&mut lines, 1, "Result");
+            detail(&mut lines, 1, "Output", &outputs.join(", "));
+            node(&mut lines, 2, "Sort");
+            detail(&mut lines, 2, "Output", &input.join(", "));
+            detail(
+                &mut lines,
+                2,
+                "Sort Key",
+                &format!("{table}.{key}{direction}"),
+            );
+            node(&mut lines, 3, &format!("Seq Scan on public.{table}"));
+            detail(&mut lines, 3, "Output", &input.join(", "));
+        }
+        Ok(explain::output(lines))
+    }
+}
+
 fn spatial_key(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Parameter(_) | Kind::Literal(_) => true,
@@ -270,7 +444,7 @@ fn simple(expr: &Bound) -> bool {
             && gist::range::key(b);
     }
     match &expr.kind {
-        Kind::Literal(_) | Kind::Column(_) => true,
+        Kind::Literal(_) | Kind::Column(_) | Kind::Parameter(_) => true,
         Kind::RangeCall(
             crate::sql::ranges::calls::Op::Lower | crate::sql::ranges::calls::Op::Upper,
             args,
@@ -298,7 +472,7 @@ fn simple(expr: &Bound) -> bool {
         {
             simple(a) && simple(b)
         }
-        Kind::Is(arg, None, _) => simple(arg),
+        Kind::Is(arg, _, _) | Kind::Not(arg) => simple(arg),
         Kind::FloatMath(crate::sql::float_math::Op::Round, args) => args.iter().all(simple),
         Kind::Similar(args) if expr.ty == Type::Bool => args.iter().all(simple),
         // Zone conversion can be evaluated as a row filter. Only a bare
@@ -310,11 +484,14 @@ fn simple(expr: &Bound) -> bool {
         ) => args.iter().all(simple),
         Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
         Kind::In(list) => ordered::membership(list),
+        Kind::ScalarArray(plan) => ordered::integer_array(plan),
         Kind::Cast(arg, _)
-            if (expr.ty.is_numeric() && arg.ty.is_numeric())
-                || (expr.ty.base_type() == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
-                    && (arg.ty.base_type() == expr.ty.base_type()
-                        || arg.ty.string_cast_type() == Type::Text)) =>
+            if ([expr.ty, arg.ty].into_iter().all(|ty| {
+                ty.is_numeric() || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8)
+            })) || (expr.ty.base_type()
+                == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
+                && (arg.ty.base_type() == expr.ty.base_type()
+                    || arg.ty.string_cast_type() == Type::Text)) =>
         {
             simple(arg)
         }
@@ -370,6 +547,28 @@ impl<'a> Plan<'a> {
         query: &'a PreparedSelect<'_>,
         scans: crate::sql::settings::ScanSettings,
     ) -> Option<Self> {
+        Self::build_scan(query, scans, false)
+    }
+
+    pub(super) fn locking(
+        query: &'a PreparedSelect<'_>,
+        mut scans: crate::sql::settings::ScanSettings,
+    ) -> Option<Self> {
+        scans.indexonlyscan = false;
+        let plan = Self::build_scan(query, scans, true)?;
+        (!plan.covering
+            && plan.composite.is_none()
+            && plan.spatial.is_none()
+            && plan.range.is_none()
+            && plan.circle.is_none())
+        .then_some(plan)
+    }
+
+    fn build_scan(
+        query: &'a PreparedSelect<'_>,
+        scans: crate::sql::settings::ScanSettings,
+        locking: bool,
+    ) -> Option<Self> {
         let [
             SourcePlan {
                 kind: SourceKind::Table(table, name),
@@ -382,9 +581,32 @@ impl<'a> Plan<'a> {
         let count_rows =
             matches!(query.aggregates.as_slice(),[a] if a.counts_rows()) && query.order.is_empty();
         let ordered_unique = ordered::ordered_distinct(query);
+        let mut terms = Vec::new();
+        if let Some(filter) = &query.filter {
+            clauses(filter, &mut terms);
+            if query.distinct {
+                order_equalities(&mut terms);
+            }
+        }
+        let disjunction = if query.order.is_empty()
+            && query.window.is_none()
+            && !count_rows
+            && scans.indexscan
+            && !query.distinct
+            && !locking
+        {
+            disjunction::Scan::build(table, &terms, query)
+        } else {
+            None
+        };
+        let correlated_integer = (!locking && scans.indexscan && scans.indexonlyscan)
+            .then(|| correlated_integer::Scan::build(query, count_rows))
+            .flatten();
         if query.union.is_some()
             || (query.distinct && !ordered_unique && !single_value(query))
-            || !query.memberships.is_empty()
+            || disjunction.is_none()
+                && correlated_integer.is_none()
+                && !query.memberships.is_empty()
             || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
             || query.having.is_some()
@@ -392,7 +614,9 @@ impl<'a> Plan<'a> {
                 .projections
                 .iter()
                 .all(|p| simple(p) || query.window.is_some() && matches!(p.kind, Kind::RowNumber))
-            || query.filter.as_ref().is_some_and(|f| !simple(f))
+            || disjunction.is_none()
+                && correlated_integer.is_none()
+                && query.filter.as_ref().is_some_and(|f| !simple(f))
             || query
                 .order
                 .iter()
@@ -414,24 +638,6 @@ impl<'a> Plan<'a> {
             }
             _ => None,
         };
-        let mut terms = Vec::new();
-        if let Some(filter) = &query.filter {
-            clauses(filter, &mut terms);
-            // PostgreSQL adds implied equalities after ordinary restrictions.
-            // Reorder only infallible integer comparisons.
-            if query.distinct
-                && terms.iter().all(|term| {
-                    matches!(&term.kind,
-                        Kind::Binary(_,a,b) if matches!(a.kind,Kind::Column(_))
-                         && matches!(a.ty,Type::Int2|Type::Int4|Type::Int8)
-                         && matches!(b.kind, Kind::Literal(Value::Integer(_)))
-                         && matches!(b.ty,Type::Int2|Type::Int4|Type::Int8)
-                    )
-                })
-            {
-                terms.sort_by_key(|term| matches!(&term.kind, Kind::Binary(op,_,_) if op=="="));
-            }
-        }
         let mut plan = Self {
             table,
             name,
@@ -439,6 +645,7 @@ impl<'a> Plan<'a> {
             network: None,
             direction: None,
             covering: false,
+            locking,
             bitmap: false,
             count_rows,
             distinct_limit: query.distinct && !ordered_unique,
@@ -447,23 +654,45 @@ impl<'a> Plan<'a> {
             circle: None,
             spatial: None,
             dependent: None,
+            correlated_integer,
             regex: None,
             range: None,
             window: query.window.is_some(),
             spatial_order: None,
             brin: None,
+            grouped_or: None,
             pair: None,
+            disjunction,
+            nested_bitmap: None,
             composite: None,
+            boolean: None,
             ordered_key: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
             conditions: Vec::new(),
             filters: terms,
+            rechecks: Vec::new(),
         };
+        if plan.correlated_integer.is_some() || plan.disjunction.is_some() {
+            plan.disabled = false;
+            return Some(plan);
+        }
         if scans.indexscan
             && let Some(target) = dependent::Target::build(table, query)
         {
             plan.dependent = Some(target);
+            plan.disabled = false;
+            return Some(plan);
+        }
+        if count_rows && scans.bitmapscan && plan.mixed_pattern() {
+            return Some(plan);
+        }
+        if scans.indexscan
+            && !locking
+            && let Some(scan) = boolean::Scan::build(query, table)
+        {
+            plan.direction = Some(scan.backward);
+            plan.boolean = Some(scan);
             plan.disabled = false;
             return Some(plan);
         }
@@ -621,12 +850,43 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        if scans.bitmapscan
+            && let Some(filter) = &query.filter
+            && let Some(pair) = bitmap::Pair::partial(table, filter)
+        {
+            plan.pair = Some(pair);
+            plan.disabled = false;
+            return Some(plan);
+        }
+        if scans.bitmapscan
+            && !locking
+            && let Some(scan) = grouped_or::Scan::build(table, &plan.filters)
+        {
+            plan.grouped_or = Some(scan);
+            plan.disabled = false;
+            return Some(plan);
+        }
+        if scans.bitmapscan
+            && count_rows
+            && let Some(tree) = query
+                .filter
+                .as_ref()
+                .and_then(|term| bitmap::tree::Tree::build(table, term, scans.work_mem_kb as usize))
+        {
+            plan.nested_bitmap = Some(tree);
+            plan.disabled = false;
+            return Some(plan);
+        }
         if scans.bitmapscan {
             if let Some(pair) = query
                 .filter
                 .as_ref()
                 .and_then(|filter| bitmap::Pair::build(table, filter))
-                .filter(|pair| !scans.indexscan || pair.hash_union())
+                .filter(|pair| {
+                    !scans.indexscan
+                        || pair.hash_union()
+                        || (count_rows && pair.array_intersection())
+                })
             {
                 plan.pair = Some(pair);
                 plan.disabled = false;
@@ -734,7 +994,20 @@ impl<'a> Plan<'a> {
             }
         }
         let mut best = 0;
-        for index in indexes(table) {
+        for index in
+            indexes(table).chain(partial_indexes(table).filter_map(|(index, guard)| {
+                guard.implied_by(query.filter.as_ref()).then_some(index)
+            }))
+        {
+            if matches!(index.access, Access::Unique)
+                && matches!(
+                    table.columns[index.column].ty,
+                    Type::Int2 | Type::Int4 | Type::Int8
+                )
+                && (!scans.indexscan || !order.is_some_and(|(slot, _)| slot == index.column))
+            {
+                continue;
+            }
             let mut score = 0;
             for term in &plan.filters {
                 if let Some((lo, hi)) = range(term, &index) {
@@ -763,6 +1036,21 @@ impl<'a> Plan<'a> {
             }
         }
         if let Some(index) = &plan.index {
+            // Use the integer directory to cost equality scans without fetching any rows.
+            if count_rows
+                && scans.seqscan
+                && table.estimated_rows.is_some()
+                && let [term] = plan.filters.as_slice()
+                && let Access::Ordinary(def) = index.access
+                && let Some(((Scalar::Integer(n), false), (Scalar::Integer(end), true))) =
+                    range(term, index)
+                && n == end
+                && let Some(hits) = def.integer_hits(n)
+                && hits * 3 + table.rows.len().max(1).ilog2() as usize >= table.rows.len()
+            {
+                plan.index = None;
+                return Some(plan);
+            }
             let unordered_range = order.is_none()
                 && matches!(index.access, Access::Ordinary(_))
                 && crate::sql::ranges::btree(table.columns[index.column].ty);
@@ -773,7 +1061,14 @@ impl<'a> Plan<'a> {
                 return Some(plan);
             }
             plan.disabled = false;
-            plan.bitmap = !scans.indexscan || unordered_range && scans.bitmapscan;
+            let residual_or = order.is_none()
+                && best == 4
+                && matches!(index.access,Access::Ordinary(def) if def.columns.len()>1)
+                && plan
+                    .filters
+                    .iter()
+                    .any(|term| matches!(&term.kind,Kind::Binary(op,_,_) if op=="or"));
+            plan.bitmap = !scans.indexscan || (unordered_range || residual_or) && scans.bitmapscan;
             plan.direction = order
                 .filter(|_| !plan.bitmap && !matches!(index.access, Access::Hash(_)))
                 .filter(|(slot, _)| *slot == index.column)
@@ -791,6 +1086,22 @@ impl<'a> Plan<'a> {
                     true
                 }
             });
+            if !locking
+                && let Access::Ordinary(def) = index.access
+                && let Some(sql) = def.predicate.as_deref()
+                && let Ok(predicate) =
+                    index_predicate::Predicate::compile(Some(sql), &table.columns)
+            {
+                plan.filters.retain(|term| {
+                    if !predicate.guarantees(term) {
+                        return true;
+                    }
+                    if plan.bitmap {
+                        plan.rechecks.push(term);
+                    }
+                    false
+                });
+            }
             // A count must consume every candidate. When a hash bucket has
             // multiple hits, group heap visits and preserve collision checks.
             if count_rows
@@ -804,13 +1115,23 @@ impl<'a> Plan<'a> {
             plan.covering = !plan.bitmap
                 && scans.indexonlyscan
                 && (matches!(index.access, Access::Primary)
-                    || matches!(index.access, Access::Ordinary(def) if def.intervals().is_some()))
+                    || matches!(index.access, Access::Ordinary(def) if def.intervals().is_some() || def.predicate.is_some() && def.groups().is_some()))
                 && plan.filters.is_empty()
                 && (query.order.is_empty() || plan.direction.is_some())
                 && query
                     .projections
                     .iter()
                     .all(|expr| matches!(expr.kind,Kind::Column(col) if col==index.column));
+            if count_rows
+                && !plan.bitmap
+                && scans.indexonlyscan
+                && plan.filters.is_empty()
+                && matches!(index.access,Access::Ordinary(def) if def.groups().is_some())
+            {
+                plan.covering = true;
+            }
+        } else if !plan.bitmap {
+            order_equalities(&mut plan.filters);
         }
         Some(plan)
     }
@@ -837,6 +1158,7 @@ impl<'a> Plan<'a> {
                 || self.spatial_order.is_some()
                 || self.circle.is_some()
                 || self.dependent.is_some()
+                || self.disjunction.is_some()
             {
                 MAX_TABLE_ROWS
             } else {
@@ -911,7 +1233,22 @@ impl<'a> Plan<'a> {
         if self.empty() {
             return Ok(());
         }
+        if let Some(scan) = &self.boolean {
+            return scan.scan(self.table, context, visit);
+        }
+        if let Some(scan) = &self.correlated_integer {
+            return scan.scan(self.table, parameters, context, visit);
+        }
         let rows = &self.table.rows;
+        if let Some(scan) = &self.disjunction {
+            return scan.scan(rows, parameters, context, visit);
+        }
+        if let Some(scan) = &self.grouped_or {
+            return scan.scan(self.table, parameters, context, visit);
+        }
+        if let Some(tree) = &self.nested_bitmap {
+            return tree.scan(self.table, context, visit);
+        }
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
@@ -930,6 +1267,7 @@ impl<'a> Plan<'a> {
                 .conditions
                 .iter()
                 .filter(|_| recheck)
+                .chain(&self.rechecks)
                 .chain(&self.filters)
             {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
@@ -942,6 +1280,35 @@ impl<'a> Plan<'a> {
             return target.scan(self.table, parameters, context, &mut emit);
         }
         if let Some(key) = self.ordered_key {
+            if self.covering
+                && key.columns.iter().all(|&i| {
+                    matches!(
+                        self.table.columns[i].ty,
+                        Type::Int2 | Type::Int4 | Type::Int8
+                    )
+                })
+                && !self
+                    .conditions
+                    .iter()
+                    .any(|expr| matches!(expr.kind, Kind::In(_)))
+            {
+                let entries = rows.integer_keys(key);
+                let mut row = vec![Value::Null; self.table.columns.len()];
+                let mut chunks = entries.chunks_exact(key.columns.len());
+                while let Some(values) = if self.direction == Some(true) {
+                    chunks.next_back()
+                } else {
+                    chunks.next()
+                } {
+                    for (&slot, &value) in key.columns.iter().zip(values) {
+                        row[slot] = value.map_or(Value::Null, Value::Integer);
+                    }
+                    if !emit(&row)? {
+                        break;
+                    }
+                }
+                return Ok(());
+            }
             let mut positions = ordered::ranges(self.table, key, &self.conditions)
                 .into_iter()
                 .flatten();
@@ -1015,7 +1382,19 @@ impl<'a> Plan<'a> {
                 bits[position / 64] |= 1u64 << (position % 64);
                 Ok(())
             };
-            if let Access::Gin(gin) = index.access {
+            if let Access::Pattern(def) = index.access {
+                'entry: for &pos in &def.positions {
+                    context.check_timeout()?;
+                    for condition in &self.conditions {
+                        if bind::evaluate(condition, &rows[pos], parameters, context)?
+                            != Value::Bool(true)
+                        {
+                            continue 'entry;
+                        }
+                    }
+                    mark(pos)?;
+                }
+            } else if let Access::Gin(gin) = index.access {
                 if gin.class.is_some() {
                     gin.scalar_positions(self.conditions[0], context, mark)?;
                 } else {
@@ -1045,6 +1424,31 @@ impl<'a> Plan<'a> {
         };
         if self.covering {
             if let Access::Ordinary(def) = index.access {
+                if let Some(groups) = def.groups() {
+                    // Group boundaries count duplicates even if deduplication
+                    // is disabled and adjacent groups hold the same key.
+                    let boundary = |bound| {
+                        groups.partition_point(|&(n, _)| (Scalar::Integer(n), false) < bound)
+                    };
+                    let mut selected = boundary(self.bounds.0)..boundary(self.bounds.1);
+                    while let Some(i) = if self.direction == Some(true) {
+                        selected.next_back()
+                    } else {
+                        selected.next()
+                    } {
+                        let (n, start) = groups[i];
+                        let end = groups
+                            .get(i + 1)
+                            .map_or(def.positions.len(), |&(_, end)| end);
+                        key_row[index.column] = Value::Integer(n);
+                        for _ in start..end {
+                            if !emit(&key_row)? {
+                                return Ok(());
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
                 let keys = def.intervals().expect("covering interval index");
                 return self.walk(
                     keys,
@@ -1080,7 +1484,7 @@ impl<'a> Plan<'a> {
                 |(n, _)| Scalar::Integer(*n),
                 |&(n, pos)| visit(pos, Some(n)),
             ),
-            Access::Gin(_) => unreachable!("GIN requires bitmap"),
+            Access::Gin(_) | Access::Pattern(_) => unreachable!("bitmap access required"),
             Access::Hash(hash) => {
                 let Scalar::Hash(value) = self.bounds.0.0 else {
                     unreachable!("hash equality")
@@ -1234,6 +1638,10 @@ impl<'a> Plan<'a> {
             explain::node(&mut lines, depth, "Limit");
             depth += 1;
         }
+        if self.locking {
+            explain::node(&mut lines, depth, "LockRows");
+            depth += 1;
+        }
         if self.ordered_unique {
             explain::node(&mut lines, depth, "Unique");
             depth += 1;
@@ -1272,8 +1680,28 @@ impl<'a> Plan<'a> {
             target.push(' ');
             target.push_str(&quote(alias));
         }
+        if let Some(scan) = &self.disjunction {
+            scan.explain(self.table, &target, &mut lines, depth);
+            return Ok(explain::output(lines));
+        }
         if let Some(scan) = &self.composite {
             scan.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
+        if let Some(scan) = &self.boolean {
+            scan.explain(self.table, &target, &mut lines, depth);
+            return Ok(explain::output(lines));
+        }
+        if let Some(scan) = &self.correlated_integer {
+            scan.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
+        if let Some(scan) = &self.grouped_or {
+            scan.explain(query, context, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
+        if let Some(tree) = &self.nested_bitmap {
+            tree.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
         if let Some(pair) = &self.pair {
@@ -1303,7 +1731,11 @@ impl<'a> Plan<'a> {
                 &mut lines,
                 depth,
                 "Recheck Cond",
-                conditions,
+                &conditions
+                    .iter()
+                    .chain(&self.rechecks)
+                    .copied()
+                    .collect::<Vec<_>>(),
                 &query.plans,
                 context,
             )?;
@@ -1425,6 +1857,30 @@ impl<'a> Plan<'a> {
             context,
         )?;
         Ok(explain::output(lines))
+    }
+}
+
+impl PreparedSelect<'_> {
+    pub(in crate::sql) fn explain_cached(&self, context: EvaluationContext) -> Result<Output> {
+        Plan::build(self, context.scans)
+            .ok_or_else(explain::unsupported)?
+            .explain(self, context)
+    }
+
+    pub(in crate::sql) fn cached_cost(&self, context: EvaluationContext) -> f64 {
+        let Some(plan) = Plan::build(self, context.scans) else {
+            return 1.0;
+        };
+        let rows = plan.table.rows.len().max(1);
+        if let Some(index) = plan.index
+            && let Access::Ordinary(def) = index.access
+            && let ((Scalar::Integer(n), false), (Scalar::Integer(end), true)) = plan.bounds
+            && n == end
+            && let Some(hits) = def.integer_hits(n)
+        {
+            return (rows.ilog2() as usize + 3 * hits) as f64;
+        }
+        rows as f64
     }
 }
 

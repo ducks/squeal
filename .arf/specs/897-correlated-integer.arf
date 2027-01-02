@@ -1,0 +1,15 @@
+what = "Rescan integer B-trees using outer scalar query parameters."
+why = "A correlated scalar lookup otherwise scans the whole inner relation for each outer row."
+how = "Bind parameter arithmetic once per rescan and probe the leading key of a covering integer index."
+backup = "Other predicates and projections retain ordinary evaluation."
+[context]
+id = "897-correlated-integer"
+status = "complete"
+branch = "feat/correlated-integer-897"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeIndexonlyscan.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Rescan integer B-trees using outer scalar query parameters.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/correlated_integer.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CORRELATED-INTEGER.md"]

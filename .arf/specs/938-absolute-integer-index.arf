@@ -1,0 +1,15 @@
+what = "Support integer absolute value in unique index expressions."
+why = "The concurrent reindex tests need an expression index on abs(int4)."
+how = "Validate input types and evaluate checked absolute values through the existing key builder."
+backup = "Keep unsupported numeric types explicit."
+[context]
+id = "938-absolute-integer-index"
+status = "complete"
+branch = "feat/absolute-integer-index-938"
+depends_on = ["936-reindex-replacement"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare build, conflict, reindex and overflow behavior with PostgreSQL."]
+validation = ["python3 tests/absolute_integer_index.py","make lint"]
+evidence = ["docs/ABSOLUTE-INTEGER-INDEX.md"]

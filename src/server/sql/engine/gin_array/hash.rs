@@ -251,6 +251,14 @@ pub(in crate::sql::engine) fn maintain(
     context: EvaluationContext,
 ) -> Result<Output> {
     require_writable_with_path(&name, context.search_path, "index")?;
+    if fillfactor.is_none()
+        && catalog.relation_identity(&name)?.kind != relation_identity::RelationKind::Index
+    {
+        return Err(SqlError::new(
+            "42809",
+            format!(r#""{}" is not an index"#, name.name),
+        ));
+    }
     let mut staged = catalog.clone();
     for table in staged.tables.values_mut() {
         if let Some(index) = table.gist_indexes.iter_mut().find(|i| {
@@ -299,6 +307,13 @@ pub(in crate::sql::engine) fn maintain(
             table.gin_indexes[pos] = index;
         } else {
             continue;
+        }
+        if fillfactor.is_none()
+            && !staged.tables.iter().any(|(owner, t)| {
+                staged.partitioned(owner) && t.index_names().any(|idx| idx == name.name)
+            })
+        {
+            staged.rewrite_index_node(&name.name)?;
         }
         staged.column_catalogs = Default::default();
         staged.validate()?;

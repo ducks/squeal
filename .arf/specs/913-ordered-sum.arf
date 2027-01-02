@@ -1,0 +1,15 @@
+what = "Stream grouped integer sums from a covering two-column btree."
+why = "An ordered grouping index can satisfy the input order and all aggregate arguments from keys alone."
+how = "Maintain a charged compact key directory and reuse aggregate states at key boundaries."
+backup = "Leave mixed operations or incomplete index keys to existing grouping paths."
+[context]
+id = "913-ordered-sum"
+status = "complete"
+branch = "feat/ordered-sum-913"
+depends_on = ["912-explain-floating-casts"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/executor/nodeAgg.c"]
+acceptance = ["Compare grouped sums, duplicates, nulls, fallback and recovery.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/ordered_sum.py","make lint"]
+evidence = ["docs/ORDERED-SUM.md"]

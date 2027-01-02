@@ -11,9 +11,22 @@ pub(super) struct Entry {
     sql: String,
     plan: PreparedStatement,
     raw_select: Option<Box<Select>>,
+    sequence_path: String,
     local: bool,
     time: i64,
-    executions: i64,
+    generic: i64,
+    custom: i64,
+    custom_cost: f64,
+}
+impl Entry {
+    fn record(&mut self, custom_cost: Option<f64>) {
+        if let Some(cost) = custom_cost {
+            self.custom = self.custom.saturating_add(1);
+            self.custom_cost += cost;
+        } else {
+            self.generic = self.generic.saturating_add(1);
+        }
+    }
 }
 fn types(items: impl Iterator<Item = Type>, context: EvaluationContext) -> Value {
     let values: Vec<_> = items
@@ -57,11 +70,7 @@ pub(super) fn view(
         .map(|(name, e)| {
             let params = e.plan.parameter_types();
             let results = e.plan.describe();
-            let (generic, custom) = if params.is_empty() {
-                (e.executions, 0)
-            } else {
-                (0, e.executions)
-            };
+
             vec![
                 Value::Text(name.clone()),
                 Value::Text(e.sql.clone()),
@@ -73,8 +82,8 @@ pub(super) fn view(
                     Value::Null
                 },
                 Value::Bool(true),
-                Value::Integer(generic),
-                Value::Integer(custom),
+                Value::Integer(e.generic),
+                Value::Integer(e.custom),
             ]
         })
         .collect();
@@ -143,12 +152,92 @@ impl Session {
         Ok(syntax.clone())
     }
 
+    // Keep costs in sequential tuple visits. The optimizer charge per
+    // custom plan approximates 1000 operator evaluations per relation
+    // plus the query itself, allowing for page and tuple scan costs.
+    async fn choose_custom(
+        &mut self,
+        name: &str,
+        plan: &mut PreparedStatement,
+        values: &[Value],
+        local: bool,
+    ) -> Result<Option<f64>> {
+        let mode = self.settings.plan_cache_mode();
+        if values.is_empty() || mode == "force_generic_plan" {
+            return Ok(None);
+        }
+        let entry = &self.prepared[name];
+        let compare = mode == "auto" && entry.custom >= 5;
+        let average = entry.custom_cost / (entry.custom.max(1) as f64);
+        if !matches!(plan.plan, Plan::Select { .. }) {
+            return Ok(if compare { None } else { Some(1.) });
+        }
+        let context = self.command_context();
+        let mut choose = |catalog: &Catalog| -> Result<Option<f64>> {
+            if compare && plan.rebind_select(catalog)?.cached_cost(context) < average {
+                return Ok(None);
+            }
+            plan.specialize(values);
+            let cost = plan.rebind_select(catalog)?.cached_cost(context);
+            Ok(Some(cost + 300.0))
+        };
+        if local {
+            choose(self.local_catalog().unwrap_or(&Catalog::default()))
+        } else {
+            self.prepare_extended(choose).await
+        }
+    }
+
     // Keep the published descriptor from PREPARE. Re-resolving syntax on
     // a per-execution copy lets rebind_select check that descriptor even
     // when the current search path points to a different physical table.
     async fn current_plan(&mut self, name: &str) -> Result<(PreparedStatement, bool)> {
         let entry = self.prepared.get(name).ok_or_else(|| missing(name))?;
         let mut plan = entry.plan.clone();
+        if let (Some(raw), Plan::SequenceCall(call)) = (&entry.raw_select, &plan.plan) {
+            // A new relation shadowing a live cached regclass does not
+            // invalidate it. Drop or a path change requires fresh binding.
+            let raw = (**raw).clone();
+            let path = self.settings.search_path().to_owned();
+            if entry.sequence_path == path
+                && (self
+                    .local_catalog()
+                    .is_some_and(|c| call.validate(c).is_ok())
+                    || self
+                        .prepare_extended(|c| Ok(call.validate(c).is_ok()))
+                        .await?)
+            {
+                return Ok((plan, false));
+            }
+            let rebound = if let Some(call) = self.local_sequence_call(&raw)? {
+                PreparedStatement::from_sequence(call)
+            } else {
+                let mut stmt = Statement::Select(raw);
+                let binding = self.evaluation_context().into();
+                self.prepare_extended(|catalog| {
+                    catalog.scope_statement(&mut stmt, &path)?;
+                    PreparedStatement::prepare_with_context(stmt, catalog, &[], binding)
+                })
+                .await
+                .map_err(|mut error| {
+                    error.position = None;
+                    error
+                })?
+            };
+            if !matches!(rebound.plan, Plan::SequenceCall(_)) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "cached plan must not change result type",
+                ));
+            }
+            let entry = self
+                .prepared
+                .get_mut(name)
+                .expect("existing prepared query");
+            entry.plan = rebound.clone();
+            entry.sequence_path = path;
+            return Ok((rebound, false));
+        }
         let (
             Some(raw),
             Plan::Select {
@@ -226,7 +315,20 @@ impl Session {
                 let path = self.settings.search_path().to_owned();
                 let local = self.uses_temporary(&mut stmt)?;
                 let binding = self.evaluation_context().into();
-                let plan = if local {
+                let sequence = if let Some(query) = raw_select.as_deref() {
+                    self.local_sequence_call(query)?
+                } else {
+                    None
+                };
+                let plan = if let Some(call) = sequence {
+                    if !initial.is_empty() {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "sequence function parameters are not supported",
+                        ));
+                    }
+                    PreparedStatement::from_sequence(call)
+                } else if local {
                     if !matches!(*stmt, Statement::Select(..)) {
                         return Err(temporary::unsupported());
                     }
@@ -254,9 +356,12 @@ impl Session {
                         sql: sql.to_owned(),
                         plan,
                         raw_select,
+                        sequence_path: path,
                         local,
                         time: clock::MessageTime::now()?.micros(),
-                        executions: 0,
+                        generic: 0,
+                        custom: 0,
+                        custom_cost: 0.,
                     },
                 );
                 (Output::command("PREPARE"), None)
@@ -269,34 +374,47 @@ impl Session {
                 }
                 (Output::command("DEALLOCATE"), None)
             }
-            SqlPrepared::Explain(name) => {
-                let (plan, local) = self.current_plan(&name).await?;
-                let Plan::Select { syntax: query, .. } = &plan.plan else {
-                    return Err(SqlError::new("42809", "prepared statement is not a SELECT"));
-                };
-                if !plan.parameter_types().is_empty() {
-                    return Err(SqlError::new(
-                        "42601",
-                        "wrong number of parameters for prepared statement",
-                    ));
-                }
-                if local {
-                    plan.revalidate(self.local_catalog().unwrap_or(&Catalog::default()))?;
-                } else {
-                    self.revalidate_statement(&plan).await?;
-                }
-                self.execute_statement(Statement::Explain(
-                    query.clone(),
-                    false,
-                    crate::sql::parser::ExplainMode::Plan,
-                ))
-                .await?
-            }
-            SqlPrepared::Execute(name, args, into) => {
-                let (plan, local) = self.current_plan(&name).await?;
+            SqlPrepared::Explain(name, args) => {
+                let (mut plan, local) = self.current_plan(&name).await?;
                 let relations = self.relation_names().await?;
                 let context = self.command_context().with_relations(&relations);
                 let values = arguments(&name, plan.parameter_types(), &args, context)?;
+                let custom = self.choose_custom(&name, &mut plan, &values, local).await?;
+                let Plan::Select { syntax: query, .. } = &plan.plan else {
+                    return Err(SqlError::new("42809", "prepared statement is not a SELECT"));
+                };
+                let output = if !values.is_empty() {
+                    let explain =
+                        |catalog: &Catalog| plan.rebind_select(catalog)?.explain_cached(context);
+                    let out = if local {
+                        explain(self.local_catalog().unwrap_or(&Catalog::default()))?
+                    } else {
+                        self.prepare_extended(explain).await?
+                    };
+                    (out, None)
+                } else {
+                    if local {
+                        plan.revalidate(self.local_catalog().unwrap_or(&Catalog::default()))?;
+                    } else {
+                        self.revalidate_statement(&plan).await?;
+                    }
+                    self.execute_statement(Statement::Explain(
+                        query.clone(),
+                        false,
+                        crate::sql::parser::ExplainMode::Plan,
+                    ))
+                    .await?
+                };
+                let entry = self.prepared.get_mut(&name).unwrap();
+                entry.record(custom);
+                output
+            }
+            SqlPrepared::Execute(name, args, into) => {
+                let (mut plan, local) = self.current_plan(&name).await?;
+                let relations = self.relation_names().await?;
+                let context = self.command_context().with_relations(&relations);
+                let values = arguments(&name, plan.parameter_types(), &args, context)?;
+                let custom = self.choose_custom(&name, &mut plan, &values, local).await?;
                 let output = if local {
                     if into.is_some() {
                         return Err(temporary::unsupported());
@@ -331,7 +449,7 @@ impl Session {
                     self.execute_bound(&plan, &values, None).await?
                 };
                 let entry = self.prepared.get_mut(&name).unwrap();
-                entry.executions = entry.executions.saturating_add(1);
+                entry.record(custom);
                 output
             }
         };

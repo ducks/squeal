@@ -24,6 +24,32 @@ pub(super) enum Plan {
 }
 
 impl PreparedStatement {
+    pub(super) fn specialize(&mut self, values: &[Value]) {
+        use super::parser::ExprKind;
+        if let Plan::Select {
+            syntax,
+            initial_types,
+            ..
+        } = &mut self.plan
+            && let Some(filter) = &mut syntax.filter
+            && let ExprKind::Binary(op, left, right) = &mut filter.kind
+            && op == "="
+            && matches!(left.kind, ExprKind::Column(..))
+            && let ExprKind::Parameter(n, _) = right.kind
+            && let Some(value @ Value::Integer(_)) = values.get(n.wrapping_sub(1))
+        {
+            right.kind = ExprKind::Literal(value.clone(), self.parameter_types[n - 1]);
+            initial_types.clone_from(&self.parameter_types);
+        }
+    }
+
+    pub(super) fn from_sequence(call: super::sequence::call::Call) -> Self {
+        Self {
+            parameter_types: vec![],
+            columns: call.columns(),
+            plan: Plan::SequenceCall(call),
+        }
+    }
     pub(super) fn bind_snapshot(
         &self,
         catalog: &Catalog,
@@ -116,11 +142,7 @@ impl PreparedStatement {
                             "sequence function parameters are not supported",
                         ));
                     }
-                    return Ok(Self {
-                        parameter_types: vec![],
-                        columns: call.columns(),
-                        plan: Plan::SequenceCall(call),
-                    });
+                    return Ok(Self::from_sequence(call));
                 }
                 let bound = engine::prepare_select_with_inferred_parameters_with_context(
                     syntax.clone(),
@@ -245,7 +267,7 @@ impl PreparedStatement {
         }
     }
 
-    fn rebind_select<'a>(
+    pub(super) fn rebind_select<'a>(
         &self,
         catalog: &'a Catalog,
     ) -> Result<engine::PreparedSelect<'a>, SqlError> {

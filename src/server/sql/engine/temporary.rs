@@ -1,4 +1,5 @@
 use super::*;
+use crate::sql::parser::OnCommit;
 
 #[derive(Clone, Default)]
 pub(super) struct Temporary {
@@ -7,7 +8,7 @@ pub(super) struct Temporary {
     pub(super) names: BTreeMap<String, u32>,
     pub(super) owners: BTreeMap<u32, u32>,
     pub(super) had_children: BTreeSet<u32>,
-    delete_rows: BTreeSet<u32>,
+    actions: BTreeMap<u32, OnCommit>,
 }
 
 impl Catalog {
@@ -42,12 +43,114 @@ impl Catalog {
         result
     }
 
+    pub(in crate::sql) fn guard_view_inputs(
+        &self,
+        public: &Self,
+        targets: &[RelationName],
+    ) -> Result<()> {
+        for name in targets {
+            if let Some(id) = public.relation_oids.get(&name.name) {
+                for definition in self.views.values() {
+                    if view_query::StoredQuery::decode(definition.as_bytes())?.depends_on(*id) {
+                        return Err(SqlError::new(
+                            "2BP01",
+                            format!("cannot drop table {name} because other objects depend on it"),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // View dependencies outside this session catalog are read from the
+    // current public snapshot. Existing views pin OIDs across commands.
+    pub(in crate::sql) fn borrow_view_inputs(
+        &mut self,
+        public: &Self,
+        statement: &Statement,
+        actor: Option<u32>,
+    ) -> Result<Vec<String>> {
+        let mut sources = BTreeSet::new();
+        if let Statement::CreateView(_, query, ..) = statement {
+            let mut names = BTreeSet::new();
+            collect_query_sources(query, &mut names)?;
+            for n in names {
+                if n.schema.as_deref().is_some_and(|s| s != "public") {
+                    return Err(limit("unsupported view source namespace"));
+                }
+                if !self.has_temp_relation(&n.name) && public.tables.contains_key(&n.name) {
+                    sources.insert(n.name.clone());
+                }
+            }
+        }
+        for (view, definition) in &self.views {
+            // DROP can release a stale external dependency, even if another
+            // session already removed the input.
+            if matches!(statement,Statement::DropView(name,..) if name.name==*view) {
+                continue;
+            }
+            let query = view_query::StoredQuery::decode(definition.as_bytes())?;
+            for oid in query.dependency_oids() {
+                if self.relation_oids.values().any(|id| *id == oid) {
+                    continue;
+                }
+                let name = public
+                    .relation_oids
+                    .iter()
+                    .find(|(_, id)| **id == oid)
+                    .map(|(name, _)| name)
+                    .ok_or_else(|| {
+                        SqlError::new("42P01", "temporary view input no longer exists")
+                    })?;
+                if self.has_temp_relation(name) {
+                    return Err(limit("conflicting temporary view input"));
+                }
+                sources.insert(name.clone());
+            }
+        }
+        if !sources.is_empty() && actor.is_some_and(|id| id != 10) {
+            return Err(SqlError::new(
+                "0A000",
+                "temporary view access to shared relations is restricted",
+            ));
+        }
+        for name in &sources {
+            self.include_join_table(
+                public,
+                &RelationName::new(Some("public".into()), name.clone()),
+            )?;
+        }
+        Ok(sources.into_iter().collect())
+    }
+    pub(in crate::sql) fn release_view_inputs(&mut self, names: Vec<String>) {
+        for name in names {
+            if let Some(table) = self.tables.remove(&name) {
+                for index in table.index_names() {
+                    self.relation_oids.remove(index);
+                }
+            }
+            self.relation_oids.remove(&name);
+            self.column_catalogs = Default::default();
+            self.class_catalog.take();
+        }
+    }
     pub(in crate::sql) fn include_join_table(
         &mut self,
         public: &Catalog,
         name: &RelationName,
     ) -> Result<()> {
         let source = table(public, name)?;
+        if source
+            .index_names()
+            .any(|index| self.relation_oids.contains_key(index))
+        {
+            return Err(limit("conflicting temporary index name"));
+        }
+        for index in source.index_names() {
+            self.relation_oids
+                .insert(index.to_owned(), public.relation_oids[index]);
+        }
         self.tables.insert(name.name.clone(), source.clone());
         self.relation_oids
             .insert(name.name.clone(), public.relation_oids[&name.name]);
@@ -81,6 +184,9 @@ impl Catalog {
             .unwrap_or_else(|| self.namespaces.acls.owner_id(oid))
     }
 
+    pub(in crate::sql) fn temp_namespace(&self) -> Option<u32> {
+        self.temporary.as_ref().map(|t| t.namespace)
+    }
     pub(in crate::sql) fn has_temp_relation(&self, name: &str) -> bool {
         self.relation_oids.contains_key(name)
     }
@@ -95,16 +201,27 @@ impl Catalog {
             .is_some_and(|t| t.owners.values().any(|id| *id == owner))
     }
 
-    pub(in crate::sql) fn update_temporary(&mut self, owner: u32, delete: Option<&str>) {
+    pub(in crate::sql) fn update_temporary(
+        &mut self,
+        owner: u32,
+        on_commit: Option<(String, OnCommit)>,
+    ) {
         let state = self.temporary.as_mut().expect("session catalog");
         let live = self
             .relation_oids
             .values()
             .copied()
             .collect::<BTreeSet<_>>();
+        if let Some((name, action)) = on_commit {
+            let oid = self.relation_oids[&name];
+            // CREATE IF NOT EXISTS cannot change the existing table's action.
+            if state.names.get(&name) != Some(&oid) {
+                state.actions.insert(oid, action);
+            }
+        }
         state.names.clone_from(&self.relation_oids);
         state.owners.retain(|oid, _| live.contains(oid));
-        state.delete_rows.retain(|oid| live.contains(oid));
+        state.actions.retain(|oid, _| live.contains(oid));
         state.had_children.retain(|oid| live.contains(oid));
         for &oid in &live {
             state.owners.entry(oid).or_insert(owner);
@@ -113,9 +230,6 @@ impl Catalog {
             for p in &t.parents {
                 state.had_children.insert(self.relation_oids[p]);
             }
-        }
-        if let Some(name) = delete {
-            state.delete_rows.insert(self.relation_oids[name]);
         }
         self.class_catalog.take();
     }
@@ -131,14 +245,32 @@ impl Catalog {
 
     pub(in crate::sql) fn finish_temporary(&mut self) -> Result<()> {
         self.end_commands();
+        let mut drop = Vec::new();
         if let Some(state) = &self.temporary {
             for (name, t) in &mut self.tables {
-                if state.delete_rows.contains(&self.relation_oids[name]) {
+                let action = state.actions.get(&self.relation_oids[name]);
+                if action == Some(&OnCommit::Drop) {
+                    drop.push(RelationName::new(None, name.clone()));
+                } else if action == Some(&OnCommit::DeleteRows) {
                     t.rows = Default::default();
                     t.heap = None;
                     t.rebuild_indexes()?;
                 }
             }
+        }
+        if !drop.is_empty() {
+            drop_tables::execute(self, &drop, crate::sql::SearchPath::Public)?;
+            let state = self.temporary.as_mut().expect("session catalog");
+            state.names.clone_from(&self.relation_oids);
+            let live = self
+                .relation_oids
+                .values()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            state.owners.retain(|oid, _| live.contains(oid));
+            state.actions.retain(|oid, _| live.contains(oid));
+            state.had_children.retain(|oid| live.contains(oid));
+            self.class_catalog.take();
         }
         Ok(())
     }
@@ -162,6 +294,17 @@ impl Catalog {
         class.rows = rows.into();
         view.class_catalog = std::sync::OnceLock::from(Box::new(class));
         view.temporary = local.temporary.clone();
+        if let Some(id) = local.temp_namespace() {
+            let mut namespaces = self.namespaces.table();
+            let mut rows = namespaces.rows.to_vec();
+            rows.push(vec![
+                Value::Integer(id.into()),
+                Value::Text(format!("pg_temp_{id}")),
+                Value::Integer(10),
+            ]);
+            namespaces.rows = rows.into();
+            view.namespace_catalog = std::sync::OnceLock::from(Box::new(namespaces));
+        }
         view.column_catalogs.temporary_indexes = Some(local.index_definitions());
         let mut sizes = self.sizes();
         std::sync::Arc::make_mut(&mut sizes).extend(local.sizes().iter().map(|(&id, &n)| (id, n)));

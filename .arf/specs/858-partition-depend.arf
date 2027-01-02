@@ -1,0 +1,15 @@
+what = "Expose relation dependencies for partitioned tables and indexes."
+why = "Partition attachments and index column dependencies must survive rebuilding an index."
+how = "Derive pg_depend rows from the current partition mappings and ordered index attributes. Resolve table and column descriptions from the statement catalog."
+backup = "Unsupported object classes still fail explicitly."
+[context]
+id = "858-partition-depend"
+status = "complete"
+branch = "feat/partition-depend-858"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/partition_depend.py","make lint"]
+evidence = ["docs/PARTITION-DEPEND.md"]

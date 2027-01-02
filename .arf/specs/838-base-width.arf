@@ -1,0 +1,15 @@
+what = "Complete four-byte by-value base types with explicit layout options."
+why = "The pinned type suite declares physical storage without LIKE."
+how = "Match explicit four-byte length with PASSEDBYVALUE in either order and reuse the integer layout."
+backup = "Reject unsupported layouts before registering types."
+[context]
+id = "838-base-width"
+status = "complete"
+branch = "feat/base-width-838"
+depends_on = ["527-base-int-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Verify storage and metadata across restarts against the pin."]
+validation = ["python3 tests/base_int_storage.py","make lint"]
+evidence = ["docs/BASE-WIDTH.md"]

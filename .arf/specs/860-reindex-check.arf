@@ -1,0 +1,15 @@
+what = "Validate partitioned REINDEX command kinds and transaction boundaries."
+why = "Partitioned REINDEX cannot run inside a transaction and reports the target when rejected."
+how = "Check live table and index ownership of each partition tree before dispatch and use PostgreSQL diagnostics for mismatched relation kinds."
+backup = "Concurrent commands retain their existing transaction checks and temporary tables use the local catalog."
+[context]
+id = "860-reindex-check"
+status = "complete"
+branch = "feat/reindex-check-860"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/reindex_check.py","make lint"]
+evidence = ["docs/REINDEX-CHECK.md"]

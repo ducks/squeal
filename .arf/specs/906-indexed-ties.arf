@@ -1,0 +1,15 @@
+what = "Preserve WITH TIES boundaries on presorted index paths."
+why = "The ordinary streaming limit path stops early when an index supplies the requested order."
+how = "Compare subsequent ordered keys to the last requested row before stopping the stream."
+backup = "Keep the materialized boundary for unsorted input."
+[context]
+id = "906-indexed-ties"
+status = "complete"
+branch = "feat/indexed-ties-906"
+depends_on = ["905-correlated-page"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/executor/nodeLimit.c"]
+acceptance = ["Exercise ascending and descending duplicate keys, nulls, hidden sort keys and offsets.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/indexed_ties.py","make lint"]
+evidence = ["docs/INDEXED-TIES.md"]

@@ -1,0 +1,15 @@
+what = "Drop temporary and persistent tables with one transaction."
+why = "A cleanup statement can own several temporary relations and their persistent snapshot."
+how = "Partition a mixed target list by namespace and stage both ordinary DROP groups under the same implicit or explicit transaction."
+backup = "Keep mixed cascading operations unsupported."
+[context]
+id = "869-mixed-drop"
+status = "complete"
+branch = "feat/mixed-drop-869"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/mixed_drop.py","make lint"]
+evidence = ["docs/MIXED-DROP.md"]

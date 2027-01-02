@@ -1,0 +1,15 @@
+what = "Intersect integer comparison alternatives with a second bitmap scan."
+why = "Same-operator disjunctions can share a single B-tree probe in BitmapAnd plans."
+how = "Normalize commuted arguments and mark the union of the matching index ranges before intersecting the second bitmap."
+backup = "Retain independent scans for unsupported operators and types."
+[context]
+id = "952-bitmap-array"
+status = "complete"
+branch = "feat/bitmap-array-952"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Intersect integer comparison alternatives with a second bitmap scan.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/bitmap_array.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BITMAP-ARRAY.md"]

@@ -138,6 +138,12 @@ pub(super) fn plan(
     verbose: bool,
 ) -> Result<Output> {
     if verbose {
+        if let Some(plan) = ordered_sum::Plan::build(query, context.scans) {
+            return plan.explain(query, context);
+        }
+        if let Some(plan) = project_set::explain(query, context)? {
+            return Ok(plan);
+        }
         if let Some(count) = distinct_count::Plan::build(query, context.scans.hashagg) {
             return Ok(count.explain());
         }
@@ -285,6 +291,8 @@ pub(super) fn typed_expression(
 ) -> Result<String> {
     let render = |e| typed_expression(e, sources, qualify, context);
     Ok(match &expr.kind {
+        Kind::Parameter(i) => format!("${}", i + 1),
+        Kind::Random => "random()".into(),
         Kind::Column(i) => {
             let col = sources
                 .iter()
@@ -416,6 +424,40 @@ pub(super) fn typed_expression(
                 text
             }
         }
+        Kind::Literal(Value::Numeric(n)) => format!("'{}'::numeric", n.output()),
+        Kind::Cast(inner, _)
+            if matches!(inner.kind, Kind::Literal(Value::Integer(_)))
+                && matches!(
+                    expr.ty,
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric
+                ) =>
+        {
+            match bind::evaluate(expr, &[], &[], context)? {
+                Value::Integer(n) => partition_constraint::integer(n, expr.ty),
+                Value::Numeric(n) => format!("'{}'::numeric", n.output()),
+                _ => return Err(unsupported()),
+            }
+        }
+        Kind::Literal(Value::Integer(n)) if matches!(expr.ty, Type::Int2 | Type::Int8) => {
+            partition_constraint::integer(*n, expr.ty)
+        }
+        Kind::Cast(inner, _)
+            if matches!(expr.ty, Type::Float4 | Type::Float8)
+                && matches!(
+                    inner.kind,
+                    Kind::Literal(Value::Integer(_) | Value::Numeric(_))
+                ) =>
+        {
+            let literal = Bound {
+                ty: expr.ty,
+                kind: Kind::Literal(bind::evaluate(expr, &[], &[], context)?),
+                label: String::new(),
+            };
+            typed_expression(&literal, sources, qualify, context)?
+        }
+        Kind::Literal(Value::Integer(n)) if expr.ty == Type::Int4 && *n < 0 => {
+            partition_constraint::integer(*n, Type::Int4)
+        }
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
             let name = &context
@@ -545,6 +587,18 @@ pub(super) fn typed_expression(
             ) =>
         {
             scalar_membership(list, context, render(&list.left)?)?
+        }
+        Kind::ScalarArray(plan) if table_plan::ordered::integer_array(plan) => {
+            let value = match bind::evaluate(&plan.array, &[], &[], context)? {
+                Value::Array(a) => format!("'{}'", crate::sql::array::output(&a, context)),
+                Value::Null => "NULL".to_string(),
+                _ => return Err(unsupported()),
+            };
+            format!(
+                "({} = ANY ({value}::{}))",
+                render(&plan.left)?,
+                plan.array.ty.display_name()
+            )
         }
         Kind::In(_) | Kind::ScalarArray(_) => {
             let (left, op, values) = super::tid_plan::alternatives(expr).ok_or_else(unsupported)?;

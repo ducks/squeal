@@ -1,0 +1,15 @@
+what = "Preserve common integer key coercions for join planning."
+why = "Mixed-width equality joins need a shared key type to avoid a Cartesian fallback."
+how = "Keep cast metadata only where comparing against integer constants and leave column comparisons widened."
+backup = "Narrowing casts remain outside the safe join path."
+[context]
+id = "961-widening-comparisons"
+status = "complete"
+branch = "feat/widening-comparisons-961"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_coerce.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Preserve common integer key coercions for join planning.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/numeric_or_filter.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/WIDENING-COMPARISONS.md"]

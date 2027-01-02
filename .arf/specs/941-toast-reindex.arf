@@ -1,0 +1,15 @@
+what = "Authorize maintenance requests on system TOAST tables and indexes."
+why = "A valid TOAST relation with schema access must reach the table or index permission check."
+how = "Resolve builtin TOAST identities and check schema and maintenance privileges."
+backup = "Reject unsupported physical rewrites of system storage."
+[context]
+id = "941-toast-reindex"
+status = "complete"
+branch = "feat/toast-reindex-941"
+depends_on = ["934-reindex-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare table and index access checks with a restricted role."]
+validation = ["python3 tests/reindex_catalog.py","make lint"]
+evidence = ["docs/TOAST-REINDEX.md"]

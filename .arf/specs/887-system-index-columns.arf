@@ -1,0 +1,15 @@
+what = "Reject system attributes in index keys, expressions and predicates."
+why = "System columns exist but cannot provide durable user index keys."
+how = "Reuse the engine's system-column resolver before key resolution and in the expression validator."
+backup = "Leave missing user columns on their existing error path. Do not reject quoted names with different case."
+[context]
+id = "887-system-index-columns"
+status = "complete"
+branch = "feat/system-index-columns-887"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare direct keys, predicates and expressions against PostgreSQL.","Check that a failed index name remains reusable."]
+validation = ["python3 tests/index_expression_types.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/SYSTEM-INDEX-COLUMNS.md"]

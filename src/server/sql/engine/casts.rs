@@ -9,6 +9,45 @@ fn dependent() -> SqlError {
 }
 
 impl Catalog {
+    pub(super) fn base_dependency(&self, id: u32, function: Option<u32>) -> SqlError {
+        let types = self.enum_types();
+        let target = Type::Base(id);
+        let type_label = format!("type {}", base::name(target, types));
+        let label = |oid: u32| {
+            let f = &self.routines.definitions[&oid];
+            let args = f
+                .types()
+                .into_iter()
+                .map(|ty| base::name(ty, types))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("function {}({args})", crate::sql::regclass::quote(&f.name))
+        };
+        let mut details = Vec::new();
+        let object = if let Some(oid) = function {
+            let name = label(oid);
+            details.push(format!("{type_label} depends on {name}"));
+            name
+        } else {
+            type_label.clone()
+        };
+        for (&oid, f) in &self.routines.definitions {
+            if Some(oid) != function
+                && f.sql
+                    .as_ref()
+                    .is_some_and(|sig| sig.result == target || sig.types().contains(&target))
+            {
+                details.push(format!("{} depends on {type_label}", label(oid)));
+            }
+        }
+        SqlError::new(
+            "2BP01",
+            format!("cannot drop {object} because other objects depend on it"),
+        )
+        .detail(details.join("\n"))
+        .hint("Use DROP ... CASCADE to drop the dependent objects too.")
+    }
+
     fn cast_function(&self, name: &RelationName, arg: Type) -> Result<u32> {
         name.require_public_write()?;
         self.routines
@@ -169,16 +208,24 @@ impl Catalog {
                 staged.create_function(name, body, false, context)?;
                 "CREATE FUNCTION"
             }
-            Ddl::Complete(name, input, output, layout) => {
+            Ddl::Complete(name, input, output, layout, default) => {
                 name.require_public_write()?;
                 let id = self
                     .enum_types()
                     .resolve(None, &name.name)
                     .ok_or_else(invalid)?;
+                let input = self.cast_function(&input, Type::Cstring)?;
+                let layout = match layout {
+                    base::Layout::Text if self.routines.definitions[&input].body == "boolin" => {
+                        base::Layout::VariableBool
+                    }
+                    other => other,
+                };
                 let def = Definition {
-                    input: self.cast_function(&input, Type::Cstring)?,
+                    input,
                     output: self.cast_function(&output, Type::Base(id))?,
                     layout,
+                    default,
                 };
                 let entry = staged
                     .enums
@@ -304,7 +351,10 @@ impl Catalog {
                 for (&oid, f) in &self.routines.definitions {
                     if let Some(sig) = &f.sql {
                         if sig.result == Type::Base(id) || sig.types().contains(&Type::Base(id)) {
-                            if !cascade || !sig.internal {
+                            if !cascade {
+                                return Err(self.base_dependency(id, None));
+                            }
+                            if !sig.internal {
                                 return Err(dependent());
                             }
                             dropped.push(format!(
@@ -362,6 +412,114 @@ impl Catalog {
         Ok(Output::command(tag))
     }
 }
+// Derive these edges on demand from the statement snapshot. Index
+// replacements and partition attachments change the object addresses.
+fn relation_dependencies(catalog: &Catalog, rows: &mut Vec<Vec<Value>>) {
+    let mut edge = |obj: u32, sub: usize, class: u32, target: u32, column: usize, kind: u8| {
+        rows.push(vec![
+            Value::Integer(1259),
+            Value::Integer(obj.into()),
+            Value::Integer(sub as i64),
+            Value::Integer(class.into()),
+            Value::Integer(target.into()),
+            Value::Integer(column as i64),
+            Value::Byte(kind),
+        ]);
+    };
+    let ids = &catalog.relation_oids;
+    for (name, t) in &catalog.tables {
+        let Some(&id) = ids.get(name) else { continue };
+        let schema = scoped::unpack(name).map_or(2200, |(oid, _)| oid);
+        edge(id, 0, 2615, schema, 0, b'n');
+        if let Some((parent, ..)) = catalog.partitions.children.get(name)
+            && let Some(&target) = ids.get(parent)
+        {
+            edge(id, 0, 1259, target, 0, b'a');
+        }
+        if let Some(keys) = catalog.range_keys.get(name) {
+            let mut seen = BTreeSet::new();
+            for key in keys {
+                if let Some(pos) = t.columns.iter().position(|c| c.name == *key)
+                    && seen.insert(pos)
+                {
+                    edge(id, t.physical_slot(pos) + 1, 1259, id, 0, b'i');
+                }
+            }
+        }
+        if let Some(pk) = &t.primary_key
+            && let Some(&index) = ids.get(&pk.name)
+            && let Some(c) = t.constraint_oids.get(&pk.name)
+        {
+            edge(index, 0, 2606, c.oid, 0, b'i');
+        }
+        let dependencies = |expr: &str, slots: &mut BTreeSet<usize>| {
+            if let Ok(expr) = crate::sql::parser::stored_expression(expr)
+                && let Ok(bound) = bind::bind(&expr, &t.columns)
+            {
+                view_projection::columns_outside(&bound, &[], slots);
+            }
+        };
+        for idx in &t.unique_indexes {
+            let Some(&index) = ids.get(&idx.name) else {
+                continue;
+            };
+            if idx.constraint.is_some() {
+                if let Some(c) = t.constraint_oids.get(&idx.name) {
+                    edge(index, 0, 2606, c.oid, 0, b'i')
+                }
+                continue;
+            }
+            if idx.attributes().iter().all(|&n| n == 0) {
+                edge(index, 0, 1259, id, 0, b'a')
+            }
+            let mut columns: BTreeSet<_> = idx
+                .columns
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, &col)| idx.constant_at(pos).is_none().then_some(col))
+                .chain(idx.include.iter().copied())
+                .collect();
+            if let Some(keys) = &idx.concat_keys {
+                columns.extend(keys.iter().map(|&(_, col, _)| col))
+            }
+            if let Some(expr) = &idx.predicate {
+                dependencies(expr, &mut columns)
+            }
+            for col in columns {
+                edge(index, 0, 1259, id, t.physical_slot(col) + 1, b'a')
+            }
+        }
+        for idx in &t.ordered_indexes {
+            let Some(&index) = ids.get(idx.name.as_ref()) else {
+                continue;
+            };
+            let (_, attributes) = idx.attributes(t.columns.len());
+            if attributes.iter().all(|&n| n == 0) {
+                edge(index, 0, 1259, id, 0, b'a')
+            }
+            let mut columns: BTreeSet<_> = attributes
+                .into_iter()
+                .filter_map(|n| n.checked_sub(1))
+                .collect();
+            if let Some(expr) = &idx.predicate {
+                dependencies(expr, &mut columns)
+            }
+            for expr in idx.expressions.iter().flatten() {
+                dependencies(expr, &mut columns)
+            }
+            for col in columns {
+                edge(index, 0, 1259, id, t.physical_slot(col) + 1, b'a')
+            }
+            if let Some(parent) = catalog.partitions.indexes.get(idx.name.as_ref())
+                && let Some(&target) = ids.get(parent)
+            {
+                edge(index, 0, 1259, target, 0, b'P');
+                edge(index, 0, 1259, id, 0, b'S');
+            }
+        }
+    }
+}
+
 pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
     let mut rows = Vec::new();
     let oid = |v: u32| Value::Integer(v.into());
@@ -407,6 +565,7 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
         }
     }
     if name == "pg_depend" {
+        relation_dependencies(catalog, &mut rows);
         for (name, table) in &catalog.tables {
             let Some(&id) = catalog.relation_oids.get(name) else {
                 continue;

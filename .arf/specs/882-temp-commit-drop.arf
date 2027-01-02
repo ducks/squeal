@@ -1,0 +1,15 @@
+what = "Drop temporary tables and their indexes at transaction commit."
+why = "A transaction-lifetime table must disappear on commit without disturbing a later table reusing its name."
+how = "Store the ON COMMIT action by relation identity, apply it to the session catalog before publication and remove dead identities."
+backup = "Apply existing dependency checks and preserve rollback semantics through transaction and savepoint snapshots."
+[context]
+id = "882-temp-commit-drop"
+status = "complete"
+branch = "feat/temp-commit-drop-882"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare temporary table removal, name reuse and index cleanup with PostgreSQL.","Exercise savepoints and transaction abort."]
+validation = ["python3 tests/drop_temp_commit.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DROP-TEMP-COMMIT.md"]

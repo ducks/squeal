@@ -49,7 +49,11 @@ fn invalid(message: impl Into<String>) -> SqlError {
     SqlError::new("22023", message).hint("For a single \"%\" use \"%%\".")
 }
 
-pub(super) fn render(fmt: &str, args: &[Value], context: EvaluationContext) -> Result<String> {
+pub(in crate::sql) fn render(
+    fmt: &str,
+    args: &[Value],
+    context: EvaluationContext,
+) -> Result<String> {
     let mut out = String::new();
     let mut chars = fmt.chars().peekable();
     let mut next = 0;
