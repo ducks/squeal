@@ -2,6 +2,68 @@
 
 ## In-memory SQL compatibility
 
+At d67f13c5, Squeal passed **150 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1075](../evidence/milestones/1075-upstream-index-methods.json) records
+151 raw matches. All 150 credited outputs were byte-identical to the
+pinned expected files and all their prerequisites passed. The extra
+match, `collate.icu.utf8`, had unmet prerequisites. The two direct
+failures were `create_table` and `create_type`. There were 83 blocked files.
+
+[SP-GiST](SPGIST-AUDIT.md) supplies two indexes used by
+[amutils](AMUTILS-AUDIT.md). The [text search dictionaries](TSDICTS-AUDIT.md)
+script is self-contained. An [array procedure entry](UNNEST-CATALOG.md)
+resolves the operator reference checked by oidjoins. The run gained
+amutils, create_index_spgist, oidjoins, tsdicts over milestone 1070.
+
+Both engines passed all 95 standalone files. The separate btree_gin
+comparison held at 28 of 30, with timetz and enum still open.
+
+Lint, 518 server tests with six ignored, 18 runner tests, 26 Python unit
+tests, 34 focused suites and 2,108 SQL comparisons passed.
+
+## Compression and tuple sorting (1070)
+
+At a1cf6cdb, Squeal passed **146 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1070](../evidence/milestones/1070-upstream-compression.json) records
+148 raw matches. The other exact outputs (amutils, collate.icu.utf8)
+have skipped checks or unmet prerequisites. The direct failures were
+create_table, create_type, oidjoins. There were 86 blocked files.
+
+[Compression](COMPRESSION-AUDIT.md), [misc](MISC-DEPENDENCY.md)
+and [tuplesort](TUPLESORT-AUDIT.md) have focused comparisons and
+explicit prerequisite checks. The run gained
+compression, misc, tuplesort over milestone 1062.
+The oidjoins check still reported an unresolved unnest procedure.
+An event_trigger connection timed out. That blocked file remains unverified.
+Both engines passed all 94 standalone files. The separate btree_gin
+comparison held at 28 of 30, with timetz and enum still open.
+
+Lint, 518 server tests with six ignored, 15 runner tests, 26 Python unit
+tests, 57 focused suites and 2,108 SQL comparisons passed.
+
+## Catalog checks (1062)
+
+At f91748f3, Squeal passed **143 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1062](../evidence/milestones/1062-upstream-catalogs.json) records
+145 raw matches. The other exact outputs (amutils, collate.icu.utf8)
+have skipped checks or unmet prerequisites. The direct failures were
+create_table, create_type, oidjoins. There were 89 blocked files.
+
+[TOAST index attributes](TOAST-ATTRIBUTES.md) restored type_sanity.
+[Polymorphic coercion](ARRAY-COERCION.md) covers array arguments when
+checking operators after index creation. The run gained
+copy, insert, insert_conflict, type_sanity over milestone 1022.
+The oidjoins check still reported an unresolved unnest procedure.
+An event_trigger connection timed out. That blocked file remains unverified.
+An event_trigger connection timed out. Its blocked result provides no evidence about that script.
+Both engines passed all 93 standalone files. The separate btree_gin
+comparison held at 28 of 30, with timetz and enum still open.
+
+Lint, 517 server tests with six ignored, 14 runner tests, 26 Python unit
+tests, three focused suites and 2,108 SQL comparisons passed.
+
+## Index rebuilds (1022)
+
 At 3eabecb5, Squeal passed **139 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 1022](../evidence/milestones/1022-upstream-index-rebuilds.json) records
 144 raw matches. The remaining exact outputs

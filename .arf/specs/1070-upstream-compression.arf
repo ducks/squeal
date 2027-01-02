@@ -1,0 +1,15 @@
+what = "Measure column compression, row functions and tuple sorting on the pinned schedule."
+why = "Track newly verified prerequisites and their dependent files."
+how = "Build a locked release, repeat core and standalone runs, inspect dependency closures and retain hashes."
+backup = "Keep blocked matches and contrib comparisons separate from the score."
+[context]
+id = "1070-upstream-compression"
+status = "complete"
+branch = "feat/upstream-compression-1070"
+depends_on = ["1062-upstream-catalogs","994-compression-audit","1045-misc-dependency","1017-tuplesort-audit"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/compression.sql","src/test/regress/sql/misc.sql","src/test/regress/sql/tuplesort.sql"]
+acceptance = ["Record exact commands, complete pass list, remaining failures, run hashes and qualified counts."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["evidence/milestones/1070-upstream-compression.json","docs/COMPATIBILITY-REPORTING.md"]
