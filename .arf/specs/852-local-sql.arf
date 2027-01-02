@@ -1,0 +1,15 @@
+what = "Execute bounded PL/pgSQL local table DDL and SELECT INTO."
+why = "Repeated calls must bind against the newly created temporary relation and never reuse its old OID."
+how = "Compile temporary-table statements, bind literal and positional argument values, and re-resolve the query and result in each invocation."
+backup = "Reject expressions or side effects outside the validated local scope."
+[context]
+id = "852-local-sql"
+status = "complete"
+branch = "feat/local-sql-852"
+depends_on = ["850-return-from"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/local_sql.py","make lint"]
+evidence = ["docs/LOCAL-SQL.md"]

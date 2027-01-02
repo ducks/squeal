@@ -1212,12 +1212,34 @@ impl Session {
 
     async fn execute_table_call(
         &mut self,
-        call: TableCall,
+        mut call: TableCall,
         idle: bool,
         failure: &mut Option<SqlError>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         for command in call.commands {
-            if let Err(error) = Box::pin(self.execute_statement(command)).await {
+            let is_return = matches!(command, Statement::Select(_));
+            let result = Box::pin(self.execute_statement(command)).await;
+            if let Ok((out, _)) = &result
+                && is_return
+            {
+                let [column] = out.columns.as_slice() else {
+                    return Err(SqlError::new("42601", "expected one RETURN column"));
+                };
+                let value = out
+                    .rows
+                    .first()
+                    .and_then(|r| r.first())
+                    .cloned()
+                    .unwrap_or(super::Value::Null);
+                call.value = super::types::cast_context(
+                    value,
+                    column.ty,
+                    call.ty,
+                    false,
+                    self.command_context(),
+                )?;
+            }
+            if let Err(error) = result {
                 *failure = Some(match &call.ddl {
                     Some(block) => block.with_context(error),
                     None => error,
@@ -2632,7 +2654,7 @@ fn table_call(
             .sql
             .as_ref()
             .is_some_and(|sig| sig.args.len() == args.len())
-            && routine.ddl_block()?.is_some()
+            && (routine.ddl_block()?.is_some() || parser::local_sql::compile(routine)?.is_some())
         {
             has_ddl = true;
             break;
@@ -2650,6 +2672,28 @@ fn table_call(
             return Ok(None);
         };
         let definition = &registry.definitions[&call.oid];
+        if let Some(block) = parser::local_sql::compile(definition)? {
+            let mut inputs = Vec::new();
+            for value in values {
+                if !super::routines::scalar(&value) {
+                    return Err(SqlError::new("0A000", "unsupported local SQL argument"));
+                }
+                inputs.push((bind::evaluate(&value, &[], &[], context)?, value.ty));
+            }
+            let sig = definition.sql.as_ref().unwrap();
+            let commands = if sig.strict && inputs.iter().any(|(v, _)| *v == super::Value::Null) {
+                vec![]
+            } else {
+                block.instantiate(&inputs)?
+            };
+            return Ok(Some(TableCall {
+                commands,
+                label: alias.clone().unwrap_or(bound.label),
+                ty: sig.result,
+                value: super::Value::Null,
+                ddl: None,
+            }));
+        }
         let Some(block) = definition.ddl_block()? else {
             return Ok(None);
         };
@@ -2683,6 +2727,15 @@ fn table_call(
         return Ok(None);
     };
     let routine = &registry.definitions[&oid];
+    if let Some((query, ty)) = routine.return_from()? {
+        return Ok(Some(TableCall {
+            commands: vec![Statement::Select(query)],
+            label: alias.clone().unwrap_or_else(|| name.clone()),
+            ty,
+            value: super::Value::Null,
+            ddl: None,
+        }));
+    }
     let commands = routine.table_commands(Some(catalog.enum_types()), context.search_path)?;
     Ok(commands.map(|commands| TableCall {
         commands,
