@@ -2682,6 +2682,14 @@ pub(super) fn execute_from(
                                     )
                                 },
                             )?;
+                            if let Some(locale) = opts.collation
+                                && !(def.1 == Type::Collated(locale) || def.1 == Type::Text)
+                            {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "unsupported partition column collation",
+                                ));
+                            }
                             if opts.required.is_some() {
                                 local_required.insert(column.clone());
                                 def.2 = opts.required;
