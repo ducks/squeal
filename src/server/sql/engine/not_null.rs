@@ -191,7 +191,7 @@ impl Catalog {
             .map(Table::metadata_bytes)
             .sum::<usize>()
             + self.foreign.bytes()
-            + self.methods.len() * 256
+            + self.methods.len() * 512
             + self
                 .partitions
                 .tuple_bounds

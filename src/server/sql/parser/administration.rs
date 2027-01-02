@@ -71,6 +71,7 @@ pub enum Administration {
     DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),
     CreateMethod(String, bool, RelationName),
+    CreateBoxClass(Box<BoxClass>),
     DefaultInsert(String, bool),
     Grant(Box<crate::sql::operator::Grant>),
     Schema(Box<SchemaCommand>),
@@ -226,6 +227,58 @@ impl Parser<'_> {
             self.eat("restrict");
         }
         Ok(Administration::Foreign(Box::new(cmd)).statement())
+    }
+    pub(super) fn gist_box_class(&mut self, name: RelationName) -> Result<Statement> {
+        let method = self.identifier()?;
+        self.expect("as")?;
+        let mut operators = std::collections::BTreeMap::new();
+        let mut procedures = std::collections::BTreeMap::new();
+        loop {
+            let op = self.eat("operator");
+            if !op {
+                self.expect("function")?;
+            }
+            let number = u32::try_from(self.sequence_integer()?)
+                .map_err(|_| self.fail("invalid class member number"))?;
+            let duplicate = if op {
+                operators.insert(number, self.operator_name()?).is_some()
+            } else {
+                let function = self.relation_name()?;
+                self.expect("(")?;
+                let mut args = vec![];
+                loop {
+                    args.push(if self.eat("internal") {
+                        "2281".to_owned()
+                    } else {
+                        self.datatype()?.oid().to_string()
+                    });
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                let args = args.join(" ");
+                let oid = crate::sql::engine::catalog_links::procedure_oid(&function.name, &args)
+                    .filter(|_| function.catalog_visible())
+                    .ok_or_else(|| {
+                        SqlError::new("42883", "unknown operator class support function")
+                    })?;
+                procedures.insert(number, oid).is_some()
+            };
+            if duplicate {
+                return Err(SqlError::new("42P17", "duplicate operator class member"));
+            }
+            if !self.eat(",") {
+                break;
+            }
+        }
+        Ok(Administration::CreateBoxClass(Box::new(BoxClass {
+            name,
+            method,
+            operators,
+            procedures,
+        }))
+        .statement())
     }
     pub(super) fn operator_name(&mut self) -> Result<String> {
         let mut name = String::new();
@@ -1149,4 +1202,12 @@ impl Parser<'_> {
             .statement(),
         ))
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct BoxClass {
+    pub name: RelationName,
+    pub method: String,
+    pub operators: std::collections::BTreeMap<u32, String>,
+    pub procedures: std::collections::BTreeMap<u32, u32>,
 }

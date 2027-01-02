@@ -6,6 +6,8 @@ use crate::sql::type_metadata::{self, ACCESS_METHODS};
 pub(super) struct Method {
     pub(super) oid: u32,
     pub(super) handler: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) box_class: Option<(String, u32)>,
 }
 
 impl Method {
@@ -113,6 +115,7 @@ impl Catalog {
             Method {
                 oid: id,
                 handler: oid,
+                box_class: None,
             },
         );
         Ok("CREATE ACCESS METHOD")
@@ -121,6 +124,17 @@ impl Catalog {
     pub(super) fn validate_methods(&self) -> Result<()> {
         let mut seen = BTreeSet::new();
         for (name, method) in &self.methods {
+            if let Some((class, first)) = &method.box_class
+                && (!method.gist()
+                    || class.is_empty()
+                    || class.len() > 63
+                    || class.contains('\0')
+                    || *first < 16384
+                    || u64::from(*first) + 18 >= self.next_relation_oid.unwrap_or_default()
+                    || (*first..=*first + 18).any(|oid| !seen.insert(oid)))
+            {
+                return Err(limit("invalid GiST box operator class"));
+            }
             if self.methods.len() > MAX_RELATIONS
                 || name.is_empty()
                 || name.len() > 63
@@ -218,5 +232,64 @@ impl Catalog {
         } else {
             "ALTER TABLE"
         }))
+    }
+}
+
+impl Method {
+    fn gist(&self) -> bool {
+        ACCESS_METHODS
+            .iter()
+            .any(|entry| entry.2 == self.handler && entry.1 == "gist")
+    }
+}
+impl Catalog {
+    pub(super) fn create_box_class(
+        &mut self,
+        spec: crate::sql::parser::administration::BoxClass,
+        path: crate::sql::SearchPath,
+    ) -> Result<&'static str> {
+        require_writable_with_path(&spec.name, path, "operator class")?;
+        let method = self
+            .methods
+            .get(&spec.method)
+            .filter(|m| m.gist())
+            .ok_or_else(|| SqlError::new("0A000", "expected a registered GiST method"))?;
+        if method.box_class.is_some() {
+            return Err(SqlError::new(
+                "42710",
+                "duplicate default box operator class",
+            ));
+        }
+        // Accept exactly the native box search strategies. A distance support
+        // function would also require ordering operators and recheck handling.
+        let matches = spec.operators.len() == 12
+            && spec.procedures.len() == 5
+            && operator_data::STRATEGIES
+                .iter()
+                .filter(|s| s[1] == 2593 && s[2] == 603 && s[3] == 603 && s[7] == 0)
+                .all(|s| {
+                    operator_data::OPERATORS.iter().any(|op| {
+                        op.0 == s[5]
+                            && spec
+                                .operators
+                                .get(&s[4])
+                                .is_some_and(|symbol| symbol == op.1)
+                    })
+                })
+            && operator_data::PROCEDURES
+                .iter()
+                .filter(|p| p[1] == 2593 && p[2] == 603 && p[3] == 603 && p[4] != 8)
+                .all(|p| spec.procedures.get(&p[4]) == Some(&p[5]));
+        if !matches {
+            return Err(SqlError::new("0A000", "unsupported GiST box class members"));
+        }
+        // Reserve consecutive class, family, strategy and support identities.
+        let first = self.reserve_relation_oid()?;
+        for _ in 0..18 {
+            self.reserve_relation_oid()?;
+        }
+        self.methods.get_mut(&spec.method).unwrap().box_class = Some((spec.name.name, first));
+        self.column_catalogs = Default::default();
+        Ok("CREATE OPERATOR CLASS")
     }
 }

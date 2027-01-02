@@ -1,0 +1,15 @@
+what = "Validate native GiST box operators and support functions for a registered access method."
+why = "Bind the default box operator class and its family to the method catalog identity."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1318-gist-box-class"
+status = "complete"
+branch = "feat/gist-box-class-1318"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/opclasscmds.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Validate native GiST box operators and support functions for a registered access method.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/gist_box_class.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/GIST-BOX-CLASS.md"]

@@ -11127,6 +11127,9 @@ impl Parser<'_> {
         self.expect("type")?;
         let input = self.datatype()?;
         self.expect("using")?;
+        if default && input == super::geometry::spatial::BOX {
+            return self.gist_box_class(name);
+        }
         if !self.eat("hash")
             || !matches!(
                 (default, input),

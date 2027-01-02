@@ -290,6 +290,7 @@ impl Catalog {
         candidate.bootstrap_user(user);
         let tag = match cmd {
             Conversion(command) => candidate.conversion_command(*command, context)?,
+            CreateBoxClass(spec) => candidate.create_box_class(*spec, context.search_path)?,
             CreateMethod(name, table, handler) => candidate.create_method(name, table, handler)?,
             DropCatalog(
                 crate::sql::parser::administration::CatalogObject::AccessMethod,

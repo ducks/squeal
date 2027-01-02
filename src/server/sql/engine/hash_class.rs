@@ -486,6 +486,65 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
         }
         _ => {}
     }
+    for method in catalog.methods.values() {
+        let Some((class, first)) = &method.box_class else {
+            continue;
+        };
+        let family = *first + 1;
+        match name {
+            "pg_opclass" => rows.push(vec![
+                oid(*first),
+                oid(method.oid),
+                Value::Text(class.clone()),
+                oid(2200),
+                oid(family),
+                oid(603),
+                Value::Bool(true),
+                oid(0),
+            ]),
+            "pg_opfamily" => rows.push(vec![
+                oid(family),
+                oid(method.oid),
+                Value::Text(class.clone()),
+                oid(2200),
+            ]),
+            "pg_amop" => {
+                for s in operator_data::STRATEGIES
+                    .iter()
+                    .filter(|s| s[1] == 2593 && s[2] == 603 && s[3] == 603 && s[7] == 0)
+                {
+                    rows.push(vec![
+                        oid(family + s[4]),
+                        oid(family),
+                        oid(603),
+                        oid(603),
+                        Value::Integer(s[4].into()),
+                        Value::Byte(b's'),
+                        oid(s[5]),
+                        oid(method.oid),
+                        oid(0),
+                    ]);
+                }
+            }
+            "pg_amproc" => {
+                for (i, p) in operator_data::PROCEDURES
+                    .iter()
+                    .filter(|p| p[1] == 2593 && p[2] == 603 && p[3] == 603 && p[4] != 8)
+                    .enumerate()
+                {
+                    rows.push(vec![
+                        oid(family + 13 + i as u32),
+                        oid(family),
+                        oid(603),
+                        oid(603),
+                        Value::Integer(p[4].into()),
+                        Value::Procedure(p[5]),
+                    ]);
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
     let mut fields = fields.to_vec();
     if matches!(name, "pg_opclass" | "pg_opfamily") {
         fields.push((
