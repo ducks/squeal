@@ -1,0 +1,15 @@
+what = "Store POSIX collations on unique text indexes and reject adoption with non-default sorting."
+why = "Constraint metadata requires default column sorting."
+how = "Track POSIX key positions alongside C keys, report the assigned collation and compare exact text bytes."
+backup = "Reject unsupported names and collation types."
+[context]
+id = "892-posix-index-collation"
+status = "complete"
+branch = "feat/posix-index-collation-892"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Store POSIX collations on unique text indexes and reject adoption with non-default sorting.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/unique_order.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/POSIX-INDEX-COLLATION.md"]

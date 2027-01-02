@@ -402,6 +402,12 @@ impl Catalog {
                                 .is_some_and(|keys| keys.contains(&pos))
                             {
                                 k.sql.push_str(" COLLATE \"C\"");
+                            } else if idx
+                                .posix_collation
+                                .as_deref()
+                                .is_some_and(|keys| keys.contains(&pos))
+                            {
+                                k.sql.push_str(" COLLATE \"POSIX\"");
                             }
                             if idx
                                 .pattern_keys
