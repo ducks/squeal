@@ -2,6 +2,46 @@
 
 ## In-memory SQL compatibility
 
+At bacd5275, Squeal passed **131 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 817](../evidence/milestones/817-upstream-indexes.json)
+restores opr_sanity and copy and adds insert and gin. The
+[catalog refresh](PROCEDURE-DESCRIPTIONS.md) supplied missing procedure
+comments. The [GIN audit](GIN-AUDIT.md) verified its independent setup.
+Three fresh runs matched insert after test_setup. The remaining direct
+failure was insert_conflict.
+
+The 138 raw matches include files with skipped checks
+or unmet dependencies (amutils, brin, brin_bloom, brin_multi, collate.icu.utf8, select_distinct, select_distinct_on). There were 103
+blocked files. Both engines passed 92 standalone files independently.
+Squeal passed test_setup alone. The separate btree_gin contrib run
+matched 28 of 30 files. The timetz and enum cases still differ.
+
+| Changed lines | Milestone 766 | Milestone 817 |
+| --- | ---: | ---: |
+| opr_sanity | 9 | 0 |
+| oidjoins | 0 | 0 |
+| drop_if_exists | 0 | 0 |
+| brin | 0 | 0 |
+| brin_bloom | 0 | 0 |
+| brin_multi | 0 | 0 |
+| stats_import | 0 | 0 |
+| copy | 0 | 0 |
+| gin | 20 | 0 |
+| btree_index | 247 | 4 |
+| amutils | 0 | 0 |
+| select_distinct | 21 | 0 |
+| create_index | 1463 | 1236 |
+| create_procedure | 0 | 0 |
+| insert | 0 | 0 |
+| insert_conflict | 465 | 203 |
+| create_operator | 0 | 0 |
+| replica_identity | 0 | 0 |
+
+Line counts are diagnostic. Only whole files with satisfied prerequisites
+count toward the total.
+
+## Insert and procedure checks (766)
+
 At 9b429d05, Squeal passed **127 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 766](../evidence/milestones/766-upstream-inserts.json)
 adds create_procedure. The opr_sanity check regressed because

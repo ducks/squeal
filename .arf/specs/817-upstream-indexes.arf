@@ -1,0 +1,15 @@
+what = "Measure schedule recovery after catalog, index and conflict updates."
+why = "The previous run lost opr_sanity and blocked exact copy and insert output."
+how = "Build a locked release, repeat core and standalone runs, inspect dependency closures and retain hashes."
+backup = "Keep blocked matches and contrib comparisons separate from the score."
+[context]
+id = "817-upstream-indexes"
+status = "complete"
+branch = "feat/upstream-indexes-817"
+depends_on = ["766-upstream-inserts","818-procedure-descriptions","816-gin-audit","820-row-expansion"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/gin.sql","src/test/regress/sql/opr_sanity.sql"]
+acceptance = ["Record exact commands, complete pass list, remaining failures, run hashes and qualified counts."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["evidence/milestones/817-upstream-indexes.json","docs/COMPATIBILITY-REPORTING.md"]
