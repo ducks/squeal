@@ -18,6 +18,27 @@ def observe(port, restart=False):
             details = [(e['fields']['M'], e['fields'].get('D'), e['fields']['S'], e['fields']['C']) for e in events if e['tag'] in ('E', 'N')]
             results.append((sql, rows(events), details))
 
+        if not restart:
+            check("CREATE SCHEMA maintenance")
+            check("CREATE TABLE maintenance.sample (k int)")
+            check("CREATE TABLE other_sample (k int)")
+            check("INSERT INTO maintenance.sample VALUES (1), (2)")
+            check("INSERT INTO other_sample VALUES (3)")
+            check("CREATE INDEX sample_idx ON maintenance.sample(k)")
+            check("CREATE INDEX other_idx ON other_sample(k)")
+
+        def identity(index):
+            value = rows(query(client, f"SELECT oid FROM pg_class WHERE relname='{index}'"))
+            assert len(value) == 1, (index, value)
+            return value[0][0]
+
+        for mode in ["", "CONCURRENTLY"]:
+            before = [identity(i) for i in ("sample_idx", "other_idx")]
+            check(f"REINDEX SCHEMA {mode} maintenance")
+            after = [identity(i) for i in ("sample_idx", "other_idx")]
+            assert (before[0] != after[0]) == bool(mode), (before, after)
+            assert before[1] == after[1]
+            check("SELECT * FROM maintenance.sample ORDER BY k")
         for target in ["TABLE CONCURRENTLY pg_class", "INDEX CONCURRENTLY pg_class_oid_index",
                        "TABLE CONCURRENTLY pg_toast.pg_toast_1262",
                        "INDEX CONCURRENTLY pg_toast.pg_toast_1262_index",
