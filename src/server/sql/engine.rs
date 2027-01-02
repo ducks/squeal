@@ -91,6 +91,7 @@ mod inheritance;
 mod materialized;
 mod materialized_select;
 pub(super) mod membership;
+mod merge_counts;
 #[cfg(test)]
 mod namespace_tests;
 mod operator;

@@ -61,6 +61,13 @@ impl Plan {
         )
     }
 
+    pub(super) fn distinct_column(&self) -> Option<usize> {
+        let Kind::Column(i) = self.argument.as_ref()?.kind else {
+            return None;
+        };
+        (self.operation == Operation::DistinctCount && self.filter.is_none()).then_some(i)
+    }
+
     pub(super) fn counts_rows(&self) -> bool {
         self.operation == Operation::Count && self.argument.is_none() && self.filter.is_none()
     }
