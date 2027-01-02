@@ -18,7 +18,7 @@ Squeal has no PostgreSQL heap dead tuples or kill_prior_tuple hint bits.
 The same indexed scan and insert implementations run inside the block
 as outside it.
 
-The loop accepts at most 1,024 iterations and 4,096 executed actions.
+Slice 732 raises the integer loop limit to 2,048 iterations. The maximum remains 4,096 executed actions.
 The parser enforces the existing body and statement limits, eight levels
 of control flow and one active exception scope. Handler matching supports
 a bounded set of named SQLSTATE conditions. Temporary relations, sequence

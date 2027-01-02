@@ -1,0 +1,15 @@
+what = "Execute DELETE statements in bounded integer anonymous loops."
+why = "Repeated independent deletes and inserts exercise index maintenance and transactional rollback."
+how = "Reuse ordinary mutation execution, loop-variable substitution and the existing statement and exception budgets."
+backup = "Reject DELETE RETURNING without a destination and unsupported nested query forms. Retain explicit iteration and executed-action limits."
+[context]
+id = "732-loop-delete"
+status = "complete"
+branch = "feat/loop-delete-732"
+depends_on = ["136-aborted-subtransactions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_exec.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare repeated indexed replacement, selective deletion, rollback and restart.","Test the 2048 iteration and 4096 executed-action limits."]
+validation = ["python3 tests/aborted_subtransactions.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/LOOP-DELETE.md"]

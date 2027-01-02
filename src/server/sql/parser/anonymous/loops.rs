@@ -1,7 +1,7 @@
 use super::{MAX_STATEMENTS, string};
 use crate::sql::{Catalog, engine, parser::*};
 
-const MAX_ITERATIONS: i64 = 1024;
+const MAX_ITERATIONS: i64 = 2048;
 const MAX_STEPS: usize = 4096;
 
 pub(in crate::sql) struct Program {
@@ -12,7 +12,7 @@ pub(in crate::sql) struct Program {
 }
 
 enum Action {
-    Insert(Box<Statement>),
+    Write(Box<Statement>),
     Raise(SqlError),
     Notice(Vec<String>),
     Exists(Box<Select>, bool, Vec<Action>),
@@ -93,20 +93,25 @@ fn actions(
             parser.expect(";")?;
             continue;
         }
-        let action = if parser.is("insert") {
+        let action = if parser.is("insert") || parser.is("delete") {
             let statement = parser.statement()?;
             let returning = match &statement {
-                Statement::Insert(_, _, _, r, None, queries) if queries.is_empty() => r,
-                Statement::InsertSelect(_, _, _, r, None) => r,
-                _ => return Err(SqlError::new("0A000", "unsupported anonymous INSERT")),
+                Statement::Insert(_, _, _, r, None, queries) if queries.is_empty() => !r.is_empty(),
+                Statement::InsertSelect(_, _, _, r, None) => !r.is_empty(),
+                Statement::Mutation(_, None, _, scope, queries)
+                    if queries.is_empty() && scope.current.is_none() =>
+                {
+                    !scope.returning.is_empty()
+                }
+                _ => return Err(SqlError::new("0A000", "unsupported anonymous write")),
             };
-            if !returning.is_empty() {
+            if returning {
                 return Err(SqlError::new(
                     "42601",
                     "query has no destination for result data",
                 ));
             }
-            Action::Insert(Box::new(statement))
+            Action::Write(Box::new(statement))
         } else if parser.eat("raise") {
             if parser.eat("notice") {
                 let format = string(parser)?;
@@ -284,12 +289,14 @@ impl Executor<'_> {
                     self.notices.push(SqlError::new("00000", message));
                 }
                 Action::Raise(error) => return Err(error.clone()),
-                Action::Insert(statement) => {
+                Action::Write(statement) => {
                     let mut statement = (**statement).clone();
                     if let Statement::Insert(_, _, rows, ..) = &mut statement {
                         for expr in rows.iter_mut().flatten() {
                             substitute(expr, self.variable, self.iteration);
                         }
+                    } else if let Statement::Mutation(_, None, Some(filter), ..) = &mut statement {
+                        substitute(filter, self.variable, self.iteration);
                     }
                     (self.check)(&mut statement)?;
                     engine::execute_with_context(statement, catalog, self.context)?;
