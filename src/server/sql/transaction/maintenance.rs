@@ -72,14 +72,20 @@ impl Session {
             })?;
             let generation = db.generation;
             drop(db);
-            let (rebuilt, output, staged_notices) = tokio::task::spawn_blocking(move || {
-                let mut staged = Vec::new();
-                let output =
-                    engine::execute_with_notices(statement, &mut working, context, &mut staged);
-                (working, output, staged)
-            })
-            .await
-            .map_err(|_| SqlError::new("XX000", "index rebuild worker failed"))?;
+            let (rebuilt, output, staged_notices, mut attempt) =
+                tokio::task::spawn_blocking(move || {
+                    let mut staged = Vec::new();
+                    let attempt = super::super::txid::Transaction::default();
+                    let context = super::super::EvaluationContext {
+                        txid: Some(&attempt),
+                        ..context
+                    };
+                    let output =
+                        engine::execute_with_notices(statement, &mut working, context, &mut staged);
+                    (working, output, staged, attempt)
+                })
+                .await
+                .map_err(|_| SqlError::new("XX000", "index rebuild worker failed"))?;
             db = self.lock().await?;
             context.check_timeout()?;
             let (candidate, result) = if db.generation == generation {
@@ -94,6 +100,11 @@ impl Session {
                     ));
                 }
                 drop(rebuilt);
+                attempt = super::super::txid::Transaction::default();
+                let context = super::super::EvaluationContext {
+                    txid: Some(&attempt),
+                    ..context
+                };
                 let mut latest = db.catalog.clone();
                 let output =
                     engine::execute_with_notices(retry, &mut latest, context, &mut notices);
@@ -108,6 +119,8 @@ impl Session {
             {
                 db.publish_transaction(candidate)?;
             }
+            attempt.complete(result.is_ok());
+            notices.extend(attempt.take_notices());
             result?
         };
         drop(db);
