@@ -1,0 +1,15 @@
+what = "Restore selective join probes with a trailing integer equality."
+why = "Bounded catalog joins must use safe conditions instead of materializing every pair."
+how = "Identify infallible residual comparisons and retain existing candidate limits and null handling."
+backup = "Do not broaden unsafe casts or bypass resource checks."
+[context]
+id = "1006-oid-join"
+status = "complete"
+branch = "feat/oid-join-1006"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql","src/test/regress/expected/opr_sanity.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to opr_sanity.out."]
+validation = ["python3 tests/oid_join.py","make lint"]
+evidence = ["docs/OID-JOIN.md"]
