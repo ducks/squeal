@@ -1,0 +1,15 @@
+what = "Retain leading range bounds on ordered intersection paths."
+why = "Covering scans should seek to the first matching key without rescanning unrelated entries."
+how = "Compute the tightest lower and upper endpoints and use the existing bounded directory walk."
+backup = "Non-leading restrictions still require index rechecks."
+[context]
+id = "967-retain-ordered-bounds"
+status = "complete"
+branch = "feat/retain-ordered-bounds-967"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/nbtree/nbtsearch.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Retain leading range bounds on ordered intersection paths.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/ordered_intersections.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/RETAIN-ORDERED-BOUNDS.md"]

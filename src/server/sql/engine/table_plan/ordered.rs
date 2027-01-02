@@ -197,6 +197,13 @@ impl Plan<'_> {
             column: index.columns[0],
             access: Access::Ordinary(index),
         });
+        let descriptor = self.index.as_ref().expect("chosen index");
+        for term in &self.filters {
+            if let Some((lower, upper)) = range(term, descriptor) {
+                self.bounds.0 = self.bounds.0.max(lower);
+                self.bounds.1 = self.bounds.1.min(upper);
+            }
+        }
         self.direction = Some(backward);
         self.covering = covers(index);
         self.disabled = false;

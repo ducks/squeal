@@ -32,6 +32,8 @@ def observe(port, restart=False):
                     "SELECT payload FROM groups_idx WHERE (bucket,n) > (NULL,5)"]:
             check("EXPLAIN (COSTS OFF) "+sql)
             check(sql)
+        check("SELECT k FROM probes WHERE k>200 AND k<800 ORDER BY k DESC LIMIT 1")
+        check("SELECT k FROM probes WHERE k>=800 AND k<=200 ORDER BY k LIMIT 3")
         for condition in ("k > 9996 AND k >= 9999", "k < 4 AND k < (-1)::bigint",
                           "k IN (1,4,7) AND k < (-1)::bigint","k IN (5,7,11) AND k = ANY('{4,5,6}')",
                           "k = ANY('{5,7,11}') AND k = ANY('{9,10}'::bigint[])",
