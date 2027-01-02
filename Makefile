@@ -590,6 +590,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/string_chars.py
 	python3 tests/expression_compat.py
 	python3 tests/geometry_circles.py
+	python3 tests/distance_sort.py
 	python3 tests/parse_ident.py
 	python3 tests/synchronous_commit.py
 	python3 tests/mac_addresses.py

@@ -162,7 +162,15 @@ pub(super) fn sort<T>(
         Key::Output(i) => projections[*i].ty,
     };
     let partitioned = match keys {
-        [(key, _)] => kind(key) == Type::Inet,
+        [(key, _)] => {
+            let expression = match key {
+                Key::Expression(expr) => expr,
+                Key::Output(i) => &projections[*i],
+            };
+            expression.ty == Type::Inet
+                || (expression.ty == Type::Float8
+                    && matches!(&expression.kind,bind::Kind::Binary(op,_,_) if op=="<->"))
+        }
         [_, _, ..] => keys
             .iter()
             .all(|(key, _)| matches!(kind(key), Type::Float4 | Type::Float8)),
