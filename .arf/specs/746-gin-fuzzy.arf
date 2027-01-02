@@ -1,0 +1,15 @@
+what = "Apply the session GIN fuzzy search limit to posting trees and preserve pending results."
+why = "A positive limit enables approximate retrieval of frequent keys, while pending rows remain exact."
+how = "Estimate selectivity using posting counts, sample common matches with an independent per-scan random seed, and avoid dropping pending matches."
+backup = "Keep exact scans for rare terms, disabled limits and empty containment probes."
+[context]
+id = "746-gin-fuzzy"
+status = "complete"
+branch = "feat/gin-fuzzy-746"
+depends_on = ["722-series-array","723-gin-pending","724-gin-array-bitmap"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql","src/backend/access/gin/ginget.c"]
+acceptance = ["Verify SET/RESET and transaction boundaries against PostgreSQL.","Check reduction and exactness outside posting tree sampling.","Rerun gin unchanged."]
+validation = ["python3 tests/gin_fuzzy.py","make lint"]
+evidence = ["docs/GIN-FUZZY.md"]
