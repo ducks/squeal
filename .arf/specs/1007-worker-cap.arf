@@ -1,0 +1,15 @@
+what = "Track max_parallel_workers and cap launched parallel work."
+why = "A zero global cap disables worker launches without changing configured per-operation limits."
+how = "Add a transaction-aware worker limit and apply it to maintenance and query execution."
+backup = "Retain the planner's per-gather estimates and avoid claiming cluster-wide scheduling."
+[context]
+id = "1007-worker-cap"
+status = "complete"
+branch = "feat/worker-cap-1007"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to tuplesort.out."]
+validation = ["python3 tests/worker_cap.py","make lint"]
+evidence = ["docs/WORKER-CAP.md"]

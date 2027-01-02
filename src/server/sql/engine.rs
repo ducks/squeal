@@ -5568,9 +5568,9 @@ impl PreparedSelect<'_> {
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
         let post_group = grouping::post_group(plans).is_some();
         let routine = distinct_routines::Plan::build(self, context);
-        let parallel = parallel_distinct::Plan::build(self, context.scans);
+        let parallel = parallel_distinct::Plan::build(self, context.scans.execution());
         let plain = distinct_on::plain_order(self, context.scans);
-        let unique = distinct_on::Plan::choose(self, context.scans, &plain);
+        let unique = distinct_on::Plan::choose(self, context.scans.execution(), &plain);
         let order = unique.as_ref().map_or(order.as_slice(), |p| p.order);
         let table = if window.as_ref().is_none_or(|w| w.rank) && unique.is_none() {
             table_plan::Plan::build(self, context.scans)

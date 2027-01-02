@@ -14,7 +14,7 @@ pub(super) fn clean(
             index.vacuum(pages);
         }
     }
-    let scans = context.scans;
+    let scans = context.scans.execution();
     let max = usize::from(
         parallel
             .unwrap_or(scans.maintenance_workers)
