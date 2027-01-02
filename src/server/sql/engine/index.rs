@@ -36,9 +36,30 @@ impl Catalog {
             {
                 let mut replacement = table.unique_indexes[pos].clone();
                 replacement.invalid = false;
-                replacement
-                    .keys(table)
-                    .map_err(|e| build_error(e, &replacement.name))?;
+                if let Err(error) = replacement.keys(table) {
+                    if error.code != "23505" || !table.unique_indexes[pos].invalid {
+                        return Err(build_error(error, &replacement.name));
+                    }
+                    let base = &replacement.name;
+                    let mut suffix = "_ccnew".to_owned();
+                    let mut n = 0usize;
+                    let failed = loop {
+                        let key = format!("{}{suffix}", clip_identifier(base, 63 - suffix.len()));
+                        if !self.relation_oids.contains_key(&key) {
+                            break key;
+                        }
+                        n += 1;
+                        suffix = format!("_ccnew{n}");
+                    };
+                    replacement.name = failed.clone();
+                    replacement.invalid = true;
+                    replacement.constraint = None;
+                    table.unique_indexes.push(replacement);
+                    let oid = self.reserve_relation_oid()?;
+                    self.relation_oids.insert(failed.clone(), oid);
+                    self.validate()?;
+                    return Err(build_error(error, &failed));
+                }
                 table.unique_indexes[pos] = replacement;
                 self.replace_index_identity(&name.name)?;
                 return self.validate();
