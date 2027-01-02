@@ -10,15 +10,28 @@ impl Parser<'_> {
         let mut output = None;
         let mut layout = None;
         let mut alignment = false;
+        let mut fixed = false;
+        let mut by_value = false;
         loop {
             let option = self.identifier()?;
-            self.expect("=")?;
+            if option != "passedbyvalue" {
+                self.expect("=")?;
+            }
             match option.as_str() {
                 "input" if input.is_none() => input = Some(self.relation_name()?),
                 "output" if output.is_none() => output = Some(self.relation_name()?),
                 "internallength" if layout.is_none() && self.eat("variable") => {
                     layout = Some(Layout::Text)
                 }
+                "internallength"
+                    if layout.is_none()
+                        && matches!(self.tokens.get(self.cursor).map(|t| &t.kind),Some(TokenKind::Number(n)) if n == "4") =>
+                {
+                    self.cursor += 1;
+                    fixed = true;
+                    layout = Some(Layout::Int4);
+                }
+                "passedbyvalue" if !by_value => by_value = true,
                 "alignment" if !alignment && self.eat("int4") => alignment = true,
                 "like" if layout.is_none() => {
                     let pos = self.tokens.get(self.cursor).map(|t| t.position);
@@ -45,6 +58,12 @@ impl Parser<'_> {
                 break;
             }
             self.expect(",")?;
+        }
+        if fixed != by_value {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported base type passing convention",
+            ));
         }
         let (Some(input), Some(output), Some(layout)) = (input, output, layout) else {
             return Err(SqlError::new(
