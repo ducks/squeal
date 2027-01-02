@@ -984,7 +984,26 @@ impl PreparedInsert {
                         .iter()
                         .position(|c| &c.name == name)
                         .ok_or_else(|| {
-                            SqlError::new("42703", format!("column \"{name}\" does not exist"))
+                            let update = match self.conflict.as_deref() {
+                                Some(Conflict::Update(.., alias)) => {
+                                    Some(alias.as_deref().unwrap_or(&self.target.name))
+                                }
+                                _ => None,
+                            };
+                            let mut scope = Vec::new();
+                            for q in [
+                                Some(update.unwrap_or(&self.target.name)),
+                                update.map(|_| "excluded"),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            {
+                                scope.extend(target.columns.iter().cloned().map(|mut c| {
+                                    c.qualifier = Some(q.to_owned());
+                                    c
+                                }));
+                            }
+                            bind::column_hint::missing(&scope, None, None, name).at(term.position)
                         })?;
                     if matches!(
                         term.expression,

@@ -27,6 +27,11 @@ def observe(port, restart=False):
         check(insert+"excluded.data RETURNING excluded.data", "42P01")
         check(insert.replace("SET data=", "SET items.data=")+"'x'", "42703")
         check(insert.replace("items VALUES","items AS q VALUES").replace("SET data=", "SET q.data=")+"'x'", "42703")
+        check(insert.replace("(key)", "(keyy)")+"excluded.data","42703")
+        check(insert.replace("items VALUES","items AS x VALUES").replace("(key)", "(keyy)")+"excluded.data","42703")
+        check("INSERT INTO items VALUES(1) ON CONFLICT(keyy) DO NOTHING","42703")
+        check("INSERT INTO items VALUES(1) ON CONFLICT(lower(dataa)) DO NOTHING","42703")
+        check("INSERT INTO items VALUES(1) ON CONFLICT(nonexistent) DO NOTHING","42703")
         for field in ("ctid", "xmin", "tableoid", "no_such_column"):
             check(insert + "excluded." + field + "::text", "42703")
         check(insert + "excluded.data WHERE excluded.ctid IS NULL", "42703")

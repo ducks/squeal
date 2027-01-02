@@ -400,6 +400,7 @@ pub enum ConflictExpression {
 
 #[derive(Clone, Debug)]
 pub struct ConflictKey {
+    pub position: usize,
     pub expression: ConflictExpression,
     pub name: String,
     pub pattern: bool,
@@ -5303,12 +5304,15 @@ impl Parser<'_> {
 
     fn conflict_keys(&mut self) -> Result<Vec<ConflictKey>> {
         self.expect("(")?;
+        let clause = self.tokens[self.cursor - 1].position;
         let mut keys = Vec::new();
         loop {
             let mut name = self.identifier()?;
+            let mut position = clause;
             let expression = if matches!(name.as_str(), "lower" | "upper") && self.eat("(") {
                 let upper = name == "upper";
                 name = self.identifier()?;
+                position = self.tokens[self.cursor - 1].position;
                 self.expect(")")?;
                 if upper {
                     ConflictExpression::Upper
@@ -5316,7 +5320,9 @@ impl Parser<'_> {
                     ConflictExpression::Lower
                 }
             } else if name == "coalesce" && self.is("(") {
+                let slot = self.cursor + 1;
                 let (column, fallback) = self.coalesce_index_key()?;
+                position = self.tokens[slot].position;
                 name = column;
                 ConflictExpression::Coalesce(fallback)
             } else {
@@ -5331,6 +5337,7 @@ impl Parser<'_> {
             }
             let pattern = self.eat("text_pattern_ops");
             keys.push(ConflictKey {
+                position,
                 expression,
                 name,
                 pattern,

@@ -1,4 +1,4 @@
-mod column_hint;
+pub(super) mod column_hint;
 mod temporal;
 use super::parser::{Expr, ExprKind};
 use super::types::*;
