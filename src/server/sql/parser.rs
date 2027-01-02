@@ -385,9 +385,16 @@ pub enum InsertReturn {
     TableOid(Type),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictExpression {
+    Column,
+    Lower,
+    Coalesce(i32),
+}
+
 #[derive(Clone, Debug)]
 pub struct ConflictKey {
-    pub lower: bool,
+    pub expression: ConflictExpression,
     pub name: String,
     pub pattern: bool,
     pub c_collation: bool,
@@ -5168,11 +5175,17 @@ impl Parser<'_> {
         let mut keys = Vec::new();
         loop {
             let mut name = self.identifier()?;
-            let lower = name == "lower" && self.eat("(");
-            if lower {
+            let expression = if name == "lower" && self.eat("(") {
                 name = self.identifier()?;
                 self.expect(")")?;
-            }
+                ConflictExpression::Lower
+            } else if name == "coalesce" && self.is("(") {
+                let (column, fallback) = self.coalesce_index_key()?;
+                name = column;
+                ConflictExpression::Coalesce(fallback)
+            } else {
+                ConflictExpression::Column
+            };
             let c_collation = self.eat("collate");
             if c_collation {
                 let locale = self.relation_name()?;
@@ -5182,7 +5195,7 @@ impl Parser<'_> {
             }
             let pattern = self.eat("text_pattern_ops");
             keys.push(ConflictKey {
-                lower,
+                expression,
                 name,
                 pattern,
                 c_collation,
