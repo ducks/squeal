@@ -1,0 +1,15 @@
+what = "Choose custom and generic plans for SQL PREPARE."
+why = "A generic plan can amortize planning costs while skewed parameters can favor custom planning."
+how = "Track custom plan estimates, honor transactional plan_cache_mode and expose plan choices through EXPLAIN and pg_prepared_statements."
+backup = "General optimization and persistent physical plan caching remain outside this slice."
+[context]
+id = "856-plan-mode"
+status = "complete"
+branch = "feat/plan-mode-856"
+depends_on = ["855-execute-plan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/plan_mode.py","make lint"]
+evidence = ["docs/PLAN-MODE.md"]

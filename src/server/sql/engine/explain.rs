@@ -285,6 +285,7 @@ pub(super) fn typed_expression(
 ) -> Result<String> {
     let render = |e| typed_expression(e, sources, qualify, context);
     Ok(match &expr.kind {
+        Kind::Parameter(i) => format!("${}", i + 1),
         Kind::Column(i) => {
             let col = sources
                 .iter()

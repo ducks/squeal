@@ -324,7 +324,7 @@ fn simple(expr: &Bound) -> bool {
             && gist::range::key(b);
     }
     match &expr.kind {
-        Kind::Literal(_) | Kind::Column(_) => true,
+        Kind::Literal(_) | Kind::Column(_) | Kind::Parameter(_) => true,
         Kind::RangeCall(
             crate::sql::ranges::calls::Op::Lower | crate::sql::ranges::calls::Op::Upper,
             args,
@@ -1579,6 +1579,30 @@ impl<'a> Plan<'a> {
             context,
         )?;
         Ok(explain::output(lines))
+    }
+}
+
+impl PreparedSelect<'_> {
+    pub(in crate::sql) fn explain_cached(&self, context: EvaluationContext) -> Result<Output> {
+        Plan::build(self, context.scans)
+            .ok_or_else(explain::unsupported)?
+            .explain(self, context)
+    }
+
+    pub(in crate::sql) fn cached_cost(&self, context: EvaluationContext) -> f64 {
+        let Some(plan) = Plan::build(self, context.scans) else {
+            return 1.0;
+        };
+        let rows = plan.table.rows.len().max(1);
+        if let Some(index) = plan.index
+            && let Access::Ordinary(def) = index.access
+            && let ((Scalar::Integer(n), false), (Scalar::Integer(end), true)) = plan.bounds
+            && n == end
+            && let Some(hits) = def.integer_hits(n)
+        {
+            return (rows.ilog2() as usize + 3 * hits) as f64;
+        }
+        rows as f64
     }
 }
 
