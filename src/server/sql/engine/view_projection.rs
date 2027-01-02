@@ -729,6 +729,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
             referenced_columns(b, used);
         }
         Kind::Size(_, args)
+        | Kind::LargeObject(_, args)
         | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
@@ -894,6 +895,7 @@ fn rewrite(
             child(b)?;
         }
         Kind::Size(_, args)
+        | Kind::LargeObject(_, args)
         | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)

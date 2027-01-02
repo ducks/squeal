@@ -282,7 +282,20 @@ impl Database {
         } else {
             None
         };
-        let output = engine::execute_using(statement, working, context, notices, source.as_ref())?;
+        let objects = super::large_object::Frame::new(&working.objects);
+        let output = engine::execute_using(
+            statement,
+            working,
+            super::EvaluationContext {
+                objects: Some(&objects),
+                ..context
+            },
+            notices,
+            source.as_ref(),
+        )?;
+        if let Some(updated) = objects.changes() {
+            working.objects = updated;
+        }
         if let Some(oid) = existing_enum {
             working.mark_enum_additions(oid, &self.catalog);
         }
@@ -1362,11 +1375,13 @@ impl Session {
                         )
                         .map(super::Value::Integer)
                     };
+                    let objects = super::large_object::Frame::new(&tx.working.objects);
                     let result = plan
                         .execute_with_sequence_access(
                             &mut tx.working,
                             values,
                             super::EvaluationContext {
+                                objects: Some(&objects),
                                 txid: Some(&tx.identity),
                                 ..context
                             },
@@ -1384,6 +1399,9 @@ impl Session {
                     // An INSERT error rolls back rows but still consumes its defaults.
                     let result = publish_sequences(&mut tx.committed, changes).and(result);
                     if result.is_ok() {
+                        if let Some(changed) = objects.changes() {
+                            tx.working.objects = changed;
+                        }
                         tx.dirty = true;
                         tx.executed = true;
                     }
@@ -2106,6 +2124,7 @@ impl Session {
                 _ => unreachable!(),
             };
             let context = self.evaluation_context();
+            let objects = super::large_object::Frame::new(&catalog.objects);
             let plan = match statement {
                 Statement::Insert(name, columns, inputs, returning, conflict, queries) => {
                     engine::prepare_insert_values(
@@ -2126,7 +2145,10 @@ impl Session {
                         columns,
                         *select,
                         catalog,
-                        context,
+                        super::EvaluationContext {
+                            objects: Some(&objects),
+                            ..context
+                        },
                         conflict,
                         &[],
                     )?
@@ -2208,6 +2230,14 @@ impl Session {
             } else {
                 self.execute_prepared_insert(plan, &[]).await?
             };
+            if let Some(changed) = objects.changes() {
+                let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership
+                else {
+                    unreachable!()
+                };
+                tx.working.objects = changed;
+                tx.dirty = true;
+            }
             if idle {
                 super::encoding::check_output(&output, self.client_encoding(), context)?;
                 self.sync().await?;
@@ -2511,6 +2541,7 @@ impl Session {
                            reads: Option<&mut ReadLocks>,
                            identity: &super::txid::Transaction,
                            cursors: &mut cursors::Cursors| {
+            let objects = super::large_object::Frame::new(&catalog.objects);
             let frame = cursors::Frame::new(catalog, cursors, None);
             let dynamic = engine::dynamic::Frame {
                 catalog,
@@ -2518,6 +2549,7 @@ impl Session {
                 changes: &changes,
             };
             let context = super::EvaluationContext {
+                objects: Some(&objects),
                 dynamic: reads.is_none().then_some(&dynamic),
                 txid: Some(identity),
                 portals: Some(&frame),
@@ -2564,7 +2596,7 @@ impl Session {
             if failure.is_none() {
                 frame.finish(cursors)?;
             }
-            Ok::<_, SqlError>(output)
+            Ok::<_, SqlError>((output, objects.changes()))
         };
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
@@ -2577,7 +2609,7 @@ impl Session {
                     if tx.dirty {
                         tx.identity.assign();
                     }
-                    let output = select_rows(
+                    let (output, objects) = select_rows(
                         select,
                         &tx.working,
                         tx.temporary.as_deref(),
@@ -2586,6 +2618,12 @@ impl Session {
                         &tx.identity,
                         &mut tx.cursors,
                     )?;
+                    if failure.is_none()
+                        && let Some(changed) = objects
+                    {
+                        tx.working.objects = changed;
+                        tx.dirty = true;
+                    }
                     let messages = tx.identity.take_notices();
                     if self.settings.allows_notice() {
                         self.notices.extend(messages);
@@ -2649,7 +2687,7 @@ impl Session {
                 notice = notice_for(&catalog.catalog, &statement);
                 if let Statement::Select(select) = statement {
                     let mut identity = super::txid::Transaction::for_session(&self.random);
-                    let output = select_rows(
+                    let (output, objects) = select_rows(
                         select,
                         &catalog.catalog,
                         self.temporary.as_deref(),
@@ -2659,6 +2697,15 @@ impl Session {
                         &mut self.held_cursors,
                     )?;
                     self.held_cursors.finish(failure.is_none());
+                    if failure.is_none()
+                        && let Some(changed) = objects
+                    {
+                        super::encoding::check_output(&output, self.client_encoding(), context)?;
+                        context.check_timeout()?;
+                        let mut working = catalog.catalog.clone();
+                        working.objects = changed;
+                        catalog.publish_transaction(working)?;
+                    }
                     identity.complete(failure.is_none());
                     if failure.is_none() {
                         for command in engine::dynamic::changes(changes) {

@@ -202,6 +202,8 @@ pub struct Catalog {
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
+    #[serde(skip_serializing_if = "super::large_object::Registry::empty")]
+    pub(super) objects: super::large_object::Registry,
     #[serde(skip_serializing_if = "search_config::Registry::empty")]
     search: search_config::Registry,
     #[serde(skip_serializing_if = "hash_partition::Partitions::empty")]
@@ -280,6 +282,7 @@ impl Default for Catalog {
             partitions: Default::default(),
             range_keys: BTreeMap::new(),
             hash_classes: Vec::new(),
+            objects: Default::default(),
             search: Default::default(),
             materializations: BTreeMap::new(),
             unpopulated: BTreeSet::new(),
@@ -336,6 +339,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             range_keys: BTreeMap<String, Vec<String>>,
             #[serde(default)]
             hash_classes: Vec<hash_class::Definition>,
+            #[serde(default)]
+            objects: super::large_object::Registry,
             #[serde(default)]
             search: search_config::Registry,
             #[serde(default)]
@@ -410,6 +415,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             partitions: stored.partitions,
             range_keys: stored.range_keys,
             hash_classes: stored.hash_classes,
+            objects: stored.objects,
             search: stored.search,
             materializations: stored.materializations,
             unpopulated: stored.unpopulated,
@@ -856,6 +862,7 @@ impl Catalog {
         charge(&mut bytes, self.namespaces.bytes() * 2, budget)?;
         charge(&mut bytes, self.routines.bytes() * 2, budget)?;
         charge(&mut bytes, self.comment_bytes() * 2, budget)?;
+        charge(&mut bytes, self.objects.size(), budget)?;
         charge(&mut bytes, self.search.size(), budget)?;
         if columns
             .iter()
@@ -864,6 +871,7 @@ impl Catalog {
             charge(&mut bytes, column_catalogs::LINK_CACHE_BYTES, budget)?;
         }
         let mut catalog = Catalog {
+            objects: self.objects.clone(),
             search: self.search.clone(),
             relation_comments: self.relation_comments.clone(),
             routines: self.routines.clone(),
@@ -1009,6 +1017,7 @@ impl Catalog {
         self.validate_routines()?;
         self.validate_events()?;
         self.validate_hash_classes()?;
+        self.objects.validate()?;
         self.search.validate()?;
         self.validate_comments()?;
         inheritance::validate(self)?;

@@ -1,0 +1,263 @@
+//! Transactional large objects. Sparse gaps cost no data pages.
+use super::{
+    bind::{self, Bound, Kind},
+    types::*,
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+const PAGE: usize = 2048;
+const MAX_SIZE: u64 = (i32::MAX as u64 + 1) * PAGE as u64;
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Registry {
+    next: u32,
+    objects: Arc<BTreeMap<u32, Object>>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Object {
+    owner: u32,
+    len: u64,
+    pages: BTreeMap<u32, Arc<Vec<u8>>>,
+}
+impl Object {
+    fn write(&mut self, mut offset: u64, mut bytes: &[u8]) -> Result<()> {
+        if offset.saturating_add(bytes.len() as u64) > MAX_SIZE || bytes.len() > MAX_BYTES {
+            return Err(limit());
+        }
+        while !bytes.is_empty() {
+            let index = (offset / PAGE as u64) as u32;
+            let start = (offset % PAGE as u64) as usize;
+            let n = (PAGE - start).min(bytes.len());
+            let page = Arc::make_mut(self.pages.entry(index).or_default());
+            if page.len() < start + n {
+                page.resize(start + n, 0);
+            }
+            page[start..start + n].copy_from_slice(&bytes[..n]);
+            offset += n as u64;
+            self.len = self.len.max(offset);
+            bytes = &bytes[n..];
+        }
+        Ok(())
+    }
+    fn read(&self, offset: u64, requested: u64) -> Result<Vec<u8>> {
+        let n = self.len.saturating_sub(offset).min(requested);
+        if n > MAX_BYTES as u64 {
+            return Err(SqlError::new(
+                "54000",
+                "large object read request is too large",
+            ));
+        }
+        let mut bytes = vec![0; n as usize];
+        for (&index, data) in self.pages.range((offset / PAGE as u64) as u32..) {
+            let base = u64::from(index) * PAGE as u64;
+            if base >= offset + n {
+                break;
+            }
+            let start = offset.max(base);
+            let end = (offset + n).min(base + data.len() as u64);
+            if start < end {
+                bytes[(start - offset) as usize..(end - offset) as usize]
+                    .copy_from_slice(&data[(start - base) as usize..(end - base) as usize]);
+            }
+        }
+        Ok(bytes)
+    }
+}
+
+fn limit() -> SqlError {
+    SqlError::new("54000", "large object storage limit exceeded")
+}
+impl Registry {
+    pub(super) fn empty(&self) -> bool {
+        self.next == 0 && self.objects.is_empty()
+    }
+    pub(super) fn size(&self) -> usize {
+        self.objects
+            .values()
+            .map(|o| 128 + o.pages.len() * (PAGE + 64))
+            .sum()
+    }
+    pub(super) fn validate(&self) -> Result<()> {
+        if self.objects.len() > 4096
+            || self.size() > MAX_BYTES
+            || self.objects.iter().any(|(&id, o)| {
+                id == 0
+                    || o.owner == 0
+                    || o.len > MAX_SIZE
+                    || o.pages.iter().any(|(&n, data)| {
+                        data.len() > PAGE || u64::from(n) * PAGE as u64 + data.len() as u64 > o.len
+                    })
+            })
+        {
+            return Err(SqlError::new("XX001", "invalid large object storage"));
+        }
+        Ok(())
+    }
+    fn create(&mut self, mut id: u32, owner: u32, data: &[u8]) -> Result<Value> {
+        if id == 0 {
+            loop {
+                id = self.next.max(16384);
+                self.next = id.checked_add(1).ok_or_else(limit)?;
+                if !self.objects.contains_key(&id) {
+                    break;
+                }
+            }
+        }
+        if self.objects.contains_key(&id) {
+            return Err(SqlError::new(
+                "23505",
+                "duplicate key value violates unique constraint \"pg_largeobject_metadata_oid_index\"",
+            ));
+        }
+        if self.objects.len() >= 4096 {
+            return Err(limit());
+        }
+        let mut object = Object {
+            owner,
+            len: 0,
+            pages: BTreeMap::new(),
+        };
+        object.write(0, data)?;
+        Arc::make_mut(&mut self.objects).insert(id, object);
+        if self.size() > MAX_BYTES {
+            return Err(limit());
+        }
+        Ok(Value::Integer(id.into()))
+    }
+    fn get(&self, id: u32, actor: u32) -> Result<&Object> {
+        let object = self
+            .objects
+            .get(&id)
+            .ok_or_else(|| SqlError::new("42704", format!("large object {id} does not exist")))?;
+        if actor != 10 && actor != object.owner {
+            return Err(SqlError::new(
+                "42501",
+                format!("permission denied for large object {id}"),
+            ));
+        }
+        Ok(object)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Frame(Mutex<(Registry, bool)>);
+impl Frame {
+    pub(super) fn new(store: &Registry) -> Self {
+        Self(Mutex::new((store.clone(), false)))
+    }
+    pub(super) fn changes(self) -> Option<Registry> {
+        let (data, dirty) = self.0.into_inner().unwrap();
+        dirty.then_some(data)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Operation {
+    Create,
+    Creat,
+    FromBytes,
+    Get,
+    Unlink,
+}
+impl Operation {
+    pub(super) fn named(name: &str) -> Option<Self> {
+        Some(match name.strip_prefix("pg_catalog.").unwrap_or(name) {
+            "lo_create" => Self::Create,
+            "lo_creat" => Self::Creat,
+            "lo_from_bytea" => Self::FromBytes,
+            "lo_get" => Self::Get,
+            "lo_unlink" => Self::Unlink,
+            _ => return None,
+        })
+    }
+    pub(super) fn bind(
+        self,
+        name: &str,
+        args: Vec<Bound>,
+        context: BindingContext,
+    ) -> Result<Bound> {
+        use Type::{Bytea, Int4, Oid};
+        let (params, ty): (&[Type], Type) = match self {
+            Self::Create => (&[Oid], Oid),
+            Self::Creat => (&[Int4], Oid),
+            Self::FromBytes => (&[Oid, Bytea], Oid),
+            Self::Get => (&[Oid], Bytea),
+            Self::Unlink => (&[Oid], Int4),
+        };
+        let invalid = || {
+            SqlError::new(
+                "42883",
+                format!("function {name} does not exist for these arguments"),
+            )
+        };
+        if args.len() != params.len() {
+            return Err(invalid());
+        }
+        let args = args
+            .into_iter()
+            .zip(params)
+            .map(|(arg, &ty)| {
+                if arg.ty != ty
+                    && arg.ty != Type::Unknown
+                    && !matches!(
+                        (arg.ty, ty),
+                        (Type::Int2 | Int4 | Type::Int8, Oid) | (Type::Int2, Int4)
+                    )
+                {
+                    return Err(invalid());
+                }
+                bind::coerce_with_context(arg, ty, context)
+            })
+            .collect::<Result<_>>()?;
+        Ok(Bound {
+            kind: Kind::LargeObject(self, args),
+            ty,
+            label: name.into(),
+        })
+    }
+    pub(super) fn evaluate(self, args: &[Value], context: EvaluationContext) -> Result<Value> {
+        if args.contains(&Value::Null) {
+            return Ok(Value::Null);
+        }
+        let frame = context.objects.ok_or_else(|| {
+            SqlError::new(
+                "0A000",
+                "large object operations require an executing statement",
+            )
+        })?;
+        let actor = context.role_oid.unwrap_or(10);
+        let mut state = frame.0.lock().unwrap();
+        let (objects, dirty) = &mut *state;
+        let Value::Integer(arg) = args[0] else {
+            return Err(SqlError::new("XX000", "invalid large object arguments"));
+        };
+        let id = arg as u32;
+        let result = match self {
+            Self::Create => objects.create(id, actor, &[])?,
+            Self::Creat => objects.create(0, actor, &[])?,
+            Self::FromBytes => {
+                let Value::Bytes(bytes) = &args[1] else {
+                    return Err(SqlError::new("XX000", "invalid large object payload"));
+                };
+                objects.create(id, actor, bytes)?
+            }
+            Self::Get => return Ok(Value::Bytes(objects.get(id, actor)?.read(0, u64::MAX)?)),
+            Self::Unlink => {
+                objects.get(id, actor)?;
+                Arc::make_mut(&mut objects.objects).remove(&id);
+                Value::Integer(1)
+            }
+        };
+        *dirty = true;
+        if let Some(tx) = context.txid {
+            tx.assign();
+        }
+        Ok(result)
+    }
+}

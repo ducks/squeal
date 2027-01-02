@@ -17,6 +17,7 @@ pub struct EvaluationContext<'a> {
     pub(crate) restricted: bool,
     pub(crate) path_text: Option<&'a str>,
     pub(crate) portals: Option<&'a super::transaction::cursors::Frame<'a>>,
+    pub(crate) objects: Option<&'a super::large_object::Frame>,
     pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
     pub(crate) backend_pid: i32,
     pub(crate) temp_namespace: u32,
@@ -54,6 +55,7 @@ pub struct EvaluationContext<'a> {
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            objects: None,
             resolver: None,
             backend_pid: 0,
             temp_namespace: 0,
@@ -128,6 +130,7 @@ impl<'a> EvaluationContext<'a> {
         'a: 'b,
     {
         EvaluationContext {
+            objects: self.objects,
             resolver: self.resolver,
             backend_pid: self.backend_pid,
             temp_namespace: self.temp_namespace,
