@@ -67,6 +67,7 @@ pub(super) struct Plan<'a> {
     bounds: (Endpoint<'a>, Endpoint<'a>),
     conditions: Vec<&'a Bound>,
     filters: Vec<&'a Bound>,
+    rechecks: Vec<&'a Bound>,
 }
 
 pub(super) fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
@@ -253,8 +254,7 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
 
 fn partial_indexes<'a>(
     table: &'a Table,
-    filter: Option<&'a Bound>,
-) -> impl Iterator<Item = Index<'a>> {
+) -> impl Iterator<Item = (Index<'a>, index_predicate::Predicate)> {
     table.ordered_indexes.iter().filter_map(move |index| {
         let &[column] = index.columns.as_ref() else {
             return None;
@@ -269,14 +269,15 @@ fn partial_indexes<'a>(
             return None;
         }
         let sql = index.predicate.as_deref()?;
-        index_predicate::Predicate::compile(Some(sql), &table.columns)
-            .ok()?
-            .implied_by(filter)
-            .then_some(Index {
+        let predicate = index_predicate::Predicate::compile(Some(sql), &table.columns).ok()?;
+        Some((
+            Index {
                 name: &index.name,
                 column,
                 access: Access::Ordinary(index),
-            })
+            },
+            predicate,
+        ))
     })
 }
 
@@ -489,6 +490,7 @@ impl<'a> Plan<'a> {
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
             conditions: Vec::new(),
             filters: terms,
+            rechecks: Vec::new(),
         };
         if scans.indexscan
             && let Some(target) = dependent::Target::build(table, query)
@@ -651,6 +653,14 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        if scans.bitmapscan
+            && let Some(filter) = &query.filter
+            && let Some(pair) = bitmap::Pair::partial(table, filter)
+        {
+            plan.pair = Some(pair);
+            plan.disabled = false;
+            return Some(plan);
+        }
         if scans.bitmapscan {
             if let Some(pair) = query
                 .filter
@@ -764,7 +774,11 @@ impl<'a> Plan<'a> {
             }
         }
         let mut best = 0;
-        for index in indexes(table).chain(partial_indexes(table, query.filter.as_ref())) {
+        for index in
+            indexes(table).chain(partial_indexes(table).filter_map(|(index, guard)| {
+                guard.implied_by(query.filter.as_ref()).then_some(index)
+            }))
+        {
             let mut score = 0;
             for term in &plan.filters {
                 if let Some((lo, hi)) = range(term, &index) {
@@ -821,13 +835,20 @@ impl<'a> Plan<'a> {
                     true
                 }
             });
-            if !plan.bitmap
-                && let Access::Ordinary(def) = index.access
+            if let Access::Ordinary(def) = index.access
                 && let Some(sql) = def.predicate.as_deref()
                 && let Ok(predicate) =
                     index_predicate::Predicate::compile(Some(sql), &table.columns)
             {
-                plan.filters.retain(|term| !predicate.guarantees(term));
+                plan.filters.retain(|term| {
+                    if !predicate.guarantees(term) {
+                        return true;
+                    }
+                    if plan.bitmap {
+                        plan.rechecks.push(term);
+                    }
+                    false
+                });
             }
             // A count must consume every candidate. When a hash bucket has
             // multiple hits, group heap visits and preserve collision checks.
@@ -968,6 +989,7 @@ impl<'a> Plan<'a> {
                 .conditions
                 .iter()
                 .filter(|_| recheck)
+                .chain(&self.rechecks)
                 .chain(&self.filters)
             {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
@@ -1366,7 +1388,11 @@ impl<'a> Plan<'a> {
                 &mut lines,
                 depth,
                 "Recheck Cond",
-                conditions,
+                &conditions
+                    .iter()
+                    .chain(&self.rechecks)
+                    .copied()
+                    .collect::<Vec<_>>(),
                 &query.plans,
                 context,
             )?;
