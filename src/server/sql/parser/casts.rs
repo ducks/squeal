@@ -134,7 +134,10 @@ impl Parser<'_> {
                     self.cursor += 1;
                 }
                 "passedbyvalue" if !by_value => by_value = true,
-                "alignment" if !alignment && self.eat("int4") => alignment = true,
+                "alignment" if !alignment && (self.eat("int4") || self.eat("integer")) => {
+                    alignment = true
+                }
+                "storage" if layout.is_none() && self.eat("main") => layout = Some(Layout::Varchar),
                 "like" if layout.is_none() => {
                     let pos = self.tokens.get(self.cursor).map(|t| t.position);
                     let like = self.datatype().map_err(|mut e| {
