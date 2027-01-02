@@ -169,7 +169,7 @@ fn rewrite(
         || !table.triggers.is_empty()
         || table.index_names().count() != table.gist_indexes.len() + table.unique_indexes.len()
         || (!tree && (catalog.partitioned(key) || catalog.has_children(key)))
-        || tree && (table.index_names().next().is_some() || !table.rules.is_empty())
+        || tree && (!table.gist_indexes.is_empty() || !table.rules.is_empty())
         || catalog.materialized(key)
         || catalog.relation_comments.contains_key(&oid)
         || catalog
@@ -255,6 +255,7 @@ fn rewrite(
             |idx: &index::Definition| idx.columns.contains(&i) || idx.include.contains(&i);
         for idx in t.unique_indexes.iter().filter(|idx| removed(idx)) {
             catalog.require_no_view_dependents(&idx.name)?;
+            staged.partitions.indexes.remove(&idx.name);
             let oid = staged
                 .relation_oids
                 .remove(&idx.name)
