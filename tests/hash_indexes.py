@@ -74,6 +74,12 @@ def observe(port, restart=False):
         check("SELECT count(*) FROM records WHERE n='red'")
         check("SELECT count(*) FROM records WHERE note='liquid'")
         check("SELECT count(*) FROM records WHERE note='costarring'")
+        disjunction = "SELECT count(*) FROM records WHERE n='red' OR n='blue'"
+        check("EXPLAIN (COSTS OFF) " + disjunction)
+        check(disjunction)
+        check("SELECT count(*) FROM records WHERE note='liquid' OR note='absent'")
+        check("SELECT count(*) FROM records WHERE note='costarring' OR note='liquid'")
+        check("SELECT count(*) FROM records WHERE n='red' OR n='red'")
     return records
 
 
