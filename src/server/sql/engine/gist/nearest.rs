@@ -46,7 +46,7 @@ impl Probe<'_> {
         } else {
             None
         };
-        let mut visit = |pos: usize| {
+        let mut visit = |pos: usize, null: bool| {
             // Internal boxes can cover nonfinite points. Check each leaf
             // envelope before rechecking membership in the full region.
             if let Some(query) = envelope {
@@ -62,21 +62,35 @@ impl Probe<'_> {
             let mut row =
                 self.index
                     .covered_row(table.columns.len(), tree.keys[pos], &tree.payload, pos);
-            if table.columns[self.index.column].ty == POINT {
+            if null {
+                row[self.index.column] = Value::Null;
+            } else if table.columns[self.index.column].ty == POINT {
                 row[self.index.column] = crate::sql::geometry::point_value(tree.keys[pos][0]);
             }
             emit(&row)
         };
-        if let Some(Value::Scalar(Point, t)) = self.distance {
+        if self.op == "IS NULL" {
+            for &pos in &tree.nulls {
+                if !visit(pos, true)? {
+                    break;
+                }
+            }
+        } else if let Some(Value::Scalar(Point, t)) = self.distance {
             let p = spatial::coordinates(t)?;
-            if !tree.nearest(p, &mut visit)? {
+            if !tree.nearest(p, &mut |pos| visit(pos, false))? {
                 return Ok(());
             }
-            if self.op == "<->" && tree.slots.len() < table.rows.len() {
-                for row in table.rows.iter() {
-                    if row[self.index.column] == Value::Null && !emit(row)? {
+            if self.op == "<->" {
+                for &pos in &tree.nulls {
+                    if !visit(pos, true)? {
                         break;
                     }
+                }
+            }
+        } else if self.op == "IS NOT NULL" {
+            for &pos in &tree.slots {
+                if !visit(pos, false)? {
+                    break;
                 }
             }
         } else {
@@ -88,7 +102,9 @@ impl Probe<'_> {
                 }
                 key => crate::sql::geometry::polygon::bounds(key)?,
             };
-            tree.walk(tree.levels.len() - 1, 0, &query, &mut visit)?;
+            tree.walk(tree.levels.len() - 1, 0, &query, &mut |pos| {
+                visit(pos, false)
+            })?;
         }
         Ok(())
     }

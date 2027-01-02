@@ -84,6 +84,7 @@ impl Definition {
 struct Tree {
     fanout: usize,
     slots: Vec<usize>,
+    nulls: Vec<usize>,
     levels: Vec<Vec<Rect>>,
     keys: Vec<Rect>,
     payload: Vec<Payload>,
@@ -114,6 +115,7 @@ impl Tree {
         buffered: bool,
     ) -> Result<Self> {
         let mut entries = Vec::new();
+        let mut nulls = Vec::new();
         let size =
             if include.is_empty() && !matches!(table.columns[column].ty, POINT | spatial::BOX) {
                 0
@@ -134,6 +136,8 @@ impl Tree {
             };
             if let Some(rect) = key {
                 entries.push((rect, slot));
+            } else {
+                nulls.push(slot);
             }
             if size > 0 {
                 keys.push(key.unwrap_or_default());
@@ -173,6 +177,7 @@ impl Tree {
         Ok(Self {
             fanout,
             slots,
+            nulls,
             levels,
             keys,
             payload,
@@ -401,6 +406,21 @@ pub(super) struct Probe<'a> {
 
 impl<'a> Probe<'a> {
     pub(super) fn resolve(table: &'a Table, condition: &'a Bound) -> Option<Self> {
+        if let Kind::Is(arg, None, negate) = &condition.kind
+            && matches!(arg.ty, POINT | spatial::BOX)
+            && let Kind::Column(column) = arg.kind
+        {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == column)?;
+            return Some(Self {
+                index,
+                key: &Value::Null,
+                op: if *negate { "IS NOT NULL" } else { "IS NULL" },
+                distance: None,
+            });
+        }
         let Kind::Binary(op, left, right) = &condition.kind else {
             return None;
         };
@@ -570,6 +590,9 @@ impl<'a> Probe<'a> {
         if table.columns[self.index.column].ty == POINT
             && matches!(self.key, Value::Scalar(Polygon | Circle, _))
         {
+            return self.key_scan(table, false, emit);
+        }
+        if self.key == &Value::Null {
             return self.key_scan(table, false, emit);
         }
         let query = match self.key {
