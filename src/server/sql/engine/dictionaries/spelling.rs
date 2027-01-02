@@ -42,6 +42,10 @@ fn invalid() -> SqlError {
 
 #[derive(Default)]
 struct Grammar {
+    long: bool,
+    numeric: bool,
+    aliases: Vec<String>,
+    only: Option<String>,
     prefixes: Vec<Rule>,
     suffixes: Vec<Rule>,
     compounds: BTreeMap<String, u8>,
@@ -99,6 +103,7 @@ impl Grammar {
         let mut g = Self::default();
         let mut prefix = false;
         let mut current = "";
+        let mut cross = false;
         for line in text.lines() {
             let fields = line
                 .split('#')
@@ -110,6 +115,59 @@ impl Grammar {
                 [] => (),
                 ["compoundwords", "controlled", flag] => {
                     g.compounds.insert(flag.to_string(), 7);
+                }
+                ["FLAG", "num"] => g.numeric = true,
+                ["FLAG", "long"] => g.long = true,
+                ["AF", value] => {
+                    if g.aliases.is_empty() {
+                        value.parse::<u16>().map_err(|_| invalid())?;
+                        g.aliases.push(String::new());
+                    } else {
+                        g.aliases.push(value.to_string());
+                    }
+                }
+                ["COMPOUNDFLAG", flag] => {
+                    g.compounds.insert(flag.to_string(), 7);
+                }
+                ["COMPOUNDBEGIN", flag] => {
+                    g.compounds.insert(flag.to_string(), 1);
+                }
+                ["COMPOUNDMIDDLE", flag] => {
+                    g.compounds.insert(flag.to_string(), 2);
+                }
+                ["COMPOUNDEND", flag] => {
+                    g.compounds.insert(flag.to_string(), 4);
+                }
+                ["COMPOUNDPERMITFLAG", flag] => {
+                    g.compounds.insert(flag.to_string(), 0);
+                }
+                ["ONLYINCOMPOUND", flag] => g.only = Some(flag.to_string()),
+                [side @ ("PFX" | "SFX"), flag, mode @ ("Y" | "N"), count] => {
+                    count.parse::<u16>().map_err(|_| invalid())?;
+                    prefix = *side == "PFX";
+                    current = flag;
+                    cross = *mode == "Y";
+                }
+                [side @ ("PFX" | "SFX"), flag, strip, replace, condition] => {
+                    if (*side == "PFX") != prefix || current != *flag {
+                        return Err(invalid());
+                    }
+                    let (add, flags) = replace.split_once('/').unwrap_or((replace, ""));
+                    let only = g.flags(flags)?.iter().any(|f| Some(f) == g.only.as_ref());
+                    let rule = Rule::new(
+                        prefix,
+                        flag,
+                        cross,
+                        only,
+                        if *strip == "0" { "" } else { strip },
+                        if add == "0" { "" } else { add },
+                        condition,
+                    )?;
+                    if prefix {
+                        g.prefixes.push(rule);
+                    } else {
+                        g.suffixes.push(rule);
+                    }
                 }
                 ["prefixes"] => prefix = true,
                 ["suffixes"] => prefix = false,
@@ -142,7 +200,39 @@ impl Grammar {
         Ok(g)
     }
     fn flags(&self, flags: &str) -> Result<Vec<String>> {
-        Ok(flags.chars().map(|c| c.to_string()).collect())
+        if flags.is_empty() {
+            return Ok(vec![]);
+        }
+        let raw = if self.aliases.is_empty() {
+            flags
+        } else {
+            flags
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| self.aliases.get(i))
+                .ok_or_else(|| SqlError::new("F0000", format!("invalid affix alias \"{flags}\"")))?
+        };
+        if self.numeric {
+            return raw
+                .split(',')
+                .map(|v| {
+                    v.parse::<u16>()
+                        .map(|x| x.to_string())
+                        .map_err(|_| SqlError::new("F0000", format!("invalid affix flag \"{v}\"")))
+                })
+                .collect();
+        }
+        if self.long {
+            if !raw.is_ascii() || raw.len() % 2 != 0 {
+                return Err(invalid());
+            }
+            return Ok(raw
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|p| std::str::from_utf8(p).unwrap().to_owned())
+                .collect());
+        }
+        Ok(raw.chars().map(|c| c.to_string()).collect())
     }
 }
 
@@ -156,7 +246,14 @@ impl Book {
     fn compile(entries: &str, affixes: &str) -> Result<Self> {
         let g = Grammar::parse(affixes)?;
         let mut roots: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-        for line in entries.lines().filter(|l| !l.trim().is_empty()) {
+        let mut lines = entries
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .collect::<Vec<_>>();
+        if g.numeric {
+            lines.sort_unstable();
+        }
+        for line in lines {
             let (base, flags) = line.split_once('/').unwrap_or((line, ""));
             roots.entry(base).or_default().extend(g.flags(flags)?);
         }
