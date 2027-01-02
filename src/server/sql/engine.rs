@@ -1644,6 +1644,15 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
+    execute_using(statement, catalog, context, notices, None)
+}
+pub(super) fn execute_using(
+    statement: Statement,
+    catalog: &mut Catalog,
+    context: EvaluationContext,
+    notices: &mut Vec<crate::sql::Notice>,
+    source: Option<&Catalog>,
+) -> Result<Output> {
     if let Some(actor) = context.role_oid.filter(|_| catalog.temporary.is_none()) {
         catalog.authorize_ddl(&statement, actor)?;
         let new = match &statement {
@@ -1656,14 +1665,14 @@ pub(super) fn execute_with_notices(
             }
             _ => None,
         };
-        let output = execute_from(statement, catalog, context, notices, None)?;
+        let output = execute_from(statement, catalog, context, notices, source)?;
         if let Some(name) = new {
             catalog.own_relation(&name, actor)?;
             catalog.apply_default_grants(&name, actor);
         }
         return Ok(output);
     }
-    execute_from(statement, catalog, context, notices, None)
+    execute_from(statement, catalog, context, notices, source)
 }
 
 pub(super) fn execute_from(
