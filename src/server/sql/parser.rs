@@ -9649,12 +9649,6 @@ impl Parser<'_> {
                         continue;
                     }
                     if self.eat("references") {
-                        if temporary || name.schema.as_deref() == Some("pg_temp") {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "temporary foreign keys are not supported",
-                            ));
-                        }
                         let parent = self.relation_name()?;
                         let target = if self.eat("(") {
                             let field = self.identifier()?;

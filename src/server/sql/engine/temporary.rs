@@ -268,6 +268,20 @@ impl Catalog {
         self.end_commands();
         let mut drop = Vec::new();
         if let Some(state) = &self.temporary {
+            // DELETE ROWS truncates the set together, even if a referencing
+            // table is empty. Check before clearing any rows.
+            for (child, table) in &self.tables {
+                if state.actions.get(&self.relation_oids[child]) == Some(&OnCommit::DeleteRows) {
+                    continue;
+                }
+                for key in &table.foreign_keys {
+                    if state.actions.get(&key.parent) == Some(&OnCommit::DeleteRows) {
+                        let (parent, _) = key.parent(self)?;
+                        return Err(SqlError::new("0A000", "unsupported ON COMMIT and foreign key combination")
+                            .detail(format!(r#"Table "{child}" references "{parent}", but they do not have the same ON COMMIT setting."#)));
+                    }
+                }
+            }
             for (name, t) in &mut self.tables {
                 let action = state.actions.get(&self.relation_oids[name]);
                 if action == Some(&OnCommit::Drop) {

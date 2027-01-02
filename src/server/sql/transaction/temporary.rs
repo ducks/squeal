@@ -142,6 +142,10 @@ impl Session {
                 (name.schema.as_deref() == Some("pg_temp")
                     || opts.parents.is_empty() && opts.like.is_empty())
                     && opts.parents.iter().all(owned)
+                    && opts
+                        .references
+                        .iter()
+                        .all(|r| !self.is_temporary(&r.parent) || owned(&r.parent))
                     && opts.like.iter().all(|item| owned(&item.source))
             }
             Drop(names, ..) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
@@ -302,6 +306,17 @@ impl Session {
                         return Err(unsupported());
                     } else if temporary {
                         clause.source.schema = None;
+                    }
+                }
+                for reference in &mut options.references {
+                    let parent = &mut reference.parent;
+                    let local = self.is_temporary(parent)
+                        || (temporary && parent.schema.is_none() && parent.name == name.name);
+                    if temporary != local {
+                        return Err(unsupported());
+                    }
+                    if temporary {
+                        parent.schema = None;
                     }
                 }
                 for parent in &mut options.parents {
