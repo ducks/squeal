@@ -295,6 +295,17 @@ pub(super) fn validate_widget_input(
     {
         return None;
     }
+    if !types.row_columns.is_empty()
+        && let Ok(relation) = super::parser::parse_relation_name(name)
+        && matches!(relation.schema.as_deref(), None | Some("pg_temp"))
+        && let Some(fields) = types.row_columns.get(&relation.name)
+        && !fields.is_empty()
+        && fields.iter().all(|(_, ty)| {
+            matches!(ty, Type::Base(_)) && matches!(types.base.layout(*ty), Ok(Layout::Widget))
+        })
+    {
+        return Some(widget::validate_row(text, fields.len()));
+    }
     let element = name.trim_end().strip_suffix("[]");
     let ty = super::parser::parse_type_name_with_path(
         element.unwrap_or(name),

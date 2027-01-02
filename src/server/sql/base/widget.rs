@@ -37,3 +37,53 @@ pub(super) fn parse(text: &str) -> Result<String> {
     };
     Ok(format!("({},{},{})", next()?, next()?, next()?))
 }
+
+// PostgreSQL record input treats an unquoted empty field as NULL.
+// Quotes may enclose delimiters, and doubled quotes escape a quote.
+pub(super) fn validate_row(text: &str, width: usize) -> Result<bool> {
+    let Some(inner) = text
+        .trim_ascii()
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+    else {
+        return Ok(false);
+    };
+    let mut chars = inner.chars().peekable();
+    for i in 0..width {
+        let mut field = String::new();
+        let mut quoted = false;
+        let mut present = false;
+        while let Some(&ch) = chars.peek() {
+            if !quoted && matches!(ch, ',' | ')') {
+                break;
+            }
+            chars.next();
+            present = true;
+            match ch {
+                '\\' => {
+                    if let Some(c) = chars.next() {
+                        field.push(c)
+                    } else {
+                        return Ok(false);
+                    }
+                }
+                '"' if quoted && chars.peek() == Some(&'"') => {
+                    chars.next();
+                    field.push('"');
+                }
+                '"' => quoted = !quoted,
+                c => field.push(c),
+            }
+        }
+        if quoted {
+            return Ok(false);
+        }
+        if present {
+            parse(&field)?;
+        }
+        if i + 1 < width && chars.next() != Some(',') {
+            return Ok(false);
+        }
+    }
+    Ok(chars.next().is_none())
+}
