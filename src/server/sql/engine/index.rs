@@ -26,6 +26,12 @@ impl Catalog {
         if let Some(actor) = context.role_oid {
             self.check_relation_owner(actor, &name.name, "index")?;
         }
+        if self.tables.values().any(|t| t.exclusion_index(&name.name)) {
+            return Err(SqlError::new(
+                "0A000",
+                "concurrent index creation for exclusion constraints is not supported",
+            ));
+        }
         // Unique keys are derived from stored rows. Rebuild and validate them
         // before publishing the replacement identity.
         for table in self.tables.values_mut() {
@@ -753,6 +759,15 @@ impl Table {
                     .find(|i| i.name == name)
                     .and_then(|i| i.order.as_deref())
             })
+    }
+    pub(super) fn exclusion_index(&self, name: &str) -> bool {
+        self.gist_indexes
+            .iter()
+            .any(|i| i.exclusion && i.name == name)
+            || self
+                .unique_indexes
+                .iter()
+                .any(|i| i.constraint == Some(table_key::Kind::Exclusion) && i.name == name)
     }
     pub(super) fn index_names(&self) -> impl Iterator<Item = &str> {
         self.primary_key

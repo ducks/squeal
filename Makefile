@@ -481,6 +481,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
 	python3 tests/partition_depend.py
+	python3 tests/reindex_exclusion.py
 	python3 tests/reindex_storage.py
 	python3 tests/reindex_check.py
 	python3 tests/ddl_loop.py
