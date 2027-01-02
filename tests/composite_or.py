@@ -28,6 +28,10 @@ def observe(port, restart=False):
             sql = "SELECT * FROM keys_table WHERE "+condition
             check("EXPLAIN (COSTS OFF) "+sql)
             check(sql)
+        for expr in ("(SELECT 4 + 3)", "(SELECT NULL::int)"):
+            sql=f"SELECT * FROM keys_table WHERE bucket = 7 AND (n = 1 OR n = {expr} OR n = 1007)"
+            check("EXPLAIN (COSTS OFF) "+sql)
+            check(sql)
         check("SELECT * FROM keys_table WHERE (7 = n OR n = 8) AND bucket = 7")
         check("SELECT * FROM keys_table WHERE bucket = 7 AND (n = 3 OR n = 2)")
     return results

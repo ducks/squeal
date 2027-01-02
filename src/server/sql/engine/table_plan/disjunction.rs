@@ -5,7 +5,7 @@ use super::*;
 pub(super) struct Scan<'a> {
     idx: &'a ordered_index::Definition,
     prefix: i64,
-    targets: Vec<i64>,
+    targets: Vec<&'a Bound>,
 }
 
 fn eq(expr: &Bound) -> Option<(usize, i64)> {
@@ -21,24 +21,58 @@ fn eq(expr: &Bound) -> Option<(usize, i64)> {
         _ => None,
     }
 }
-fn gather(expr: &Bound, column: usize, values: &mut Vec<i64>) -> Option<()> {
+fn gather<'a>(expr: &'a Bound, column: usize, values: &mut Vec<&'a Bound>) -> Option<()> {
     if let Kind::Binary(op, l, r) = &expr.kind
         && op == "or"
     {
         gather(l, column, values)?;
         gather(r, column, values)
     } else {
-        let (i, n) = eq(expr)?;
-        if i != column {
+        let Kind::Binary(op, a, b) = &expr.kind else {
+            return None;
+        };
+        if op != "=" || a.ty != Type::Int4 || b.ty != Type::Int4 {
             return None;
         }
-        values.push(n);
+        let target = match (&a.kind, &b.kind) {
+            (Kind::Column(i), _) if *i == column => b,
+            (_, Kind::Column(i)) if *i == column => a,
+            _ => return None,
+        };
+        if !matches!(
+            target.kind,
+            Kind::Literal(Value::Integer(_)) | Kind::ScalarSelect(_)
+        ) {
+            return None;
+        }
+        values.push(target);
         Some(())
     }
 }
 
 impl<'a> Scan<'a> {
-    pub(super) fn build(table: &'a Table, filters: &[&Bound]) -> Option<Self> {
+    pub(super) fn build(
+        table: &'a Table,
+        filters: &[&'a Bound],
+        query: &PreparedSelect<'_>,
+    ) -> Option<Self> {
+        if !query.memberships.iter().all(|q| {
+            q.plans.is_empty()
+                && q.outer_parameters.is_empty()
+                && q.memberships.is_empty()
+                && q.filter.is_none()
+                && q.aggregates.is_empty()
+                && q.group_by.is_empty()
+                && q.having.is_none()
+                && q.union.is_none()
+                && q.count.is_none()
+                && q.offset.is_none()
+                && !q.distinct
+                && q.window.is_none()
+                && q.order.is_empty()
+        }) {
+            return None;
+        }
         let [a, b] = filters else { return None };
         let (prefix, arms) = if let Some(pair) = eq(a) {
             (pair, b)
@@ -65,12 +99,18 @@ impl<'a> Scan<'a> {
     pub(super) fn scan(
         &self,
         rows: &rows::Rows,
+        parameters: &[Value],
         context: EvaluationContext,
         visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
         let first = self.idx.columns[0];
         let next = self.idx.columns[1];
-        let mut targets = self.targets.clone();
+        let mut targets = Vec::with_capacity(self.targets.len());
+        for arg in &self.targets {
+            if let Value::Integer(n) = bind::evaluate(arg, &[], parameters, context)? {
+                targets.push(n);
+            }
+        }
         targets.sort_unstable();
         targets.dedup();
         let entries = self.idx.positions.as_slice();
@@ -106,12 +146,24 @@ impl<'a> Scan<'a> {
         let name = quote(&self.idx.name);
         let a = quote(&table.columns[self.idx.columns[0]].name);
         let b = quote(&table.columns[self.idx.columns[1]].name);
+        let mut plans = 0;
         let values = self
             .targets
             .iter()
-            .map(i64::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
+            .map(|arg| match arg.kind {
+                Kind::Literal(Value::Integer(n)) => n.to_string(),
+                Kind::ScalarSelect(_) => {
+                    plans += 1;
+                    format!("(InitPlan {plans}).col1")
+                }
+                _ => unreachable!("validated array argument"),
+            })
+            .collect::<Vec<_>>();
+        let array = if plans == 0 {
+            format!("'{{{}}}'::integer[]", values.join(","))
+        } else {
+            format!("ARRAY[{}]", values.join(", "))
+        };
         explain::node(
             lines,
             depth,
@@ -121,10 +173,11 @@ impl<'a> Scan<'a> {
             lines,
             depth,
             "Index Cond",
-            &format!(
-                "(({a} = {}) AND ({b} = ANY ('{{{values}}}'::integer[])))",
-                self.prefix
-            ),
+            &format!("(({a} = {}) AND ({b} = ANY ({array})))", self.prefix),
         );
+        for n in 1..=plans {
+            lines.push(format!("{}InitPlan {n}", " ".repeat(depth * 6 + 2)));
+            lines.push(format!("{}->  Result", " ".repeat(depth * 6 + 4)));
+        }
     }
 }

@@ -1,0 +1,15 @@
+what = "Probe a composite B-tree using uncorrelated integer scalar subqueries inside OR."
+why = "An uncorrelated expression is evaluated once and can join constant array search arguments."
+how = "Use the existing membership cache during index scan startup and retain subplan references in EXPLAIN."
+backup = "Correlated or noninteger probes stay on the existing fallback path."
+[context]
+id = "953-composite-initplan"
+status = "complete"
+branch = "feat/composite-initplan-953"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Probe a composite B-tree using uncorrelated integer scalar subqueries inside OR.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/composite_or.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/COMPOSITE-INITPLAN.md"]
