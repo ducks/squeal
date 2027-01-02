@@ -9488,7 +9488,22 @@ pub(super) fn simple_statements<'s>(
     let mut offset = 0;
     let mut nonempty = false;
     let mut nesting = 0usize;
+    let mut begin = false;
+    let mut atomic = false;
     for token in tokenize_mode(sql, legacy, warnings)? {
+        if nesting == 0 {
+            if let TokenKind::Word(word) = &token.kind {
+                if begin && word == "atomic" {
+                    atomic = true;
+                }
+                if atomic && word == "end" {
+                    atomic = false;
+                }
+                begin = word == "begin";
+            } else {
+                begin = false;
+            }
+        }
         if let TokenKind::Symbol(symbol) = &token.kind {
             match symbol.as_str() {
                 "(" => nesting += 1,
@@ -9496,7 +9511,10 @@ pub(super) fn simple_statements<'s>(
                 _ => (),
             }
         }
-        if nesting != 0 || !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";") {
+        if atomic
+            || nesting != 0
+            || !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";")
+        {
             nonempty = true;
             continue;
         }

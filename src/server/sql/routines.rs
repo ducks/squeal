@@ -252,6 +252,18 @@ impl Registry {
             }
             if let Some(sql) = &definition.sql {
                 sql.validate_variadic()?;
+                if sql.atomic_targets.is_some()
+                    && (!sql.procedure
+                        || sql.plpgsql
+                        || !sql.outputs.is_empty()
+                        || sql.variadic
+                        || sql.polymorphic())
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "invalid SQL-standard procedure signature",
+                    ));
+                }
                 if !sql.defaults.is_empty()
                     && (!sql.procedure
                         || sql.variadic
@@ -551,6 +563,8 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atomic_targets: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defaults: Vec<i32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

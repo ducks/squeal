@@ -106,6 +106,12 @@ impl Definition {
         if !options.is_empty() {
             sql.push_str(&format!(" {}\n", options.join(" ")));
         }
+        if sig.is_some_and(|s| s.atomic_targets.is_some()) {
+            return Ok(Value::Text(format!(
+                "{sql}BEGIN ATOMIC\n{}END\n",
+                self.body
+            )));
+        }
         let mut tag = format!("${}$", kind.to_ascii_lowercase());
         while self.body.contains(&tag) {
             tag.insert(tag.len() - 1, 'x');

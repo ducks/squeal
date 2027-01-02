@@ -134,13 +134,21 @@ pub(super) fn execute(
                 view_query::expressions(expr, &mut |e| {
                     let index = match &e.kind {
                         ExprKind::Parameter(n, _) => *n - 1,
-                        ExprKind::Column(None, arg) => sig
-                            .args
-                            .iter()
-                            .position(|(n, _)| n.as_ref() == Some(arg))
-                            .ok_or_else(|| {
-                                SqlError::new("42703", format!("column \"{arg}\" does not exist"))
-                            })?,
+                        ExprKind::Column(qualifier, arg)
+                            if qualifier.is_none()
+                                || sig.atomic_targets.is_some()
+                                    && qualifier.as_ref() == Some(&def.name) =>
+                        {
+                            sig.args
+                                .iter()
+                                .position(|(n, _)| n.as_ref() == Some(arg))
+                                .ok_or_else(|| {
+                                    SqlError::new(
+                                        "42703",
+                                        format!("column \"{arg}\" does not exist"),
+                                    )
+                                })?
+                        }
                         _ => return Ok(()),
                     };
                     let (value, ty) = values.get(index).ok_or_else(|| {
@@ -174,6 +182,108 @@ pub(super) fn execute(
     Ok(output)
 }
 
+impl Catalog {
+    // Bind plain public heap targets during CREATE. Repeat on replay so
+    // dropping and recreating a table cannot silently retarget a body.
+    pub(super) fn atomic_inserts(
+        &self,
+        procedure: &str,
+        sig: &routines::Signature,
+        source: &str,
+    ) -> Result<(String, Vec<u32>)> {
+        use crate::sql::regclass::quote;
+        let mut sql = String::new();
+        let mut targets = Vec::new();
+        let unsupported = || SqlError::new("0A000", "unsupported SQL-standard procedure INSERT");
+        for stmt in
+            crate::sql::parser::function::sql_procedure(source, self.enum_types(), sig.args.len())?
+        {
+            let Statement::Insert(name, columns, rows, ..) = stmt else {
+                return Err(unsupported());
+            };
+            if !name.public_visible() || rows.len() != 1 {
+                return Err(unsupported());
+            }
+            let table = self.tables.get(&name.name).ok_or_else(|| {
+                SqlError::new("42P01", format!("relation \"{name}\" does not exist"))
+            })?;
+            let id = self.relation_oids.get(&name.name).ok_or_else(unsupported)?;
+            let row = &rows[0];
+            let mut fields: Vec<&Column> = Vec::new();
+            if let Some(columns) = columns {
+                for c in &columns {
+                    if !c.path.is_empty() {
+                        return Err(unsupported());
+                    }
+                    let field =
+                        table
+                            .columns
+                            .iter()
+                            .find(|f| f.name == c.name)
+                            .ok_or_else(|| {
+                                SqlError::new(
+                                    "42703",
+                                    format!("column \"{}\" does not exist", c.name),
+                                )
+                            })?;
+                    if fields.iter().any(|f| f.name == field.name) {
+                        return Err(SqlError::new("42701", "column specified more than once"));
+                    }
+                    fields.push(field);
+                }
+            } else {
+                fields.extend(table.columns.iter().take(row.len()));
+            }
+            if fields.len() != row.len() {
+                return Err(SqlError::new("42601", "invalid INSERT column count"));
+            }
+            let mut rendered = Vec::new();
+            for (expr, field) in row.iter().zip(&fields) {
+                let (text, ty) = match &expr.kind {
+                    ExprKind::Column(prefix, n)
+                        if prefix.as_deref().is_none_or(|p| p == procedure) =>
+                    {
+                        let (_, ty) = sig
+                            .args
+                            .iter()
+                            .find(|(name, _)| name.as_ref() == Some(n))
+                            .ok_or_else(|| {
+                                SqlError::new("42703", format!("column \"{n}\" does not exist"))
+                            })?;
+                        (format!("{}.{}", quote(procedure), quote(n)), *ty)
+                    }
+                    ExprKind::Literal(Value::Integer(i), ty) => (i.to_string(), *ty),
+                    ExprKind::Literal(Value::Text(value), Type::Unknown) => {
+                        (format!("'{}'::text", value.replace('\'', "''")), Type::Text)
+                    }
+                    ExprKind::Cast(inner, Type::Text, ..) => {
+                        let ExprKind::Literal(Value::Text(value), _) = &inner.kind else {
+                            return Err(unsupported());
+                        };
+                        (format!("'{}'::text", value.replace('\'', "''")), Type::Text)
+                    }
+                    _ => return Err(unsupported()),
+                };
+                if !routines::implicit(ty, field.ty) {
+                    return Err(SqlError::new("42804", "procedure INSERT type mismatch"));
+                }
+                rendered.push(text);
+            }
+            let cols = fields
+                .iter()
+                .map(|f| quote(&f.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            sql.push_str(&format!(
+                " INSERT INTO {} ({cols})\n   VALUES ({});\n",
+                quote(&name.name),
+                rendered.join(", ")
+            ));
+            targets.push(*id);
+        }
+        Ok((sql, targets))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

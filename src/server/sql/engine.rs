@@ -2740,6 +2740,19 @@ pub(super) fn execute_from(
             }
             for name in &names {
                 catalog.require_ordinary(&name.name)?;
+                if let Some(id) = catalog.relation_oids.get(&name.name)
+                    && catalog.routines.definitions.values().any(|d| {
+                        d.sql
+                            .as_ref()
+                            .and_then(|s| s.atomic_targets.as_ref())
+                            .is_some_and(|targets| targets.contains(id))
+                    })
+                {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!("cannot drop table {name} because other objects depend on it"),
+                    ));
+                }
             }
             drop_tables::execute(catalog, &names, context.search_path)?;
             Ok(Output::command("DROP TABLE"))
