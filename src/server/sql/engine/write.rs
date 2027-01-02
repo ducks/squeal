@@ -30,16 +30,31 @@ struct InsertState {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Returning {
-    Column(usize),
+enum Returned {
     Ctid,
+    Column(usize),
+    TableOid(Type),
+}
+
+impl Returned {
+    fn value(self, row: &[Value], oid: u32, tid: Option<heap::Tid>) -> Value {
+        match self {
+            Self::Column(i) => row[i].clone(),
+            Self::Ctid => {
+                let (block, offset) = tid.expect("requested tuple location");
+                Value::Tid(block, offset)
+            }
+            Self::TableOid(Type::Regclass) => Value::Relation(oid),
+            Self::TableOid(_) => Value::Integer(oid.into()),
+        }
+    }
 }
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
     queries: Option<Box<mutation::WriteQueries>>,
     conflict: Option<Box<Conflict>>,
     copy_from: Option<Box<CopyPlan>>,
-    returning: Vec<Returning>,
+    returning: Vec<Returned>,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
     not_null_names: Option<BTreeMap<usize, String>>,
@@ -968,43 +983,49 @@ impl PreparedInsert {
         &self.parameter_types
     }
 
-    pub(in super::super) fn with_returning(mut self, names: &[Option<String>]) -> Result<Self> {
+    pub(in super::super) fn with_returning(
+        mut self,
+        names: &[crate::sql::parser::InsertReturn],
+    ) -> Result<Self> {
+        use crate::sql::parser::InsertReturn;
         for name in names {
-            let width = if name.is_none() { self.schema.len() } else { 1 };
-            if self.returning.len() + width > 128 {
+            match name {
+                InsertReturn::All => self
+                    .returning
+                    .extend((0..self.schema.len()).map(Returned::Column)),
+                InsertReturn::TableOid(ty) => self.returning.push(Returned::TableOid(*ty)),
+                InsertReturn::Column(name) if name == "ctid" => self.returning.push(Returned::Ctid),
+                InsertReturn::Column(name) => {
+                    let index = self
+                        .schema
+                        .iter()
+                        .position(|(column, _)| column == name)
+                        .ok_or_else(|| {
+                            SqlError::new("42703", format!(r#"column "{name}" does not exist"#))
+                        })?;
+                    self.returning.push(Returned::Column(index));
+                }
+            }
+            if self.returning.len() > 128 {
                 return Err(limit("RETURNING column limit exceeded"));
             }
-            let Some(name) = name else {
-                self.returning
-                    .extend((0..self.schema.len()).map(Returning::Column));
-                continue;
-            };
-            if name == "ctid" && self.schema.iter().all(|(column, _)| column != name) {
-                self.returning.push(Returning::Ctid);
-                continue;
-            }
-            let index = self
-                .schema
-                .iter()
-                .position(|(column, _)| column == name)
-                .ok_or_else(|| {
-                    SqlError::new("42703", format!("column \"{name}\" does not exist"))
-                })?;
-            self.returning.push(Returning::Column(index));
         }
         Ok(self)
     }
-
     pub fn describe(&self) -> Vec<Column> {
         self.returning
             .iter()
-            .map(|&item| match item {
-                Returning::Column(i) => Column {
+            .map(|&field| {
+                let (name, ty) = match field {
+                    Returned::Column(i) => self.schema[i].clone(),
+                    Returned::Ctid => return heap::system_column(None),
+                    Returned::TableOid(ty) => ("tableoid".to_owned(), ty),
+                };
+                Column {
                     qualifier: None,
-                    name: self.schema[i].0.clone(),
-                    ty: self.schema[i].1,
-                },
-                Returning::Ctid => heap::system_column(None),
+                    name,
+                    ty,
+                }
             })
             .collect()
     }
@@ -1050,7 +1071,7 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
-        if self.returning.contains(&Returning::Ctid)
+        if self.returning.contains(&Returned::Ctid)
             && (self.conflict.is_some()
                 || catalog.partitioned(&self.target.name)
                 || !target.rules.is_empty()
@@ -1322,18 +1343,24 @@ impl PreparedInsert {
         let conflict_update = match self.conflict.as_deref() {
             Some(Conflict::Update(_, assignments, filter, alias)) => {
                 let returning = self
-                    .describe()
-                    .into_iter()
-                    .map(|column| {
-                        (
+                    .returning
+                    .iter()
+                    .map(|&field| {
+                        let Returned::Column(i) = field else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "tableoid with conflict updates is unsupported",
+                            ));
+                        };
+                        Ok((
                             Expr {
-                                kind: ExprKind::Column(None, column.name),
+                                kind: ExprKind::Column(None, self.schema[i].0.clone()),
                                 position: 1,
                             },
                             None,
-                        )
+                        ))
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>>>()?;
                 let stmt = Statement::Mutation(
                     self.target.clone(),
                     Some(assignments.clone()),
@@ -1513,7 +1540,7 @@ impl PreparedInsert {
             let destination = table(catalog, &self.target)?;
             let mut layout = self
                 .returning
-                .contains(&Returning::Ctid)
+                .contains(&Returned::Ctid)
                 .then(|| destination.layout().into_owned());
             for row in &mut staged {
                 // Use the same heap allocator and stored row image as publication.
@@ -1522,14 +1549,8 @@ impl PreparedInsert {
                 });
                 generation.project(row, true)?;
                 let mut projected = Vec::with_capacity(self.returning.len());
-                for &item in &self.returning {
-                    let value = match item {
-                        Returning::Column(i) => row[i].clone(),
-                        Returning::Ctid => {
-                            let (block, offset) = tid.expect("requested tuple location");
-                            Value::Tid(block, offset)
-                        }
-                    };
+                for &field in &self.returning {
+                    let value = field.value(row, self.target_oid.unwrap_or_default(), tid);
                     retained = budget(retained, value.bytes() + std::mem::size_of::<Value>())?;
                     projected.push(value);
                 }
@@ -1538,13 +1559,21 @@ impl PreparedInsert {
             }
         }
         let count = if !staged.is_empty() && catalog.partitioned(&self.target.name) {
-            catalog.route_rows(
+            let (count, oids) = catalog.route_rows(
                 &self.target.name,
                 &self.target.name,
                 std::mem::take(&mut staged),
                 context,
                 !self.returning.is_empty(),
-            )?
+            )?;
+            for (row, oid) in output.rows.iter_mut().zip(oids) {
+                for (value, &field) in row.iter_mut().zip(&self.returning) {
+                    if matches!(field, Returned::TableOid(_)) {
+                        *value = field.value(&[], oid, None);
+                    }
+                }
+            }
+            count
         } else {
             staged.len()
         };

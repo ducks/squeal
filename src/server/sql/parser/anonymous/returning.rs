@@ -23,7 +23,7 @@ pub(super) fn compile(
     parser.expect("begin")?;
     parser.expect("loop")?;
     let insert = parser.statement()?;
-    if !matches!(&insert,Statement::Insert(_,_,rows,returning,None,queries) if queries.is_empty() && rows.len()==1 && matches!(returning.as_slice(),[Some(_)]))
+    if !matches!(&insert,Statement::Insert(_,_,rows,returning,None,queries) if queries.is_empty() && rows.len()==1 && matches!(returning.as_slice(),[crate::sql::parser::InsertReturn::Column(_)]))
     {
         return Err(SqlError::new(
             "0A000",
