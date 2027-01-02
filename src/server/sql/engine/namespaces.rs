@@ -433,6 +433,7 @@ impl Catalog {
         &mut self,
         cmd: crate::sql::parser::SchemaCommand,
         current: &str,
+        path: &str,
         notices: &mut Vec<crate::sql::Notice>,
     ) -> Result<&'static str> {
         use crate::sql::parser::SchemaCommand;
@@ -662,7 +663,7 @@ impl Catalog {
                             "cannot drop nonempty or system schema",
                         ));
                     }
-                    self.clear_scope(&name, oid, cascade, notices)?;
+                    self.clear_scope(&name, oid, cascade, path, notices)?;
                     self.namespaces.entries.remove(&name);
                     self.namespaces.acls.remove_schema(oid);
                     self.namespaces.public_privileges.remove(&name);

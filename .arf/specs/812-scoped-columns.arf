@@ -1,0 +1,15 @@
+what = "Resolve ALTER TABLE ADD COLUMN and cascade notices through schema search paths."
+why = "A prepared statement may use a different same-named table after SET search_path."
+how = "Resolve the altered relation by namespace and derive cascade notice qualification from pre-drop search visibility."
+backup = "Keep unsupported renames and legacy scoped tables guarded."
+[context]
+id = "812-scoped-columns"
+status = "complete"
+branch = "feat/scoped-columns-812"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/scoped_columns.py","make lint"]
+evidence = ["docs/SCOPED-COLUMNS.md"]
