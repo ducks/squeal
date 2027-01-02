@@ -2971,8 +2971,9 @@ pub(super) fn execute_from(
             .with_conflict(conflict)
             .execute_with_context(catalog, &[], context)
         }
-        Statement::ExplainInsert(inner) => {
-            let Statement::Insert(name, columns, inputs, _, conflict, queries) = *inner else {
+        Statement::ExplainInsert(inner, json) => {
+            let Statement::Insert(name, columns, inputs, returning, conflict, queries) = *inner
+            else {
                 return Err(SqlError::new("0A000", "unsupported EXPLAIN INSERT source"));
             };
             prepare_insert_values(
@@ -2984,8 +2985,9 @@ pub(super) fn execute_from(
                 None,
                 context.into(),
             )?
+            .with_returning(&returning)?
             .with_conflict(conflict)
-            .explain_conflict(catalog, context)
+            .explain_conflict(catalog, context, json)
         }
         Statement::Explain(select, verbose, mode) => {
             use crate::sql::parser::ExplainMode;

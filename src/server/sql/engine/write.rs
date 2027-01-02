@@ -892,7 +892,7 @@ impl PreparedInsert {
         mut record: impl FnMut(&str),
     ) -> Result<Option<Arbiter>> {
         Ok(match self.conflict.as_deref() {
-            Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
+            Some(Conflict::Update(names, ..) | Conflict::Ignore(names, _)) => {
                 let mut key = Vec::new();
                 let mut requirements = Vec::new();
                 for term in names {
@@ -1052,17 +1052,22 @@ impl PreparedInsert {
         &self,
         catalog: &Catalog,
         context: EvaluationContext,
+        json: bool,
     ) -> Result<Output> {
         use crate::sql::regclass::quote;
         let target = table(catalog, &self.target)?;
         let mut names = Vec::new();
         self.conflict_key(&self.conflict_target(catalog, target), |name| {
-            names.push(quote(name))
+            names.push(name.to_owned())
         })?;
         let mut lines = Vec::new();
         let mut header = format!("Insert on {}", quote(&self.target.name));
         let alias = match self.conflict.as_deref() {
-            Some(Conflict::Update(.., Some(name))) => {
+            Some(
+                Conflict::Update(.., Some(name))
+                | Conflict::Ignore(_, Some(name))
+                | Conflict::Nothing(Some(name)),
+            ) => {
                 header.push(' ');
                 header.push_str(&quote(name));
                 name.as_str()
@@ -1071,22 +1076,34 @@ impl PreparedInsert {
         };
         explain::node(&mut lines, 0, &header);
         let update = self.conflict_update(catalog, context)?;
-        explain::detail(
-            &mut lines,
-            0,
-            "Conflict Resolution",
-            if update.is_some() {
-                "UPDATE"
-            } else {
-                "NOTHING"
-            },
-        );
+        let action = if update.is_some() {
+            "UPDATE"
+        } else {
+            "NOTHING"
+        };
+        let filter = update
+            .as_ref()
+            .map(|u| u.conflict_filter(alias))
+            .transpose()?
+            .flatten();
+        if json {
+            if self.rows.len() != 1 {
+                return Err(explain::unsupported());
+            }
+            return Ok(explain::conflict_json(
+                &self.target.name,
+                alias,
+                action,
+                &names,
+                filter.as_deref(),
+            ));
+        }
+        let names: Vec<_> = names.iter().map(|n| quote(n)).collect();
+        explain::detail(&mut lines, 0, "Conflict Resolution", action);
         if !names.is_empty() {
             explain::detail(&mut lines, 0, "Conflict Arbiter Indexes", &names.join(", "));
         }
-        if let Some(update) = update
-            && let Some(filter) = update.conflict_filter(alias)?
-        {
+        if let Some(filter) = filter {
             explain::detail(&mut lines, 0, "Conflict Filter", &filter);
         }
         explain::node(
@@ -1835,7 +1852,7 @@ impl PreparedInsert {
                     }
                 }
                 if let Err(error) = keys.insert(&row) {
-                    if matches!(self.conflict.as_deref(), Some(Conflict::Nothing))
+                    if matches!(self.conflict.as_deref(), Some(Conflict::Nothing(_)))
                         && error.code == "23505"
                     {
                         continue;

@@ -404,8 +404,8 @@ pub struct ConflictKey {
 
 #[derive(Clone, Debug)]
 pub enum Conflict {
-    Nothing,
-    Ignore(Vec<ConflictKey>),
+    Nothing(Option<String>),
+    Ignore(Vec<ConflictKey>, Option<String>),
     Update(
         Vec<ConflictKey>,
         Vec<(String, Expr)>,
@@ -731,7 +731,7 @@ pub enum Statement {
     LockRows(Box<Select>),
     Select(Select),
     Explain(Select, bool, ExplainMode),
-    ExplainInsert(Box<Statement>),
+    ExplainInsert(Box<Statement>, bool),
     Create(
         RelationName,
         Vec<ColumnDefinition>,
@@ -5196,7 +5196,7 @@ impl Parser<'_> {
         self.expect("conflict")?;
         if self.eat("do") {
             self.expect("nothing")?;
-            return Ok(Some(Box::new(Conflict::Nothing)));
+            return Ok(Some(Box::new(Conflict::Nothing(alias.map(str::to_owned)))));
         }
         self.expect("(")?;
         let mut keys = Vec::new();
@@ -5234,7 +5234,10 @@ impl Parser<'_> {
         self.expect(")")?;
         self.expect("do")?;
         if self.eat("nothing") {
-            return Ok(Some(Box::new(Conflict::Ignore(keys))));
+            return Ok(Some(Box::new(Conflict::Ignore(
+                keys,
+                alias.map(str::to_owned),
+            ))));
         }
         self.expect("update")?;
         self.expect("set")?;
@@ -6870,15 +6873,22 @@ impl Parser<'_> {
             if verbose {
                 self.expect(",")?;
             }
-            if !(parenthesized
-                && self.eat("costs")
-                && (self.eat("off") || self.eat("false"))
-                && self.eat(")"))
-            {
+            if !(parenthesized && self.eat("costs") && (self.eat("off") || self.eat("false"))) {
                 return Err(SqlError::new(
                     "0A000",
                     "only EXPLAIN (COSTS OFF) SELECT is supported",
                 ));
+            }
+            let json = if self.eat(",") {
+                self.expect("format")?;
+                self.expect("json")?;
+                true
+            } else {
+                false
+            };
+            self.expect(")")?;
+            if json && !self.is("insert") {
+                return Err(SqlError::new("0A000", "unsupported JSON EXPLAIN target"));
             }
             if verbose && !self.is("select") {
                 return Err(SqlError::new("0A000", "verbose EXPLAIN requires SELECT"));
@@ -6897,10 +6907,10 @@ impl Parser<'_> {
             }
             if self.is("insert") {
                 let insert = self.statement()?;
-                if matches!(&insert,Statement::Insert(_, _, _, returning, Some(_), queries)
-                    if queries.is_empty() && returning.is_empty())
+                if matches!(&insert,Statement::Insert(_, _, _, _, Some(_), queries)
+                    if queries.is_empty())
                 {
-                    return Ok(Statement::ExplainInsert(Box::new(insert)));
+                    return Ok(Statement::ExplainInsert(Box::new(insert), json));
                 }
                 return Err(SqlError::new("0A000", "unsupported EXPLAIN INSERT target"));
             }
@@ -10234,7 +10244,7 @@ pub(super) fn validate_enum_references(
 ) -> Result<()> {
     match statement {
         Statement::UnresolvedDrop(_) => Ok(()),
-        Statement::ExplainInsert(inner) | Statement::ConditionalDrop(inner, _) => {
+        Statement::ExplainInsert(inner, _) | Statement::ConditionalDrop(inner, _) => {
             validate_enum_references(inner, enums)
         }
         Statement::InsertCte(write, _, outer) => {
