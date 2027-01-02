@@ -367,6 +367,10 @@ impl Keys {
                 Expression::Concat(right, form) => {
                     index_definition::concat_call(*form, table, *i, *right)
                 }
+                Expression::Numeric(NumericKey::TextC) => format!(
+                    "({}::text)",
+                    crate::sql::regclass::quote(&table.columns[*i].name)
+                ),
                 Expression::Numeric(NumericKey::Divide(n)) => format!(
                     "({n} / {})",
                     crate::sql::regclass::quote(&table.columns[*i].name)
@@ -459,8 +463,12 @@ impl Keys {
                 .ty;
             match (expression, ty) {
                 (Expression::Numeric(NumericKey::Abs), Type::Float8 | Type::Int4)
-                | (Expression::Numeric(NumericKey::Add(_) | NumericKey::Divide(_)), Type::Int4) => {
-                }
+                | (
+                    Expression::Numeric(
+                        NumericKey::Add(_) | NumericKey::TextC | NumericKey::Divide(_),
+                    ),
+                    Type::Int4,
+                ) => {}
                 (Expression::Numeric(_), _) => {
                     return Err(SqlError::new(
                         "0A000",
@@ -540,6 +548,9 @@ impl Keys {
                 has_null = true;
             }
             let charge = match (expression, value) {
+                (Expression::Numeric(NumericKey::TextC), Value::Integer(n)) => {
+                    Value::Text(n.to_string()).bytes()
+                }
                 (Expression::Numeric(NumericKey::Divide(numerator)), Value::Integer(n)) => {
                     if *n == 0 {
                         return Err(SqlError::new("22012", "division by zero"));
@@ -600,6 +611,9 @@ impl Keys {
                     return Value::Integer(i64::from(*n));
                 }
                 match (expression, &row[*index]) {
+                    (Expression::Numeric(NumericKey::TextC), Value::Integer(n)) => {
+                        Value::Text(n.to_string())
+                    }
                     (Expression::Numeric(NumericKey::Divide(numerator)), Value::Integer(n)) => {
                         Value::Integer(i64::from(*numerator) / n)
                     }
