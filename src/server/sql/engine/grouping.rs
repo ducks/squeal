@@ -243,6 +243,14 @@ pub(super) fn scan(
         series::visit(args, &[], parameters, context, max, |n| {
             accumulate(&[n]).map(|_| ())
         })?;
+    } else if let Some((table, bits)) = array_bitmap(plan, context)? {
+        for (block, mut word) in bits.into_iter().enumerate() {
+            while word != 0 {
+                let pos = block * 64 + word.trailing_zeros() as usize;
+                word &= word - 1;
+                accumulate(&table.rows[pos])?;
+            }
+        }
     } else if let Some(scan) = brin::HeapAggregate::build(plan, context.scans) {
         scan.scan(context, &mut accumulate)?;
     } else {
@@ -261,6 +269,41 @@ pub(super) fn scan(
         }
     }
     Ok(())
+}
+
+// Feed heap-ordered bitmap candidates into the same aggregate transition
+// code as a sequential scan. Accumulation rechecks every filter.
+fn array_bitmap<'a>(
+    plan: &'a PreparedSelect<'_>,
+    context: EvaluationContext,
+) -> Result<Option<(&'a Table, Vec<u64>)>> {
+    let [
+        SourcePlan {
+            kind: SourceKind::Table(table, _),
+            ..
+        },
+    ] = plan.plans.as_slice()
+    else {
+        return Ok(None);
+    };
+    let Some(filter) = &plan.filter else {
+        return Ok(None);
+    };
+    if !context.scans.bitmapscan || (context.scans.seqscan && table.rows.len() < 1000) {
+        return Ok(None);
+    }
+    let mut terms = vec![];
+    table_plan::clauses(filter, &mut terms);
+    let Some(gin) = table
+        .gin_indexes
+        .iter()
+        .find(|gin| terms.iter().all(|term| gin.supports_array(term)))
+    else {
+        return Ok(None);
+    };
+    let mut bits = vec![0u64; table.rows.len().div_ceil(64)];
+    gin.array_positions(&terms, context, &mut bits)?;
+    Ok(Some((table, bits)))
 }
 
 #[cfg(test)]
