@@ -20,13 +20,18 @@ fn source<'a>(catalog: &'a Catalog, clause: &LikeClause, path: SearchPath) -> Re
     table_with_path(catalog, name, path).map_err(|e| e.at(clause.position))
 }
 
+pub(super) struct Policies<'a> {
+    pub(super) compression: &'a mut Vec<(String, String)>,
+    pub(super) storage: &'a mut Vec<(String, crate::sql::parser::StorageStrategy)>,
+}
+
 pub(super) fn columns(
     catalog: &Catalog,
     local: Vec<ColumnDefinition>,
     clauses: Vec<LikeClause>,
     checks: &mut Vec<(Option<String>, String)>,
     defaults: &mut BTreeMap<String, defaults::StoredDefault>,
-    compression: &mut Vec<(String, String)>,
+    policies: Policies<'_>,
     path: SearchPath,
 ) -> Result<Vec<ColumnDefinition>> {
     if clauses.is_empty() {
@@ -56,13 +61,28 @@ pub(super) fn columns(
                     .as_ref()
                     .and_then(|names| names.get(&index).cloned())
             });
+            if clause.storage && toast::compressible(column.ty) {
+                use crate::sql::parser::StorageStrategy;
+                let strategy = if table.main_storage(index) {
+                    StorageStrategy::Main
+                } else if table.external(index) {
+                    StorageStrategy::External
+                } else if table.plain(index) {
+                    StorageStrategy::Plain
+                } else {
+                    StorageStrategy::Extended
+                };
+                policies.storage.push((column.name.clone(), strategy));
+            }
             if clause.compression
                 && table
                     .options
                     .as_ref()
                     .is_some_and(|opts| opts.pglz.contains(&index))
             {
-                compression.push((column.name.clone(), "pglz".to_owned()));
+                policies
+                    .compression
+                    .push((column.name.clone(), "pglz".to_owned()));
             }
             columns.push((column.name.clone(), column.ty, required, None));
             if let Some(default) = table.defaults.get(&index) {
