@@ -148,6 +148,29 @@ impl Parser<'_> {
         }
     }
 
+    fn routine_modifier(&mut self, ty: Type, start: Option<usize>) -> Result<Type> {
+        let Type::Base(id) = ty else { return Ok(ty) };
+        if !self.is("(") {
+            return Ok(ty);
+        }
+        let registry = self
+            .enums
+            .ok_or_else(|| self.fail("missing type registry"))?;
+        let name = &registry.definitions[&id].name;
+        let message = match registry.base.types.get(&id).and_then(Option::as_ref) {
+            None => format!(r#"type modifier cannot be specified for shell type "{name}""#),
+            Some(d) if d.layout == crate::sql::base::Layout::Widget => {
+                self.expect("(")?;
+                self.numeric_modifier()?;
+                return Ok(ty);
+            }
+            _ => format!(r#"type modifier is not allowed for type "{name}""#),
+        };
+        let mut error = SqlError::new("42601", message);
+        error.position = start;
+        Err(error)
+    }
+
     fn parse_arguments(
         &mut self,
         mut outputs: Option<&mut Vec<Output>>,
@@ -199,7 +222,9 @@ impl Parser<'_> {
                             Some(n) => n,
                             None => self.identifier()?,
                         };
+                        let start = self.tokens.get(self.cursor).map(|t| t.position);
                         let ty = self.argument_type(defaults.is_some(), named)?;
+                        let ty = self.routine_modifier(ty, start)?;
                         out.push(Output {
                             name: name.clone(),
                             ty,
@@ -236,7 +261,9 @@ impl Parser<'_> {
                     } else if self.eat("internal") {
                         Type::Internal
                     } else {
-                        self.argument_type(defaults.is_some(), named)?
+                        let start = self.tokens.get(self.cursor).map(|t| t.position);
+                        let ty = self.argument_type(defaults.is_some(), named)?;
+                        self.routine_modifier(ty, start)?
                     },
                 ));
                 if let Some(values) = defaults.as_deref_mut() {
@@ -345,7 +372,7 @@ impl Parser<'_> {
         } else {
             let start = self.cursor;
             Some(match self.argument_type(false, true) {
-                Ok(ty) => ty,
+                Ok(ty) => self.routine_modifier(ty, None)?,
                 Err(err)
                     if err.code == "42704"
                         && !setof
