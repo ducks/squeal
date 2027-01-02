@@ -5257,6 +5257,8 @@ impl PreparedSelect<'_> {
         }
         if let Some(plan) = &unique {
             plan.finish(&mut results);
+        } else if table.as_ref().is_some_and(|p| p.ordered_unique()) {
+            results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         } else if parallel.is_none()
             && *distinct
             && (physical.is_none() || (groups.is_none() && order.is_empty()))

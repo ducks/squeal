@@ -1,7 +1,99 @@
 use super::*;
 
+pub(super) fn membership(list: &crate::sql::in_list::Plan) -> bool {
+    let [group] = list.groups.as_slice() else {
+        return false;
+    };
+    fn constant(v: &Bound) -> bool {
+        match &v.kind {
+            Kind::Literal(Value::Integer(_) | Value::Scalar(_, _)) => true,
+            Kind::Cast(inner, _) => matches!(inner.kind, Kind::Literal(Value::Integer(_))),
+            _ => false,
+        }
+    }
+    !list.negate
+        && matches!(list.left.kind, Kind::Column(_))
+        && list.left.ty == group.left_type
+        && matches!(
+            list.left.ty,
+            Type::Int2
+                | Type::Int4
+                | Type::Int8
+                | Type::Oid
+                | Type::Scalar(crate::sql::discovery::Kind::OidVector)
+        )
+        && group.values.len() >= 2
+        && group.values.iter().all(constant)
+}
+pub(super) fn ordered_distinct(query: &PreparedSelect<'_>) -> bool {
+    let [projection] = query.projections.as_slice() else {
+        return false;
+    };
+    let Some(Kind::In(list)) = query.filter.as_ref().map(|f| &f.kind) else {
+        return false;
+    };
+    query.distinct && query.distinct_on.is_none() && membership(list) && projection == &list.left
+}
+
+// When the first key has an integer IN list, coalesce duplicate targets
+// before searching. Each matching range is disjoint in index order.
+pub(super) fn ranges<'a>(
+    table: &Table,
+    key: &'a ordered_index::Definition,
+    conditions: &[&Bound],
+) -> Vec<&'a [usize]> {
+    let column = key.columns[0];
+    let entries = key.positions.as_slice();
+    let Some(mut targets) = conditions.iter().find_map(|term| {
+        let Kind::In(list) = &term.kind else {
+            return None;
+        };
+        if !matches!(list.left.kind,Kind::Column(i) if i==column) {
+            return None;
+        }
+        list.groups[0]
+            .values
+            .iter()
+            .map(|v| match v.kind {
+                Kind::Literal(Value::Integer(n)) => Some(n),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+    }) else {
+        return vec![entries];
+    };
+    targets.sort_unstable();
+    targets.dedup();
+    targets
+        .into_iter()
+        .map(|n| {
+            let lo = entries
+                .partition_point(|&i| matches!(table.rows[i][column],Value::Integer(x) if x<n));
+            let hi = entries
+                .partition_point(|&i| matches!(table.rows[i][column],Value::Integer(x) if x<=n));
+            &entries[lo..hi]
+        })
+        .collect()
+}
+
+fn priority(idx: &ordered_index::Definition, term: &Bound) -> (usize, bool) {
+    let left = match &term.kind {
+        Kind::Binary(_, a, _) => a,
+        Kind::In(list) => &list.left,
+        Kind::RowCompare(_, pairs) => return (priority(idx, &pairs[0]).0, false),
+        _ => unreachable!(),
+    };
+    let Kind::Column(col) = left.kind else {
+        unreachable!()
+    };
+    (idx.columns.iter().position(|&c| c == col).unwrap(), true)
+}
+
 fn comparison(key: &ordered_index::Definition, term: &Bound) -> bool {
     match &term.kind {
+        Kind::In(list) => {
+            membership(list) && matches!(list.left.kind,Kind::Column(i) if key.columns.contains(&i))
+        }
         Kind::Binary(op, a, b) => {
             matches!(op.as_str(), "<" | "<=" | "=" | ">=" | ">")
                 && matches!(a.kind,Kind::Column(i) if key.columns.contains(&i))
@@ -20,17 +112,19 @@ impl Plan<'_> {
     // A predicate on a suffix does not break the ordering of the full
     // index. Walk the stored positions and recheck each key comparison.
     pub(super) fn use_ordered_key(&mut self, query: &PreparedSelect<'_>) -> bool {
-        if query.order.len() < 2
+        if (query.order.len() < 2 && !self.filters.iter().any(|f| matches!(f.kind, Kind::In(_))))
             || self.filters.is_empty()
             || self.count_rows
             || self.window
-            || query.distinct
+            || (query.distinct && !self.ordered_unique)
         {
             return false;
         }
-        let backward = query.order[0].1;
+        let backward = query.order.first().is_some_and(|entry| entry.1);
         let Some(index) = self.table.ordered_indexes.iter().find(|idx| {
             idx.predicate.is_none()
+                && (!self.ordered_unique
+                    || matches!(query.projections[0].kind,Kind::Column(i) if i==idx.columns[0]))
                 && idx.order.is_none()
                 && idx.expressions.is_none()
                 && query.order.len() <= idx.columns.len()
@@ -63,6 +157,7 @@ impl Plan<'_> {
         self.disabled = false;
         self.ordered_key = Some(index);
         self.conditions = std::mem::take(&mut self.filters);
+        self.conditions.sort_by_key(|term| priority(index, term));
         true
     }
 }

@@ -49,6 +49,7 @@ pub(super) struct Plan<'a> {
     bitmap: bool,
     count_rows: bool,
     distinct_limit: bool,
+    ordered_unique: bool,
     dependent_exists: bool,
     spatial: Option<gist::Probe<'a>>,
     regex: Option<regex::Probe<'a>>,
@@ -291,6 +292,7 @@ fn simple(expr: &Bound) -> bool {
             args,
         ) => args.iter().all(simple),
         Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
+        Kind::In(list) => ordered::membership(list),
         Kind::Cast(arg, _)
             if (expr.ty.is_numeric() && arg.ty.is_numeric())
                 || (expr.ty.base_type() == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
@@ -362,8 +364,9 @@ impl<'a> Plan<'a> {
         };
         let count_rows =
             matches!(query.aggregates.as_slice(),[a] if a.counts_rows()) && query.order.is_empty();
+        let ordered_unique = ordered::ordered_distinct(query);
         if query.union.is_some()
-            || (query.distinct && !single_value(query))
+            || (query.distinct && !ordered_unique && !single_value(query))
             || !query.memberships.is_empty()
             || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
@@ -421,7 +424,8 @@ impl<'a> Plan<'a> {
             covering: false,
             bitmap: false,
             count_rows,
-            distinct_limit: query.distinct,
+            distinct_limit: query.distinct && !ordered_unique,
+            ordered_unique,
             dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
             spatial: None,
             regex: None,
@@ -439,6 +443,9 @@ impl<'a> Plan<'a> {
         };
         if scans.indexscan && scans.indexonlyscan && plan.use_ordered_key(query) {
             return Some(plan);
+        }
+        if ordered_unique {
+            return None;
         }
         if query.order.is_empty() && query.window.is_none() && !count_rows {
             plan.composite =
@@ -700,6 +707,9 @@ impl<'a> Plan<'a> {
         Some(plan)
     }
 
+    pub(super) fn ordered_unique(&self) -> bool {
+        self.ordered_unique
+    }
     pub(super) fn ordered(&self) -> bool {
         self.direction.is_some()
     }
@@ -813,7 +823,9 @@ impl<'a> Plan<'a> {
             visit(row)
         };
         if let Some(key) = self.ordered_key {
-            let mut positions = key.positions.iter();
+            let mut positions = ordered::ranges(self.table, key, &self.conditions)
+                .into_iter()
+                .flatten();
             while let Some(&pos) = if self.direction == Some(true) {
                 positions.next_back()
             } else {
@@ -1080,6 +1092,10 @@ impl<'a> Plan<'a> {
         let mut depth = 0;
         if self.distinct_limit || query.count.is_some() || query.offset.is_some() {
             explain::node(&mut lines, depth, "Limit");
+            depth += 1;
+        }
+        if self.ordered_unique {
+            explain::node(&mut lines, depth, "Unique");
             depth += 1;
         }
         if !query.order.is_empty() && !self.ordered() {
