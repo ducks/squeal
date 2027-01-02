@@ -15,6 +15,28 @@ pub(super) fn text_call(function: &str, column: &Column) -> IndexKey {
     }
 }
 
+fn btree_options(
+    suffix: &mut String,
+    dedup: Option<&crate::sql::parser::BtreeDedup>,
+    factor: Option<u8>,
+) {
+    let opts = index::options(dedup, factor);
+    if !opts.is_empty() {
+        let rendered = opts
+            .iter()
+            .map(|item| {
+                let (name, value) = item.split_once('=').expect("serialized option");
+                if quote(value) == value {
+                    item.clone()
+                } else {
+                    format!("{name}='{value}'")
+                }
+            })
+            .collect::<Vec<_>>();
+        suffix.push_str(&format!(" WITH ({})", rendered.join(", ")));
+    }
+}
+
 fn integer_literal(value: i64) -> String {
     if value < 0 {
         format!("'{value}'::integer")
@@ -291,6 +313,7 @@ impl Catalog {
                 if idx.nulls_not_distinct {
                     suffix.push_str(" NULLS NOT DISTINCT");
                 }
+                btree_options(&mut suffix, idx.dedup.as_deref(), None);
                 if let Some(predicate) = &idx.predicate {
                     suffix.push_str(" WHERE ");
                     suffix.push_str(predicate.trim());
@@ -362,9 +385,7 @@ impl Catalog {
                     suffix = format!(" INCLUDE ({})", extra.join(", "));
                     columns.extend(extra.into_iter().map(IndexKey::from));
                 }
-                if let Some(n) = idx.fillfactor {
-                    suffix.push_str(&format!(" WITH (fillfactor='{n}')"));
-                }
+                btree_options(&mut suffix, idx.dedup.as_deref(), idx.fillfactor);
                 if let Some(predicate) = &idx.predicate {
                     suffix.push_str(" WHERE ");
                     suffix.push_str(predicate.trim());

@@ -124,6 +124,7 @@ pub(super) fn add(
     } else {
         if spec.using_index.is_none() {
             let kind = IndexKind::Unique {
+                dedup: None,
                 classes: vec![],
                 include: spec.include.len(),
                 c_collation: vec![],

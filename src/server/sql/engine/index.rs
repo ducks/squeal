@@ -303,6 +303,7 @@ fn create_one(
             )?);
         }
         IndexKind::Unique {
+            dedup,
             include,
             classes,
             c_collation,
@@ -342,6 +343,7 @@ fn create_one(
             let mut columns = columns;
             let payload = columns.split_off(columns.len() - include);
             let definition = Definition {
+                dedup,
                 name,
                 columns,
                 include: payload,
@@ -363,6 +365,7 @@ fn create_one(
             owner.unique_indexes.push(definition);
         }
         IndexKind::Ordinary {
+            dedup,
             fillfactor,
             only: _,
             classes,
@@ -392,6 +395,7 @@ fn create_one(
             }
             let index = ordered_index::Definition::build(
                 ordered_index::Build {
+                    dedup,
                     name,
                     columns,
                     order,
@@ -519,6 +523,8 @@ impl Table {
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) dedup: Option<Box<crate::sql::parser::BtreeDedup>>,
     pub(super) name: String,
     pub(super) columns: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -542,6 +548,21 @@ pub(super) struct Definition {
     pub(super) numeric_keys: Option<Box<[(usize, crate::sql::parser::NumericKey)]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) coalesce_keys: Option<Box<[(usize, i32)]>>,
+}
+
+pub(super) fn options(
+    dedup: Option<&crate::sql::parser::BtreeDedup>,
+    fillfactor: Option<u8>,
+) -> Vec<String> {
+    let mut values = Vec::new();
+    if let Some(f) = fillfactor {
+        values.push(format!("fillfactor={f}"));
+    }
+    if let Some(d) = dedup {
+        let pos = if d.first { 0 } else { values.len() };
+        values.insert(pos, format!("deduplicate_items={}", d.value));
+    }
+    values
 }
 
 pub(super) fn build_error(mut e: SqlError, name: &str) -> SqlError {
@@ -607,6 +628,10 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         self.name.len()
+            + self
+                .dedup
+                .as_deref()
+                .map_or(0, |d| std::mem::size_of_val(d) + d.value.len())
             + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
             + 64
             + [
@@ -635,6 +660,9 @@ impl Definition {
         &self,
         table: &Table,
     ) -> Result<(index_predicate::Predicate, primary_key::Keys)> {
+        if let Some(config) = &self.dedup {
+            config.enabled()?;
+        }
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid stored unique index name"));
         }
@@ -923,6 +951,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             nulls_not_distinct: false,
             c_collation: None,
             pattern_keys: None,
+            dedup: None,
             lower_keys: None,
             md5_keys: None,
             numeric_keys: None,
@@ -1010,6 +1039,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 nulls_not_distinct: false,
                 c_collation: None,
                 pattern_keys: None,
+                dedup: None,
                 lower_keys: None,
                 md5_keys: None,
                 numeric_keys: None,

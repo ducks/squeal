@@ -1,0 +1,15 @@
+what = "Honor deduplicate_items in ordinary and unique B-tree index definitions."
+why = "The upstream B-tree workload explicitly requests both grouped and ungrouped keys."
+how = "Persist and report the option, and keep consecutive equal integer entries separate in the ordered directory when disabled."
+backup = "Retain all heap positions for uniqueness and reject invalid options or unsupported combinations."
+[context]
+id = "754-btree-dedup"
+status = "complete"
+branch = "feat/btree-dedup-754"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/nbtree/nbtdedup.c","src/backend/access/common/reloptions.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Check catalog definitions and search results across restart.","Exercise duplicate insertion errors and compare grouped and ungrouped directories."]
+validation = ["python3 tests/btree_dedup.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BTREE-DEDUP.md"]
