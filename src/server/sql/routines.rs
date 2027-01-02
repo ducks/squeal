@@ -493,6 +493,14 @@ impl Registry {
                     }
                 } else if let Some(path) = &sql.module {
                     super::regress_module::validate(path, &definition.body, sql)?;
+                    if definition.body == "pt_in_widget"
+                        && enums.base.layout(sql.args[1].1)? != super::base::Layout::Widget
+                    {
+                        return Err(SqlError::new(
+                            "42804",
+                            "point containment requires a widget layout",
+                        ));
+                    }
                 } else if sql.polymorphic() {
                     sql.shape(&definition.body, Some(enums))?;
                 } else {
