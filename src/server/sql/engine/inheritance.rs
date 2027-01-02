@@ -177,6 +177,9 @@ pub(super) fn definitions(
                         format!("merging constraint \"{label}\" with inherited definition"),
                     ));
                 }
+                if catalog.partitioned(name) {
+                    inherited.insert(label.clone());
+                }
                 continue;
             }
             inherited.insert(label.clone());
