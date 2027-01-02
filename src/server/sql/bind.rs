@@ -2592,6 +2592,31 @@ fn bind_scalar(
                 context,
             );
         }
+        ExprKind::Call(name, args) if name == "\0option_array" => {
+            let ty = Type::Array(super::array::Element::Text);
+            let input = coerce(child(&args[0])?, ty)?;
+            let inner = ["option_name", "option_value"].map(|name| Column {
+                qualifier: Some("pg_options_to_table".to_owned()),
+                name: name.into(),
+                ty: Type::Text,
+            });
+            let project = bind_depth(&args[1], &inner, depth + 1, None, None, context)?;
+            if !matches!(project.ty, Type::Text | Type::Unknown) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "foreign option arrays require a text projection",
+                ));
+            }
+            (
+                Kind::Binary(
+                    name.clone(),
+                    Box::new(input),
+                    Box::new(coerce(project, Type::Text)?),
+                ),
+                ty,
+                "array".into(),
+            )
+        }
         ExprKind::Call(name, args) if name == "pg_catalog.like_escape" => {
             return super::binary_string::bind(
                 super::functions::Function::LikeEscape,
@@ -4834,6 +4859,9 @@ fn evaluate_scalar(
                             ));
                         }
                     }
+                }
+                "\0option_array" => {
+                    super::array::options(a, |pair| evaluate(b, pair, parameters, context))?
                 }
                 "unnest_prefix" => super::array::prefix(a, evaluate(b, row, parameters, context)?)?,
                 "path_inter" => {

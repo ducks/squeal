@@ -2244,6 +2244,43 @@ impl Parser<'_> {
 
     fn array_prefix(&mut self) -> Result<Option<ExprKind>> {
         let start = self.cursor;
+        // Look ahead only at the immediate ARRAY source. Leave all other
+        // SELECTs to the ordinary subquery binder without consuming tokens.
+        let mut nesting = 0usize;
+        while self.cursor < self.tokens.len() {
+            if self.is("(") {
+                nesting += 1;
+            } else if self.is(")") {
+                if nesting == 0 {
+                    break;
+                }
+                nesting -= 1;
+            } else if nesting == 0 && self.eat("from") {
+                if self.eat("pg_catalog") {
+                    self.expect(".")?;
+                }
+                if self.is("pg_options_to_table") {
+                    self.cursor = start;
+                    let projection = self.expr(0)?;
+                    self.expect("from")?;
+                    if self.eat("pg_catalog") {
+                        self.expect(".")?;
+                    }
+                    self.expect("pg_options_to_table")?;
+                    self.expect("(")?;
+                    let input = self.expr(0)?;
+                    self.expect(")")?;
+                    self.expect(")")?;
+                    return Ok(Some(ExprKind::Call(
+                        "\0option_array".into(),
+                        vec![input, projection],
+                    )));
+                }
+                break;
+            }
+            self.cursor += 1;
+        }
+        self.cursor = start;
         if let Some(Token {
             kind: TokenKind::String(prefix),
             position,

@@ -653,6 +653,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 B(true),
                 C(align),
                 B(byval),
+                Value::Null,
             ],
         )?;
     }
@@ -750,6 +751,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                         B(true),
                         C(d.align),
                         B(d.byval),
+                        Value::Null,
                     ],
                 )?;
                 removed += 1;
@@ -838,6 +840,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     B(local),
                     C(align),
                     B(byval),
+                    Value::Null,
                 ],
             )?;
         }
@@ -866,6 +869,10 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attislocal", Type::Bool),
             ("attalign", Type::Char),
             ("attbyval", Type::Bool),
+            (
+                "attfdwoptions",
+                Type::Array(crate::sql::array::Element::Text),
+            ),
         ],
         rows,
     ))
