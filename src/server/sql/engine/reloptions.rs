@@ -9,6 +9,8 @@ pub(super) struct Storage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) plain: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) main_slots: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) pglz: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) clustered: Option<Box<str>>,

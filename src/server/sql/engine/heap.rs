@@ -86,6 +86,7 @@ fn width(
     layout: &mut Layout,
 ) -> usize {
     let mut candidates = Vec::new();
+    let mut main = Vec::new();
     let bitmap = if row.contains(&Value::Null) {
         columns.len().div_ceil(8)
     } else {
@@ -126,6 +127,16 @@ fn width(
                     align(n, 4) + 4 + len
                 } else if len <= 126 {
                     n + 1 + len
+                } else if storage.is_some_and(|opts| opts.main_slots.contains(&i)) {
+                    let size = if len > 2000 {
+                        compressed_size(v).unwrap_or(len + 4)
+                    } else {
+                        len + 4
+                    };
+                    if size > 18 {
+                        main.push((size, i));
+                    }
+                    align(n, 4) + size
                 } else if !external && len > 2000 {
                     if let Some(size) = storage
                         .filter(|opts| opts.pglz.contains(&i))
@@ -157,6 +168,17 @@ fn width(
             }
             layout.reserve_chunks(len);
             n -= len + if len <= 126 { 1 } else { 4 } - 18;
+        }
+    }
+    // MAIN attributes only move out of line to satisfy the hard page limit.
+    if n > MAX_TUPLE {
+        main.sort_by_key(|&(size, i)| (std::cmp::Reverse(size), i));
+        for (size, _) in main {
+            if n <= MAX_TUPLE {
+                break;
+            }
+            layout.reserve_chunks(size - 4);
+            n -= size - 18;
         }
     }
     align(n, 8)
@@ -358,15 +380,23 @@ impl Table {
             .as_ref()
             .is_some_and(|o| o.plain.contains(&slot))
     }
+    pub(super) fn main_storage(&self, slot: usize) -> bool {
+        self.options
+            .as_ref()
+            .is_some_and(|o| o.main_slots.contains(&slot))
+    }
     pub(super) fn external(&self, slot: usize) -> bool {
         self.options
             .as_ref()
             .is_some_and(|o| o.external.contains(&slot))
     }
     pub(super) fn tracks_storage(&self) -> bool {
-        self.options
-            .as_ref()
-            .is_some_and(|o| !o.external.is_empty() || !o.plain.is_empty() || !o.pglz.is_empty())
+        self.options.as_ref().is_some_and(|o| {
+            !o.main_slots.is_empty()
+                || !o.external.is_empty()
+                || !o.plain.is_empty()
+                || !o.pglz.is_empty()
+        })
     }
 
     pub(super) fn layout(&self) -> std::borrow::Cow<'_, Layout> {

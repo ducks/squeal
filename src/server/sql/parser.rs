@@ -808,6 +808,7 @@ impl From<&str> for InsertColumn {
 pub enum StorageStrategy {
     Compression(String, bool),
     Plain,
+    Main,
     External,
     Extended,
 }
@@ -7412,6 +7413,7 @@ impl Parser<'_> {
             }
             if set && self.eat("storage") {
                 let strategy = match self.identifier()?.as_str() {
+                    "main" => StorageStrategy::Main,
                     "external" => StorageStrategy::External,
                     "plain" => StorageStrategy::Plain,
                     "default" | "extended" => StorageStrategy::Extended,

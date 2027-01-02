@@ -1,0 +1,15 @@
+what = "Retain MAIN variable-length columns inline when page capacity allows."
+why = "Storage strategies guide overflow placement and attribute metadata."
+how = "Track MAIN slots, compress large values and externalize them as a last resort."
+backup = "Reject unsupported types and persistence layouts."
+[context]
+id = "995-main-storage"
+status = "complete"
+branch = "feat/main-storage-995"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/heap/heaptoast.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Retain MAIN variable-length columns inline when page capacity allows.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/main_storage.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/MAIN-STORAGE.md"]
