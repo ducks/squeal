@@ -2087,6 +2087,8 @@ impl Session {
         }
         if let Statement::Cursor(mut command) = statement {
             let context = self.command_context();
+            let mode = self.settings.composite_type_mismatch();
+            let mut warnings = Vec::new();
             let local = match &mut *command {
                 super::parser::CursorCommand::Declare(_, query, _) => self.local_cursor(query)?,
                 _ => self.has_temporary_tables(),
@@ -2111,26 +2113,39 @@ impl Session {
                 } else {
                     &db.catalog
                 };
-                let output = self.held_cursors.run(*command, catalog, context)?;
+                let output =
+                    self.held_cursors
+                        .run(*command, catalog, context, mode, &mut warnings)?;
                 self.held_cursors.finish(true);
+                drop(db);
+                self.notices.extend(
+                    warnings
+                        .into_iter()
+                        .filter_map(|w| self.settings.warning(w)),
+                );
                 return Ok((output, None));
             }
             let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
                 return Err(Self::aborted());
             };
             tx.executed = true;
-            return tx
-                .cursors
-                .run(
-                    *command,
-                    if local {
-                        tx.temporary.as_deref().ok_or_else(temporary::unsupported)?
-                    } else {
-                        &tx.working
-                    },
-                    context,
-                )
-                .map(|out| (out, None));
+            let output = tx.cursors.run(
+                *command,
+                if local {
+                    tx.temporary.as_deref().ok_or_else(temporary::unsupported)?
+                } else {
+                    &tx.working
+                },
+                context,
+                mode,
+                &mut warnings,
+            )?;
+            self.notices.extend(
+                warnings
+                    .into_iter()
+                    .filter_map(|w| self.settings.warning(w)),
+            );
+            return Ok((output, None));
         }
         if let Statement::Load(path) = &statement {
             super::regress_module::load(path)?;

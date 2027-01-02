@@ -43,6 +43,8 @@ fn expand_composites(
     generations: &[u64],
     catalog: &Catalog,
     context: EvaluationContext,
+    mismatch: &str,
+    warnings: &mut Vec<SqlError>,
 ) -> Result<(), SqlError> {
     use crate::sql::types::Type;
     let mut extra_bytes = 0usize;
@@ -72,11 +74,29 @@ fn expand_composites(
                         .any(|stamp| *stamp > generations[index])
                 })
             {
-                return Err(SqlError::new(
+                let mut diagnostic = SqlError::new(
                     "22P07",
                     "row type of datum tuple was altered after the datum's creation",
                 )
-                .hint("See server log for additional details."));
+                .hint("See server log for additional details.");
+                if mismatch != "error"
+                    && !desc
+                        .get(..record.len())
+                        .is_some_and(|prefix| record.matches_descriptor(prefix))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "cannot decode a changed composite field type with mismatch checking relaxed",
+                    ));
+                }
+                match mismatch {
+                    "disabled" => {}
+                    "warn" => {
+                        diagnostic.warning = true;
+                        warnings.push(diagnostic);
+                    }
+                    _ => return Err(diagnostic),
+                }
             }
             if record.len() >= desc.len() {
                 continue;
@@ -170,6 +190,8 @@ impl Cursors {
         command: CursorCommand,
         catalog: &Catalog,
         context: super::super::types::EvaluationContext,
+        mismatch: &str,
+        warnings: &mut Vec<SqlError>,
     ) -> Result<Output, SqlError> {
         let missing =
             |name: &str| SqlError::new("34000", format!("cursor \"{name}\" does not exist"));
@@ -279,7 +301,15 @@ impl Cursors {
                 if let Some((oid, tid, fields)) = &cursor.headers {
                     catalog.refresh_cids(*oid, *tid, fields, &mut rows)
                 }
-                expand_composites(&mut rows, output, &cursor.generations, catalog, context)?;
+                expand_composites(
+                    &mut rows,
+                    output,
+                    &cursor.generations,
+                    catalog,
+                    context,
+                    mismatch,
+                    warnings,
+                )?;
                 if backward {
                     rows.reverse();
                 }
@@ -428,6 +458,8 @@ impl<'a> Frame<'a> {
             CursorCommand::Declare(name.clone(), block.query.clone(), false),
             self.catalog,
             context,
+            "error",
+            &mut Vec::new(),
         )?;
         if let Some(fmt) = &block.notice {
             let result = staged.run(
@@ -440,6 +472,8 @@ impl<'a> Frame<'a> {
                 },
                 self.catalog,
                 context,
+                "error",
+                &mut Vec::new(),
             )?;
             let text = match result.rows.first().and_then(|r| r.first()) {
                 Some(Value::Integer(n)) => n.to_string(),

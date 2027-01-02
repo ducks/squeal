@@ -16,6 +16,9 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn composite_type_mismatch(&self) -> &'static str {
+        self.current.composite_type_mismatch
+    }
     pub fn plan_cache_mode(&self) -> &'static str {
         self.current.plan_cache_mode
     }

@@ -128,6 +128,7 @@ pub struct Settings {
     md5_password_warnings: bool,
     client_encoding: &'static str,
     pub(super) plan_cache_mode: &'static str,
+    pub(super) composite_type_mismatch: &'static str,
     client_min_messages: String,
     lc_numeric: &'static str,
     pub(super) standard_conforming_strings: String,
@@ -163,6 +164,7 @@ impl Default for Settings {
             md5_password_warnings: true,
             client_encoding: "UTF8",
             plan_cache_mode: "auto",
+            composite_type_mismatch: "error",
             client_min_messages: "notice".into(),
             lc_numeric: "C",
             extra_float_digits: "1".into(),
@@ -304,6 +306,7 @@ impl Settings {
             "default_toast_compression" => Ok("default_toast_compression"),
             "default_table_access_method" => Ok("default_table_access_method"),
             "plan_cache_mode" => Ok("plan_cache_mode"),
+            "composite_type_mismatch" => Ok("composite_type_mismatch"),
             "client_min_messages" => Ok("client_min_messages"),
             "lc_numeric" => Ok("lc_numeric"),
             "client_encoding" => Ok("client_encoding"),
@@ -358,6 +361,7 @@ impl Settings {
             "default_toast_compression" => "pglz",
             "default_table_access_method" => "heap",
             "plan_cache_mode" => self.plan_cache_mode,
+            "composite_type_mismatch" => self.composite_type_mismatch,
             "client_min_messages" => &self.client_min_messages,
             "lc_numeric" => self.lc_numeric,
             "client_encoding" => self.client_encoding,
@@ -774,6 +778,25 @@ impl Settings {
                     "POSIX" => "POSIX",
                     _ => return Err(invalid()),
                 };
+            }
+            "composite_type_mismatch" => {
+                if self
+                    .role
+                    .as_ref()
+                    .or(self.authorization.as_ref())
+                    .is_some_and(|(_, id)| *id != 10)
+                {
+                    return Err(SqlError::new(
+                        "42501",
+                        "permission denied to set parameter \"composite_type_mismatch\"",
+                    ));
+                }
+                self.composite_type_mismatch = match lower.as_str() {
+                    "error" => "error",
+                    "warn" => "warn",
+                    "disabled" => "disabled",
+                    _ => return Err(invalid().hint("Available values: error, warn, disabled.")),
+                }
             }
             "plan_cache_mode" => {
                 self.plan_cache_mode = match lower.as_str() {
