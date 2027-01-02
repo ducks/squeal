@@ -1735,6 +1735,7 @@ pub(super) fn execute_from(
                 std::mem::take(&mut options.like),
                 checks,
                 &mut BTreeMap::new(),
+                &mut options.compression,
                 context.search_path,
             )?;
         }

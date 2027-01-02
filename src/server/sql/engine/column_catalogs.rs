@@ -586,6 +586,24 @@ pub(super) fn dropped(catalog: &Catalog, t: &Table, i: usize) -> Result<change_c
     })
 }
 
+impl Catalog {
+    pub(in crate::sql) fn include_temporary_attributes(&mut self, local: &Catalog) -> Result<()> {
+        let mut public = attributes(self)?;
+        let temporary = attributes(local)?;
+        let mut rows = public.rows.to_vec();
+        let mut bytes = rows.iter().flatten().map(Value::bytes).sum();
+        for row in temporary.rows.iter() {
+            if matches!(row.first(),Some(Value::Integer(oid)) if *oid>=relation_identity::FIRST_USER_OID as i64)
+            {
+                append(&mut rows, &mut bytes, row.clone())?;
+            }
+        }
+        public.rows = rows.into();
+        self.column_catalogs.attributes = CachedTable(OnceLock::from(Ok(Box::new(public))));
+        Ok(())
+    }
+}
+
 fn attributes(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;

@@ -2505,7 +2505,11 @@ impl Session {
                 portals: Some(&frame),
                 ..context
             };
-            let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
+            let mut combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
+            if let (Some(view),Some(temporary))=(&mut combined,local)
+                && select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_attribute" && n.catalog_visible())){
+                view.include_temporary_attributes(temporary)?;
+            }
             let catalog = combined.as_ref().unwrap_or(catalog);
             let zones=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_timezone_names"|"pg_timezone_abbrevs") && n.catalog_visible())){
                 Some(catalog.with_zone_views(context,context.abbreviation_set.name())?)
