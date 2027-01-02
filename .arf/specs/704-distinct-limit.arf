@@ -1,0 +1,15 @@
+what = "Stop at the first qualifying row for single-valued integer DISTINCT projections."
+why = "The upstream select_distinct script checks that equality restrictions eliminate redundant work."
+how = "Prove that every projected column is fixed by a conjunctive equality, then share the table scan and limit between execution and EXPLAIN."
+backup = "Use ordinary duplicate elimination for unproven keys or unsupported shapes."
+[context]
+id = "704-distinct-limit"
+status = "complete"
+branch = "feat/distinct-limit-704"
+depends_on = ["005f-select-distinct"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare single-valued DISTINCT results and plans, including filters, constants, empty matches and unrestricted columns."]
+validation = ["python3 tests/distinct_limit.py","make lint"]
+evidence = ["docs/DISTINCT-LIMIT.md"]
