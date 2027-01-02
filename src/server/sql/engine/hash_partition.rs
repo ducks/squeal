@@ -123,10 +123,11 @@ impl Catalog {
         if !self.partitions.roots.contains_key(parent) {
             return Err(SqlError::new("42P17", "parent is not partitioned by hash"));
         }
-        if self.partitioned(name) || self.partitions.children.contains_key(parent) {
+        self.check_hash_depth(name, parent)?;
+        if self.partitioned(name) && !self.partitions.roots.contains_key(name) {
             return Err(SqlError::new(
                 "0A000",
-                "nested hash partitions are unsupported",
+                "mixed hash partition trees are unsupported",
             ));
         }
         let mut siblings = self
@@ -233,6 +234,7 @@ impl Catalog {
                 continue;
             }
             bounds(*m, *r)?;
+            self.check_hash_depth(n, parent)?;
             let root = &self.tables[parent];
             let leaf = self
                 .tables
@@ -244,8 +246,7 @@ impl Catalog {
                 .entry(*m)
                 .or_default()
                 .insert(*r)
-                || self.partitioned(n)
-                || self.partitions.children.contains_key(parent)
+                || self.partitioned(n) && !self.partitions.roots.contains_key(n)
                 || leaf.parents.as_slice() != std::slice::from_ref(parent)
                 || !leaf.inherited_slots.is_empty()
                 || leaf.columns.len() != root.columns.len()
@@ -316,19 +317,43 @@ impl Catalog {
 
     // SQL support procedures are compiled by validate_local before any
     // stored rows can be checked against their hash partition.
+    fn check_hash_depth<'a>(&'a self, name: &str, mut parent: &'a str) -> Result<()> {
+        let mut levels = 1 + usize::from(self.partitioned(name));
+        while let Some((next, ..)) = self.partitions.children.get(parent) {
+            levels += 1;
+            if levels > super::range_partition::MAX_LEVELS {
+                return Err(limit("partition nesting limit exceeded"));
+            }
+            if !self.partitions.roots.contains_key(next) {
+                return Err(invalid("non-hash ancestor"));
+            }
+            parent = next;
+        }
+        Ok(())
+    }
+    pub(super) fn matches_hash_path(&self, name: &str, row: &[Value]) -> Result<bool> {
+        let mut child = name;
+        while let Some((parent, ..)) = self.partitions.children.get(child) {
+            let router = self
+                .hash_router(parent)?
+                .ok_or_else(|| invalid("missing hash ancestor"))?;
+            if router.child(row)?.is_none_or(|n| n != child) {
+                return Ok(false);
+            }
+            child = parent;
+        }
+        Ok(true)
+    }
     pub(super) fn validate_hash_rows(&self) -> Result<()> {
         for parent in self.partitions.roots.keys() {
-            if !self
-                .partitions
-                .children
-                .iter()
-                .any(|(child, (p, ..))| p == parent && !self.tables[child].rows.is_empty())
-            {
+            if !self.partitions.children.iter().any(|(child, (p, ..))| {
+                p == parent && (self.partitioned(child) || !self.tables[child].rows.is_empty())
+            }) {
                 continue;
             }
             let router = self.hash_router(parent)?.expect("registered hash root");
             for name in router.children.values().flat_map(|g| g.values()) {
-                for row in self.tables[*name].rows.iter() {
+                for row in self.partition_rows(name) {
                     if router.child(row)? != Some(*name) {
                         return Err(invalid("row violates hash partition constraint"));
                     }

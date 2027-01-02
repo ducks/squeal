@@ -1,0 +1,15 @@
+what = "Route multi-level hash partitions and validate ancestor constraints."
+why = "Allow a partitioned hash child to have its own hash key."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1317-nested-hash"
+status = "complete"
+branch = "feat/nested-hash-1317"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/partitioning/partbounds.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Route multi-level hash partitions and validate ancestor constraints.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/nested_hash.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/NESTED-HASH.md"]

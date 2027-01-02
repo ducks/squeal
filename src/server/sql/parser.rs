@@ -10664,7 +10664,15 @@ impl Parser<'_> {
         if self.eat("partition") {
             self.expect("by")?;
             options.list_key = self.eat("list");
-            if !options.list_key {
+            if self.eat("hash") {
+                if options.hash_bound.is_none() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "hash subpartitions require a hash parent",
+                    ));
+                }
+                options.hash_ops.push(None);
+            } else if !options.list_key {
                 self.expect("range")?;
             }
             self.expect("(")?;

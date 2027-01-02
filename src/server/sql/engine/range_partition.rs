@@ -2,7 +2,7 @@ use super::*;
 
 // Routing descends recursively. Bound the number of partitioning keys on
 // every root-to-leaf path, including paths restored from disk.
-const MAX_LEVELS: usize = 8;
+pub(super) const MAX_LEVELS: usize = 8;
 
 enum PartitionKey {
     Record(Vec<usize>),
@@ -489,8 +489,8 @@ impl Catalog {
         let Some((parent, ..)) = self.partitions.children.get(name) else {
             return Ok(());
         };
-        let valid = if let Some(hash) = self.hash_router(parent)? {
-            hash.child(row)?.is_some_and(|n| n == name)
+        let valid = if self.partitions.roots.contains_key(parent) {
+            self.matches_hash_path(name, row)?
         } else {
             self.matches_path(&self.partition_path(name)?, row)?
         };
@@ -1096,8 +1096,8 @@ impl Catalog {
                 staged.partition_path(name)?
             };
             for row in staged.tables[name].rows.iter() {
-                let valid = if let Some(router) = &router {
-                    router.child(row)?.is_some_and(|v| v == name)
+                let valid = if router.is_some() {
+                    staged.matches_hash_path(name, row)?
                 } else {
                     staged.matches_path(&path, row)?
                 };
