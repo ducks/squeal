@@ -252,12 +252,14 @@ impl Catalog {
                         .ok_or_else(invalid)?
                         .is_none()
                 {
-                    notices.push(if input == base::Internal::Input {
-                        SqlError::new("42809", format!("return type {ty} is only a shell"))
-                    } else {
-                        SqlError::new("42809", format!("argument type {ty} is only a shell"))
-                            .at(pos)
-                    });
+                    notices.push(
+                        if matches!(input, base::Internal::Input | base::Internal::Receive) {
+                            SqlError::new("42809", format!("return type {ty} is only a shell"))
+                        } else {
+                            SqlError::new("42809", format!("argument type {ty} is only a shell"))
+                                .at(pos)
+                        },
+                    );
                 }
                 staged.create_function(name, body, false, context)?;
                 "CREATE FUNCTION"

@@ -684,6 +684,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/base_input_checks.py
 	python3 tests/point_widget.py
 	python3 tests/varchar_base.py
+	python3 tests/varchar_binary.py
 	python3 tests/result_column_type.py
 	python3 tests/fixed_io.py
 	python3 tests/boolean_io.py

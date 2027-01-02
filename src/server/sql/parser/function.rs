@@ -509,6 +509,8 @@ impl Parser<'_> {
                         "boolout"
                             | "textout"
                             | "varcharout"
+                            | "varcharsend"
+                            | "varcharrecv"
                             | "int4out"
                             | "int8out"
                             | "hashint4"

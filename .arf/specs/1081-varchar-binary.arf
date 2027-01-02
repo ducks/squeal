@@ -1,0 +1,15 @@
+what = "Support stable varchar binary handlers for base types."
+why = "PostgreSQL accepts send and receive signatures over a shell before completing the type."
+how = "Validate type layout and support UTF-8 send and receive with declared lengths."
+backup = "Keep non-UTF8 wire formats out of this slice."
+[context]
+id = "1081-varchar-binary"
+status = "complete"
+branch = "feat/varchar-binary-1081"
+depends_on = ["1080-varchar-base"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare function declarations and binary send values after restart."]
+validation = ["python3 tests/varchar_binary.py","make lint"]
+evidence = ["docs/VARCHAR-BINARY.md"]
