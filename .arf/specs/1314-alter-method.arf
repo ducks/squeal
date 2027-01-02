@@ -1,0 +1,15 @@
+what = "Apply table access method changes to heaps and materialized views."
+why = "Explicit methods and DEFAULT differ for partitioned parents."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1314-alter-method"
+status = "complete"
+branch = "feat/alter-method-1314"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Apply table access method changes to heaps and materialized views.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/alter_method.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ALTER-METHOD.md"]

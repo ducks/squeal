@@ -386,6 +386,7 @@ impl Scope<'_> {
             | Statement::DropView(n, ..)
             | Statement::ChangeColumn(n, ..)
             | Statement::NullConstraint(n, ..)
+            | Statement::SetAccessMethod(n, ..)
             | Statement::SetPersistence(n, ..)
             | Statement::ClusterMark(n, ..)
             | Statement::ReplicaIdentity(n, ..)
