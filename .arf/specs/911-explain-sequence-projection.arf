@@ -1,0 +1,15 @@
+what = "Explain nextval targets after input ordering."
+why = "EXPLAIN must bind the sequence and choose an access path without advancing it."
+how = "Use the sequence projection binder and table planner to describe evaluation above a sort or on an ordered scan."
+backup = "Keep unsupported EXPLAIN options explicit."
+[context]
+id = "911-explain-sequence-projection"
+status = "complete"
+branch = "feat/explain-sequence-projection-911"
+depends_on = ["910-sequence-projection"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare plans and sequence state for permanent and temporary targets.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/explain_sequence_projection.py","make lint"]
+evidence = ["docs/EXPLAIN-SEQUENCE-PROJECTION.md"]

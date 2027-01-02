@@ -75,6 +75,7 @@ impl Session {
     pub(super) async fn project_sequence(
         &mut self,
         projection: Projection,
+        explain: bool,
         failure: &mut Option<SqlError>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         let idle = matches!(self.ownership, Ownership::Idle);
@@ -92,6 +93,30 @@ impl Session {
             )?
             .ok_or_else(|| SqlError::new("XX000", "unresolved nextval projection"))?
         };
+        if explain {
+            let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &self.ownership else {
+                unreachable!()
+            };
+            let id = call
+                .identity
+                .ok_or_else(|| SqlError::new("0A000", "unsupported null sequence plan"))?;
+            let (name, _, _) = tx
+                .temporary
+                .as_deref()
+                .and_then(|c| c.sequence(id))
+                .or_else(|| tx.working.sequence(id))
+                .ok_or_else(|| SqlError::new("42P01", "missing sequence"))?;
+            let output = tx.working.explain_nextval(
+                projection.input,
+                projection.slot,
+                name,
+                self.evaluation_context(),
+            )?;
+            if idle {
+                self.sync().await?;
+            }
+            return Ok((output, None));
+        }
         let (mut output, notice) = self
             .execute_command(Statement::Select(projection.input), failure)
             .await?;
