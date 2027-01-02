@@ -1,0 +1,15 @@
+what = "Allow SQL void functions to evaluate a scalar SELECT."
+why = "Void calls must execute the body, including errors, and discard its result."
+how = "Use the scalar compiler and its discard slot."
+backup = "Keep unsupported table scans explicit."
+[context]
+id = "1459-sql-void-select"
+status = "complete"
+branch = "feat/sql-void-select-1459"
+depends_on = ["249-ctas-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare return metadata, nulls and runtime errors."]
+validation = ["python3 tests/sql_void_select.py","make lint"]
+evidence = ["docs/SQL-VOID-SELECT.md"]

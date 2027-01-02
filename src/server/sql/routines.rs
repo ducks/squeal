@@ -951,7 +951,10 @@ impl Signature {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
-            || (!self.procedure && !supported(self.result) && !polymorphic(self.result))
+            || (!self.procedure
+                && self.result != Type::Void
+                && !supported(self.result)
+                && !polymorphic(self.result))
             || !matches!(self.volatility, b'i' | b's' | b'v')
             || !matches!(self.parallel, b's' | b'r' | b'u')
         {
@@ -1266,6 +1269,20 @@ impl Signature {
         } else {
             bound
         };
+        if self.result == Type::Void && !self.plpgsql && self.outputs.is_empty() {
+            return Ok(ScalarProgram {
+                fold,
+                block: None,
+                execute_into: false,
+                discard: Some(Box::new(bound)),
+                notice: None,
+                value: Bound {
+                    ty: Type::Void,
+                    kind: Kind::Literal(Value::Null),
+                    label: String::new(),
+                },
+            });
+        }
         if !implicit(bound.ty, self.result) {
             return Err(SqlError::new(
                 "42P13",
@@ -1858,7 +1875,7 @@ impl Call {
         }
         if let Some(discard) = &program.discard {
             context.check_timeout()?;
-            bind::evaluate(discard, &[], &[], context)?;
+            bind::evaluate(discard, values, values, context)?;
         }
         if !program.execute_into {
             return bind::evaluate(&program.value, values, values, context);
@@ -2011,6 +2028,9 @@ impl Definition {
             return parser::function::insert_block(&self.body, enums, path);
         }
         let stmt = parser::parse_with_path(&self.body, enums, path)?;
+        if matches!(&stmt, Statement::Select(_)) {
+            return Ok(None);
+        }
         if matches!(&stmt,Statement::CreateAs(name,_,_,opts,_) if name.schema.is_none()&&!opts.explain)
         {
             return Ok(Some(vec![stmt]));
