@@ -575,18 +575,23 @@ impl Catalog {
         let mut batches = BTreeMap::<&String, (Vec<usize>, Vec<Vec<Value>>)>::new();
         for (position, row) in rows.into_iter().enumerate() {
             let name = if let Some(hash) = &hash {
-                hash.child(&row)?
-                    .ok_or_else(|| self.missing_partition(parent, &hash.values(&row)))?
+                hash.child(&row)?.ok_or_else(|| {
+                    self.missing_partition(parent, &hash.values(&row), context.role_oid)
+                })?
             } else if let Some(tuple) = &tuple {
                 let values = tuple.evaluate(&row)?;
                 self.tuple_child(parent, &values)
-                    .ok_or_else(|| self.missing_partition(parent, &values))?
+                    .ok_or_else(|| self.missing_partition(parent, &values, context.role_oid))?
             } else {
                 let key = key.expect("scalar partition key");
                 if self.partitions.text_keys.contains_key(parent) {
                     self.text_child(parent, &row[key]).ok_or_else(|| {
                         let value = self.text_value(parent, &row[key]).map(Value::Text);
-                        self.missing_partition(parent, &[value.unwrap_or(Value::Null)])
+                        self.missing_partition(
+                            parent,
+                            &[value.unwrap_or(Value::Null)],
+                            context.role_oid,
+                        )
                     })?
                 } else {
                     let value = self.partition_value(parent, &row[key])?;
@@ -602,6 +607,7 @@ impl Catalog {
                             self.missing_partition(
                                 parent,
                                 &[value.map_or(Value::Null, Value::Integer)],
+                                context.role_oid,
                             )
                         })?
                 }

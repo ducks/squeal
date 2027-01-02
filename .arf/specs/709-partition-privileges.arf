@@ -1,0 +1,15 @@
+what = "Enforce named INSERT grants and column visibility for partition key diagnostics."
+why = "PostgreSQL insert.sql hides values when a role cannot read all partition keys."
+how = "Persist named column SELECT grants, check INSERT at execution and authorize each failing partition key separately."
+backup = "Reject unsupported statement scopes and suppress key details when access is insufficient."
+[context]
+id = "709-partition-privileges"
+status = "complete"
+branch = "feat/partition-privileges-709"
+depends_on = ["708-list-offset"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/execPartition.c"]
+acceptance = ["Compare grant, role, visibility, revoke and restart behavior against PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/partition_privileges.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/PARTITION-PRIVILEGES.md"]
