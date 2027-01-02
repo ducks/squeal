@@ -86,7 +86,14 @@ impl Routine {
         use crate::sql::parser::ExprKind;
         let args = match &expr.kind {
             ExprKind::RoutineCall(_, args) => args,
-            ExprKind::Call(_, args) if args.is_empty() => args,
+            ExprKind::Call(name, args)
+                if args.is_empty()
+                    || context.routines.is_some_and(|r| {
+                        r.resolve_signature("public", name, &[Type::Int4]).is_some()
+                    }) =>
+            {
+                args
+            }
             _ => return Ok(None),
         };
         if !args.is_empty()
@@ -152,6 +159,9 @@ impl Routine {
             .insert(self.id, self.definition.clone());
         registry.validate(&Default::default())?;
         Ok(registry)
+    }
+    pub(super) fn effect(&self) -> Result<Option<crate::sql::routines::DdlBlock>> {
+        crate::sql::parser::function::index_ddl(&self.definition)
     }
     pub(super) fn references(&self, oid: u32) -> bool {
         self.id == oid
@@ -553,6 +563,15 @@ impl Definition {
         table: &Table,
         context: EvaluationContext,
     ) -> Result<()> {
+        if !context.restricted
+            && let Some(routine) = &self.routine
+            && routine.effect()?.is_some()
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "writes with index DDL functions are unsupported",
+            ));
+        }
         self.check_columns(table)?;
         let mut positions = self.matching_rows(&table.columns, &table.rows, 0)?;
         if let Some(include) = &self.include {
@@ -805,11 +824,31 @@ impl Definition {
                     if recovered.as_ref().map(|r| r.id) != self.routine.as_ref().map(|r| r.id) {
                         return Err(limit("invalid stored index routine"));
                     }
-                    bind::bind_with_context(
+                    let key = bind::bind_with_context(
                         &crate::sql::parser::stored_expression(sql)?,
                         &table.columns,
                         context.into(),
-                    )
+                    )?;
+                    // The only supported PERFORM wrapper returns its sole
+                    // argument. Validation and recovery must never issue
+                    // SQL. Writes run separately on a staged catalog.
+                    if let Some(routine) = &self.routine
+                        && routine.effect()?.is_some()
+                    {
+                        if !staged.is_empty() {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "writes with index DDL functions are unsupported",
+                            ));
+                        }
+                        let Kind::SqlCall(_, mut args) = key.kind else {
+                            return Err(limit("invalid stored PERFORM wrapper"));
+                        };
+                        return args
+                            .pop()
+                            .ok_or_else(|| limit("missing index function argument"));
+                    }
+                    Ok(key)
                 } else {
                     index_predicate::key(
                         sql,

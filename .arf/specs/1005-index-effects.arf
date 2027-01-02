@@ -1,0 +1,15 @@
+what = "Execute immutable key wrappers with active-index guards."
+why = "Rebuilding every index in one table protects more indexes than rebuilding a single one."
+how = "Compute wrapper results and stage bounded per-row DDL effects for index builds, blocking attempts to drop an active target."
+backup = "Disallow unsupported mutations to effectful keys. Recovery verifies key order without executing writes."
+[context]
+id = "1005-index-effects"
+status = "complete"
+branch = "feat/index-effects-1005"
+depends_on = ["1004-index-ddl"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/index_effects.py","make lint"]
+evidence = ["docs/INDEX-EFFECTS.md"]
