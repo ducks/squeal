@@ -6,6 +6,7 @@ pub(super) struct Plan<'a> {
     name: &'a str,
     column: usize,
     workers: usize,
+    fixed: Option<i64>,
 }
 
 impl<'a> Plan<'a> {
@@ -13,7 +14,6 @@ impl<'a> Plan<'a> {
         if !query.distinct
             || query.distinct_on.is_some()
             || !scans.hashagg
-            || query.filter.is_some()
             || query.having.is_some()
             || !query.group_by.is_empty()
             || !query.aggregates.is_empty()
@@ -44,12 +44,45 @@ impl<'a> Plan<'a> {
         {
             return None;
         }
-        let workers = parallel_group::worker_count(table, scans)?;
+        let fixed = if let Some(filter) = &query.filter {
+            // A single equality has no residual predicate or volatile call.
+            let Kind::Binary(op, _, rhs) = &filter.kind else {
+                return None;
+            };
+            if op != "=" || !table_plan::single_value(query) {
+                return None;
+            }
+            let Kind::Literal(Value::Integer(value)) = rhs.kind else {
+                return None;
+            };
+            // With a one-row limit, frequent keys are cheaper to find in
+            // a serial scan. Use a bounded sample until the catalog keeps
+            // per-column frequencies for analyzed relations.
+            if table.estimated_rows.is_some() {
+                let sample = table.rows.len().min(128);
+                let hits = (0..sample)
+                    .filter(|&i| table.rows[i][column] == Value::Integer(value))
+                    .count();
+                if hits > 1 {
+                    return None;
+                }
+            }
+            Some(value)
+        } else {
+            None
+        };
+        let gathered = if fixed.is_some() {
+            usize::from(scans.gather_workers)
+        } else {
+            table.rows.len()
+        };
+        let workers = parallel_group::worker_count(table, scans, gathered)?;
         Some(Self {
             table,
             name,
             column,
             workers,
+            fixed,
         })
     }
 
@@ -57,6 +90,19 @@ impl<'a> Plan<'a> {
         let key = quote(&self.table.columns[self.column].name);
         let mut lines = Vec::new();
         use explain::{detail, node};
+        if let Some(value) = self.fixed {
+            node(&mut lines, 0, "Limit");
+            node(&mut lines, 1, "Gather");
+            detail(&mut lines, 1, "Workers Planned", &self.workers.to_string());
+            node(&mut lines, 2, "Limit");
+            node(
+                &mut lines,
+                3,
+                &format!("Parallel Seq Scan on {}", quote(self.name)),
+            );
+            detail(&mut lines, 3, "Filter", &format!("({key} = {value})"));
+            return explain::output(lines);
+        }
         node(&mut lines, 0, "Unique");
         node(&mut lines, 1, "Gather Merge");
         detail(&mut lines, 1, "Workers Planned", &self.workers.to_string());
@@ -81,6 +127,43 @@ impl<'a> Plan<'a> {
         // integers and is one group, including across worker boundaries.
         let column = self.column;
         let size = self.table.rows.len().div_ceil(self.workers);
+        if let Some(value) = self.fixed {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let done = AtomicBool::new(false);
+            let found = std::thread::scope(|scope| -> Result<_> {
+                let mut handles = Vec::new();
+                for chunk in self.table.rows.chunks(size) {
+                    let done = &done;
+                    handles.push(
+                        std::thread::Builder::new()
+                            .spawn_scoped(scope, move || -> Result<_> {
+                                for row in chunk {
+                                    if done.load(Ordering::Relaxed) {
+                                        break;
+                                    }
+                                    context.check_timeout()?;
+                                    if row[column] == Value::Integer(value)
+                                        && !done.swap(true, Ordering::Relaxed)
+                                    {
+                                        return Ok(Some(row));
+                                    }
+                                }
+                                Ok(None)
+                            })
+                            .map_err(|_| limit("could not start parallel worker"))?,
+                    );
+                }
+                let mut result = None;
+                for h in handles {
+                    result = result.or(h.join().map_err(|_| limit("parallel worker failed"))??);
+                }
+                Ok(result)
+            })?;
+            if let Some(row) = found {
+                visit(row)?;
+            }
+            return Ok(());
+        }
         let mut runs = std::thread::scope(|scope| -> Result<Vec<_>> {
             let mut handles = Vec::new();
             for chunk in self.table.rows.chunks(size) {

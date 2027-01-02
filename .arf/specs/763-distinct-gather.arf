@@ -1,0 +1,15 @@
+what = "Stop parallel scans after the first match for a DISTINCT integer column fixed by equality."
+why = "Each worker and the coordinator can stop when the single possible result is found."
+how = "Share the equality proof with the existing limit planner, use scoped workers and bound the gathered result to one row."
+backup = "Keep general filters on the serial path."
+[context]
+id = "763-distinct-gather"
+status = "complete"
+branch = "feat/distinct-gather-763"
+depends_on = ["761-distinct-prefix"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare worker plans and results for no match and repeated matches."]
+validation = ["python3 tests/parallel_distinct.py","make lint"]
+evidence = ["docs/DISTINCT-GATHER.md"]

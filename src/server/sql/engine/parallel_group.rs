@@ -49,10 +49,10 @@ pub(super) fn workers(plan: &PreparedSelect<'_>, scans: ScanSettings) -> Option<
     {
         return None;
     }
-    worker_count(table, scans)
+    worker_count(table, scans, table.rows.len())
 }
 
-pub(super) fn worker_count(table: &Table, scans: ScanSettings) -> Option<usize> {
+pub(super) fn worker_count(table: &Table, scans: ScanSettings, gathered: usize) -> Option<usize> {
     if scans.gather_workers == 0 || !(2..=MAX_ROWS).contains(&table.rows.len()) {
         return None;
     }
@@ -63,8 +63,8 @@ pub(super) fn worker_count(table: &Table, scans: ScanSettings) -> Option<usize> 
     let n = usize::from(scans.gather_workers)
         .min(8)
         .min(table.rows.len());
-    let cost = f64::from_bits(scans.setup_cost)
-        + f64::from_bits(scans.tuple_cost) * table.rows.len() as f64;
+    let cost =
+        f64::from_bits(scans.setup_cost) + f64::from_bits(scans.tuple_cost) * gathered as f64;
     if cost >= (blocks as f64 + table.rows.len() as f64 * 0.01) * (1.0 - 1.0 / (n + 1) as f64) {
         return None;
     }
