@@ -8310,20 +8310,7 @@ impl Parser<'_> {
                         options.list_lower = true;
                         options.range_keys.push(self.identifier()?);
                         self.expect(")")?;
-                    } else if options.list_key && self.eat("(") {
-                        options.range_keys.push(self.identifier()?);
-                        self.expect("%")?;
-                        let divisor = self.sequence_integer()?;
-                        if !(1..=i64::from(i32::MAX)).contains(&divisor) {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "expected a positive integer partition divisor",
-                            ));
-                        }
-                        options.list_divisor = Some(divisor as i32);
-                        self.expect(")")?;
                     } else if !hash
-                        && !options.list_key
                         && self.is("abs")
                         && self
                             .tokens
@@ -8337,16 +8324,27 @@ impl Parser<'_> {
                         );
                         options.range_keys.push(self.identifier()?);
                         self.expect(")")?;
-                    } else if !hash && !options.list_key && self.eat("(") {
+                    } else if !hash && self.eat("(") {
                         let key = self.identifier()?;
-                        self.expect("+")?;
-                        let offset = i32::try_from(self.sequence_integer()?)
-                            .map_err(|_| SqlError::new("22003", "integer out of range"))?;
+                        if options.list_key && self.eat("%") {
+                            let divisor = self.sequence_integer()?;
+                            if !(1..=i64::from(i32::MAX)).contains(&divisor) {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "expected a positive integer partition divisor",
+                                ));
+                            }
+                            options.list_divisor = Some(divisor as i32);
+                        } else {
+                            self.expect("+")?;
+                            let offset = i32::try_from(self.sequence_integer()?)
+                                .map_err(|_| SqlError::new("22003", "integer out of range"))?;
+                            options.range_offsets.insert(
+                                options.range_keys.len(),
+                                PartitionExpression::Offset(offset),
+                            );
+                        }
                         self.expect(")")?;
-                        options.range_offsets.insert(
-                            options.range_keys.len(),
-                            PartitionExpression::Offset(offset),
-                        );
                         options.range_keys.push(key);
                     } else {
                         options.range_keys.push(self.identifier()?);
@@ -8879,7 +8877,7 @@ impl Parser<'_> {
         }
     }
     fn partition_tail(&mut self, options: &mut CreateOptions) -> Result<()> {
-        if !options.list_bound && self.eat("partition") {
+        if self.eat("partition") {
             self.expect("by")?;
             options.list_key = self.eat("list");
             if !options.list_key {

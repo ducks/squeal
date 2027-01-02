@@ -1,0 +1,15 @@
+what = "Use checked integer addition for LIST keys and allow subpartitioned integer LIST children."
+why = "PostgreSQL insert.sql nests a scalar range under an expression LIST key."
+how = "Apply the persisted key expression to insertion, defaults, direct leaf checks and recovery."
+backup = "Reject incompatible expression types, overflows and malformed stored key combinations."
+[context]
+id = "708-list-offset"
+status = "complete"
+branch = "feat/list-offset-708"
+depends_on = ["707-absolute-range"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/execPartition.c"]
+acceptance = ["Compare reordered roots, nested bounds, expression overflows and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/list_offset.py","make lint"]
+evidence = ["docs/LIST-OFFSET.md"]
