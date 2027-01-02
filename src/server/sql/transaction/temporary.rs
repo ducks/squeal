@@ -280,6 +280,14 @@ impl Session {
     pub(super) fn uses_temporary(&self, statement: &mut Statement) -> Result<bool, SqlError> {
         use Statement::*;
         let mut sources = Sources::default();
+        if let CastDdl(ddl) = statement
+            && let super::super::base::Ddl::Composite(name, _)
+            | super::super::base::Ddl::DropType(name, _) = ddl.as_mut()
+            && name.schema.as_deref() == Some("pg_temp")
+        {
+            name.schema = None;
+            return Ok(true);
+        }
         match statement {
             Administration(
                 parser::Administration::CreateDomain(name, super::super::Type::Text, ..)
@@ -298,10 +306,8 @@ impl Session {
                 if let parser::Item::Expr(expr, _) = &mut query.items[0] {
                     let local = self.local_catalog().map(Catalog::enum_types);
                     match &mut expr.kind {
-                        parser::ExprKind::Cast(_, super::super::Type::Domain(domain), ..)
-                            if local.is_some_and(|r| {
-                                r.domain(domain.oid() as u32) == Some(*domain)
-                            }) =>
+                        parser::ExprKind::Cast(_, ty, ..)
+                            if local.is_some_and(|r| local_type(r, *ty)) =>
                         {
                             return Ok(true);
                         }
@@ -743,6 +749,7 @@ impl Session {
             statement,
             Statement::Create(..)
                 | Statement::CreateFunction(..)
+                | Statement::CastDdl(..)
                 | Statement::Administration(parser::Administration::CreateDomain(..), _)
                 | Statement::CreateSequence(..)
                 | Statement::ReindexTable(..)
@@ -892,5 +899,13 @@ impl Session {
             self.settings.authorize(role)
         }
         Ok(true)
+    }
+}
+
+pub(super) fn local_type(registry: &crate::sql::enums::Registry, ty: crate::sql::Type) -> bool {
+    match ty {
+        crate::sql::Type::Domain(d) => registry.domain(d.oid() as u32) == Some(d),
+        crate::sql::Type::Composite(id) => registry.base.composites.contains_key(&id),
+        _ => false,
     }
 }

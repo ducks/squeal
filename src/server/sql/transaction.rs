@@ -731,7 +731,7 @@ impl Session {
             && query.sources.is_empty()
             && query.memberships.is_empty()
             && query.unions.is_empty()
-            && matches!(query.items.as_slice(), [parser::Item::Expr(parser::Expr{kind:parser::ExprKind::Cast(_, super::Type::Domain(d), ..), ..},_)] if local.enum_types().domain(d.oid() as u32)==Some(*d))
+            && matches!(query.items.as_slice(), [parser::Item::Expr(parser::Expr{kind:parser::ExprKind::Cast(_, ty, ..), ..},_)] if temporary::local_type(local.enum_types(), *ty))
         {
             return Ok((Statement::Select(query), warnings));
         }
