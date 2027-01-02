@@ -1,0 +1,15 @@
+what = "Audit create_type against fresh PostgreSQL and Squeal instances."
+why = "The script creates its own base types and functions using the regression module and reads built-in catalogs."
+how = "Verify standalone execution, exact output and unskipped TAP results for both engines."
+backup = "Do not credit missing, skipped, diagnostic or reference results."
+[context]
+id = "1354-create-type-audit"
+status = "complete"
+branch = "feat/create-type-audit-1354"
+depends_on = ["1352-varchar-lower","1353-base-dependents"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql","src/test/regress/expected/create_type.out"]
+acceptance = ["Pass unchanged create_type with no earlier SQL files.","Verify harness profile dependencies."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/CREATE-TYPE-AUDIT.md"]

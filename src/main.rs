@@ -197,6 +197,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "xid" => "standalone: builds its own xid8 and snapshot tables",
         "portals_inflight" => "standalone: creates its range partitions and opens its own cursors",
         "gin" => "standalone: creates its own array tables, GIN indexes and PL/pgSQL functions",
+        "create_type" => {
+            "standalone: creates types, functions and tables with the pinned regression module and built-in catalogs"
+        }
         "tuplesort" => "standalone: generates its own UUID and integer tables and indexes",
         "gist" => "standalone: generates all spatial and range data and creates every GiST index",
         "index_including_gist" => "standalone: builds and probes GiST indexes on its own box table",
@@ -841,6 +844,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
                 | "test_setup"
                 | "standalone"
                 | "create_function_c"
+                | "create_type"
                 | "compression_pglz"
                 | "indirect_toast"
         ) {
@@ -1384,6 +1388,7 @@ mod tests {
             "oidjoins",
             "drop_if_exists",
             "gin",
+            "create_type",
             "tuplesort",
             "gist",
         ] {
