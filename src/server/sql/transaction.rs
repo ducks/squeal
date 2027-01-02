@@ -1826,6 +1826,12 @@ impl Session {
         let in_block = self.simple_batch
             || matches!(self.ownership, Ownership::Explicit(_))
             || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
+        if in_block
+            && matches!(&statement,Statement::HashMaintenance(name,None)|Statement::ReindexTable(name,false) if !self.is_temporary(name))
+        {
+            self.prepare_extended(|c| c.check_partition_reindex_block(&statement))
+                .await?;
+        }
         if let Statement::LockTable(name, mode, only) = &statement {
             if !in_block {
                 return Err(SqlError::new(
