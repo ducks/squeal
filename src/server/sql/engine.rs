@@ -94,6 +94,7 @@ pub(super) mod partition_constraint;
 mod partition_lookup;
 mod primary_key;
 mod range_partition;
+mod reindex;
 mod table_like;
 #[cfg(test)]
 mod trigram_tests;
@@ -1995,6 +1996,7 @@ pub(super) fn execute_from(
             }
         }
         Statement::GinOptions(name, options) => catalog.alter_gin(name, options, context),
+        Statement::HashMaintenance(name, None) => catalog.reindex_index(name, false, context),
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
@@ -2041,75 +2043,9 @@ pub(super) fn execute_from(
             "0A000",
             "scope-wide reindex requires a session",
         )),
-        Statement::ReindexIndex(name) => {
-            require_writable_with_path(&name, context.search_path, "relation")?;
-            catalog.rebuild_single_index(&name, context)?;
-            Ok(Output::command("REINDEX"))
-        }
+        Statement::ReindexIndex(name) => catalog.reindex_index(name, true, context),
         Statement::ReindexTable(name, concurrent) => {
-            require_writable_with_path(&name, context.search_path, "relation")?;
-            if catalog.relation_identity(&name)?.kind != relation_identity::RelationKind::Table {
-                return Err(SqlError::new(
-                    "42809",
-                    format!(r#""{}" is not a table or materialized view"#, name.name),
-                ));
-            }
-            let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
-            if !concurrent {
-                for i in 0..table.unique_indexes.len() {
-                    if table.unique_indexes[i].invalid {
-                        table.unique_indexes[i].invalid = false;
-                        let idx = &table.unique_indexes[i];
-                        idx.keys(&table)
-                            .map_err(|e| index::build_error(e, &idx.name))?;
-                    }
-                }
-            }
-            table.rebuild_with_context(context.maintenance())?;
-            if concurrent {
-                // The replacement indexes have new identities but retain their comments.
-                for index in table.index_names() {
-                    if table.exclusion_index(index) {
-                        let schema = name.schema.as_deref().unwrap_or("public");
-                        let mut warning = SqlError::new(
-                            "0A000",
-                            format!(
-                                "cannot reindex exclusion constraint index \"{schema}.{index}\" concurrently, skipping"
-                            ),
-                        );
-                        warning.warning = true;
-                        notices.push(warning);
-                        continue;
-                    }
-                    if table
-                        .unique_indexes
-                        .iter()
-                        .any(|idx| idx.invalid && idx.name == index)
-                    {
-                        let schema = name.schema.as_deref().unwrap_or("public");
-                        let mut warning = SqlError::new(
-                            "55000",
-                            format!("skipping reindex of invalid index \"{schema}.{index}\""),
-                        )
-                        .hint("Use DROP INDEX or REINDEX INDEX.");
-                        warning.warning = true;
-                        notices.push(warning);
-                        continue;
-                    }
-                    catalog.replace_index_identity(index)?;
-                }
-                // Self-references were updated on the catalog copy.
-                table
-                    .foreign_keys
-                    .clone_from(&catalog.tables[&name.name].foreign_keys);
-            } else if !catalog.partitioned(&name.name) {
-                for index in table.index_names() {
-                    catalog.rewrite_index_node(index)?;
-                }
-            }
-            catalog.tables.insert(name.name, table);
-            catalog.validate()?;
-            Ok(Output::command("REINDEX"))
+            catalog.reindex_table(name, concurrent, context, notices)
         }
         statement @ (Statement::Vacuum(..) | Statement::Analyze(_)) => {
             let (target, vacuum, analyze, parallel) = match statement {
