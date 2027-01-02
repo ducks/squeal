@@ -1,0 +1,15 @@
+what = "Audit standalone GIN regression dependencies."
+why = "The GIN regression creates its own fixtures and functions so prior scheduled tests are unnecessary."
+how = "Run gin alone on fresh PostgreSQL and Squeal instances through the pinned harness and classify it as standalone."
+backup = "Do not count mismatched, missing, skipped or reference-only results."
+[context]
+id = "816-gin-audit"
+status = "complete"
+branch = "feat/gin-audit-816"
+depends_on = ["749-dynamic-json","750-gin-aggregate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql","src/test/regress/expected/gin.out"]
+acceptance = ["Run gin alone with Postgres and Squeal.","Verify the harness records all executed commands and an exact Squeal pass."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/GIN-AUDIT.md"]
