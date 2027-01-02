@@ -8,6 +8,7 @@ mod lock_timeout_tests;
 mod login;
 mod maintenance;
 mod restore_stats;
+mod sequence_projection;
 mod sql_prepare;
 mod temp_sequence;
 mod temporary;
@@ -2159,6 +2160,9 @@ impl Session {
             return Ok((output, None));
         }
         if let Statement::Select(select) = &statement {
+            if let Some(projection) = sequence_projection::Projection::bind(select) {
+                return Box::pin(self.project_sequence(projection, failure)).await;
+            }
             if let Some(out) = Box::pin(self.lateral_stats(select, failure)).await? {
                 return Ok((out, None));
             }
