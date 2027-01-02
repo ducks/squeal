@@ -1,0 +1,15 @@
+what = "Keep checked text domains in the temporary namespace."
+why = "Unqualified casts can resolve a session type while function notation requires qualification."
+how = "Use a private type registry for direct scalar casts and domain definitions."
+backup = "Keep local type identities out of persistent statements."
+[context]
+id = "1462-temp-domains"
+status = "complete"
+branch = "feat/temp-domains-1462"
+depends_on = ["1461-text-domain-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare casts, SQLSTATE, session isolation and rollback."]
+validation = ["python3 tests/temp_domains.py","make lint"]
+evidence = ["docs/TEMP-DOMAINS.md"]

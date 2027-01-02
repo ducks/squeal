@@ -721,6 +721,20 @@ impl Session {
         legacy: bool,
     ) -> Result<(Statement, Vec<SqlError>), SqlError> {
         let path = self.evaluation_context().search_path;
+        // Never leak a session type identity into persistent DDL. Resolve
+        // direct scalar casts in the private catalog before shared lookup.
+        if self.settings.search_path() != "public, pg_temp"
+            && let Some(local) = self.local_catalog()
+            && !local.enum_types().definitions.is_empty()
+            && let Ok((Statement::Select(query), warnings)) =
+                parser::parse_with_warnings(sql, Some(local.enum_types()), path, legacy)
+            && query.sources.is_empty()
+            && query.memberships.is_empty()
+            && query.unions.is_empty()
+            && matches!(query.items.as_slice(), [parser::Item::Expr(parser::Expr{kind:parser::ExprKind::Cast(_, super::Type::Domain(d), ..), ..},_)] if local.enum_types().domain(d.oid() as u32)==Some(*d))
+        {
+            return Ok((Statement::Select(query), warnings));
+        }
         if self.evaluation_context().role_oid.is_some() && sql.contains('.') {
             let registry = self.parser_registry(sql.contains('%')).await?;
             return parser::parse_with_warnings(sql, Some(&registry), path, legacy);
