@@ -80,20 +80,15 @@ impl Catalog {
             context.check_timeout()?;
             let table = table_with_path(self, &target, context.search_path)?;
             let toast = table.options.as_ref().and_then(|o| o.toast_oid);
-            if table.index_names().next().is_none() && toast.is_none() {
-                let reason = if concurrent {
-                    "has no indexes that can be reindexed concurrently"
-                } else {
-                    "has no indexes to reindex"
-                };
-                notices.push(SqlError::new(
-                    "00000",
-                    format!(
-                        "table \"{}\" {reason}",
-                        crate::sql::relation::unqualified(&target.name)
-                    ),
-                ));
-            }
+            let empty = toast.is_none()
+                && table.index_names().all(|index| {
+                    concurrent
+                        && table
+                            .unique_indexes
+                            .iter()
+                            .any(|idx| idx.invalid && idx.name == index)
+                });
+            let label = crate::sql::relation::unqualified(&target.name).to_owned();
             if verbose {
                 for index in table.index_names() {
                     let mut info = SqlError::new(
@@ -108,6 +103,17 @@ impl Catalog {
                 }
             }
             self.reindex_heap(target, concurrent, context, notices)?;
+            if empty {
+                let reason = if concurrent {
+                    "has no indexes that can be reindexed concurrently"
+                } else {
+                    "has no indexes to reindex"
+                };
+                notices.push(SqlError::new(
+                    "00000",
+                    format!(r#"table "{label}" {reason}"#),
+                ));
+            }
         }
         Ok(Output::command("REINDEX"))
     }

@@ -1,0 +1,15 @@
+what = "Report skipped concurrent table rebuilds after invalid index warnings."
+why = "A table containing only invalid indexes may leave no replacement candidates."
+how = "Count eligible indexes including hidden TOAST indexes and issue a notice after candidate processing."
+backup = "Keep other unsupported concurrent operations explicit."
+[context]
+id = "1001-reindex-description"
+status = "complete"
+branch = "feat/reindex-description-1001"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/reindex_description.py","make lint"]
+evidence = ["docs/REINDEX-DESCRIPTION.md"]
