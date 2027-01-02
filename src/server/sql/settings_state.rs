@@ -9,6 +9,7 @@ struct Frame {
 
 #[derive(Clone)]
 pub(super) struct SettingsState {
+    local_buffers: Option<u32>,
     current: Settings,
     defaults: Settings,
     reported: Settings,
@@ -16,6 +17,19 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub(super) fn initialize_local_buffers(&mut self) {
+        self.local_buffers
+            .get_or_insert(self.current.scans.temp_buffers);
+    }
+
+    fn check_buffers(&self, next: &Settings) -> Result<(), SqlError> {
+        let blocks = next.scans.temp_buffers;
+        if self.local_buffers.is_some_and(|n| n != blocks) {
+            return Err(SqlError::new("22023",format!("invalid value for parameter \"temp_buffers\": {blocks}")).detail("\"temp_buffers\" cannot be changed after any temporary tables have been accessed in the session."));
+        }
+        Ok(())
+    }
+
     pub fn composite_type_mismatch(&self) -> &'static str {
         self.current.composite_type_mismatch
     }
@@ -77,6 +91,7 @@ impl SettingsState {
     }
     pub fn new(defaults: Settings) -> Self {
         Self {
+            local_buffers: None,
             current: defaults.clone(),
             reported: defaults.clone(),
             defaults,
@@ -210,6 +225,9 @@ impl SettingsState {
                 } else {
                     next.assign(&name, &value)?;
                 }
+                if name.eq_ignore_ascii_case("temp_buffers") {
+                    self.check_buffers(&next)?;
+                }
                 let notice = if local && !in_block {
                     self.warning(SqlError::new(
                         "25P01",
@@ -237,6 +255,9 @@ impl SettingsState {
             SettingsCommand::Reset { name } => {
                 let mut next = self.current.clone();
                 next.reset(name.as_deref(), &self.defaults)?;
+                if name.as_deref() == Some("temp_buffers") {
+                    self.check_buffers(&next)?;
+                }
                 if let Some(frame) = &mut self.frame {
                     frame.commit.reset(name.as_deref(), &self.defaults)?;
                 }

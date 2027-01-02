@@ -832,6 +832,9 @@ impl Session {
             Statement::LockRows(_) => Some(None),
             _ => None,
         };
+        if command.is_some() {
+            self.settings.initialize_local_buffers();
+        }
         let mut messages = Vec::new();
         let result = working.with_public_ranges(public, |catalog| {
             if matches!(
