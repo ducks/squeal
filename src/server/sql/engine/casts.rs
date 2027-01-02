@@ -245,6 +245,39 @@ impl Catalog {
                 staged.create_function(name, body, false, context)?;
                 "CREATE FUNCTION"
             }
+            Ddl::Incomplete(name, input, has_output) => {
+                name.require_public_write()?;
+                if self.enum_types().resolve(None, &name.name).is_none() {
+                    return Err(SqlError::new("42710",format!(r#"type "{name}" does not exist"#))
+                        .hint("Create the type as a shell type, then create its I/O functions, then do a full CREATE TYPE."));
+                }
+                let Some(input) = input else {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "type input function must be specified",
+                    ));
+                };
+                if !has_output {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "type output function must be specified",
+                    ));
+                }
+                if input
+                    .schema
+                    .as_deref()
+                    .is_none_or(|schema| schema == "pg_catalog")
+                    && crate::sql::functions::named(&input.name).is_some_and(|f| {
+                        crate::sql::functions::input_functions().any(|(_, i)| i == f)
+                    })
+                {
+                    return Err(SqlError::new(
+                        "42P17",
+                        format!("type input function {input} must return type {name}"),
+                    ));
+                }
+                return Err(SqlError::new("0A000", "unsupported base type layout"));
+            }
             Ddl::Complete(name, input, output, layout, default, preference) => {
                 name.require_public_write()?;
                 let id = self

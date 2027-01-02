@@ -19,8 +19,48 @@ impl Parser<'_> {
         let mut default = None;
         let mut fixed = false;
         let mut by_value = false;
+        let mut unsupported_length = false;
         loop {
+            let pos = self.tokens.get(self.cursor).map_or(1, |t| t.position);
             let option = self.identifier()?;
+            if !matches!(
+                option.as_str(),
+                "input"
+                    | "output"
+                    | "internallength"
+                    | "alignment"
+                    | "typmod_in"
+                    | "typmod_out"
+                    | "element"
+                    | "category"
+                    | "preferred"
+                    | "default"
+                    | "passedbyvalue"
+                    | "like"
+                    | "storage"
+                    | "collatable"
+                    | "delimiter"
+                    | "receive"
+                    | "send"
+                    | "analyze"
+                    | "subscript"
+            ) {
+                let mut warning = SqlError::new(
+                    "42601",
+                    format!(r#"type attribute "{option}" not recognized"#),
+                )
+                .at(pos);
+                warning.warning = true;
+                self.warnings.push(warning);
+                if self.eat("=") {
+                    self.setting_value(false)?;
+                }
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+                continue;
+            }
             if option != "passedbyvalue" {
                 self.expect("=")?;
             }
@@ -58,7 +98,22 @@ impl Parser<'_> {
                     self.cursor += 1;
                     layout = Some(Layout::Int44);
                 }
-                "element" if !element && self.eat("int4") => element = true,
+                "internallength"
+                    if layout.is_none()
+                        && !unsupported_length
+                        && matches!(
+                            self.tokens.get(self.cursor).map(|t| &t.kind),
+                            Some(TokenKind::Number(_))
+                        ) =>
+                {
+                    self.cursor += 1;
+                    unsupported_length = true;
+                }
+                "element"
+                    if !element && (self.eat("int4") || self.eat("int") || self.eat("integer")) =>
+                {
+                    element = true
+                }
                 "category" if category.is_none() => {
                     let value = self.setting_value(false)?;
                     if value.len() != 1 || !value.as_bytes()[0].is_ascii_graphic() {
@@ -105,6 +160,13 @@ impl Parser<'_> {
                 break;
             }
             self.expect(",")?;
+        }
+        if unsupported_length || input.is_none() || output.is_none() {
+            return Ok(Statement::CastDdl(Box::new(Ddl::Incomplete(
+                name,
+                input,
+                output.is_some(),
+            ))));
         }
         if element != (layout == Some(Layout::Int44)) {
             return Err(SqlError::new("0A000", "unsupported element layout"));
