@@ -1,0 +1,15 @@
+what = "Build ordered expression keys from immutable SQL routines without arguments."
+why = "A scalar immutable function can supply the same index value for every tuple."
+how = "Capture a supported SQL function with the existing B-tree routine dependency and project its bound expression on writes."
+backup = "Reject non-immutable or unsupported routines and retain recovery checks."
+[context]
+id = "753-btree-constant-functions"
+status = "complete"
+branch = "feat/btree-constant-functions-753"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Check empty and populated indexes with constant routine keys.","Compare expression metadata, update, restart, and function dependencies."]
+validation = ["python3 tests/btree_constant_functions.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BTREE-CONSTANT-FUNCTIONS.md"]

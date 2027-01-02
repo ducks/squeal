@@ -77,16 +77,21 @@ impl Routine {
         context: EvaluationContext,
     ) -> Result<Option<Box<Self>>> {
         let expr = crate::sql::parser::stored_expression(sql)?;
-        let crate::sql::parser::ExprKind::RoutineCall(_, args) = &expr.kind else {
-            return Ok(None);
+        use crate::sql::parser::ExprKind;
+        let args = match &expr.kind {
+            ExprKind::RoutineCall(_, args) => args,
+            ExprKind::Call(_, args) if args.is_empty() => args,
+            _ => return Ok(None),
         };
-        if !matches!(
-            args.as_slice(),
-            [crate::sql::parser::Expr {
-                kind: crate::sql::parser::ExprKind::Column(None, _),
-                ..
-            }]
-        ) {
+        if !args.is_empty()
+            && !matches!(
+                args.as_slice(),
+                [crate::sql::parser::Expr {
+                    kind: crate::sql::parser::ExprKind::Column(None, _),
+                    ..
+                }]
+            )
+        {
             return Err(SqlError::new(
                 "0A000",
                 "one column required for routine index",
@@ -94,6 +99,9 @@ impl Routine {
         }
         let bound = bind::bind_with_context(&expr, columns, context.into())?;
         let Kind::SqlCall(call, _) = bound.kind else {
+            if matches!(expr.kind, ExprKind::Call(..)) {
+                return Ok(None);
+            }
             return Err(limit("invalid index function"));
         };
         let d = context
@@ -101,10 +109,10 @@ impl Routine {
             .and_then(|r| r.definitions.get(&call.oid))
             .ok_or_else(|| limit("missing index routine"))?;
         if !d.sql.as_ref().is_some_and(|sig| {
-            sig.plpgsql
-                && sig.volatility == b'i'
+            sig.volatility == b'i'
                 && sig.result == Type::Int4
-                && sig.types() == [Type::Int4]
+                && ((sig.plpgsql && !args.is_empty() && sig.types() == [Type::Int4])
+                    || (!sig.plpgsql && args.is_empty() && sig.types().is_empty()))
         }) {
             return Err(SqlError::new(
                 "42P17",
