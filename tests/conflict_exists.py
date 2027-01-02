@@ -40,6 +40,14 @@ def observe(port):
         run("ROLLBACK")
         run("SELECT * FROM entries")
         run("DELETE FROM allowed")
+        plan = ("EXPLAIN (COSTS OFF) INSERT INTO entries AS dst VALUES(1,2) ON CONFLICT(id) "
+                "DO UPDATE SET k=excluded.k WHERE EXISTS (SELECT 1 FROM allowed a WHERE a.k=excluded.k)")
+        run(plan)
+        run("CREATE UNIQUE INDEX first_allowed ON allowed(k)")
+        run(plan)
+        run("CREATE UNIQUE INDEX next_allowed ON allowed(k)")
+        run(plan)
+        run(plan.replace("a.k=excluded.k", "a.k=dst.id"))
         probe(20,lookup)
         run("SELECT * FROM entries")
     return results

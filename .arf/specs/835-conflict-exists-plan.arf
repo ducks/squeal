@@ -1,0 +1,15 @@
+what = "Explain the correlated equality probe of an INSERT conflict predicate."
+why = "EXPLAIN must show the subplan, qualifying references and matching index for a supported EXISTS."
+how = "Resolve the typed inner and outer equality columns and select an applicable leading B-tree key."
+backup = "Reject unsupported plans, including additional filters and JSON subplans."
+[context]
+id = "835-conflict-exists-plan"
+status = "complete"
+branch = "feat/conflict-exists-plan-835"
+depends_on = ["834-conflict-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare indexed and sequential EXISTS probes and confirm that EXPLAIN makes no changes."]
+validation = ["python3 tests/conflict_exists.py","make lint"]
+evidence = ["docs/CONFLICT-EXISTS-PLAN.md"]
