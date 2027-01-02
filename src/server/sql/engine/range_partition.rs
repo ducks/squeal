@@ -1121,7 +1121,19 @@ impl Catalog {
             return Ok(());
         };
         let root = &parent.name;
+        if self.tables.contains_key(root) && !self.partitioned(root) {
+            return Err(SqlError::new(
+                "42P17",
+                format!(r#""{root}" is not partitioned"#),
+            ));
+        }
         if options.default_bound {
+            if self.partitions.roots.contains_key(root) {
+                return Err(SqlError::new(
+                    "42P16",
+                    "a hash-partitioned table may not have a default partition",
+                ));
+            }
             if let Some(other) = self.default_child(root) {
                 return Err(SqlError::new(
                     "42P17",

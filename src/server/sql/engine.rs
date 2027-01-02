@@ -2566,6 +2566,7 @@ pub(super) fn execute_from(
             let mut text_bound = None;
             let mut list_bound = false;
             let mut bound_value_position = None;
+            let mut bound_position = None;
             let mut default_bound = false;
             let mut range_bound = None;
             let mut tuple_bound = None;
@@ -2594,6 +2595,7 @@ pub(super) fn execute_from(
                     Statement::Create(name, definitions, mut checks, mut options) => {
                         catalog.normalize_bound(&name.name, &mut options)?;
                         bound_value_position = options.bound_value_position;
+                        bound_position = options.bound_position;
                         if definitions.iter().any(|d| matches!(d.1, Type::AclItem)) {
                             return Err(SqlError::new("0A000", "unsupported complex table column"));
                         }
@@ -3217,7 +3219,12 @@ pub(super) fn execute_from(
                     })?;
             }
             if let Some(bound) = hash_bound {
-                catalog.add_hash_child(&name, &parents, bound)?;
+                catalog.add_hash_child(&name, &parents, bound).map_err(
+                    |err| match bound_position {
+                        Some(pos) if err.code == "42P17" && err.detail.is_none() => err.at(pos),
+                        _ => err,
+                    },
+                )?;
             }
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();

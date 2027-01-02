@@ -129,11 +129,36 @@ impl Catalog {
                 "nested hash partitions are unsupported",
             ));
         }
-        for (p, modulus, remainder) in self.partitions.children.values() {
-            if p == parent && (*modulus != m || *remainder == r) {
+        let mut siblings = self
+            .partitions
+            .children
+            .iter()
+            .filter_map(|(id, (p, modulus, rem))| (p == parent).then_some((*modulus, *rem, id)))
+            .collect::<Vec<_>>();
+        siblings.sort_unstable();
+        let bad = || {
+            SqlError::new(
+                "42P17",
+                "every hash partition modulus must be a factor of the next larger modulus",
+            )
+        };
+        let split = siblings.partition_point(|(modulus, _, _)| *modulus <= m);
+        if let Some((prev, _, other)) = siblings[..split].last()
+            && m % prev != 0
+        {
+            return Err(bad().detail(format!(r#"The new modulus {m} is not divisible by {prev}, the modulus of existing partition "{other}"."#)));
+        }
+        if let Some((next, _, other)) = siblings.get(split)
+            && next % m != 0
+        {
+            return Err(bad().detail(format!(r#"The new modulus {m} is not a factor of {next}, the modulus of existing partition "{other}"."#)));
+        }
+        for (other_m, other_r, other) in siblings {
+            let common = m.min(other_m);
+            if other_r % common == r % common {
                 return Err(SqlError::new(
                     "42P17",
-                    "overlapping or unsupported partition bounds",
+                    format!(r#"partition "{name}" would overlap partition "{other}""#),
                 ));
             }
         }
@@ -201,8 +226,7 @@ impl Catalog {
                 return Err(invalid("invalid partition hash support"));
             }
         }
-        let mut moduli = BTreeMap::new();
-        let mut distinct = BTreeSet::new();
+        let mut classes = BTreeMap::<_, BTreeMap<i64, BTreeSet<i64>>>::new();
         for (n, (parent, m, r)) in &self.partitions.children {
             if !self.partitions.roots.contains_key(parent) {
                 self.validate_range_child(n, parent, *m, *r)?;
@@ -214,8 +238,12 @@ impl Catalog {
                 .tables
                 .get(n)
                 .ok_or_else(|| invalid("missing hash partition"))?;
-            if moduli.insert(parent, m).is_some_and(|other| other != m)
-                || !distinct.insert((parent, r))
+            if !classes
+                .entry(parent)
+                .or_default()
+                .entry(*m)
+                .or_default()
+                .insert(*r)
                 || self.partitioned(n)
                 || self.partitions.children.contains_key(parent)
                 || leaf.parents.as_slice() != std::slice::from_ref(parent)
@@ -228,6 +256,19 @@ impl Catalog {
                     .any(|(a, b)| a.name != b.name || a.ty != b.ty)
             {
                 return Err(invalid("invalid hash partition"));
+            }
+        }
+        for groups in classes.values() {
+            let mut previous = 1;
+            for (&m, remainders) in groups {
+                if m % previous != 0
+                    || groups.range(..m).any(|(&smaller, seen)| {
+                        remainders.iter().any(|r| seen.contains(&(r % smaller)))
+                    })
+                {
+                    return Err(invalid("invalid hash partition bounds"));
+                }
+                previous = m;
             }
         }
         Ok(())
@@ -256,18 +297,18 @@ impl Catalog {
                     .ok_or_else(|| invalid("missing hash partition key"))
             })
             .collect::<Result<_>>()?;
-        let mut modulus = 1;
-        let mut children = BTreeMap::new();
+        let mut children = BTreeMap::<u64, BTreeMap<u64, &String>>::new();
         for (name, (p, m, r)) in &self.partitions.children {
             if p == parent {
-                modulus = *m as u64;
-                children.insert(*r as u64, name);
+                children
+                    .entry(*m as u64)
+                    .or_default()
+                    .insert(*r as u64, name);
             }
         }
         Ok(Some(HashRouter {
             keys,
             slots,
-            modulus,
             children,
             routines: &self.routines,
         }))
@@ -286,7 +327,7 @@ impl Catalog {
                 continue;
             }
             let router = self.hash_router(parent)?.expect("registered hash root");
-            for name in router.children.values() {
+            for name in router.children.values().flat_map(|g| g.values()) {
                 for row in self.tables[*name].rows.iter() {
                     if router.child(row)? != Some(*name) {
                         return Err(invalid("row violates hash partition constraint"));
@@ -301,8 +342,7 @@ impl Catalog {
 pub(super) struct HashRouter<'a> {
     keys: &'a [Key],
     slots: Vec<usize>,
-    modulus: u64,
-    children: BTreeMap<u64, &'a String>,
+    children: BTreeMap<u64, BTreeMap<u64, &'a String>>,
     routines: &'a crate::sql::routines::Registry,
 }
 
@@ -318,7 +358,10 @@ impl<'a> HashRouter<'a> {
         }
         .maintenance();
         let hash = row_hash(self.keys, &self.values(row), ctx)?;
-        Ok(self.children.get(&(hash % self.modulus)).copied())
+        Ok(self
+            .children
+            .iter()
+            .find_map(|(modulus, remainders)| remainders.get(&(hash % modulus)).copied()))
     }
 }
 
