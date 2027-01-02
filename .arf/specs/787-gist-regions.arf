@@ -1,0 +1,15 @@
+what = "Traverse GiST circle and polygon keys by distance from a point."
+why = "Bounding rectangle distances are insufficient to order lossy geometric keys."
+how = "Use internal rectangle lower bounds and exact heap region distances for queueing leaf tuples. Recognize projected circle properties and radius rounding."
+backup = "Keep nonconstant query points on the ordinary sort path and avoid index-only claims for lossy keys."
+[context]
+id = "787-gist-regions"
+status = "complete"
+branch = "feat/gist-regions-787"
+depends_on = ["785-gist-distance-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/gist/gistproc.c","src/backend/access/gist/gistget.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare plans and results for both lossy types, including ties, nulls, and nested envelopes.","Verify recovery and radius projections."]
+validation = ["python3 tests/gist_regions.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/GIST-REGIONS.md"]
