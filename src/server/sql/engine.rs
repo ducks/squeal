@@ -11,6 +11,7 @@ pub(super) mod catalog_links;
 mod catalog_tests;
 mod change_column;
 mod checks;
+mod cluster;
 mod column_catalogs;
 mod command_ids;
 mod comments;
@@ -1743,6 +1744,7 @@ pub(super) fn execute_from(
             | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
             | Statement::NullConstraint(..)
+            | Statement::ClusterMark(..)
             | Statement::ReplicaIdentity(..)
             | Statement::ColumnStorage(..)
             | Statement::AlterNotNull(..)
@@ -2301,6 +2303,7 @@ pub(super) fn execute_from(
         Statement::NullConstraint(name, label, column) => {
             alter_not_null::validate(catalog, name, label, column, context.search_path)
         }
+        Statement::ClusterMark(name, index) => cluster::alter(catalog, name, index),
         Statement::ReplicaIdentity(name, identity) => replica::alter(catalog, name, identity),
         Statement::AlterNotNull(name, column, set, only) => {
             alter_not_null::execute(catalog, name, column, set, only, context.search_path)

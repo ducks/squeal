@@ -10,7 +10,10 @@ pub(in crate::sql) enum Identity {
 }
 
 impl Table {
-    pub(super) fn forget_replica_index(&mut self, name: &str) {
+    pub(super) fn forget_index_marks(&mut self, name: &str) {
+        if self.clustered() == Some(name) {
+            self.options.as_mut().unwrap().clustered = None;
+        }
         if self.replica_index() == Some(name) {
             self.replica = Some(Box::new(Identity::MissingIndex));
         }

@@ -853,6 +853,7 @@ pub enum Statement {
         Vec<(Type, Value)>,
     ),
     NullConstraint(RelationName, String, Option<String>),
+    ClusterMark(RelationName, Option<String>),
     ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
@@ -6929,6 +6930,15 @@ impl Parser<'_> {
                     self.partition_bound()?,
                 ));
             }
+            if self.eat("cluster") {
+                self.expect("on")?;
+                return Ok(Statement::ClusterMark(name, Some(self.identifier()?)));
+            }
+            let before = self.cursor;
+            if self.eat("set") && self.eat("without") && self.eat("cluster") {
+                return Ok(Statement::ClusterMark(name, None));
+            }
+            self.cursor = before;
             if self.eat("replica") {
                 use super::engine::replica::Identity;
                 self.expect("identity")?;
@@ -10887,6 +10897,7 @@ pub(super) fn validate_enum_references(
         | Statement::Rollback
         | Statement::Empty
         | Statement::NullConstraint(..)
+        | Statement::ClusterMark(..)
         | Statement::ReplicaIdentity(..)
         | Statement::AlterNotNull(..)
         | Statement::AlterDefault(_, _, None)

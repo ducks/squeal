@@ -451,6 +451,7 @@ impl Session {
             | ChangeColumn(name, ..)
             | CommentRelation(name, ..)
             | NullConstraint(name, ..)
+            | ClusterMark(name, ..)
             | ReplicaIdentity(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
