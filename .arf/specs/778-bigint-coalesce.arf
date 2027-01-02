@@ -1,0 +1,15 @@
+what = "Use bigint columns in integer COALESCE unique expressions."
+why = "PostgreSQL infers an int8 expression from a bigint attribute and int4 fallback."
+how = "Reuse int64 key storage and validate numeric attribute types when binding and reopening."
+backup = "Keep fallback literals bounded to int4 and reject unsupported datatypes."
+[context]
+id = "778-bigint-coalesce"
+status = "complete"
+branch = "feat/bigint-coalesce-778"
+depends_on = ["777-drop-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/utils/adt/int8.c"]
+acceptance = ["Compare fallback collisions, bigint boundaries, index deparse and restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/bigint_coalesce.py","make lint"]
+evidence = ["docs/BIGINT-COALESCE.md"]
