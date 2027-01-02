@@ -5070,6 +5070,8 @@ impl Parser<'_> {
                         vec![],
                     ))
                 }
+            } else if self.eat("table") {
+                Self::all_columns(self.table_scan()?)
             } else if self.eat("(") {
                 self.parenthesized_arm()?
             } else {
