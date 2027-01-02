@@ -9285,7 +9285,7 @@ impl Parser<'_> {
             if !temporary && !unlogged && self.eat("of") {
                 return self.typed_table(name, if_not_exists);
             }
-            if !temporary && self.eat("partition") {
+            if self.eat("partition") {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
                 let mut keys = Vec::new();
@@ -9955,7 +9955,7 @@ impl Parser<'_> {
                         r#"cannot use "list" partition strategy with more than one column"#,
                     ));
                 }
-                if temporary
+                if temporary && options.on_commit.is_some()
                     || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
                     || options.primary.is_some() && options.deferred_primary
                 {

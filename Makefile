@@ -429,6 +429,7 @@ test-numeric-ranges:
 	python3 tests/update_source_filter.py
 	python3 tests/temporary_like.py
 	python3 tests/create_table_options.py
+	python3 tests/temporary_partitions.py
 	python3 tests/mixed_hash_partitions.py
 	python3 tests/range_bound_expressions.py
 	python3 tests/typed_list_bounds.py

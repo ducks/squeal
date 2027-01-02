@@ -306,6 +306,20 @@ impl Session {
                 }
                 for parent in &mut options.parents {
                     if self.is_temporary(parent) != temporary {
+                        if options.bound_position.is_some() {
+                            let (child, owner) = if temporary {
+                                ("temporary", "permanent")
+                            } else {
+                                ("permanent", "temporary")
+                            };
+                            return Err(SqlError::new(
+                                "42809",
+                                format!(
+                                    r#"cannot create a {child} relation as partition of {owner} relation "{}""#,
+                                    parent.name
+                                ),
+                            ));
+                        }
                         return Err(unsupported());
                     }
                     if temporary {
