@@ -1,0 +1,15 @@
+what = "Keep an invalid replacement after duplicate-key failure in concurrent REINDEX INDEX."
+why = "PostgreSQL exposes the failed build independently from its source."
+how = "Allocate a collision-free replacement name and publish only a validated invalid catalog entry on duplicate failure."
+backup = "Preserve atomic rejection for other errors."
+[context]
+id = "936-reindex-replacement"
+status = "complete"
+branch = "feat/reindex-replacement-936"
+depends_on = ["935-reindex-invalid"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/backend/commands/indexcmds.c"]
+acceptance = ["Check failed replacements, name collisions and restart before cleanup and repair."]
+validation = ["python3 tests/invalid_unique.py","make lint"]
+evidence = ["docs/REINDEX-REPLACEMENT.md"]

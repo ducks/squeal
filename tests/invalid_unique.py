@@ -32,9 +32,16 @@ def observe(port, restart=False):
             check("VACUUM FULL samples")
             check(state)
             check("REINDEX TABLE samples", "23505")
+            check("REINDEX INDEX CONCURRENTLY failed_key", "23505")
+            check(state.replace("failed_key", "failed_key_ccnew"))
+            check("REINDEX INDEX CONCURRENTLY failed_key", "23505")
+            check(state.replace("failed_key", "failed_key_ccnew1"))
             check(state)
         else:
             check(state)
+            for suffix in ["_ccnew", "_ccnew1"]:
+                check(state.replace("failed_key", "failed_key" + suffix))
+                check("DROP INDEX failed_key" + suffix)
             check("DELETE FROM samples WHERE id>1")
             check("VACUUM FULL samples")
             check(state)
