@@ -42,7 +42,7 @@ impl Parser<'_> {
                 ));
             }
             let ty = self.column_datatype(&col)?;
-            if !crate::sql::record::composite_field(ty) {
+            if !matches!(ty, Type::Base(_)) && !crate::sql::record::composite_field(ty) {
                 return Err(SqlError::new("0A000", "unsupported composite field type"));
             }
             fields.push((col, ty));

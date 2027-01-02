@@ -3484,7 +3484,7 @@ fn expand_set_source(source: Source, catalog: &Catalog, context: BindingContext)
                     ));
                 }
                 if let Some(sql) = d.sql.as_ref().filter(|s| s.setof && s.outputs.is_empty()) {
-                    let table = sql.set_source(&d.body, catalog.enum_types())?;
+                    let table = sql.set_source(&d.body, catalog)?;
                     return Ok(Source::Table(table, Some(name.clone())));
                 }
             }

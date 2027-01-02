@@ -400,7 +400,15 @@ impl Catalog {
                     .enum_types()
                     .resolve(None, &name.name)
                     .ok_or_else(unsupported)?;
-                if staged.has_default_hash_class(Type::Base(id)) {
+                if staged.has_default_hash_class(Type::Base(id))
+                    || staged
+                        .enum_types()
+                        .base
+                        .composites
+                        .values()
+                        .flatten()
+                        .any(|(_, ty)| *ty == Type::Base(id))
+                {
                     return Err(dependent());
                 }
                 if staged
