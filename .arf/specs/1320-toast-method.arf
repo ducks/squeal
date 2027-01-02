@@ -1,0 +1,15 @@
+what = "Derive the TOAST access method from its owning table."
+why = "Track storage changes without a separate TOAST dependency on the method."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1320-toast-method"
+status = "complete"
+branch = "feat/toast-method-1320"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/toasting.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Derive the TOAST access method from its owning table.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/toast_method.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/TOAST-METHOD.md"]

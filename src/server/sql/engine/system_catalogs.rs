@@ -410,14 +410,17 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 let opts = t.options.as_ref()?;
                 let oid = opts.toast_oid?;
                 let parent = catalog.relation_oids.get(name)?;
-                Some(row(
+                let mut values = row(
                     &format!("pg_toast_{parent}"),
                     oid,
                     99,
                     b't',
                     Some(&opts.toast),
                     None,
-                ))
+                );
+                // The toast relation follows the owner through heap rewrites.
+                values[9] = Value::Integer(opts.method.unwrap_or(2).into());
+                Some(values)
             }))
             .chain(catalog.tables.iter().filter_map(|(name, table)| {
                 let opts = table.options.as_ref()?;
