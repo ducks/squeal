@@ -22,6 +22,7 @@ mod databases;
 mod defaults;
 mod delete;
 mod dictionaries;
+mod distinct_count;
 mod distinct_on;
 mod drop_tables;
 mod explain;

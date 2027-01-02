@@ -1,0 +1,15 @@
+what = "Hash repeated integer projections once for counts over DISTINCT subqueries."
+why = "Repeated output columns must remain visible without duplicating the grouping key."
+how = "Share a plain integer hash plan between derived SELECT execution and verbose aggregate explanation."
+backup = "Fallback for expression projections, unsupported aggregates or ordering."
+[context]
+id = "768-distinct-count"
+status = "complete"
+branch = "feat/distinct-count-768"
+depends_on = ["765-distinct-index-workers"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_distinct.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare counts and verbose plans for repeated columns, null keys and empty sources."]
+validation = ["python3 tests/distinct_count.py","make lint"]
+evidence = ["docs/DISTINCT-COUNT.md"]

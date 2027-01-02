@@ -127,6 +127,9 @@ pub(super) fn plan(
     verbose: bool,
 ) -> Result<Output> {
     if verbose {
+        if let Some(count) = distinct_count::Plan::build(query, context.scans.hashagg) {
+            return Ok(count.explain());
+        }
         if !query.scalar_result() {
             let plan = table_plan::Plan::build(query, context.scans).ok_or_else(unsupported)?;
             return plan.verbose(query, context);
