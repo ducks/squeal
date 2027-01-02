@@ -226,7 +226,19 @@ impl Catalog {
                     let ExprKind::Binary(op, left, right) = &mut expr.kind else {
                         return None;
                     };
-                    if matches!(&right.kind,ExprKind::Call(name,_) if name=="\0collate_c") {
+                    if let ExprKind::Call(name, args) = &mut right.kind
+                        && name == "\0collate_c"
+                    {
+                        if let [arg] = args.as_mut_slice()
+                            && let ExprKind::Cast(inner, Type::Text, ..) = &arg.kind
+                            && let ExprKind::Column(None, col) = &inner.kind
+                            && table
+                                .columns
+                                .iter()
+                                .any(|c| c.name == *col && c.ty == Type::Text)
+                        {
+                            *arg = inner.as_ref().clone();
+                        }
                         return Some((
                             format!("{head} WHERE {}", render(&expr, false)?),
                             format!("{head} WHERE {}", render(&expr, true)?),
