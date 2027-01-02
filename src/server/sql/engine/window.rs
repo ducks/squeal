@@ -141,12 +141,12 @@ impl Plan {
     }
 
     pub(super) fn spatial_key<'a>(&self, projections: &'a [Bound]) -> Option<&'a Bound> {
-        if !self.rank || self.descending || self.nulls_first {
+        if self.lag || self.descending || self.nulls_first {
             return None;
         }
         if let Key::Output(i) = self.key {
             let key = &projections[i];
-            if matches!(&key.kind,Kind::Binary(op,l,_) if op=="<->"&&crate::sql::geometry::polygon::region(l.ty))
+            if matches!(&key.kind,Kind::Binary(op,l,_) if op=="<->" && (l.ty==crate::sql::geometry::spatial::POINT || self.rank && crate::sql::geometry::polygon::region(l.ty)))
             {
                 return Some(key);
             }
