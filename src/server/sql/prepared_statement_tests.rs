@@ -458,3 +458,35 @@ async fn prepared_transaction_exit_recovers_failed_explicit_block() {
     session.sync().await.unwrap();
     assert!(session.query("SELECT * FROM t").await.is_err());
 }
+
+#[tokio::test]
+async fn bound_snapshot_keeps_the_registered_text_search_configuration() {
+    let mut session = session();
+    session
+        .query("CREATE TEXT SEARCH CONFIGURATION lookup_cfg (COPY = english)")
+        .await
+        .unwrap();
+    session.query("BEGIN").await.unwrap();
+    let select = session
+        .prepare_statement(
+            "SELECT to_tsvector('lookup_cfg','the cats'), to_tsvector('english','the cats')",
+            &[],
+        )
+        .await
+        .unwrap();
+    let snapshot = session
+        .bind_snapshot(&select, 1024 * 1024)
+        .await
+        .unwrap()
+        .unwrap();
+    session
+        .query("DROP TEXT SEARCH CONFIGURATION lookup_cfg")
+        .await
+        .unwrap();
+    let result = session
+        .execute_bound(&select, &[], Some(&snapshot))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(result.rows[0][0], result.rows[0][1]);
+}
