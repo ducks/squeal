@@ -492,14 +492,22 @@ impl Session {
             let Select(query) = statement else {
                 return Err(unsupported());
             };
-            let [Source::Join(left, right, ..)] = query.sources.as_mut_slice() else {
-                return Err(unsupported());
-            };
-            let (Source::Table(a, _), Source::Table(b, _)) = (&mut **left, &mut **right) else {
-                return Err(unsupported());
+            let (a, b) = match (query.sources.as_mut_slice(), query.unions.as_mut_slice()) {
+                ([Source::Join(left, right, ..)], []) => match (&mut **left, &mut **right) {
+                    (Source::Table(a, _), Source::Table(b, _)) => (a, b),
+                    _ => return Err(unsupported()),
+                },
+                ([Source::Table(a, _)], [(_, arm)])
+                    if arm.memberships.is_empty() && arm.unions.is_empty() =>
+                {
+                    let [Source::Table(b, _)] = arm.sources.as_mut_slice() else {
+                        return Err(unsupported());
+                    };
+                    (a, b)
+                }
+                _ => return Err(unsupported()),
             };
             if !query.memberships.is_empty()
-                || !query.unions.is_empty()
                 || a.name == b.name
                 || self.is_temporary(a) == self.is_temporary(b)
                 || [&*a, &*b].iter().any(|n| {
@@ -524,15 +532,22 @@ impl Session {
         Ok(sources.local)
     }
 
-    fn shared_join_input<'a>(&self, statement: &'a Statement) -> Option<&'a RelationName> {
+    fn shared_read_input<'a>(&self, statement: &'a Statement) -> Option<&'a RelationName> {
         let Statement::Select(query) = statement else {
             return None;
         };
-        let [Source::Join(left, right, ..)] = query.sources.as_slice() else {
-            return None;
-        };
-        let (Source::Table(a, _), Source::Table(b, _)) = (&**left, &**right) else {
-            return None;
+        let (a, b) = match (query.sources.as_slice(), query.unions.as_slice()) {
+            ([Source::Join(left, right, ..)], []) => match (&**left, &**right) {
+                (Source::Table(a, _), Source::Table(b, _)) => (a, b),
+                _ => return None,
+            },
+            ([Source::Table(a, _)], [(_, arm)]) => {
+                let [Source::Table(b, _)] = arm.sources.as_slice() else {
+                    return None;
+                };
+                (a, b)
+            }
+            _ => return None,
         };
         [a, b]
             .into_iter()
@@ -596,7 +611,7 @@ impl Session {
             Statement::ReindexIndex(name) => Statement::HashMaintenance(name, None),
             other => other,
         };
-        let shared = self.shared_join_input(&statement);
+        let shared = self.shared_read_input(&statement);
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
         let encoding = self.client_encoding();

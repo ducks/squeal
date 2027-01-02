@@ -1,0 +1,15 @@
+what = "Read one permanent table alongside a temporary table in set operations."
+why = "Temporary COPY round trips need comparison against their original rows."
+how = "Extend read-only snapshot borrowing from two-table joins to simple two-arm set queries."
+backup = "Reject shadow collisions and nested cross-catalog references."
+[context]
+id = "1032-temporary-set-queries"
+status = "complete"
+branch = "feat/temporary-set-queries-1032"
+depends_on = ["1030-update-source-filter"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/executor/nodeSetOp.c"]
+acceptance = ["Compare both EXCEPT ALL directions, multiplicity, UNION and rollback.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/temporary_set_queries.py","make lint"]
+evidence = ["docs/TEMPORARY-SET-QUERIES.md"]
