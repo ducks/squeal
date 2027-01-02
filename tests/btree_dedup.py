@@ -19,6 +19,13 @@ def observe(port, restart=False):
             results.append((sql, rows(events), details))
 
         if not restart:
+            check("CREATE TABLE nullable_keys(k int,t text)")
+            check("INSERT INTO nullable_keys VALUES (NULL,''),(1,NULL)")
+            check("BEGIN")
+            check("INSERT INTO nullable_keys VALUES (NULL,'')")
+            check("CREATE UNIQUE INDEX failed_keys ON nullable_keys(k,t) NULLS NOT DISTINCT", "23505")
+            check("ROLLBACK")
+            check("CREATE UNIQUE INDEX nullable_idx ON nullable_keys(k,t) NULLS NOT DISTINCT")
             check("CREATE TABLE samples(a int,b int)")
             check("INSERT INTO samples VALUES (1,1),(2,1),(3,2),(4,2)")
             for option in ["deduplicate_items=maybe","deduplicate_items=on,deduplicate_items=off"]:
@@ -27,6 +34,8 @@ def observe(port, restart=False):
             check("CREATE INDEX separate ON samples(b) WITH (deduplicate_items=off)")
             check("CREATE UNIQUE INDEX single ON samples(a) WITH (deduplicate_items=off)")
             check("CREATE UNIQUE INDEX forced ON samples(a) WITH (deduplicate_items=on)")
+        check("INSERT INTO nullable_keys VALUES (1,NULL)", "23505")
+        check("INSERT INTO nullable_keys VALUES (NULL,'')", "23505")
         for name in ["single","forced","grouped","separate"]:
             check(f"SELECT pg_get_indexdef('{name}'::regclass),reloptions FROM pg_class WHERE relname='{name}'")
         check("SET enable_seqscan=off")

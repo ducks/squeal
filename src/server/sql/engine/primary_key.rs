@@ -607,7 +607,7 @@ impl Keys {
                     .iter()
                     .map(|v| {
                         v.wire_with_context(EvaluationContext::default())
-                            .unwrap_or_default()
+                            .unwrap_or_else(|| "null".into())
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
