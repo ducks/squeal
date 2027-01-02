@@ -2601,6 +2601,7 @@ pub(super) fn execute_from(
                             &local_columns,
                             &mut checks,
                             &mut copied_defaults,
+                            notices,
                         )?;
                         table_like::inherit_storage(catalog, &parents, &mut copied_storage)?;
                         (name, definitions, checks, None, parents, tablespace)
