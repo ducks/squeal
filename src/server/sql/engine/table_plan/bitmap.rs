@@ -1,4 +1,5 @@
 use super::*;
+mod joint;
 pub(super) mod tree;
 
 struct Alternatives {
@@ -67,6 +68,7 @@ impl Alternatives {
 }
 
 struct Leaf<'a> {
+    second: Option<(&'a Bound, [i64; 2])>,
     alternatives: Option<Alternatives>,
     index: Index<'a>,
     predicate: &'a Bound,
@@ -78,7 +80,7 @@ pub(super) struct Pair<'a> {
     predicate: &'a Bound,
     union: bool,
     recheck: Option<Box<Bound>>,
-    residual: Option<&'a Bound>,
+    residual: Vec<&'a Bound>,
 }
 
 // One logical page covers 64 adjacent row positions. Keep a page flag even
@@ -135,6 +137,7 @@ impl<'a> Leaf<'a> {
                 ((Scalar::Min, false), (Scalar::Null, false))
             };
             Some(Self {
+                second: None,
                 alternatives,
                 index,
                 predicate,
@@ -161,6 +164,22 @@ impl<'a> Leaf<'a> {
         let Access::Ordinary(entries) = self.index.access else {
             unreachable!()
         };
+        if let Some((_, values)) = self.second {
+            let [x, y] = values.map(Scalar::Integer);
+            let key = |&i: &usize| {
+                (
+                    scalar(&rows[i][entries.columns[0]]),
+                    scalar(&rows[i][entries.columns[1]]),
+                )
+            };
+            let start = entries.positions.partition_point(|pos| key(pos) < (x, y));
+            let end = entries.positions.partition_point(|pos| key(pos) <= (x, y));
+            for &pos in &entries.positions[start..end] {
+                context.check_timeout()?;
+                bitmap.mark(pos)
+            }
+            return Ok(bitmap);
+        }
         let entries = &entries.positions;
         let key = |&pos: &usize| (scalar(&rows[pos][self.index.column]), false);
         let ranges = self
@@ -198,7 +217,7 @@ impl<'a> Pair<'a> {
             predicate,
             union,
             recheck: None,
-            residual: None,
+            residual: Vec::new(),
         })
     }
 
@@ -243,6 +262,7 @@ impl<'a> Pair<'a> {
                     let recheck = combine("and", key.clone(), arm.clone());
                     return Some((
                         Leaf {
+                            second: None,
                             alternatives: None,
                             index,
                             predicate: key,
@@ -268,6 +288,7 @@ impl<'a> Pair<'a> {
                     };
                     return Some((
                         Leaf {
+                            second: None,
                             alternatives: None,
                             index,
                             predicate: key,
@@ -288,7 +309,7 @@ impl<'a> Pair<'a> {
             leaves: [left, right],
             predicate,
             union: true,
-            residual,
+            residual: residual.into_iter().collect(),
             recheck: Some(Box::new(combine("or", x, y))),
         })
     }
@@ -333,14 +354,14 @@ impl<'a> Pair<'a> {
                     break;
                 }
                 mask &= mask - 1;
-                if !lossy && self.residual.is_none() && count && rows.frozen() {
+                if !lossy && self.residual.is_empty() && count && rows.frozen() {
                     if !visit(&[])? {
                         return Ok(());
                     }
                     continue;
                 }
                 let row = &rows[pos];
-                if (lossy || self.residual.is_some())
+                if (lossy || !self.residual.is_empty())
                     && bind::evaluate(self.predicate, row, parameters, context)?
                         != Value::Bool(true)
                 {
@@ -370,12 +391,12 @@ impl<'a> Pair<'a> {
             &query.plans,
             Some(&query.relations.enums),
         )?;
-        if let Some(filter) = self.residual {
+        if !self.residual.is_empty() {
             explain::clauses(
                 lines,
                 depth,
                 "Filter",
-                &[filter],
+                &self.residual,
                 &query.plans,
                 Some(&query.relations.enums),
             )?;
@@ -407,11 +428,15 @@ impl<'a> Pair<'a> {
                 );
                 continue;
             }
+            let mut keys = vec![leaf.predicate];
+            if let Some((second, _)) = leaf.second {
+                keys.push(second)
+            }
             explain::clauses(
                 lines,
                 depth + 2,
                 "Index Cond",
-                &[leaf.predicate],
+                &keys,
                 &query.plans,
                 Some(&query.relations.enums),
             )?;
