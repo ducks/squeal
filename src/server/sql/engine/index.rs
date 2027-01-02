@@ -613,6 +613,15 @@ impl Definition {
         self.constraint != Some(table_key::Kind::Exclusion) && self.matches_key(&[column])
     }
 
+    pub(super) fn simple_partition_key(&self) -> bool {
+        self.matches_key(&self.columns)
+            && self.include.is_empty()
+            && !self.nulls_not_distinct
+            && self.c_collation.is_none()
+            && self.pattern_keys.is_none()
+            && self.constraint != Some(table_key::Kind::Exclusion)
+    }
+
     pub(super) fn matches_key(&self, key: &[usize]) -> bool {
         self.columns.len() == key.len()
             && self.columns.iter().all(|k| key.contains(k))

@@ -150,18 +150,7 @@ pub(super) fn add(
             .include = include;
     } else {
         if spec.using_index.is_none() {
-            let kind = IndexKind::Unique {
-                classes: vec![],
-                include: spec.include.len(),
-                c_collation: vec![],
-                lower_keys: vec![],
-                md5_keys: vec![],
-                numeric_keys: vec![],
-                date_keys: vec![],
-                coalesce_keys: vec![],
-                predicate: None,
-                nulls_not_distinct: false,
-            };
+            let kind = unique_index(spec.include.len());
             spec.columns.extend(spec.include);
             index::create(
                 &mut staged,
@@ -212,4 +201,19 @@ pub(super) fn include(table: &Table, columns: &[usize]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(" INCLUDE ({cols})")
+}
+
+pub(super) fn unique_index(include: usize) -> IndexKind {
+    IndexKind::Unique {
+        classes: vec![],
+        include,
+        c_collation: vec![],
+        lower_keys: vec![],
+        md5_keys: vec![],
+        numeric_keys: vec![],
+        date_keys: vec![],
+        coalesce_keys: vec![],
+        predicate: None,
+        nulls_not_distinct: false,
+    }
 }

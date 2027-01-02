@@ -53,13 +53,23 @@ impl Catalog {
             self.partition_path(name)?;
         }
         let table = &self.tables[parent];
+        if table
+            .unique_indexes
+            .iter()
+            .any(|key| !key.simple_partition_key())
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "only simple unique keys can be inherited",
+            ));
+        }
         let inherited = table
             .unique_indexes
             .iter()
-            .filter(|key| key.constraint == Some(table_key::Kind::Unique))
             .map(|key| {
                 (
                     key.name.clone(),
+                    key.constraint,
                     key.columns
                         .iter()
                         .map(|&slot| table.columns[slot].name.clone())
@@ -68,22 +78,52 @@ impl Catalog {
             })
             .collect::<Vec<_>>();
         let parent = parent.clone();
-        for (base, columns) in inherited {
+        for (base, constraint, columns) in inherited {
             let relation = RelationName::new(Some("public".into()), name.into());
-            table_key::add(
-                self,
-                relation,
-                crate::sql::parser::TableKey {
+            let child = &self.tables[name];
+            let existing = child.unique_indexes.iter().find(|key| {
+                key.simple_partition_key()
+                    && key.constraint == constraint
+                    && !self.partitions.indexes.contains_key(&key.name)
+                    && !child
+                        .constraint_oids
+                        .get(&key.name)
+                        .is_some_and(|c| c.deferrable)
+                    && key
+                        .columns
+                        .iter()
+                        .map(|&slot| &child.columns[slot].name)
+                        .eq(columns.iter())
+            });
+            if let Some(key) = existing {
+                self.partitions.indexes.insert(key.name.clone(), base);
+                continue;
+            }
+            if constraint.is_some() {
+                table_key::add(
+                    self,
+                    relation,
+                    crate::sql::parser::TableKey {
+                        columns,
+                        name: None,
+                        primary: false,
+                        deferrable: false,
+                        exclusion: false,
+                        using_index: None,
+                        include: Vec::new(),
+                    },
+                    context,
+                )?;
+            } else {
+                index::create(
+                    self,
+                    None,
+                    relation,
                     columns,
-                    name: None,
-                    primary: false,
-                    deferrable: false,
-                    exclusion: false,
-                    using_index: None,
-                    include: Vec::new(),
-                },
-                context,
-            )?;
+                    table_key::unique_index(0),
+                    context,
+                )?;
+            }
             let index = self.tables[name]
                 .unique_indexes
                 .last()
@@ -839,13 +879,14 @@ impl Catalog {
             || !leaf.parents.is_empty()
             || self.has_children(&child.name) && !self.partitioned(&child.name)
             || self.partitions.roots.contains_key(&child.name)
-            || root.index_names().next().is_some()
+            || root.index_names().count() != root.unique_indexes.len()
+            || !root.unique_indexes.is_empty() && self.partitioned(&child.name)
             || !root.checks.is_empty()
             || self.relation_oids[&child.name] <= self.relation_oids[&parent.name]
         {
             return Err(SqlError::new(
                 "0A000",
-                "expected a newer standalone table or partition tree and an unindexed parent",
+                "expected a newer standalone table or partition tree and a compatible parent",
             ));
         }
         if leaf.columns.len() != root.columns.len() {
@@ -896,6 +937,7 @@ impl Catalog {
                 }
             }
         }
+        staged.inherit_partition_key(&child.name, context)?;
         staged.class_catalog.take();
         staged.column_catalogs = Default::default();
         staged.validate()?;
