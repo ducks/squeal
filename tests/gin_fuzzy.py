@@ -31,6 +31,14 @@ def observe(port):
         assert count("{3,12}") == 1
         sample = count("{3}")
         assert 1 < sample < 4500, sample
+        grouped = "SELECT count(a) FROM f WHERE a @> '{3}'"
+        estimate = int(check(grouped)[0][0])
+        assert 1 < estimate < 4500, estimate
+        check("SET enable_bitmapscan=off")
+        check("SET enable_seqscan=on")
+        assert check(grouped) == [["9000"]]
+        check("SET enable_bitmapscan=on")
+        check("SET enable_seqscan=off")
         check("BEGIN")
         check("SET LOCAL gin_fuzzy_search_limit=0")
         assert count("{3}") == 9000
@@ -38,6 +46,14 @@ def observe(port):
         assert check("SHOW gin_fuzzy_search_limit") == [["500"]]
         check("RESET gin_fuzzy_search_limit")
         assert count("{3}") == 9000
+        check("CREATE TABLE tags(a int[], b int[])")
+        check("CREATE INDEX tag_index ON tags USING gin(a,b)")
+        check("INSERT INTO tags VALUES ('{1}','{2}'),('{1,2}','{}'),('{3}',NULL)")
+        strings = "SELECT string_agg((a,b)::text, ' ') FROM tags WHERE a @> '{1}' AND b @> '{}'"
+        bitmap = check(strings)
+        check("SET enable_bitmapscan=off")
+        check("SET enable_seqscan=on")
+        assert bitmap == check(strings) and bitmap[0][0] is not None
         print("Exact count 9000, sampled", sample)
 
 

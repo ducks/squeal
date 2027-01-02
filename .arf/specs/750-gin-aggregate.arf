@@ -1,0 +1,15 @@
+what = "Feed array GIN bitmap rows into grouped and string aggregates."
+why = "Enabling bitmap scans for a SELECT aggregate must affect its physical source, including approximate scans."
+how = "Obtain row candidates for conjunctions of indexed array predicates and recheck using the grouping evaluator."
+backup = "Keep the ordinary input path for unsupported predicates or disabled bitmap access."
+[context]
+id = "750-gin-aggregate"
+status = "complete"
+branch = "feat/gin-aggregate-750"
+depends_on = ["746-gin-fuzzy"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql"]
+acceptance = ["Observe aggregate approximation only for bitmap access.","Compare full result string aggregation with sequential scans.","Rerun unchanged gin."]
+validation = ["python3 tests/gin_fuzzy.py","make lint"]
+evidence = ["docs/GIN-AGGREGATE.md"]
