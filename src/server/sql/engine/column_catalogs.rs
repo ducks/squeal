@@ -21,6 +21,7 @@ pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<crate::sql::regclass::StorageMap>,
     available: OnceLock<Box<[Table; 2]>>,
     spaces: CachedTable,
+    methods: CachedTable,
     conversions: CachedTable,
     links: OnceLock<Box<[CachedTable; catalog_links::DYNAMIC.len()]>>,
     initial: CachedTable,
@@ -79,6 +80,9 @@ impl ColumnCatalogs {
             return Some(entry.as_deref().map_err(|e| (**e).clone()));
         }
         let entry = match name {
+            "pg_am" if !catalog.methods.is_empty() || self.methods.0.get().is_some() => self
+                .methods
+                .get_or_init(|| Ok(Box::new(catalog.method_catalog()))),
             "pg_conversion" if !catalog.namespaces.conversions.is_empty() => self
                 .conversions
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.conversion_table()))),
@@ -296,6 +300,7 @@ impl ColumnCatalogs {
             return;
         }
         let slot = match name {
+            "pg_am" => &mut self.methods,
             "pg_stat_progress_copy" => &mut self.copy_progress,
             "pg_tablespace" => &mut self.spaces,
             "pg_roles" => &mut self.roles,

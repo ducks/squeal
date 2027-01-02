@@ -290,6 +290,15 @@ impl Catalog {
         candidate.bootstrap_user(user);
         let tag = match cmd {
             Conversion(command) => candidate.conversion_command(*command, context)?,
+            CreateMethod(name, table, handler) => candidate.create_method(name, table, handler)?,
+            DropCatalog(
+                crate::sql::parser::administration::CatalogObject::AccessMethod,
+                name,
+                _,
+            ) if candidate.methods.contains_key(&name.name) => {
+                candidate.methods.remove(&name.name);
+                "DROP ACCESS METHOD"
+            }
             Foreign(command) => candidate.foreign_command(*command, context, notices)?,
             DefaultInsert(name, grant) => {
                 let roles = &mut candidate.namespaces.acls.roles;

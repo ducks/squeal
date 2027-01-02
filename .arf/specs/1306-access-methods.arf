@@ -1,0 +1,15 @@
+what = "Register and inspect built-in access method aliases."
+why = "Handler aliases need persistent identities and strict type checks."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1306-access-methods"
+status = "complete"
+branch = "feat/access-methods-1306"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/amcmds.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Register and inspect built-in access method aliases.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/access_methods.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ACCESS-METHODS.md"]
