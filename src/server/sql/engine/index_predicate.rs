@@ -71,7 +71,13 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize, context: BindingCont
         ExprKind::Column(..)
             if matches!(
                 bind::bind(expr, columns)?.ty,
-                Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Varchar(_)
+                Type::Bool
+                    | Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Name
+                    | Type::Text
+                    | Type::Varchar(_)
             ) =>
         {
             Ok(())
