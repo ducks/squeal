@@ -1,0 +1,15 @@
+what = "Use BRIN minmax indexes across order-preserving widening casts."
+why = "Mixed integer, floating and bit comparisons can expose implicit casts on either operand."
+how = "Recognize safe promotions and compare original bounds in the widened value domain."
+backup = "Use a heap scan for unsafe conversions and recheck candidate pages."
+[context]
+id = "714-brin-widening"
+status = "complete"
+branch = "feat/brin-widening-714"
+depends_on = ["711-brin-minmax"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin_minmax.c","src/include/catalog/pg_amop.dat","src/test/regress/sql/brin.sql"]
+acceptance = ["Check mixed integer and float plans and TIDs against PostgreSQL.","Check wider constants, precision, NULLs and restart."]
+validation = ["python3 tests/brin_widening.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-WIDENING.md"]

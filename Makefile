@@ -85,6 +85,7 @@ test-brin:
 	python3 tests/with_insert.py
 	python3 tests/brin_minmax.py
 	python3 tests/brin_inclusion.py
+	python3 tests/brin_widening.py
 	python3 tests/brin_filters.py
 	python3 tests/brin_inputs.py
 	python3 tests/check_names.py
