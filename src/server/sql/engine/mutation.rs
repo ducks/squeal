@@ -655,7 +655,7 @@ impl Mutation {
             for value in row {
                 retained = write::budget(retained, value.bytes())?;
             }
-            let append = self.from.is_some() && replacement.is_some();
+            let append = (self.from.is_some() || only.is_some()) && replacement.is_some();
             let tid = if let Some(new) = &replacement {
                 let tid = layout.replacement(
                     locations[position],
@@ -681,7 +681,7 @@ impl Mutation {
                 rows.push(stored);
             }
         }
-        // Unchanged heap tuples precede replacement tuples in UPDATE FROM scans.
+        // UPDATE FROM and ON CONFLICT scans encounter replacement tuples last.
         rows.append(&mut updated);
         drop(keys);
         let deleting = self.assignments.is_none();
