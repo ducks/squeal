@@ -89,7 +89,9 @@ impl<'a> Scan<'a> {
             }
             let mut targets = Vec::new();
             gather(arms, *idx.columns.get(1)?, &mut targets)?;
-            (targets.len() > 1).then_some(Self {
+            (!targets.is_empty()
+                && (targets.len() > 1 || idx.include.is_none() && query.memberships.is_empty()))
+            .then_some(Self {
                 idx,
                 prefix: prefix.1,
                 targets,
@@ -159,10 +161,17 @@ impl<'a> Scan<'a> {
                 _ => unreachable!("validated array argument"),
             })
             .collect::<Vec<_>>();
-        let array = if plans == 0 {
+        let array = if values.len() == 1 {
+            values[0].clone()
+        } else if plans == 0 {
             format!("'{{{}}}'::integer[]", values.join(","))
         } else {
             format!("ARRAY[{}]", values.join(", "))
+        };
+        let probe = if values.len() == 1 {
+            array
+        } else {
+            format!("ANY ({array})")
         };
         explain::node(
             lines,
@@ -173,7 +182,7 @@ impl<'a> Scan<'a> {
             lines,
             depth,
             "Index Cond",
-            &format!("(({a} = {}) AND ({b} = ANY ({array})))", self.prefix),
+            &format!("(({a} = {}) AND ({b} = {probe}))", self.prefix),
         );
         for n in 1..=plans {
             lines.push(format!("{}InitPlan {n}", " ".repeat(depth * 6 + 2)));

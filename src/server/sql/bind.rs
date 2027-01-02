@@ -2464,6 +2464,15 @@ fn bind_scalar(
                 .iter()
                 .map(|arg| Ok((child(arg)?, arg.position, variable_position(arg).is_some())))
                 .collect::<Result<Vec<_>>>()?;
+            if matches!(left_bound.kind, Kind::Row(_)) {
+                return super::record::membership(
+                    left_bound,
+                    args,
+                    *negate,
+                    expr.position,
+                    context,
+                );
+            }
             return super::in_list::bind(
                 left_bound,
                 left.position,

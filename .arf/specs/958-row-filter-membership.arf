@@ -1,0 +1,15 @@
+what = "Bind IN lists of row constructors and eliminate impossible null filter alternatives."
+why = "Tuple membership uses field equality and SQL three-valued logic."
+how = "Build bounded conjunctions for row equality and omit constant null alternatives only while selecting index candidates."
+backup = "Leave scalar IN unchanged and reject volatile or oversized row expansions."
+[context]
+id = "958-row-filter-membership"
+status = "complete"
+branch = "feat/row-filter-membership-958"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Bind IN lists of row constructors and eliminate impossible null filter alternatives.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/row_filter_membership.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ROW-FILTER-MEMBERSHIP.md"]

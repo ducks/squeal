@@ -78,7 +78,25 @@ pub(super) struct Plan<'a> {
 }
 
 pub(super) fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
+    fn null_branch(expr: &Bound) -> bool {
+        match &expr.kind {
+            Kind::Binary(op, a, b) if op == "and" => null_branch(a) && null_branch(b),
+            Kind::Binary(op, a, b) if op == "=" && matches!(a.kind, Kind::Column(_)) => {
+                matches!(b.kind, Kind::Literal(Value::Null))
+                    || matches!(&b.kind,Kind::Cast(inner,_) if matches!(inner.kind,Kind::Literal(Value::Null)))
+            }
+            _ => false,
+        }
+    }
     if let Kind::Binary(op, a, b) = &expr.kind {
+        // WHERE rejects both false and unknown. Preserve three-valued
+        // logic in projections by simplifying only the filter clauses.
+        if op == "or" && null_branch(a) {
+            return clauses(b, terms);
+        }
+        if op == "or" && null_branch(b) {
+            return clauses(a, terms);
+        }
         if op == "and" {
             clauses(a, terms);
             clauses(b, terms);

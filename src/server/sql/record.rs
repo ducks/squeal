@@ -339,6 +339,63 @@ impl PartialEq for Record {
 }
 impl Eq for Record {}
 
+pub(super) fn membership(
+    left: Bound,
+    values: Vec<(Bound, usize, bool)>,
+    negate: bool,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    fn combine(op: &str, mut terms: Vec<Bound>) -> Bound {
+        if terms.len() == 1 {
+            return terms.pop().unwrap();
+        }
+        let right = terms.split_off(terms.len() / 2);
+        Bound {
+            kind: Kind::Binary(
+                op.into(),
+                Box::new(combine(op, terms)),
+                Box::new(combine(op, right)),
+            ),
+            ty: Type::Bool,
+            label: "?column?".into(),
+        }
+    }
+    let Kind::Row(fields) = &left.kind else {
+        unreachable!()
+    };
+    if fields.is_empty()
+        || values.is_empty()
+        || fields.len().saturating_mul(values.len()) > 256
+        || !fields.iter().all(|f| {
+            matches!(
+                f.kind,
+                Kind::Column(_) | Kind::Literal(Value::Integer(_) | Value::Null)
+            )
+        })
+    {
+        return Err(SqlError::new("0A000", "unsupported row membership probe").at(position));
+    }
+    let mut alternatives = Vec::with_capacity(values.len());
+    for (value, _, _) in values {
+        let comparison = bind_comparison("=", left.clone(), value, position, context)?;
+        let Kind::RowCompare(_, pairs) = comparison.kind else {
+            unreachable!()
+        };
+        alternatives.push(combine("and", pairs));
+    }
+    let result = combine("or", alternatives);
+    if negate {
+        Ok(Bound {
+            kind: Kind::Not(Box::new(result)),
+            ty: Type::Bool,
+            label: "?column?".into(),
+        })
+    } else {
+        Ok(result)
+    }
+}
+
 pub(super) fn bind_comparison(
     op: &str,
     left: Bound,
