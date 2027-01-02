@@ -873,6 +873,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/text_statistics.py
 	python3 tests/expression_statistics.py
 	python3 tests/cross_unnest.py
+	python3 tests/ordered_names.py
 	python3 tests/statistics_comments.py
 	python3 tests/check_length.py
 	python3 tests/like_btree.py
