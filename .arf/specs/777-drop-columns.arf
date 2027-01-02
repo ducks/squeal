@@ -1,0 +1,15 @@
+what = "Drop multiple ordinary columns atomically while preserving surviving primary key slots."
+why = "The PostgreSQL conflict tests reference target columns across dropped attributes."
+how = "Collect consecutive DROP COLUMN actions and remap surviving key positions during staged rewrites."
+backup = "Reject dropping primary keys or their included columns, and cancel all changes on failure."
+[context]
+id = "777-drop-columns"
+status = "complete"
+branch = "feat/drop-columns-777"
+depends_on = ["776-update-transition"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare multi-drop updates and returns, rollback, primary key uniqueness and restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/drop_columns.py","make lint"]
+evidence = ["docs/DROP-COLUMNS.md"]

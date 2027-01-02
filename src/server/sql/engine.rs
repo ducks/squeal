@@ -2101,25 +2101,32 @@ pub(super) fn execute_from(
             action,
             context.search_path,
         ),
-        Statement::ChangeColumn(name, column, ty, only, Some(addition)) => {
+        Statement::ChangeColumn(name, columns, ty, only, addition) => {
             let mut staged = catalog.clone();
-            let output =
-                change_column::execute(&mut staged, name.clone(), column, ty, only, context)?;
-            let (new_column, new_type) = *addition;
-            staged.add_column(
-                &name.name,
-                &new_column,
-                new_type,
-                only,
-                context.role_oid.unwrap_or(10),
-                notices,
-            )?;
-            staged.validate()?;
+            for column in columns {
+                change_column::execute(
+                    &mut staged,
+                    name.clone(),
+                    column,
+                    ty.clone(),
+                    only,
+                    context,
+                )?;
+            }
+            if let Some(addition) = addition {
+                let (new_column, new_type) = *addition;
+                staged.add_column(
+                    &name.name,
+                    &new_column,
+                    new_type,
+                    only,
+                    context.role_oid.unwrap_or(10),
+                    notices,
+                )?;
+                staged.validate()?;
+            }
             *catalog = staged;
-            Ok(output)
-        }
-        Statement::ChangeColumn(name, column, ty, only, None) => {
-            change_column::execute(catalog, name, column, ty, only, context)
+            Ok(Output::command("ALTER TABLE"))
         }
         Statement::DropConstraint(name, constraint) => {
             if catalog
