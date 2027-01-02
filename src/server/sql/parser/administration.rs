@@ -859,7 +859,7 @@ pub enum RoleCommand {
     Reassign(String, String),
     SchemaOwner(String, String, bool),
     ViewOwner(RelationName, String),
-    AddColumn(RelationName, String, Type, bool, bool),
+    AddColumn(RelationName, Vec<(String, Type, bool)>, bool),
     RenameColumn(RelationName, String, String, bool),
     RenameTable(RelationName, String),
     RevokeAll(RelationName),

@@ -631,33 +631,38 @@ impl Catalog {
         // Recompute once all incoming edges are complete. Appending after
         // local columns can move an inherited field out of the prefix.
         for name in children {
-            let child = &self.tables[&name];
-            let mut seen = BTreeSet::new();
-            let mut slots = Vec::new();
-            for parent in &child.parents {
-                for c in &self.tables[parent].columns {
-                    if seen.insert(&c.name) {
-                        let slot = child
-                            .columns
-                            .iter()
-                            .position(|other| other.name == c.name)
-                            .ok_or_else(|| limit("missing inherited column"))?;
-                        slots.push(
-                            u8::try_from(slot)
-                                .map_err(|_| limit("invalid inherited column position"))?,
-                        );
-                    }
+            self.refresh_inherited_slots(&name)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn refresh_inherited_slots(&mut self, name: &str) -> Result<()> {
+        let child = &self.tables[name];
+        let mut seen = BTreeSet::new();
+        let mut slots = Vec::new();
+        for parent in &child.parents {
+            for c in &self.tables[parent].columns {
+                if seen.insert(&c.name) {
+                    let slot = child
+                        .columns
+                        .iter()
+                        .position(|other| other.name == c.name)
+                        .ok_or_else(|| limit("missing inherited column"))?;
+                    slots.push(
+                        u8::try_from(slot)
+                            .map_err(|_| limit("invalid inherited column position"))?,
+                    );
                 }
             }
-            if slots
-                .iter()
-                .enumerate()
-                .all(|(i, &slot)| i == usize::from(slot))
-            {
-                slots.clear();
-            }
-            self.tables.get_mut(&name).unwrap().inherited_slots = slots;
         }
+        if slots
+            .iter()
+            .enumerate()
+            .all(|(i, &slot)| i == usize::from(slot))
+        {
+            slots.clear();
+        }
+        self.tables.get_mut(name).unwrap().inherited_slots = slots;
         Ok(())
     }
 }

@@ -683,7 +683,12 @@ pub enum Statement {
     DatabaseAcl(Box<(Expr, Expr)>),
     ColumnStorage(RelationName, String, StorageStrategy),
     StorageOptions(RelationName, Vec<(String, String)>, bool),
-    ChangeColumn(RelationName, String, Option<(Type, Option<Box<Expr>>)>),
+    ChangeColumn(
+        RelationName,
+        String,
+        Option<(Type, Option<Box<Expr>>)>,
+        bool,
+    ),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CastDdl(Box<super::base::Ddl>),
@@ -6215,7 +6220,7 @@ impl Parser<'_> {
                 if self.eat("column") || !self.is("constraint") {
                     let column = self.identifier()?;
                     self.eat("restrict");
-                    return Ok(Statement::ChangeColumn(name, column, None));
+                    return Ok(Statement::ChangeColumn(name, column, None, only));
                 }
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
@@ -6236,13 +6241,22 @@ impl Parser<'_> {
                     .iter()
                     .any(|word| self.is(word))
                 {
-                    let column = self.identifier()?;
-                    let ty = self.datatype()?;
-                    let required = self.eat("not");
-                    if required {
-                        self.expect("null")?;
+                    let mut additions = Vec::new();
+                    loop {
+                        let column = self.identifier()?;
+                        let ty = self.datatype()?;
+                        let required = self.eat("not");
+                        if required {
+                            self.expect("null")?;
+                        }
+                        additions.push((column, ty, required));
+                        if !self.eat(",") {
+                            break;
+                        }
+                        self.expect("add")?;
+                        self.eat("column");
                     }
-                    return Ok(RoleCommand::AddColumn(name, column, ty, only, required).statement());
+                    return Ok(RoleCommand::AddColumn(name, additions, only).statement());
                 }
                 let constraint = if self.eat("constraint") {
                     Some(self.identifier()?)
@@ -6297,7 +6311,12 @@ impl Parser<'_> {
                 } else {
                     None
                 };
-                return Ok(Statement::ChangeColumn(name, column, Some((ty, using))));
+                return Ok(Statement::ChangeColumn(
+                    name,
+                    column,
+                    Some((ty, using)),
+                    only,
+                ));
             }
             let set = self.eat("set");
             if !set {
