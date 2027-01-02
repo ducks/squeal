@@ -1,0 +1,15 @@
+what = "Describe index access methods, indexes and individual index keys."
+why = "Catalog consumers need to distinguish false properties from unknown or inapplicable ones."
+how = "Use the index metadata snapshot for the access method, key count, ordering and supported operator class properties."
+backup = "Return SQL NULL for missing objects, unknown properties or properties outside a function's scope."
+[context]
+id = "721-index-properties"
+status = "complete"
+branch = "feat/index-properties-721"
+depends_on = ["011b127-index-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/amutils.sql","src/backend/utils/adt/amutils.c"]
+acceptance = ["Compare pg_indexam_has_property, pg_index_has_property and pg_index_column_has_property to PostgreSQL.","Exercise ordering, INCLUDE payloads, null inputs, missing OIDs and rollback."]
+validation = ["python3 tests/index_properties.py","make lint"]
+evidence = ["docs/INDEX-PROPERTIES.md"]

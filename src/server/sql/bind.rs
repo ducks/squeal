@@ -3641,6 +3641,19 @@ fn bind_scalar(
                     kind: Kind::ColumnFunction(Function::StatisticsColumns, vec![id]),
                 });
             }
+            if let Some(
+                f @ (Function::IndexAmProperty
+                | Function::IndexProperty
+                | Function::IndexColumnProperty),
+            ) = named(name)
+            {
+                return super::index_properties::bind(
+                    f,
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    expr.position,
+                );
+            }
             if named(name) == Some(Function::PgGetExpr) {
                 if let [a, b, pretty] = args.as_slice() {
                     return super::column_functions::bind(
@@ -5549,6 +5562,18 @@ fn evaluate_scalar(
                 Value::Null | Value::Integer(_) => Value::Null,
                 _ => return Err(SqlError::new("XX000", "expected a statistics object OID")),
             }
+        }
+        Kind::ColumnFunction(
+            function @ (super::functions::Function::IndexAmProperty
+            | super::functions::Function::IndexProperty
+            | super::functions::Function::IndexColumnProperty),
+            args,
+        ) => {
+            let values = args
+                .iter()
+                .map(|a| evaluate(a, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::index_properties::evaluate(*function, &values, context)?
         }
         Kind::ColumnFunction(function, args) => {
             let eval = |arg| evaluate(arg, row, parameters, context);

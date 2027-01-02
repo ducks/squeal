@@ -822,6 +822,7 @@ test-index-catalog:
 	python3 tests/vector_comparisons.py
 	python3 tests/array_position.py
 	python3 tests/index_catalog.py
+	python3 tests/index_properties.py
 	python3 tests/index_discovery.py
 
 .PHONY: test-tag-counts

@@ -48,6 +48,7 @@ mod hstore_cast;
 mod hstore_functions;
 mod identifiers;
 mod in_list;
+mod index_properties;
 pub(crate) mod inet;
 mod inference;
 #[cfg(test)]

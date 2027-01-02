@@ -143,8 +143,7 @@ impl Catalog {
         Ok(())
     }
 
-    // Keep session data out of the committed catalog. Only pg_class rows
-    // and the regclass name map are required for metadata queries.
+    // Keep session-local metadata separate from the committed catalog.
     pub(in crate::sql) fn with_temporary_classes(&self, local: &Catalog) -> Self {
         let mut view = self.clone();
         if local.tables.values().any(|t| {
@@ -163,6 +162,7 @@ impl Catalog {
         class.rows = rows.into();
         view.class_catalog = std::sync::OnceLock::from(Box::new(class));
         view.temporary = local.temporary.clone();
+        view.column_catalogs.temporary_indexes = Some(local.index_definitions());
         let mut sizes = self.sizes();
         std::sync::Arc::make_mut(&mut sizes).extend(local.sizes().iter().map(|(&id, &n)| (id, n)));
         view.column_catalogs.snapshot_sizes = Some(sizes);

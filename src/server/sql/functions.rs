@@ -4,6 +4,9 @@ pub enum Function {
     FormatType = 1081,
     ShobjDescription = 1993,
     ObjDescription = 1215,
+    IndexAmProperty = 636,
+    IndexProperty = 637,
+    IndexColumnProperty = 638,
     PgGetIndexdef = 1643,
     PgGetRuledef = 2504,
     PgGetConstraintdef = 1387,
@@ -260,6 +263,12 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("format_type", Function::FormatType),
     ("shobj_description", Function::ShobjDescription),
     ("obj_description", Function::ObjDescription),
+    ("pg_indexam_has_property", Function::IndexAmProperty),
+    ("pg_index_has_property", Function::IndexProperty),
+    (
+        "pg_index_column_has_property",
+        Function::IndexColumnProperty,
+    ),
     ("pg_get_indexdef", Function::PgGetIndexdef),
     ("pg_get_ruledef", Function::PgGetRuledef),
     ("pg_get_constraintdef", Function::PgGetConstraintdef),
@@ -937,11 +946,14 @@ mod tests {
                 | Function::ShobjDescription
                 | Function::ObjDescription
                 | Function::ColDescription
+                | Function::IndexAmProperty
+                | Function::IndexProperty
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::BitCount => format!("SELECT {name}(NULL::bytea)"),
                 Function::GetBit | Function::GetByte => format!("SELECT {name}(NULL::bytea,NULL)"),
+                Function::IndexColumnProperty => format!("SELECT {name}(NULL::regclass,NULL,NULL)"),
                 Function::SetBit | Function::SetByte => {
                     format!("SELECT {name}(NULL::bytea,NULL,NULL)")
                 }

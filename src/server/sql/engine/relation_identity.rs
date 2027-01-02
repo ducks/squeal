@@ -146,6 +146,7 @@ impl Catalog {
             sizes: self.sizes(),
             publishable: self.publishable(),
             indexes: self.index_definitions(),
+            temporary_indexes: self.column_catalogs.temporary_indexes.clone(),
             temporary: self
                 .temporary
                 .as_ref()

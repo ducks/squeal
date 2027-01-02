@@ -59,6 +59,7 @@ pub(super) struct ColumnCatalogs {
     copy_progress: CachedTable,
     wal: Option<Box<Table>>,
     slru: Option<Box<Table>>,
+    pub(super) temporary_indexes: Option<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: CachedTable,
 }
