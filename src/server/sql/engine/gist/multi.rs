@@ -10,18 +10,20 @@ impl Definition {
             return Ok(());
         }
         let mut ids = BTreeSet::new();
+        let inet_range = matches!(self.additional.as_slice(),[r] if table.columns.get(self.column).is_some_and(|c|c.ty==Type::Inet) && table.columns.get(*r).is_some_and(|c|c.ty==range::NUMERIC));
         if self.partitioned
             || self.exclusion
             || !self.include.is_empty()
             || self.additional.len() >= 32
-            || !std::iter::once(&self.column)
-                .chain(&self.additional)
-                .all(|&i| {
-                    ids.insert(i)
-                        && table.columns.get(i).is_some_and(|c| {
-                            matches!(c.ty, POINT | Type::Scalar(BoxType | Circle | Polygon))
-                        })
-                })
+            || !inet_range
+                && !std::iter::once(&self.column)
+                    .chain(&self.additional)
+                    .all(|&i| {
+                        ids.insert(i)
+                            && table.columns.get(i).is_some_and(|c| {
+                                matches!(c.ty, POINT | Type::Scalar(BoxType | Circle | Polygon))
+                            })
+                    })
         {
             return Err(SqlError::new(
                 "0A000",

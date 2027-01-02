@@ -2,6 +2,64 @@ use super::*;
 use crate::sql::int4range::{self, Int4MultiRange, Int4Range, multirange::Op as Multi};
 use crate::sql::ranges::calls::Op;
 
+pub(in crate::sql::engine) const NUMERIC: Type = Type::Range(crate::sql::ranges::Kind::Numeric);
+
+pub(super) struct Numeric {
+    entries: Vec<(Value, usize)>,
+    pages: Vec<Value>,
+    pub(super) bytes: usize,
+}
+impl Numeric {
+    pub(super) fn build(table: &Table, column: usize) -> Result<Self> {
+        let mut entries: Vec<_> = table
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row[column] != Value::Null)
+            .map(|(i, row)| (row[column].clone(), i))
+            .collect();
+        entries.sort_unstable();
+        let pages = entries
+            .chunks(FANOUT)
+            .map(|page| {
+                page[1..]
+                    .iter()
+                    .try_fold(page[0].0.clone(), |envelope, (r, _)| {
+                        Op::Merge.evaluate(&[envelope, r.clone()], NUMERIC)
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let bytes = entries
+            .iter()
+            .map(|(r, _)| r.bytes() + std::mem::size_of::<(Value, usize)>())
+            .chain(
+                pages
+                    .iter()
+                    .map(|p| p.bytes() + std::mem::size_of::<Value>()),
+            )
+            .sum();
+        Ok(Self {
+            entries,
+            pages,
+            bytes,
+        })
+    }
+}
+
+pub(in crate::sql::engine) fn covers(p: &Bound, column: usize) -> bool {
+    match &p.kind {
+        Kind::Column(i) => *i == column,
+        Kind::Literal(_) => true,
+        Kind::Cast(a, _) => covers(a, column),
+        Kind::Binary(_, a, b) => covers(a, column) && covers(b, column),
+        Kind::RangeCall(Op::Lower | Op::Upper, args)
+        | Kind::Identifier(crate::sql::functions::Function::Repeat, args, _) => {
+            args.iter().all(|a| covers(a, column))
+        }
+        _ => false,
+    }
+}
+
 const INF: f64 = f64::INFINITY;
 const NEG: f64 = f64::NEG_INFINITY;
 
@@ -90,7 +148,8 @@ pub(in crate::sql::engine) fn condition(term: &Bound) -> Option<(&'static str, &
         _ => return None,
     };
     let [a, b] = args.as_slice() else { return None };
-    matches!(a.ty, Type::Int4Range | Type::Int4MultiRange).then_some((symbol, a, b))
+    (matches!(a.ty, Type::Int4Range | Type::Int4MultiRange) || a.ty == NUMERIC && symbol == "&&")
+        .then_some((symbol, a, b))
 }
 
 // DDL and scans recognize the same typed tree, including the column identity.
@@ -140,7 +199,7 @@ pub(in crate::sql::engine) fn key(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Literal(_) | Kind::Parameter(_) => true,
         Kind::Cast(a, _) => key(a),
-        Kind::RangeCall(Op::Construct(Type::Int4Range), args)
+        Kind::RangeCall(Op::Construct(Type::Int4Range | NUMERIC), args)
         | Kind::MultiRange(Multi::Construct, args) => args.iter().all(key),
         _ => false,
     }
@@ -158,6 +217,7 @@ impl<'a> Scan<'a> {
         table: &'a Table,
         term: &'a Bound,
         index_only: bool,
+        query: &PreparedSelect<'_>,
     ) -> Option<Self> {
         let (op, a, b) = condition(term)?;
         let (column, offset) = match a.kind {
@@ -173,6 +233,7 @@ impl<'a> Scan<'a> {
         let index = table
             .gist_indexes
             .iter()
+            .flat_map(Definition::keys)
             .find(|i| i.column == column && i.range_offset == offset)?;
         Some(Self {
             index,
@@ -180,8 +241,10 @@ impl<'a> Scan<'a> {
             key: b,
             covering: offset.is_none()
                 && index_only
-                && index.partitioned
-                && table.columns.len() == 1,
+                && (index.partitioned && table.columns.len() == 1
+                    || a.ty == NUMERIC
+                        && query.order.is_empty()
+                        && query.projections.iter().all(|p| covers(p, column))),
         })
     }
 
@@ -198,6 +261,34 @@ impl<'a> Scan<'a> {
         emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
         let value = bind::evaluate(self.key, &[], params, context)?;
+        if let Some(index) = self.index.numeric.get() {
+            for (envelope, entries) in index.pages.iter().zip(index.entries.chunks(FANOUT)) {
+                context.check_timeout()?;
+                if Op::Overlap.evaluate(&[envelope.clone(), value.clone()], Type::Bool)?
+                    != Value::Bool(true)
+                {
+                    continue;
+                }
+                for (range, pos) in entries {
+                    context.check_timeout()?;
+                    if Op::Overlap.evaluate(&[range.clone(), value.clone()], Type::Bool)?
+                        != Value::Bool(true)
+                    {
+                        continue;
+                    }
+                    if self.covering {
+                        let mut row = vec![Value::Null; table.columns.len()];
+                        row[self.index.column] = range.clone();
+                        if !emit(&row)? {
+                            return Ok(());
+                        }
+                    } else if !emit(&table.rows[*pos])? {
+                        return Ok(());
+                    }
+                }
+            }
+            return Ok(());
+        }
         let Some(query) = window(self.op, &value)? else {
             return Ok(());
         };

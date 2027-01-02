@@ -282,6 +282,8 @@ fn create_one(
                 },
                 if let IndexKind::Gist(keys, options) = kind {
                     (keys, options)
+                } else if matches!(kind, IndexKind::InetGist) {
+                    (columns.len(), vec![])
                 } else {
                     (1, Vec::new())
                 },
