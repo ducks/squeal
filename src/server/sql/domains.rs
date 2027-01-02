@@ -1,10 +1,13 @@
 use super::types::*;
 mod container;
+mod row_default;
 pub use container::ContainerCheck;
+pub use row_default::RowDefault;
 
 #[derive(Clone, Debug, Default)]
 pub struct Checks {
     pub not_null: bool,
+    pub row_default: Option<RowDefault>,
     pub range: Option<RangeCheck>,
     pub function: Option<super::relation::RelationName>,
     pub container: Vec<ContainerCheck>,

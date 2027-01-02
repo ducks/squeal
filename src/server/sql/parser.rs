@@ -8235,8 +8235,9 @@ impl Parser<'_> {
                 let mut checks = super::domains::Checks::default();
                 // A bare DEFAULT NULL on a composite type has no expression
                 // to store and cannot override any underlying type default.
-                if matches!(base, Type::Composite(_)) && self.eat("default") {
-                    self.expect("null")?;
+                if matches!(base, Type::Composite(_)) && self.eat("default") && !self.eat("null") {
+                    checks.row_default =
+                        Some(super::domains::RowDefault::parse(self.expr(0)?, base)?);
                 }
                 if base == Type::Int4 && self.eat("not") {
                     self.expect("null")?;

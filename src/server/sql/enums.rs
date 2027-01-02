@@ -45,6 +45,8 @@ pub struct Definition {
     pub varchar_domain: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scalar_domain: Option<Type>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_default: Option<super::domains::RowDefault>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub domain_not_null: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -418,6 +420,7 @@ impl Registry {
                 .values()
                 .map(|definition| {
                     272 + definition.name.len()
+                        + definition.row_default.as_ref().map_or(0, |d| d.bytes())
                         + definition
                             .container_checks
                             .iter()
@@ -554,6 +557,12 @@ impl Registry {
         let mut names = BTreeSet::new();
         let mut constructors = BTreeSet::new();
         for (oid, definition) in &self.definitions {
+            if let Some(value) = &definition.row_default {
+                let Some(Type::Composite(base)) = definition.scalar_domain else {
+                    return Err(invalid());
+                };
+                value.evaluate(base, self)?;
+            }
             if let Some(super::ranges::Definition::Int4Composite(id, width)) = definition.range {
                 let fields = self.base.composites.get(&id).ok_or_else(invalid)?;
                 if id == *oid
@@ -915,6 +924,7 @@ impl Registry {
                 text_domain: false,
                 varchar_domain: false,
                 scalar_domain: None,
+                row_default: None,
                 range_check: None,
                 domain_not_null: false,
                 container_checks: vec![],
@@ -1232,6 +1242,7 @@ mod tests {
                 text_domain: false,
                 varchar_domain: false,
                 scalar_domain: None,
+                row_default: None,
                 range_check: None,
                 domain_not_null: false,
                 container_checks: vec![],
@@ -1263,6 +1274,7 @@ mod tests {
                 text_domain: false,
                 varchar_domain: false,
                 scalar_domain: None,
+                row_default: None,
                 range_check: None,
                 domain_not_null: false,
                 container_checks: vec![],

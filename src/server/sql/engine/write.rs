@@ -783,7 +783,7 @@ fn default_bound(
                 {
                     Kind::TransactionTimestamp(Some(2))
                 } else {
-                    let value = catalog.enum_types().base.default_value(ty)?;
+                    let value = catalog.enum_types().default_value(ty)?;
                     if value != Value::Null {
                         *bytes = bytes
                             .checked_add(value.bytes())
@@ -1490,6 +1490,7 @@ impl PreparedInsert {
                 let i = self.indexes[column];
                 let kind = if markers.next_if_eq(&(n, column)).is_some() {
                     if !self.defaults.contains_key(&i)
+                        && catalog.enum_types().row_default(self.schema[i].1).is_none()
                         && catalog
                             .enum_types()
                             .base

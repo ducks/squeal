@@ -71,6 +71,19 @@ impl Catalog {
             )
             .hint("Use ALTER ... CASCADE to alter the typed tables too."));
         }
+        if let Some(dependent) = registry
+            .definitions
+            .values()
+            .find(|d| d.scalar_domain == Some(Type::Composite(id)) && d.row_default.is_some())
+        {
+            return Err(SqlError::new(
+                "0A000",
+                format!(
+                    r#"cannot alter type "{name}" because type {} uses it"#,
+                    dependent.name
+                ),
+            ));
+        }
         if registry.definitions.values().any(|definition| {
             (definition.scalar_domain == Some(Type::Composite(id)) && (append || !definition.container_checks.is_empty()))
                 || matches!(definition.range, Some(crate::sql::ranges::Definition::Int4Composite(parent, _)) if parent == id)

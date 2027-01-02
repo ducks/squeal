@@ -190,6 +190,12 @@ impl Catalog {
         } else {
             None
         };
+        if let Some(default) = &checks.row_default {
+            let Type::Composite(id) = base else {
+                return Err(limit("invalid domain default"));
+            };
+            default.evaluate(id, self.enum_types())?;
+        }
         // The domain owns the immediately following OID for its array type.
         let oid = self.reserve_relation_oid()?;
         self.reserve_relation_oid()?;
@@ -201,6 +207,7 @@ impl Catalog {
         d.text_domain = base == Type::Text;
         d.range_check = checks.range;
         d.domain_not_null = checks.not_null;
+        d.row_default = checks.row_default;
         d.container_checks = checks.container;
         d.uuid_check = uuid_check;
         d.scalar_domain = matches!(
