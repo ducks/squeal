@@ -876,6 +876,13 @@ pub enum ReindexScope {
     System(Option<String>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatisticsKind {
+    Default,
+    Mcv,
+    Concat,
+}
+
 #[derive(Clone, Debug)]
 pub enum Statement {
     ReindexScope(ReindexScope, bool),
@@ -914,7 +921,10 @@ pub enum Statement {
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
-    Statistics(RelationName, Option<Box<(RelationName, Vec<String>, bool)>>),
+    Statistics(
+        RelationName,
+        Option<Box<(RelationName, Vec<String>, StatisticsKind)>>,
+    ),
     CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
@@ -7932,14 +7942,30 @@ impl Parser<'_> {
                     self.expect(")")?;
                 }
                 self.expect("on")?;
-                let mut keys = vec![self.identifier()?];
-                while self.eat(",") {
-                    keys.push(self.identifier()?)
-                }
+                let (keys, kind) = if defaults && self.eat("(") {
+                    let first = self.identifier()?;
+                    self.expect("||")?;
+                    let second = self.identifier()?;
+                    self.expect(")")?;
+                    (vec![first, second], StatisticsKind::Concat)
+                } else {
+                    let mut keys = vec![self.identifier()?];
+                    while self.eat(",") {
+                        keys.push(self.identifier()?)
+                    }
+                    (
+                        keys,
+                        if defaults {
+                            StatisticsKind::Default
+                        } else {
+                            StatisticsKind::Mcv
+                        },
+                    )
+                };
                 self.expect("from")?;
                 return Ok(Statement::Statistics(
                     name,
-                    Some(Box::new((self.relation_name()?, keys, defaults))),
+                    Some(Box::new((self.relation_name()?, keys, kind))),
                 ));
             }
             if self.is("conversion") || self.is("default") {
