@@ -388,10 +388,12 @@ pub(super) fn integer_literal(expr: &Bound) -> Option<(usize, i64)> {
     let Kind::Binary(op, a, b) = &expr.kind else {
         return None;
     };
-    if op != "="
-        || a.ty != b.ty
-        || !matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
-    {
+    // The binder preserves literal widths for cross-integer operators.
+    // Every signed integer uses the same i64 representation, so the
+    // comparison is infallible without narrowing either operand. OID
+    // casts still require the stricter same-type, plain-column check.
+    let signed = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+    if op != "=" || !(signed(a.ty) && signed(b.ty) || a.ty == Type::Oid && b.ty == Type::Oid) {
         return None;
     }
     for (x, y) in [(a, b), (b, a)] {
