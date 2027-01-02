@@ -138,7 +138,7 @@ impl Privileges {
 }
 
 impl Catalog {
-    pub(in crate::sql::engine) fn check_insert_role(&self, name: &str, actor: u32) -> Result<()> {
+    pub(in crate::sql) fn check_insert_role(&self, name: &str, actor: u32) -> Result<()> {
         let oid = *self
             .relation_oids
             .get(name)
@@ -157,26 +157,72 @@ impl Catalog {
         }
     }
 
-    pub(in crate::sql::engine) fn partition_key_visible(
-        &self,
-        name: &str,
-        actor: Option<u32>,
-    ) -> bool {
+    pub(in crate::sql::engine) fn table_readable(&self, name: &str, actor: Option<u32>) -> bool {
         let Some(actor) = actor else {
             return true;
         };
         let oid = self.relation_oids[name];
         let acl = &self.namespaces.acls;
-        if self.effective_role(Some(actor)).is_ok_and(|r| r.1)
+        self.effective_role(Some(actor)).is_ok_and(|r| r.1)
             || acl.inherits(actor, self.relation_owner(oid))
             || acl.allows(actor, oid, SELECT, None)
             || acl
                 .objects
                 .get(&oid)
                 .is_some_and(|grant| grant.public_select)
-        {
+    }
+
+    pub(in crate::sql::engine) fn insert_detail(
+        &self,
+        name: &str,
+        actor: Option<u32>,
+        written: &[usize],
+        row: &[Value],
+    ) -> Option<Box<str>> {
+        if self.table_readable(name, actor) {
+            return Some(checks::failing_row(row).into());
+        }
+        let actor = actor?;
+        let table = &self.tables[name];
+        let oid = self.relation_oids[name];
+        let mut names = Vec::new();
+        let mut values = Vec::new();
+        for (i, column) in table.columns.iter().enumerate() {
+            if written.contains(&i)
+                || self.namespaces.acls.allows(
+                    actor,
+                    oid,
+                    SELECT,
+                    Some((table.physical_slot(i) + 1) as i16),
+                )
+            {
+                names.push(column.name.as_str());
+                values.push(row[i].clone());
+            }
+        }
+        (!names.is_empty()).then(|| {
+            format!(
+                "Failing row contains ({}) = ({}).",
+                names.join(", "),
+                checks::row_values(&values)
+            )
+            .into()
+        })
+    }
+
+    pub(in crate::sql::engine) fn partition_key_visible(
+        &self,
+        name: &str,
+        actor: Option<u32>,
+    ) -> bool {
+        if self.table_readable(name, actor) {
             return true;
         }
+        let Some(actor) = actor else {
+            return true;
+        };
+        let oid = self.relation_oids[name];
+        let acl = &self.namespaces.acls;
         if self.partitions.range_offsets.contains_key(name)
             || self.partitions.divisors.contains_key(name)
             || self.partitions.text_keys.get(name) == Some(&true)

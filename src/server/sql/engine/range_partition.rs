@@ -537,7 +537,7 @@ impl Catalog {
     }
     pub(super) fn route_rows(
         &mut self,
-        target: &str,
+        target: (&str, &[usize]),
         parent: &str,
         rows: Vec<Vec<Value>>,
         context: EvaluationContext,
@@ -669,7 +669,7 @@ impl Catalog {
                         return Err(error);
                     }
                     // The diagnostic names the leaf but prints the target layout.
-                    let displayed = self.tables[target]
+                    let displayed = self.tables[target.0]
                         .columns
                         .iter()
                         .map(|col| {
@@ -681,7 +681,10 @@ impl Catalog {
                             Ok(row[j].clone())
                         })
                         .collect::<Result<Vec<_>>>()?;
-                    return Err(error.detail(checks::failing_row(&displayed)));
+                    let mut error = error;
+                    error.detail =
+                        self.insert_detail(target.0, context.role_oid, target.1, &displayed);
+                    return Err(error);
                 }
             }
             let (positions, batch) = batches.entry(name).or_default();

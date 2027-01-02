@@ -85,6 +85,16 @@ impl Session {
                     .local_catalog()
                     .is_some_and(|c| c.owns_temporary(role, &n.name))
         };
+        let simple_target = |name: &RelationName, columns: &Option<Vec<parser::InsertColumn>>| {
+            !self.is_temporary(name)
+                && name
+                    .schema
+                    .as_deref()
+                    .is_none_or(|schema| schema == "public")
+                && columns
+                    .as_ref()
+                    .is_none_or(|targets| targets.iter().all(|col| col.path.is_empty()))
+        };
         let allowed = match statement {
             Administration(
                 crate::sql::parser::Administration::Owner(..)
@@ -148,14 +158,25 @@ impl Session {
                     .is_some_and(|s| !matches!(s, "public" | "pg_temp" | "pg_catalog"))
                     && q.simple_series()
             }
-            Insert(name, _, rows, returning, None, queries)
-                if !self.is_temporary(name)
-                    && name
-                        .schema
-                        .as_deref()
-                        .is_none_or(|schema| schema == "public")
+            InsertCte(producer, _, consumer) => {
+                matches!(producer.as_ref(), Insert(name,columns,rows,returning,None,queries)
+                    if simple_target(name, columns) && queries.is_empty()
+                    && returning.iter().all(|column| matches!(column, parser::InsertReturn::Integer(_)))
+                    && rows.iter().flatten().all(|e| matches!(e.kind, parser::ExprKind::Literal(..))))
+                    && matches!(consumer.as_ref(),InsertSelect(name,columns,select,returning,None)
+                    if simple_target(name, columns) && returning.is_empty()
+                    && matches!(select.items.as_slice(), [parser::Item::Star(None)])
+                    && matches!(select.sources.as_slice(), [Source::Working(_)])
+                    && !select.distinct && select.filter.is_none() && select.group_by.is_empty()
+                    && select.having.is_none() && select.order.is_empty()
+                    && select.limit.is_none() && select.offset.is_none())
+            }
+            Insert(name, columns, rows, returning, None, queries)
+                if simple_target(name, columns)
                     && queries.is_empty()
-                    && returning.is_empty()
+                    && returning
+                        .iter()
+                        .all(|column| matches!(column, parser::InsertReturn::Integer(_)))
                     && rows
                         .iter()
                         .flatten()
