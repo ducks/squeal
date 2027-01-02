@@ -102,6 +102,7 @@ mod ordered_index;
 pub(super) mod partition_constraint;
 mod partition_lookup;
 mod partition_order;
+mod partition_row;
 mod primary_key;
 mod range_partition;
 mod reindex;
@@ -2553,6 +2554,7 @@ pub(super) fn execute_from(
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let mut explain_data = None;
             let mut hash_ops = Vec::new();
+            let mut row_key = None;
             let mut list_key = false;
             let mut list_divisor = None;
             let mut list_lower = false;
@@ -2591,6 +2593,18 @@ pub(super) fn execute_from(
                         range_bound = options.range_bound;
                         tuple_bound = options.tuple_bound;
                         range_offsets = options.range_offsets;
+                        row_key = options.row_key;
+                        if options.row_bound
+                            && options
+                                .parents
+                                .first()
+                                .is_none_or(|p| !catalog.partitions.row_keys.contains_key(&p.name))
+                        {
+                            return Err(SqlError::new(
+                                "42804",
+                                "partition bound requires a row key",
+                            ));
+                        }
                         list_key = options.list_key;
                         list_divisor = options.list_divisor;
                         list_lower = options.list_lower;
@@ -3131,7 +3145,9 @@ pub(super) fn execute_from(
                     catalog.add_hash_keys(&name, &columns, &range_keys, hash_ops)?;
                 }
                 if list_key {
-                    if range_keys.len() == 1
+                    if let Some(whole) = row_key {
+                        catalog.partitions.row_keys.insert(name.clone(), whole);
+                    } else if range_keys.len() == 1
                         && list_divisor.is_none()
                         && columns.iter().any(|c| {
                             c.name == range_keys[0]

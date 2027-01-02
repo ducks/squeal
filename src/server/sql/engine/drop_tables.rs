@@ -192,6 +192,7 @@ pub(super) fn execute(
         catalog.partitions.divisors.remove(name);
         catalog.partitions.range_offsets.remove(name);
         catalog.partitions.orders.remove(name);
+        catalog.partitions.row_keys.remove(name);
         catalog.partitions.tuple_bounds.remove(name);
         catalog.partitions.text_keys.remove(name);
         catalog.partitions.text_bounds.remove(name);

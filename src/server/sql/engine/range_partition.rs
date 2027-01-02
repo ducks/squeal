@@ -5,6 +5,7 @@ use super::*;
 const MAX_LEVELS: usize = 8;
 
 enum PartitionKey {
+    Record(Vec<usize>),
     Scalar(usize),
     Tuple(tuple_range::TupleKey),
 }
@@ -167,7 +168,9 @@ impl Catalog {
         let [parent] = parents else {
             return Err(limit("missing default partition parent"));
         };
-        if self.tuple_range(parent) {
+        if self.partitions.row_keys.contains_key(parent) {
+            self.row_slots(parent, parent)?;
+        } else if self.tuple_range(parent) {
             self.tuple_key(parent)?;
         } else {
             self.range_key(parent)?;
@@ -229,14 +232,26 @@ impl Catalog {
     fn check_text_bounds(&self, name: &str, parent: &str, bounds: &[Option<String>]) -> Result<()> {
         // A NULL-only LIST bound carries no typed scalar values.
         let null_only = self.partitions.lists.contains(parent) && bounds == [None];
-        if !null_only && !self.partitions.text_keys.contains_key(parent) || bounds.is_empty() {
+        if !null_only
+            && !self.partitions.text_keys.contains_key(parent)
+            && !self.partitions.row_keys.contains_key(parent)
+            || bounds.is_empty()
+        {
             return Err(SqlError::new(
                 "0A000",
                 "text bounds require a text list partition key",
             ));
         }
-        let slot = self.range_key(parent)?;
-        if let Type::Character(width) = self.tables[parent].columns[slot].ty {
+        if self.partitions.row_keys.contains_key(parent) {
+            let slots = self.row_slots(parent, parent)?;
+            for v in bounds.iter().flatten() {
+                if partition_row::input(v, slots.len())? != *v {
+                    return Err(limit("invalid stored row partition bound"));
+                }
+            }
+        } else if let Type::Character(width) =
+            self.tables[parent].columns[self.range_key(parent)?].ty
+        {
             if bounds
                 .iter()
                 .flatten()
@@ -276,13 +291,19 @@ impl Catalog {
         let [parent] = parents else {
             return Err(limit("missing partition parent"));
         };
-        let slot = self.range_key(parent)?;
-        let ty = self.tables[parent].columns[slot].ty;
+        let ty = if self.partitions.row_keys.contains_key(parent) {
+            Type::Record
+        } else {
+            self.tables[parent].columns[self.range_key(parent)?].ty
+        };
         let mut seen = BTreeSet::new();
         let mut bounds = Vec::new();
         let mut bytes = 0;
         for value in values {
             let bound = match (ty, value) {
+                (Type::Record, Some(raw)) => {
+                    Some(partition_row::input(raw, self.range_keys[parent].len())?)
+                }
                 (Type::Character(width), Some(value)) => {
                     bytes = write::budget(bytes, width as usize + value.len())?;
                     let Value::Scalar(_, s) =
@@ -300,13 +321,28 @@ impl Catalog {
         }
         self.check_text_bounds(name, parent, &bounds)?;
         if let Some(default) = self.default_child(parent) {
-            if self.default_matches(parent, default, |value| {
-                Ok(if self.partitions.text_keys.contains_key(parent) {
-                    bounds.contains(&self.text_value(parent, value))
-                } else {
-                    *value == Value::Null
-                })
-            })? {
+            let overlaps = if ty == Type::Record {
+                let mut hit = false;
+                for n in std::iter::once(default.as_str()).chain(self.descendants(default)) {
+                    let slots = self.row_slots(parent, n)?;
+                    for row in &self.tables[n].rows {
+                        if bounds.contains(&Some(partition_row::value(&slots, row)?)) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                hit
+            } else {
+                self.default_matches(parent, default, |value| {
+                    Ok(if self.partitions.text_keys.contains_key(parent) {
+                        bounds.contains(&self.text_value(parent, value))
+                    } else {
+                        *value == Value::Null
+                    })
+                })?
+            };
+            if overlaps {
                 return Err(SqlError::new(
                     "23514",
                     format!(
@@ -366,7 +402,9 @@ impl Catalog {
             }
             // Each ancestor may use a different column order. Bind its key
             // directly against the physical layout of the checked row.
-            let key = if self.tuple_range(parent) {
+            let key = if self.partitions.row_keys.contains_key(parent) {
+                PartitionKey::Record(self.row_slots(parent, name)?)
+            } else if self.tuple_range(parent) {
                 PartitionKey::Tuple(self.tuple_key_for(parent, name)?)
             } else {
                 PartitionKey::Scalar(self.scalar_slot(parent, table)?)
@@ -387,6 +425,9 @@ impl Catalog {
         for bound in path.iter().rev() {
             let parent = bound.parent;
             let valid = match &bound.key {
+                PartitionKey::Record(slots) => self
+                    .row_child(parent, &partition_row::value(slots, row)?)
+                    .is_some_and(|n| n == bound.child),
                 PartitionKey::Tuple(key) => self
                     .tuple_child(parent, &key.evaluate(row)?)
                     .is_some_and(|n| n == bound.child),
@@ -632,7 +673,13 @@ impl Catalog {
             .then(|| self.tuple_key(parent))
             .transpose()?;
         let hash = self.hash_router(parent)?;
-        let key = if tuple.is_none() && hash.is_none() {
+        let slots = self
+            .partitions
+            .row_keys
+            .contains_key(parent)
+            .then(|| self.row_slots(parent, parent))
+            .transpose()?;
+        let key = if tuple.is_none() && hash.is_none() && slots.is_none() {
             Some(self.range_key(parent)?)
         } else {
             None
@@ -649,7 +696,11 @@ impl Catalog {
             })
             .collect::<BTreeMap<_, _>>();
         Ok(move |row: &[Value]| {
-            let name = if let Some(hash) = &hash {
+            let name = if let Some(slots) = &slots {
+                let value = partition_row::value(slots, row)?;
+                self.row_child(parent, &value)
+                    .ok_or_else(|| self.missing_partition(parent, &[Value::Text(value)], role))?
+            } else if let Some(hash) = &hash {
                 hash.child(row)?
                     .ok_or_else(|| self.missing_partition(parent, &hash.values(row), role))?
             } else if let Some(tuple) = &tuple {

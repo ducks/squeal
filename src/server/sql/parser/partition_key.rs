@@ -2,6 +2,59 @@
 use super::*;
 
 impl Parser<'_> {
+    // The relation's row type is not visible in the catalog until CREATE
+    // finishes. Resolve a self-reference against its declared columns.
+    pub(super) fn row_partition_key(
+        &mut self,
+        table: &str,
+        options: &mut CreateOptions,
+        columns: &[ColumnDefinition],
+    ) -> Result<bool> {
+        let start = self.cursor;
+        if !self.eat("(") {
+            return Ok(false);
+        }
+        let whole = if self.eat("row") && self.eat("(") {
+            let mut fields = vec![self.identifier()?];
+            while self.eat(",") {
+                fields.push(self.identifier()?);
+            }
+            self.expect(")")?;
+            if !self.eat("::") {
+                self.cursor = start;
+                return Ok(false);
+            }
+            if self.identifier()? != table || !fields.iter().eq(columns.iter().map(|c| &c.0)) {
+                return Err(unsupported());
+            }
+            false
+        } else if self.cursor == start + 1
+            && self.at_identifier()
+            && self.identifier()? == table
+            && self.is(")")
+            && !columns.iter().any(|c| c.0 == table)
+        {
+            true
+        } else {
+            self.cursor = start;
+            return Ok(false);
+        };
+        self.expect(")")?;
+        if columns.is_empty()
+            || columns.iter().any(|c| c.1 != Type::Int4)
+            || options.primary.is_some()
+            || !options.keys.is_empty()
+        {
+            return Err(unsupported());
+        }
+        options.row_key = Some(whole);
+        options.range_keys = columns.iter().map(|c| c.0.clone()).collect();
+        options
+            .key_positions
+            .resize(columns.len(), self.tokens[start].position);
+        Ok(true)
+    }
+
     pub(super) fn partition_key(&mut self, options: &mut CreateOptions, hash: bool) -> Result<()> {
         let call = self
             .tokens

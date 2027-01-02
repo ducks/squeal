@@ -229,6 +229,9 @@ impl Catalog {
         definition: bool,
     ) -> String {
         let offsets = self.partitions.range_offsets.get(parent);
+        if let Some(whole) = self.partitions.row_keys.get(parent) {
+            return partition_row::expression(parent, None, *whole, keys.iter().map(|k| quote(k)));
+        }
         if let [name] = keys {
             let key = quote(name);
             if self.partitions.text_keys.get(parent) == Some(&true) {
