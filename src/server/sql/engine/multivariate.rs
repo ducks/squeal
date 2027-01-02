@@ -243,6 +243,49 @@ impl Catalog {
         Ok(Output::command("CREATE STATISTICS"))
     }
 
+    pub(super) fn copy_statistics(
+        &self,
+        source: &str,
+        table: &Table,
+        target: &RelationName,
+        steps: &mut Vec<Statement>,
+    ) -> Result<()> {
+        let Some(&oid) = self.relation_oids.get(source) else {
+            return Ok(());
+        };
+        for entry in self.statistics.values().filter(|entry| entry.table == oid) {
+            let columns = entry
+                .positions(table)?
+                .map(|i| table.columns[i].name.clone());
+            let key = columns.join("_");
+            let name = (0..=self.statistics.len() + steps.len())
+                .map(|i| {
+                    let suffix = if i == 0 {
+                        "stat".to_string()
+                    } else {
+                        format!("stat{i}")
+                    };
+                    generated_object_name(&target.name, &key, &suffix)
+                })
+                .find(|name| {
+                    !self.statistics.values().any(|s| s.name == *name)
+                        && !steps
+                            .iter()
+                            .any(|step| matches!(step,Statement::Statistics(n,_) if n.name==*name))
+                })
+                .ok_or_else(|| limit("statistics name search exhausted"))?;
+            steps.push(Statement::Statistics(
+                RelationName::new(target.schema.clone(), name),
+                Some(Box::new((
+                    target.clone(),
+                    columns.to_vec(),
+                    entry.summary.is_some(),
+                ))),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn stats_columns(&self) -> BTreeMap<u32, String> {
         self.statistics
             .iter()

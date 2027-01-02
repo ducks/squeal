@@ -175,8 +175,14 @@ pub(super) fn extras(
             // Repeated columns are diagnosed when definitions are merged.
             clause.indexes = false;
             clause.comments = false;
+            clause.statistics = false;
             clause.identity = false;
             continue;
+        }
+        if std::mem::take(&mut clause.statistics)
+            && let Some(table) = descriptor.table
+        {
+            catalog.copy_statistics(&clause.source.name, table, target, &mut steps)?;
         }
         if std::mem::take(&mut clause.identity)
             && let Some(table) = descriptor.table

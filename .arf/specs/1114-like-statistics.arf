@@ -1,0 +1,15 @@
+what = "Recreate multivariate statistics when copying table columns."
+why = "The copied table can have different physical column positions after dropped source columns."
+how = "Bind copied key pairs to the target columns by name and allocate a unique statistics name."
+backup = "Restrict copying to supported statistics definitions."
+[context]
+id = "1114-like-statistics"
+status = "complete"
+branch = "feat/like-statistics-1114"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Recreate multivariate statistics when copying table columns.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/like_statistics.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/LIKE-STATISTICS.md"]
