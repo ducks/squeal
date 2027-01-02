@@ -118,6 +118,7 @@ pub struct Settings {
     preferences: std::collections::BTreeMap<&'static str, bool>,
     synchronous_commit: String,
     default_tablespace: String,
+    pub(super) default_method: String,
     xmloption: String,
     row_security: bool,
     allow_in_place_tablespaces: bool,
@@ -154,6 +155,7 @@ impl Default for Settings {
             role: None,
             synchronous_commit: "on".into(),
             default_tablespace: String::new(),
+            default_method: "heap".into(),
             xmloption: "content".into(),
             row_security: true,
             allow_in_place_tablespaces: false,
@@ -253,6 +255,7 @@ impl Settings {
             txid: None,
             restricted: false,
             path_text: None,
+            default_method: None,
             portals: None,
             dynamic: None,
             sql_calls: None,
@@ -359,7 +362,7 @@ impl Settings {
             "synchronous_commit" => &self.synchronous_commit,
             "default_tablespace" => &self.default_tablespace,
             "default_toast_compression" => "pglz",
-            "default_table_access_method" => "heap",
+            "default_table_access_method" => &self.default_method,
             "plan_cache_mode" => self.plan_cache_mode,
             "composite_type_mismatch" => self.composite_type_mismatch,
             "client_min_messages" => &self.client_min_messages,
@@ -653,6 +656,7 @@ impl Settings {
                     return Err(invalid()
                         .detail(format!("Table access method \"{value}\" does not exist.")));
                 }
+                self.default_method = value.to_owned();
             }
             "xmloption" => {
                 let mode = value.to_ascii_lowercase();

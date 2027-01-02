@@ -154,10 +154,21 @@ impl SettingsState {
         })
     }
 
+    pub(super) fn default_method(&self) -> &str {
+        &self.current.default_method
+    }
     pub fn execute(
         &mut self,
         command: SettingsCommand,
         in_block: bool,
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
+        self.execute_checked(command, in_block, false)
+    }
+    pub(super) fn execute_checked(
+        &mut self,
+        command: SettingsCommand,
+        in_block: bool,
+        validated_method: bool,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         match command {
             SettingsCommand::Show { name } => {
@@ -193,7 +204,12 @@ impl SettingsState {
                     None => self.defaults.get(&name)?.1,
                 };
                 let mut next = self.current.clone();
-                next.assign(&name, &value)?;
+                let method = validated_method && name == "default_table_access_method";
+                if method {
+                    next.default_method = value;
+                } else {
+                    next.assign(&name, &value)?;
+                }
                 let notice = if local && !in_block {
                     self.warning(SqlError::new(
                         "25P01",
@@ -204,7 +220,11 @@ impl SettingsState {
                 };
                 if !local {
                     if let Some(frame) = &mut self.frame {
-                        frame.commit.assign(&name, &next.get(&name)?.1)?;
+                        if method {
+                            frame.commit.default_method.clone_from(&next.default_method);
+                        } else {
+                            frame.commit.assign(&name, &next.get(&name)?.1)?;
+                        }
                     }
                 }
                 // Idle simple Query finishes its command transaction immediately.

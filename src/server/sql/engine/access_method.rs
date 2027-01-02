@@ -196,7 +196,7 @@ impl Catalog {
             method = match requested {
                 Some(name) => Some(self.table_method(&name)?),
                 None if root => None,
-                None => Some(2),
+                None => Some(self.table_method(context.default_method.unwrap_or("heap"))?),
             };
         }
         if old != method {

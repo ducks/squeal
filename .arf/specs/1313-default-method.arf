@@ -1,0 +1,15 @@
+what = "Resolve the active table access method for row storage."
+why = "Honor SET LOCAL and partition defaults through transaction boundaries."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1313-default-method"
+status = "complete"
+branch = "feat/default-method-1313"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/table/tableamapi.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Resolve the active table access method for row storage.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/default_method.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DEFAULT-METHOD.md"]
