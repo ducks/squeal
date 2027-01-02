@@ -69,6 +69,34 @@ impl<'a> Reader<'a> {
     }
 }
 
+// FunctionCall is a standalone request. A statement error must not wait
+// for the extended protocol's Sync before reporting ReadyForQuery.
+pub(super) fn check_function_call(data: &[u8]) -> Result<()> {
+    let mut r = Reader(data);
+    let _oid = r.i32()?;
+    let formats = r.formats(true)?;
+    let count = r.u16()?;
+    if count > MAX_PARAMETERS {
+        return Err(SqlError::new("54000", "argument count limit exceeded"));
+    }
+    if formats.len() > 1 && formats.len() != count {
+        return Err(malformed("wrong number of argument formats"));
+    }
+    for _ in 0..count {
+        match r.i32()? {
+            -1 => (),
+            n if n >= 0 => {
+                r.bytes(n as usize)?;
+            }
+            _ => return Err(malformed("invalid function argument size")),
+        }
+    }
+    if r.u16()? > 1 {
+        return Err(SqlError::new("22023", "unsupported function result format"));
+    }
+    r.finish()
+}
+
 fn name_limit(name: &str) -> Result<()> {
     if name.len() <= 1024 {
         Ok(())
