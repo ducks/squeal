@@ -3219,10 +3219,16 @@ impl Parser<'_> {
                 let all = self.is("all");
                 self.cursor += 1;
                 self.expect("(")?;
-                if self.is("select") {
+                if self.is("select") || self.is("values") {
+                    // Equality ANY (including SOME) is IN. Inequality ALL
+                    // negates membership, preserving UNKNOWN and empty sets.
+                    if !qualified && matches!((operator, all), ("=", false) | ("<>" | "!=", true)) {
+                        left = self.in_subquery(left, position, all)?;
+                        continue;
+                    }
                     return Err(SqlError::new(
                         "0A000",
-                        "quantified subqueries are not supported",
+                        "quantified operator is not supported for subqueries",
                     ));
                 }
                 let right = self.expr(0)?;
