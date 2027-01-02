@@ -1259,6 +1259,14 @@ impl Catalog {
                                 .composites
                                 .get(&id)
                                 .is_some_and(|desc| record.matches_descriptor(desc)),
+                            (value, ty @ Type::Base(_)) => {
+                                let physical = match self.enum_types().base.layout(ty)? {
+                                    super::base::Layout::Text => Type::Text,
+                                    super::base::Layout::Int4 => Type::Int4,
+                                    super::base::Layout::Int8 => Type::Int8,
+                                };
+                                stored_value_valid(value, physical)
+                            }
                             _ => {
                                 stored_value_valid(value, column.ty)
                                     && super::enums::valid_members(value, self.enum_types())

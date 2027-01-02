@@ -102,8 +102,7 @@ impl Layout {
     }
 }
 
-// check_column restricts stored base types to the int4 layout. Projected
-// expressions may also return text and int8 layouts, resolved at Describe.
+// Fixed-width estimates use int4. Heap cells with text payloads carry their own length.
 pub(super) fn column_size(ty: Type) -> i16 {
     if matches!(ty, Type::Base(_)) {
         Layout::Int4.size()
@@ -144,9 +143,8 @@ impl Registry {
             .find(|(_, c)| c.source == from && c.target == to)
             .map(|(id, c)| (*id, *c))
     }
-    // Only completed int4 I/O types use the signed 32-bit table representation.
     pub(super) fn check_column(&self, ty: Type) -> Result<()> {
-        if matches!(ty, Type::Base(_)) && self.layout(ty)? != Layout::Int4 {
+        if matches!(ty, Type::Base(_)) && self.layout(ty)? == Layout::Int8 {
             return Err(SqlError::new(
                 "0A000",
                 "unsupported base type column layout",

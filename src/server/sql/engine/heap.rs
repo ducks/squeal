@@ -87,6 +87,11 @@ fn width(
         if v == &Value::Null {
             continue;
         }
+        if let (Type::Base(_), Value::Text(text)) = (c.ty, v) {
+            // Plain varlena values neither pack the header nor get toasted.
+            n = align(n, 4) + 4 + text.len();
+            continue;
+        }
         match crate::sql::base::column_size(c.ty) {
             size if size > 0 => {
                 let a = match size {

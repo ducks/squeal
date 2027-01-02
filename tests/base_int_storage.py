@@ -37,15 +37,25 @@ def observe(port, restart, declaration):
             check("INSERT INTO inttest VALUES ('23'), ('2147483648')", '22003')
             check("INSERT INTO inttest VALUES ('foo')", '22P02')
             check("CREATE TABLE copied AS SELECT a FROM inttest")
-            check("CREATE TABLE type_default (n int, v myint)")
+            check("CREATE TYPE mystring")
+            check("CREATE FUNCTION mystringin(cstring) RETURNS mystring "
+                  "AS 'textin' LANGUAGE internal STRICT IMMUTABLE")
+            check("CREATE FUNCTION mystringout(mystring) RETURNS cstring "
+                  "AS 'textout' LANGUAGE internal STRICT IMMUTABLE")
+            check("CREATE TYPE mystring (internallength=variable, input=mystringin, "
+                  "output=mystringout, alignment=int4, default='zippo')")
+            check("CREATE TABLE type_default (n int, v myint, s mystring)")
             check("INSERT INTO type_default DEFAULT VALUES")
             check("INSERT INTO type_default (n) VALUES (1)")
-            check("INSERT INTO type_default VALUES (2, NULL), (3, DEFAULT), (4, '0')")
+            check("INSERT INTO type_default VALUES (2, NULL, NULL), (3, DEFAULT, DEFAULT), (4, '0', 'abc')")
             check("UPDATE type_default SET v = DEFAULT WHERE n=4")
             check("BEGIN")
             check("INSERT INTO inttest VALUES (123::myint)")
             check("ROLLBACK")
         check("SELECT typdefault FROM pg_type WHERE typname='myint'")
+        check("SELECT typdefault FROM pg_type WHERE typname='mystring'")
+        check("SELECT attname, attlen, attbyval, attalign, attstorage FROM pg_attribute "
+              "WHERE attrelid='type_default'::regclass AND attnum=3")
         check("INSERT INTO type_default (n) VALUES (5)")
         check("SELECT * FROM type_default ORDER BY n")
         identity = rows(check("SELECT oid FROM pg_type WHERE typname='myint'"))
@@ -72,6 +82,7 @@ def observe(port, restart, declaration):
         check("DROP TYPE myint", "2BP01")
         if restart:
             check("DROP TABLE type_default")
+            check("DROP TYPE mystring CASCADE")
             check("DROP TABLE copied")
             check("DROP TABLE inttest")
             check("DROP TYPE myint CASCADE")
@@ -81,11 +92,16 @@ def observe(port, restart, declaration):
 
 def check_corruption(root):
     storage = StorageTest()
-    for label, value in [('wide', {'Integer': 2 ** 31}), ('wrong', {'Text': '0'})]:
+    for label, value in [('bad_text', {'Integer': 1}), ('wide', {'Integer': 2 ** 31}), ('wrong', {'Text': '0'})]:
         damaged = root / label
         shutil.copytree(root / 'append', damaged)
 
         def mutate(catalog):
+            if label == 'bad_text':
+                cell = catalog['tables']['type_default']['rows'][0]
+                assert cell[2] == {'Text': 'zippo'}, cell
+                cell[2] = value
+                return
             cell = catalog['tables']['inttest']['rows'][1]
             assert cell == [{'Integer': 0}], cell
             cell[0] = value

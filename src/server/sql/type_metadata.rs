@@ -160,6 +160,8 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
                     base::Layout::Int4 => 23,
                     base::Layout::Int8 => 20,
                 });
+                // A variable-length base type defaults to plain storage.
+                meta.2 = b'p';
                 meta.3 = [0, def.output, 0, 0, 0, 0, 0];
                 meta
             }
