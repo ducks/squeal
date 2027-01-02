@@ -1,0 +1,15 @@
+what = "Plan ordered scans for redundant bounds, suffix filters and row comparisons."
+why = "Multiple conditions can be tested in index order without sorting filtered heap rows."
+how = "Walk the stored integer key directory for covering range scans and fetch heap rows for noncovered row comparisons."
+backup = "Use fallback plans when an expression prevents a key comparison."
+[context]
+id = "957-ordered-range-intersections"
+status = "complete"
+branch = "feat/ordered-range-intersections-957"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/nbtree/nbtpreprocesskeys.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Plan ordered scans for redundant bounds, suffix filters and row comparisons.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/ordered_intersections.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ORDERED-RANGE-INTERSECTIONS.md"]
