@@ -284,13 +284,41 @@ impl Catalog {
             .collect::<Vec<_>>();
         dependent.sort_unstable();
         for (_, key, first) in dependent {
-            let table = &self.tables[&key];
+            // DROP TABLE on a dependent partition root already removed its
+            // descendants, which can also appear in this ordered worklist.
+            let Some(table) = self.tables.get(&key) else {
+                continue;
+            };
             let relation = match scoped::unpack(&key) {
                 Some((ns, raw)) => {
                     format!("{}.{raw}", self.namespaces.by_oid(ns).ok_or_else(message)?)
                 }
                 None => key.clone(),
             };
+            if let Some(keys) = self.range_keys.get(&key)
+                && table.columns[first..]
+                    .iter()
+                    .any(|col| keys.contains(&col.name) && !self.enum_types().valid_domain(col.ty))
+            {
+                if !cascade {
+                    return Err(
+                        message().detail(format!("table {relation} depends on type {name}"))
+                    );
+                }
+                if scoped::unpack(&key).is_some() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "schema-qualified partition domain cascade is unsupported",
+                    ));
+                }
+                drop_tables::execute(
+                    self,
+                    &[RelationName::new(Some("public".into()), key.clone())],
+                    crate::sql::SearchPath::Public,
+                )?;
+                dropped.push(format!("drop cascades to table {relation}"));
+                continue;
+            }
             if !cascade {
                 return Err(message().detail(format!(
                     "column {} of table {relation} depends on type {name}",

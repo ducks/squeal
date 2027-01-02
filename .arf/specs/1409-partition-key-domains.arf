@@ -1,0 +1,15 @@
+what = "Make partitioned tables depend on the domain types of partition columns."
+why = "A domain referenced by a partition key protects its entire table from partial column removal."
+how = "Check key dependency before applying ordinary column cascade. Reuse staged DROP TABLE for dependent roots and descendants."
+backup = "Keep ordinary domain dependencies and unsupported external cascades explicit."
+[context]
+id = "1409-partition-key-domains"
+status = "complete"
+branch = "feat/partition-key-domains-1409"
+depends_on = ["1408-partition-row-pruning"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare RESTRICT details, rollback, cascade notices, root and expression keys through restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_key_domains.py"]
+evidence = ["docs/PARTITION-KEY-DOMAINS.md"]
