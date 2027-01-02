@@ -9,6 +9,7 @@ use crate::sql::{
 pub(in crate::sql) struct Program {
     locals: Vec<Column>,
     body: Vec<Action>,
+    handler: Option<(&'static str, Vec<Action>)>,
 }
 
 enum Severity {
@@ -19,6 +20,8 @@ enum Severity {
 enum Action {
     Assign(String, Box<Expr>),
     Into(String, Box<Expr>),
+    SelectInto(String, Box<Select>),
+    Perform(Box<Expr>),
     Set(SettingsCommand),
     If(Box<Expr>, Vec<Action>, Vec<Action>),
     Raise(Severity, String, Vec<Expr>),
@@ -34,12 +37,24 @@ pub(super) fn compile(p: &mut Parser<'_>, locals: Vec<Column>) -> Result<Program
     p.expect("begin")?;
     let mut budget = MAX_STATEMENTS;
     let body = actions(p, 0, &mut budget)?;
+    let handler = if p.eat("exception") {
+        p.expect("when")?;
+        let code = super::loops::condition(&p.identifier()?)?;
+        p.expect("then")?;
+        Some((code, actions(p, 0, &mut budget)?))
+    } else {
+        None
+    };
     p.expect("end")?;
     p.eat(";");
     if p.cursor != p.tokens.len() {
         return Err(p.fail("unexpected syntax after anonymous block"));
     }
-    Ok(Program { locals, body })
+    Ok(Program {
+        locals,
+        body,
+        handler,
+    })
 }
 
 fn actions(p: &mut Parser<'_>, depth: usize, budget: &mut usize) -> Result<Vec<Action>> {
@@ -50,7 +65,7 @@ fn actions(p: &mut Parser<'_>, depth: usize, budget: &mut usize) -> Result<Vec<A
         ));
     }
     let mut result = vec![];
-    while !p.is("end") && !p.is("else") {
+    while !p.is("end") && !p.is("else") && !p.is("exception") {
         *budget = budget
             .checked_sub(1)
             .ok_or_else(|| SqlError::new("54000", "too many block statements"))?;
@@ -106,6 +121,18 @@ fn actions(p: &mut Parser<'_>, depth: usize, budget: &mut usize) -> Result<Vec<A
                 ));
             }
             Action::Set(command)
+        } else if p.eat("perform") {
+            Action::Perform(Box::new(p.expr(0)?))
+        } else if p.eat("select") {
+            let start = p.cursor;
+            // Parse one scalar target before removing the PL/pgSQL INTO clause.
+            p.expr(0)?;
+            let into = p.cursor;
+            p.expect("into")?;
+            let target = p.identifier()?;
+            p.tokens.drain(into..p.cursor);
+            p.cursor = start;
+            Action::SelectInto(target, Box::new(p.nested_select()?))
         } else if p.eat("execute") {
             let command = Box::new(p.expr(0)?);
             p.expect("into")?;
@@ -160,7 +187,22 @@ impl Program {
             steps: 32_768,
             bytes: 32 * 1024 * 1024,
         };
-        env.execute(&self.body)
+        if let Some((code, handler)) = &self.handler {
+            let settings = env.settings.clone();
+            if let Err(error) = env.execute(&self.body) {
+                if error.code != *code {
+                    return Err(error);
+                }
+                *env.settings = settings;
+                env.context.scans = env.settings.evaluation_context().scans;
+                env.columns.truncate(self.locals.len());
+                env.values.truncate(self.locals.len());
+                env.execute(handler)?;
+            }
+            Ok(())
+        } else {
+            env.execute(&self.body)
+        }
     }
 }
 
@@ -308,9 +350,17 @@ impl Runtime<'_> {
                     self.settings.execute(command.clone(), true)?;
                     self.context.scans = self.settings.evaluation_context().scans;
                 }
-                Action::Into(name, expr) => {
+                Action::Perform(expr) => {
+                    let value = self.eval(expr, None)?;
+                    self.charge(value.bytes())?;
+                }
+                Action::Into(name, _) | Action::SelectInto(name, _) => {
                     let slot = self.slot(name)?;
-                    let stmt = self.dynamic(expr)?;
+                    let stmt = match action {
+                        Action::Into(_, expr) => self.dynamic(expr)?,
+                        Action::SelectInto(_, query) => Statement::Select((**query).clone()),
+                        _ => unreachable!(),
+                    };
                     let output = self.query(stmt)?;
                     self.scalar(slot, &output.columns)?;
                     let value = output

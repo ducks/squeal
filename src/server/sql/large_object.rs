@@ -156,10 +156,13 @@ impl Registry {
 }
 
 #[derive(Debug)]
-pub(crate) struct Frame(Mutex<(Registry, bool)>);
+pub(crate) struct Frame(Mutex<(Registry, bool)>, bool);
 impl Frame {
     pub(super) fn new(store: &Registry) -> Self {
-        Self(Mutex::new((store.clone(), false)))
+        Self(Mutex::new((store.clone(), false)), false)
+    }
+    pub(super) fn read_only(store: &Registry) -> Self {
+        Self(Mutex::new((store.clone(), false)), true)
     }
     pub(super) fn changes(self) -> Option<Registry> {
         let (data, dirty) = self.0.into_inner().unwrap();
@@ -272,6 +275,13 @@ impl Operation {
     pub(super) fn evaluate(self, args: &[Value], context: EvaluationContext) -> Result<Value> {
         if args.contains(&Value::Null) {
             return Ok(Value::Null);
+        }
+        if context.objects.is_some_and(|frame| frame.1) && !matches!(self, Self::Export | Self::Get)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported large object operation in a restricted context",
+            ));
         }
         if context.txid.is_some_and(|tx| tx.read_only) {
             let operation = match self {

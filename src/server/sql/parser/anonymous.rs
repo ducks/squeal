@@ -95,6 +95,7 @@ pub(in crate::sql) fn execute(
                     ))
                     | Type::Record
                     | Type::Int4
+                    | Type::Oid
                     | Type::Text
                     | Type::Array(super::super::array::Element::Text)
             ) {
@@ -136,6 +137,14 @@ pub(in crate::sql) fn execute(
         && matches!(parser.tokens.get(parser.cursor+1).map(|token| &token.kind),Some(TokenKind::Word(name)) if name=="for")
     {
         return loops::compile(&mut parser).map(Program::Integer).map(Some);
+    }
+    if parser.tokens[parser.cursor..]
+        .iter()
+        .any(|t| matches!(&t.kind,TokenKind::Word(w) if w=="perform" || w=="select"))
+    {
+        return records::compile(&mut parser, locals)
+            .map(Program::Records)
+            .map(Some);
     }
     parser.expect("begin")?;
     let mut actions = Vec::new();

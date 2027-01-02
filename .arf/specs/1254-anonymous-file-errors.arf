@@ -1,0 +1,15 @@
+what = "Support scalar SELECT INTO and PERFORM in anonymous blocks with an exception handler."
+why = "A server file error inside PERFORM must transfer control to a matching exception handler."
+how = "Plan the SELECT against the working catalog, bind local arguments, and match handlers by SQLSTATE before executing their actions."
+backup = "Reject unsupported conditions and prohibit object mutation through a read-only anonymous execution frame."
+[context]
+id = "1254-anonymous-file-errors"
+status = "complete"
+branch = "feat/anonymous-file-errors-1254"
+depends_on = ["1253-large-object-files"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/pl/plpgsql/src/pl_exec.c"]
+acceptance = ["Compare scalar assignment, successful calls, caught file errors and uncaught errors.","Rerun unchanged upstream largeobject."]
+validation = ["python3 tests/anonymous_file_errors.py","make lint"]
+evidence = ["docs/ANONYMOUS-FILE-ERRORS.md"]
