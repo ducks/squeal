@@ -471,6 +471,8 @@ impl Registry {
                 }
                 if sql.integer_values() {
                     parser::function::integer_values(&definition.body)?;
+                } else if definition.scalar_lookup()?.is_some() {
+                    continue;
                 } else if row_filter::eligible(sql) {
                     row_filter::compile(definition, sql, enums)?;
                 } else if sql.setof && sql.outputs.is_empty() {
@@ -1695,7 +1697,8 @@ impl Call {
             .and_then(|programs| programs.get(&self.oid))
         {
             program
-        } else if parser::local_sql::compile(definition)?.is_some()
+        } else if definition.scalar_lookup()?.is_some()
+            || parser::local_sql::compile(definition)?.is_some()
             || parser::local_sql::notice_loop(definition)?.is_some()
             || parser::local_sql::Formatted::parse(definition)?.is_some()
             || definition.return_from()?.is_some()
