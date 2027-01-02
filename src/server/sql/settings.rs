@@ -897,8 +897,16 @@ impl Settings {
                             && !s.starts_with("pg_")
                     });
                 if !named
-                    && !["", "\"\"", "pg_catalog", "public", "\"$user\", public"]
-                        .contains(&normalized.as_str())
+                    && ![
+                        "",
+                        "\"\"",
+                        "pg_catalog",
+                        "public",
+                        "\"$user\", public",
+                        "pg_temp, public",
+                        "public, pg_temp",
+                    ]
+                    .contains(&normalized.as_str())
                 {
                     return Err(SqlError::new("0A000", "unsupported search_path list"));
                 }

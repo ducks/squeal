@@ -149,6 +149,19 @@ impl Scope<'_> {
             n.schema = Some("public".into());
             return Ok(true);
         }
+        // Public-first lookup needs an explicit schema before the session
+        // routes unqualified references to an equally named temporary heap.
+        if self.path == ["public", "pg_temp"]
+            && !create
+            && self.catalog.relation_oids.contains_key(&n.name)
+        {
+            n.schema = Some("public".into());
+            return Ok(false);
+        }
+        if self.path == ["pg_temp", "public"] && create {
+            n.schema = Some("pg_temp".into());
+            return Ok(false);
+        }
         if !self.path.iter().any(|s| custom(s)) {
             return Ok(false);
         }
