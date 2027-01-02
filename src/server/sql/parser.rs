@@ -499,6 +499,7 @@ pub struct TableKey {
     pub columns: Vec<String>,
     pub include: Vec<String>,
     pub using_index: Option<String>,
+    pub drop_constraint: Option<String>,
     pub position: Option<usize>,
 }
 
@@ -6782,6 +6783,20 @@ impl Parser<'_> {
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
                 self.eat("restrict");
+                if self.eat(",") {
+                    self.expect("add")?;
+                    let label = if self.eat("constraint") {
+                        Some(self.identifier()?)
+                    } else {
+                        None
+                    };
+                    let mut spec = self.table_key(label, true)?;
+                    if !spec.primary || spec.using_index.is_none() {
+                        return Err(SqlError::new("0A000", "unsupported replacement constraint"));
+                    }
+                    spec.drop_constraint = Some(constraint);
+                    return Ok(Statement::AddKey(name, Box::new(spec)));
+                }
                 return Ok(Statement::DropConstraint(name, constraint));
             }
             if self.eat("add") {
@@ -8425,6 +8440,7 @@ impl Parser<'_> {
                             deferrable: false,
                             exclusion: false,
                             using_index: None,
+                            drop_constraint: None,
                             position: None,
                             include: Vec::new(),
                         });
@@ -8772,6 +8788,7 @@ impl Parser<'_> {
                             columns: vec![column.clone()],
                             include: Vec::new(),
                             using_index: None,
+                            drop_constraint: None,
                             position: None,
                         });
                         continue;
@@ -9329,6 +9346,7 @@ impl Parser<'_> {
             columns: Vec::new(),
             include: Vec::new(),
             using_index: None,
+            drop_constraint: None,
             position: None,
         };
         if alter && !exclusion && self.eat("using") {
