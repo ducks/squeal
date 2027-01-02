@@ -12,6 +12,7 @@ pub(crate) struct LikeClause {
     pub identity: bool,
     pub generated: bool,
     pub compression: bool,
+    pub storage: bool,
 }
 
 impl Parser<'_> {
@@ -32,6 +33,7 @@ impl Parser<'_> {
             identity: false,
             generated: false,
             compression: false,
+            storage: false,
         };
         while self.is("including") || self.is("excluding") {
             let include = self.eat("including");
@@ -50,9 +52,12 @@ impl Parser<'_> {
                 clause.identity = include;
             } else if self.eat("generated") {
                 clause.generated = include;
+            } else if self.eat("storage") {
+                clause.storage = include;
             } else if self.eat("compression") {
                 clause.compression = include;
             } else if self.eat("all") {
+                clause.storage = include;
                 clause.compression = include;
                 clause.identity = include;
                 clause.generated = include;
@@ -67,6 +72,31 @@ impl Parser<'_> {
         Ok(clause)
     }
 
+    pub(super) fn create_check(&mut self, name: Option<String>) -> Result<CheckDefinition> {
+        let sql = self.check_definition()?;
+        let unenforced = if self.is("not")
+            && self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|t| matches!(&t.kind,TokenKind::Word(w) if w=="enforced"))
+        {
+            self.cursor += 2;
+            true
+        } else {
+            self.eat("enforced");
+            false
+        };
+        let no_inherit = self.eat("no");
+        if no_inherit {
+            self.expect("inherit")?;
+        }
+        Ok(CheckDefinition {
+            no_inherit,
+            name,
+            sql,
+            unenforced,
+        })
+    }
     pub(super) fn check_definition(&mut self) -> Result<String> {
         self.expect("(")?;
         let start = self

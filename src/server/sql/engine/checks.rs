@@ -45,6 +45,17 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
     match &expr.kind {
         ExprKind::Literal(_, ty) if scalar(*ty) => Ok(()),
         ExprKind::Call(name, args)
+            if name == "length"
+                && args.len() == 1
+                && matches!(args[0].kind, ExprKind::Column(..)) =>
+        {
+            if matches!(bind::bind(&args[0], columns)?.ty, Type::Text | Type::Bytea) {
+                Ok(())
+            } else {
+                Err(unsupported())
+            }
+        }
+        ExprKind::Call(name, args)
             if name == "cardinality"
                 && matches!(
                     args.as_slice(),
@@ -102,7 +113,8 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
 fn bound_bytes(bound: &Bound) -> usize {
     128 + match &bound.kind {
         Kind::Literal(value) => value.bytes(),
-        Kind::Cast(inner, _)
+        Kind::CharLength(inner, _)
+        | Kind::Cast(inner, _)
         | Kind::UnaryPlus(inner)
         | Kind::UnaryMinus(inner)
         | Kind::Not(inner)
@@ -119,6 +131,16 @@ pub(super) fn plan_bytes(plan: &[(String, Bound)]) -> usize {
         .sum()
 }
 
+pub(super) fn active(table: &Table) -> Result<Vec<(String, Bound)>> {
+    let mut plan = compile(&table.checks, &table.columns)?;
+    plan.retain(|(label, _)| {
+        !table
+            .constraint_oids
+            .get(label)
+            .is_some_and(|id| id.unenforced)
+    });
+    Ok(plan)
+}
 pub(super) fn compile(
     checks: &BTreeMap<String, String>,
     columns: &[Column],
@@ -205,11 +227,31 @@ pub(super) fn choose(
     Err(limit("CHECK constraint name capacity exceeded"))
 }
 
+pub(super) fn validate(table: &Table, constraint: &str, key: &str) -> Result<()> {
+    let mut plan = active(table)?;
+    plan.retain(|(label, _)| label == constraint);
+    for row in &table.rows {
+        if let Err(error) = enforce(&plan, row, key) {
+            if error.code == "23514" {
+                return Err(SqlError::new(
+                    "23514",
+                    format!(
+                        r#"check constraint "{constraint}" of relation "{key}" is violated by some row"#
+                    ),
+                ));
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn add(
     catalog: &mut Catalog,
     name: RelationName,
     constraint: Option<String>,
     sql: String,
+    skip: bool,
     path: crate::sql::SearchPath,
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
@@ -227,21 +269,20 @@ pub(super) fn add(
         }
         let child = staged.tables.get_mut(key).unwrap();
         child.checks.insert(constraint.clone(), sql.clone());
-        let plan = compile(&child.checks, &child.columns)?;
-        for row in &child.rows {
-            if let Err(error) = enforce(&plan, row, key) {
-                if error.code == "23514" {
-                    return Err(SqlError::new(
-                        "23514",
-                        format!(
-                            r#"check constraint "{constraint}" of relation "{key}" is violated by some row"#
-                        ),
-                    ));
-                }
-                return Err(error);
-            }
+        if !skip {
+            validate(child, &constraint, key)?;
         }
         staged.refresh_constraints(key)?;
+        if skip {
+            staged
+                .tables
+                .get_mut(key)
+                .unwrap()
+                .constraint_oids
+                .get_mut(&constraint)
+                .unwrap()
+                .unvalidated = true;
+        }
         if key != name.name {
             staged
                 .tables

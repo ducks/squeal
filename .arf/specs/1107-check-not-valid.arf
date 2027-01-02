@@ -1,0 +1,15 @@
+what = "Distinguish unvalidated CHECK metadata from disabled enforcement."
+why = "NOT VALID skips existing facts while future writes must still pass."
+how = "Compile checks on addition and enforce new writes until subsequent validation."
+backup = "Reject unsupported validation scopes."
+[context]
+id = "1107-check-not-valid"
+status = "complete"
+branch = "feat/check-not-valid-1107"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Distinguish unvalidated CHECK metadata from disabled enforcement.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/check_not_valid.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CHECK-NOT-VALID.md"]

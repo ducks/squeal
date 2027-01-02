@@ -522,6 +522,13 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/starts_with.py
+	python3 tests/point_window.py
+	python3 tests/point_include.py
+	python3 tests/point_spgist_scans.py
+	python3 tests/point_rescan.py
+	python3 tests/radix_range.py
+	python3 tests/kd_points.py
 	python3 tests/array_prefix.py
 	python3 tests/cluster_ties.py
 	python3 tests/heap_copy.py
@@ -618,6 +625,16 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/search_drops.py
 	python3 tests/search_config.py
 	python3 tests/search_dictionary.py
+	python3 tests/dictionary_lexize.py
+	python3 tests/ispell_lexemes.py
+	python3 tests/hunspell_flags.py
+	python3 tests/dictionary_compounds.py
+	python3 tests/synonym_lexemes.py
+	python3 tests/thesaurus_lexemes.py
+	python3 tests/configuration_mappings.py
+	python3 tests/mapped_vectors.py
+	python3 tests/mapped_queries.py
+	python3 tests/phrase_conversion.py
 	python3 tests/scalar_range_expression.py
 	python3 tests/redundant_update.py
 	python3 tests/attach_range.py
@@ -671,6 +688,10 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/base_dependencies.py
 	python3 tests/implicit_shell.py
 	python3 tests/type_options.py
+	python3 tests/base_composite.py
+	python3 tests/composite_comments.py
+	python3 tests/base_typmods.py
+	python3 tests/temp_base_types.py
 	python3 tests/result_column_type.py
 	python3 tests/fixed_io.py
 	python3 tests/boolean_io.py
@@ -815,9 +836,19 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/reindex_btree_storage.py
 	python3 tests/format_array_aggregates.py
 	python3 tests/column_compression_query.py
+	python3 tests/main_storage.py
+	python3 tests/like_storage.py
+	python3 tests/inherited_storage.py
 	python3 tests/inherited_compression_query.py
 	python3 tests/like_compression.py
+	python3 tests/like_descriptors.py
+	python3 tests/no_inherit_definitions.py
+	python3 tests/check_length.py
+	python3 tests/like_btree.py
 	python3 tests/inherit_compression.py
+	python3 tests/check_enforcement.py
+	python3 tests/check_not_valid.py
+	python3 tests/inherited_definitions.py
 	python3 tests/column_compression.py
 	python3 tests/wide_heap_columns.py
 	python3 tests/alter_compression.py

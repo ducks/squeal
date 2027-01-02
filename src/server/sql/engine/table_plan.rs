@@ -508,6 +508,8 @@ fn simple(expr: &Bound) -> bool {
                     | "~~*"
                     | "~"
                     | "~="
+                    | "^@"
+                    | "starts_with"
                     | "~<~"
                     | "~>~"
                     | "~<=~"
@@ -760,6 +762,18 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        if count_rows
+            && !scans.seqscan
+            && (scans.indexscan || scans.bitmapscan)
+            && plan.filters.is_empty()
+            && let Some(probe) = gist::Probe::all_points(table)
+        {
+            plan.bitmap = !scans.indexscan;
+            plan.covering = !plan.bitmap && scans.indexonlyscan;
+            plan.spatial = Some(probe);
+            plan.disabled = false;
+            return Some(plan);
+        }
         if scans.indexscan && plan.filters.len() <= 1 {
             if !query.outer_parameters.is_empty()
                 && let Some(path) = lateral_spatial::path(query)
@@ -772,6 +786,7 @@ impl<'a> Plan<'a> {
             if let Some(key) = query
                 .window
                 .as_ref()
+                .filter(|_| query.order.is_empty())
                 .and_then(|w| w.spatial_key(&query.projections))
                 .or(match query.order.as_slice() {
                     [(Key::Expression(e), false)] if matches!(e.ty, Type::Float8) => Some(e),
@@ -842,10 +857,13 @@ impl<'a> Plan<'a> {
                     plan.bitmap = !scans.indexscan || scans.bitmapscan && probe.is_text();
                     plan.covering |= !plan.bitmap
                         && scans.indexonlyscan
-                        && probe.can_cover(table, query, count_rows);
+                        && (probe.can_cover(table, query, count_rows)
+                            || count_rows && probe.is_text());
                     plan.spatial = Some(probe);
                     plan.disabled = false;
-                    plan.conditions = std::mem::take(&mut plan.filters);
+                    if !matches!(&term.kind,Kind::Binary(op,..) if op=="starts_with") {
+                        plan.conditions = std::mem::take(&mut plan.filters);
+                    }
                     return Some(plan);
                 }
             }
@@ -1372,6 +1390,12 @@ impl<'a> Plan<'a> {
             return scan.scan(self.table, parameters, context, self.bitmap, &mut emit);
         }
         if let Some(probe) = &self.spatial {
+            if self.covering && probe.is_text() {
+                return probe.text_only(self.table, &mut emit);
+            }
+            if probe.partitioned_point(self.table) {
+                return probe.point_scan(self.table, self.bitmap, self.covering, &mut emit);
+            }
             if probe.network_column().is_some() {
                 return probe.network_scan(self.table, self.covering, &mut emit);
             }
@@ -1745,7 +1769,21 @@ impl<'a> Plan<'a> {
             .spatial
             .as_ref()
             .and_then(|p| p.commuted(self.conditions.first()?));
-        let normalized = commuted.as_ref().map(|c| [c]);
+        // The support condition narrows the radix probe. Keep the function
+        // in the filter so both bitmap and plain scans evaluate it.
+        let prefix = if self.spatial.as_ref().is_some_and(gist::Probe::is_text)
+            && let [expr] = self.filters.as_slice()
+            && let Kind::Binary(op, a, b) = &expr.kind
+            && op == "starts_with"
+        {
+            Some(Bound {
+                kind: Kind::Binary("^@".into(), a.clone(), b.clone()),
+                ..(**expr).clone()
+            })
+        } else {
+            None
+        };
+        let normalized = commuted.as_ref().or(prefix.as_ref()).map(|c| [c]);
         let conditions = normalized
             .as_ref()
             .map_or(self.conditions.as_slice(), |a| a.as_slice());
@@ -1759,13 +1797,20 @@ impl<'a> Plan<'a> {
             .or_else(|| self.spatial.as_ref().map(|s| s.name()))
             .filter(|_| self.bitmap)
         {
+            let recheck_conditions = if self.spatial.as_ref().is_some_and(gist::Probe::partitioned)
+            {
+                self.conditions.as_slice()
+            } else {
+                conditions
+            };
             explain::node(&mut lines, depth, &format!("Bitmap Heap Scan on {target}"));
             explain::clauses_with_context(
                 &mut lines,
                 depth,
                 "Recheck Cond",
-                &conditions
+                &recheck_conditions
                     .iter()
+                    .filter(|_| prefix.is_none())
                     .chain(&self.rechecks)
                     .copied()
                     .collect::<Vec<_>>(),

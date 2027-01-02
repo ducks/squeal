@@ -1,0 +1,15 @@
+what = "Split dictionary compounds into eligible constituent sequences."
+why = "Direct forms and alternative segmentations can normalize to different token groups."
+how = "Walk valid word prefixes in length order and check first, middle and last compound eligibility with bounded alternatives."
+backup = "Bound work and reject excessive expansions explicitly."
+[context]
+id = "1049-dictionary-compounds"
+status = "complete"
+branch = "feat/dictionary-compounds-1049"
+depends_on = ["1048-hunspell-flags"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/spell.c"]
+acceptance = ["Compare alternative splits, compound-only affixes and role flags.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/dictionary_compounds.py","make lint"]
+evidence = ["docs/DICTIONARY-COMPOUNDS.md"]

@@ -1,0 +1,15 @@
+what = "Load pinned Hunspell sample affix and dictionary resources."
+why = "Short, paired and numeric flags must retain their own semantics."
+how = "Parse prefix and suffix records, alias vectors, repeated stems and flag encodings. Validate dictionary and affix file pairs."
+backup = "Reject malformed flags and aliases at dictionary creation."
+[context]
+id = "1048-hunspell-flags"
+status = "complete"
+branch = "feat/hunspell-flags-1048"
+depends_on = ["1047-ispell-lexemes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/spell.c"]
+acceptance = ["Check all installed flag encodings and incompatible pairs.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/hunspell_flags.py","make lint"]
+evidence = ["docs/HUNSPELL-FLAGS.md"]

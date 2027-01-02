@@ -217,7 +217,8 @@ impl Registry {
         Ok(())
     }
 
-    pub fn validate(&self, enums: &super::enums::Registry) -> Result<()> {
+    pub fn validate(&self, catalog: &super::engine::Catalog) -> Result<()> {
+        let enums = catalog.enum_types();
         for oid in enums.definitions.values().filter_map(|d| d.uuid_check) {
             self.validate_uuid_check(oid)?;
         }
@@ -476,7 +477,7 @@ impl Registry {
                 } else if row_filter::eligible(sql) {
                     row_filter::compile(definition, sql, enums)?;
                 } else if sql.setof && sql.outputs.is_empty() {
-                    sql.set_source(&definition.body, enums)?;
+                    sql.set_source(&definition.body, catalog)?;
                 } else if sql.internal {
                     if !super::operator::support(definition) {
                         let (id, layout, operation) = super::base::internal(&definition.body, sql)?;
@@ -804,8 +805,9 @@ impl Signature {
     pub(super) fn set_source(
         &self,
         body: &str,
-        registry: &super::enums::Registry,
+        catalog: &super::engine::Catalog,
     ) -> Result<super::relation::RelationName> {
+        let registry = catalog.enum_types();
         use parser::Source;
         let unsupported = || {
             SqlError::new(
@@ -840,7 +842,9 @@ impl Signature {
             return Err(unsupported());
         }
         table.require_public_write()?;
-        if registry.base.tables.get(&table.name) != Some(&id) {
+        if registry.base.tables.get(&table.name) != Some(&id)
+            && !catalog.matches_composite(&table.name, id)
+        {
             return Err(SqlError::new(
                 "42P13",
                 "return type mismatch in SQL function",

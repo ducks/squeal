@@ -44,16 +44,13 @@ pub(super) fn columns(
             ));
         }
         let table = table_with_path(catalog, &parent, path)?;
-        if !table.defaults.is_empty() && !catalog.partitioned(&parent.name)
-            || !table
-                .defaults
-                .values()
-                .all(defaults::StoredDefault::plain_random)
-            || !table.checks.is_empty()
-        {
+        if !table.defaults.values().all(|d| {
+            matches!(d.generation, Some(Generation::Stored(_)))
+                || (catalog.partitioned(&parent.name) && d.plain_random())
+        }) {
             return Err(SqlError::new(
                 "0A000",
-                "inheriting defaults and CHECK constraints is not supported",
+                "unsupported inherited default expression",
             ));
         }
         names.push(parent.name);
@@ -85,10 +82,14 @@ pub(super) fn columns(
                 }
                 existing.2 = existing.2.take().or(required);
             } else {
-                let default = table.defaults.get(&i).map(|_| Expr {
-                    position: 1,
-                    kind: crate::sql::parser::ExprKind::Call("random".into(), vec![]),
-                });
+                let default = table
+                    .defaults
+                    .get(&i)
+                    .filter(|d| d.plain_random())
+                    .map(|_| Expr {
+                        position: 1,
+                        kind: crate::sql::parser::ExprKind::Call("random".into(), vec![]),
+                    });
                 result.push((column.name.clone(), column.ty, required, default));
             }
         }
@@ -137,6 +138,54 @@ pub(super) fn columns(
     Ok((result, names))
 }
 
+pub(super) fn definitions(
+    catalog: &Catalog,
+    parents: &[String],
+    local: &BTreeSet<String>,
+    checks: &mut Vec<crate::sql::parser::CheckDefinition>,
+    defaults: &mut BTreeMap<String, defaults::StoredDefault>,
+) -> Result<BTreeSet<String>> {
+    let mut inherited = BTreeSet::new();
+    for name in parents {
+        let table = &catalog.tables[name];
+        for (&i, default) in &table.defaults {
+            if !matches!(default.generation, Some(Generation::Stored(_))) {
+                continue;
+            }
+            let column = &table.columns[i].name;
+            if local.contains(column) || defaults.contains_key(column) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "redeclared inherited generated columns are unsupported",
+                ));
+            }
+            let mut copy = default.clone();
+            copy.oid = None;
+            defaults.insert(column.clone(), copy);
+        }
+        for (label, sql) in &table.checks {
+            let identity = &table.constraint_oids[label];
+            if identity.no_inherit {
+                continue;
+            }
+            if checks.iter().any(|def| def.name.as_ref() == Some(label)) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "repeated inherited CHECK constraints are unsupported",
+                ));
+            }
+            inherited.insert(label.clone());
+            checks.push(crate::sql::parser::CheckDefinition {
+                name: Some(label.clone()),
+                sql: sql.clone(),
+                unenforced: identity.unenforced,
+                no_inherit: false,
+            });
+        }
+    }
+    Ok(inherited)
+}
+
 pub(super) fn validate(catalog: &Catalog) -> Result<()> {
     let invalid = || limit("invalid stored inheritance metadata");
     for (name, child) in &catalog.tables {
@@ -177,20 +226,33 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
                 return Err(invalid());
             }
             let table = catalog.tables.get(parent).ok_or_else(invalid)?;
-            if !table.defaults.is_empty() && !catalog.partitioned(parent)
-                || !table
-                    .defaults
-                    .values()
-                    .all(defaults::StoredDefault::plain_random)
-                || table.checks.iter().any(|(label, sql)| {
-                    !catalog.partitioned(parent)
-                        || child.checks.get(label) != Some(sql)
-                        || child
-                            .constraint_oids
-                            .get(label)
-                            .is_none_or(|id| id.local || id.no_inherit)
-                })
-            {
+            if table.defaults.iter().any(|(&i, d)| {
+                if matches!(d.generation, Some(Generation::Stored(_))) {
+                    let Some(source) = table.columns.get(i) else {
+                        return true;
+                    };
+                    return child
+                        .columns
+                        .iter()
+                        .position(|c| c.name == source.name)
+                        .and_then(|j| child.defaults.get(&j))
+                        .is_none_or(|other| other.generation != d.generation);
+                }
+                !catalog.partitioned(parent) || !d.plain_random()
+            }) || table.checks.iter().any(|(label, sql)| {
+                if table
+                    .constraint_oids
+                    .get(label)
+                    .is_some_and(|id| id.no_inherit)
+                {
+                    return false;
+                }
+                child.checks.get(label) != Some(sql)
+                    || child
+                        .constraint_oids
+                        .get(label)
+                        .is_none_or(|id| id.local || id.no_inherit)
+            }) {
                 return Err(invalid());
             }
             for (i, column) in table.columns.iter().enumerate() {

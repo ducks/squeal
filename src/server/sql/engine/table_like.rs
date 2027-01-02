@@ -1,14 +1,56 @@
 use super::*;
+use crate::sql::parser::StorageStrategy;
 use crate::sql::{
     SearchPath,
     parser::{ColumnDefinition, LikeClause},
 };
 
-fn source<'a>(catalog: &'a Catalog, clause: &LikeClause, path: SearchPath) -> Result<&'a Table> {
+struct SourceDescriptor<'a> {
+    table: Option<&'a Table>,
+    columns: std::borrow::Cow<'a, [Column]>,
+}
+fn source<'a>(
+    catalog: &'a Catalog,
+    clause: &LikeClause,
+    path: SearchPath,
+) -> Result<SourceDescriptor<'a>> {
     let name = &clause.source;
     require_writable_with_path(name, path, "relation").map_err(|e| e.at(clause.position))?;
-    if catalog.views.contains_key(&name.name) {
-        return Err(SqlError::new("0A000", "LIKE on views is unsupported").at(clause.position));
+    if let Some(view) = catalog.views.get(&name.name) {
+        return Ok(SourceDescriptor {
+            table: None,
+            columns: view_query::StoredQuery::decode(view.as_bytes())?
+                .columns()
+                .to_vec()
+                .into(),
+        });
+    }
+    if catalog.sequences.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "42809",
+            format!("relation \"{name}\" is invalid in LIKE clause"),
+        )
+        .detail("This operation is not supported for sequences.")
+        .at(clause.position));
+    }
+    let registry = catalog.enum_types();
+    if !catalog.tables.contains_key(&name.name)
+        && let Some(fields) = registry
+            .resolve(None, &name.name)
+            .and_then(|id| registry.base.composites.get(&id))
+    {
+        return Ok(SourceDescriptor {
+            table: None,
+            columns: fields
+                .iter()
+                .map(|(field, ty)| Column {
+                    qualifier: None,
+                    name: field.clone(),
+                    ty: *ty,
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        });
     }
     if catalog.relation_oids.contains_key(&name.name) && !catalog.tables.contains_key(&name.name) {
         return Err(SqlError::new(
@@ -17,16 +59,26 @@ fn source<'a>(catalog: &'a Catalog, clause: &LikeClause, path: SearchPath) -> Re
         )
         .at(clause.position));
     }
-    table_with_path(catalog, name, path).map_err(|e| e.at(clause.position))
+    let table = table_with_path(catalog, name, path).map_err(|e| e.at(clause.position))?;
+    Ok(SourceDescriptor {
+        table: Some(table),
+        columns: table.columns.as_slice().into(),
+    })
+}
+
+pub(super) struct Policies<'a> {
+    pub(super) local_not_null: &'a mut Vec<String>,
+    pub(super) compression: &'a mut Vec<(String, String)>,
+    pub(super) storage: &'a mut Vec<(String, crate::sql::parser::StorageStrategy)>,
 }
 
 pub(super) fn columns(
     catalog: &Catalog,
     local: Vec<ColumnDefinition>,
     clauses: Vec<LikeClause>,
-    checks: &mut Vec<(Option<String>, String)>,
+    checks: &mut Vec<crate::sql::parser::CheckDefinition>,
     defaults: &mut BTreeMap<String, defaults::StoredDefault>,
-    compression: &mut Vec<(String, String)>,
+    policies: Policies<'_>,
     path: SearchPath,
 ) -> Result<Vec<ColumnDefinition>> {
     if clauses.is_empty() {
@@ -39,30 +91,43 @@ pub(super) fn columns(
     for clause in clauses {
         columns.extend(local.by_ref().take(clause.after - position));
         position = clause.after;
-        let table = source(catalog, &clause, path)?;
-        if columns.len() + table.columns.len() + local.len() > MAX_COLUMNS {
+        let descriptor = source(catalog, &clause, path)?;
+        if columns.len() + descriptor.columns.len() + local.len() > MAX_COLUMNS {
             return Err(limit("catalog capacity exceeded"));
         }
-        for (index, column) in table.columns.iter().enumerate() {
-            if !copied.insert(&column.name) {
+        for (index, column) in descriptor.columns.iter().enumerate() {
+            if !copied.insert(column.name.clone()) {
                 return Err(SqlError::new(
                     "42701",
                     format!("column \"{}\" specified more than once", column.name),
                 ));
             }
+            let Some(table) = descriptor.table else {
+                columns.push((column.name.clone(), column.ty, None, None));
+                continue;
+            };
             let required = table.not_null.contains(&index).then(|| {
                 table
                     .not_null_names
                     .as_ref()
                     .and_then(|names| names.get(&index).cloned())
             });
+            if required.is_some() && !table.inherited_requirement(index) {
+                policies.local_not_null.push(column.name.clone());
+            }
+            if clause.storage && toast::compressible(column.ty) {
+                let strategy = column_strategy(table, index);
+                policies.storage.push((column.name.clone(), strategy));
+            }
             if clause.compression
                 && table
                     .options
                     .as_ref()
                     .is_some_and(|opts| opts.pglz.contains(&index))
             {
-                compression.push((column.name.clone(), "pglz".to_owned()));
+                policies
+                    .compression
+                    .push((column.name.clone(), "pglz".to_owned()));
             }
             columns.push((column.name.clone(), column.ty, required, None));
             if let Some(default) = table.defaults.get(&index) {
@@ -78,13 +143,17 @@ pub(super) fn columns(
                 }
             }
         }
-        if clause.constraints {
-            checks.extend(
-                table
-                    .checks
-                    .iter()
-                    .map(|(name, sql)| (Some(name.clone()), sql.clone())),
-            );
+        if clause.constraints
+            && let Some(table) = descriptor.table
+        {
+            checks.extend(table.checks.iter().map(|(name, sql)| {
+                crate::sql::parser::CheckDefinition {
+                    name: Some(name.clone()),
+                    sql: sql.clone(),
+                    unenforced: table.constraint_oids[name].unenforced,
+                    no_inherit: table.constraint_oids[name].no_inherit,
+                }
+            }));
         }
     }
     columns.extend(local);
@@ -101,7 +170,7 @@ pub(super) fn extras(
     let mut steps = Vec::new();
     let mut sources = BTreeSet::new();
     for clause in &mut options.like {
-        let table = source(catalog, clause, path)?;
+        let descriptor = source(catalog, clause, path)?;
         if !sources.insert(&clause.source.name) {
             // Repeated columns are diagnosed when definitions are merged.
             clause.indexes = false;
@@ -109,7 +178,9 @@ pub(super) fn extras(
             clause.identity = false;
             continue;
         }
-        if std::mem::take(&mut clause.identity) {
+        if std::mem::take(&mut clause.identity)
+            && let Some(table) = descriptor.table
+        {
             for (&i, default) in &table.defaults {
                 if let Some(mode) = default.generation.as_ref().filter(|g| g.identity()) {
                     let column = &table.columns[i];
@@ -124,17 +195,49 @@ pub(super) fn extras(
                 }
             }
         }
-        if std::mem::take(&mut clause.indexes) {
-            if !table.unique_indexes.is_empty()
-                || !table.ordered_indexes.is_empty()
-                || !table.gist_indexes.is_empty()
+        if std::mem::take(&mut clause.indexes)
+            && let Some(table) = descriptor.table
+        {
+            if !table.gist_indexes.is_empty()
                 || !table.brin_indexes.is_empty()
                 || !table.gin_indexes.is_empty()
             {
                 return Err(SqlError::new(
                     "0A000",
-                    "LIKE INCLUDING INDEXES supports primary keys only",
+                    "LIKE INCLUDING INDEXES supports B-tree indexes only",
                 ));
+            }
+            for idx in &table.unique_indexes {
+                if idx.invalid || idx.nulls_not_distinct && idx.constraint.is_some() {
+                    return Err(SqlError::new("0A000", "unsupported LIKE index options"));
+                }
+                if let Some(kind) = idx.constraint {
+                    let names = |slots: &[usize]| {
+                        slots
+                            .iter()
+                            .map(|&i| table.columns[i].name.clone())
+                            .collect()
+                    };
+                    steps.push(Statement::AddKey(
+                        target.clone(),
+                        Box::new(crate::sql::parser::TableKey {
+                            name: None,
+                            primary: false,
+                            exclusion: kind == table_key::Kind::Exclusion,
+                            deferrable: table.deferrable(&idx.name),
+                            columns: names(&idx.columns),
+                            include: names(&idx.include),
+                            using_index: None,
+                            drop_constraint: None,
+                            position: None,
+                        }),
+                    ));
+                } else {
+                    steps.push(copy_index(catalog, &idx.name, target, path)?);
+                }
+            }
+            for idx in &table.ordered_indexes {
+                steps.push(copy_index(catalog, &idx.name, target, path)?);
             }
             if let Some(pk) = &table.primary_key {
                 if pk.deferred {
@@ -157,14 +260,19 @@ pub(super) fn extras(
             }
         }
         if std::mem::take(&mut clause.comments) {
-            let oid = catalog.relation_oids[&clause.source.name];
+            let Some(&oid) = catalog.relation_oids.get(&clause.source.name) else {
+                continue;
+            };
             if let Some(comments) = catalog.relation_comments.get(&oid) {
                 for (&number, text) in comments.range(1..) {
-                    let column = table
+                    let column = descriptor
                         .columns
                         .iter()
                         .enumerate()
-                        .find(|(i, _)| table.physical_slot(*i) + 1 == number as usize)
+                        .find(|(i, _)| {
+                            descriptor.table.map_or(*i, |table| table.physical_slot(*i)) + 1
+                                == number as usize
+                        })
                         .ok_or_else(|| limit("missing commented column"))?
                         .1
                         .name
@@ -179,4 +287,96 @@ pub(super) fn extras(
         }
     }
     Ok(steps)
+}
+
+fn column_strategy(table: &Table, index: usize) -> StorageStrategy {
+    if table.main_storage(index) {
+        StorageStrategy::Main
+    } else if table.external(index) {
+        StorageStrategy::External
+    } else if table.plain(index) {
+        StorageStrategy::Plain
+    } else {
+        StorageStrategy::Extended
+    }
+}
+
+pub(super) fn inherit_storage(
+    catalog: &Catalog,
+    parents: &[String],
+    local: &mut Vec<(String, StorageStrategy)>,
+) -> Result<()> {
+    let label = |s: &StorageStrategy| match s {
+        StorageStrategy::Main => "MAIN",
+        StorageStrategy::External => "EXTERNAL",
+        StorageStrategy::Plain => "PLAIN",
+        StorageStrategy::Extended => "EXTENDED",
+        StorageStrategy::Compression(..) => unreachable!(),
+    };
+    let conflict =
+        |name: &str, source: &StorageStrategy, target: &StorageStrategy, inherited: bool| {
+            let prefix = if inherited { "inherited " } else { "" };
+            SqlError::new(
+                "42804",
+                format!("{prefix}column \"{name}\" has a storage parameter conflict"),
+            )
+            .detail(format!("{} versus {}", label(source), label(target)))
+        };
+    let mut policies = BTreeMap::new();
+    for parent in parents {
+        let table = &catalog.tables[parent];
+        for (index, column) in table.columns.iter().enumerate() {
+            if !toast::compressible(column.ty) {
+                continue;
+            }
+            let policy = column_strategy(table, index);
+            if let Some(previous) = policies.get(&column.name)
+                && label(previous) != label(&policy)
+            {
+                return Err(conflict(&column.name, previous, &policy, true));
+            }
+            policies.insert(column.name.clone(), policy);
+        }
+    }
+    for (name, local_policy) in local.iter() {
+        if let Some(policy) = policies.remove(name)
+            && label(&policy) != label(local_policy)
+        {
+            return Err(conflict(name, &policy, local_policy, false));
+        }
+    }
+    local.extend(policies);
+    Ok(())
+}
+
+// Rebind expressions and predicates against the final physical column layout.
+// Only accept one catalog-generated CREATE INDEX with known index identity.
+fn copy_index(
+    catalog: &Catalog,
+    name: &str,
+    target: &RelationName,
+    path: SearchPath,
+) -> Result<Statement> {
+    let oid = catalog.relation_oids[name];
+    let definitions = catalog.index_definitions();
+    let definition = definitions
+        .entries
+        .get(&oid)
+        .ok_or_else(|| limit("missing LIKE index definition"))?;
+    let Statement::CreateIndex(Some(original), _, columns, kind, false, false) =
+        crate::sql::parser::parse_with_path(&definition.sql, Some(catalog.enum_types()), path)?
+    else {
+        return Err(SqlError::new("0A000", "unsupported LIKE index definition"));
+    };
+    if original != name {
+        return Err(limit("mismatched LIKE index definition"));
+    }
+    Ok(Statement::CreateIndex(
+        None,
+        target.clone(),
+        columns,
+        kind,
+        false,
+        false,
+    ))
 }

@@ -62,6 +62,21 @@ impl Catalog {
         statement: &Statement,
         actor: Option<u32>,
     ) -> Result<()> {
+        if let (Some(temp), Statement::CastDdl(ddl)) = (local, statement)
+            && let crate::sql::base::Ddl::DropType(name, _) = ddl.as_ref()
+            && let Some(id) = self
+                .enum_types()
+                .resolve(name.schema.as_deref(), &name.name)
+            && temp
+                .tables
+                .values()
+                .any(|t| t.columns.iter().any(|c| c.ty == Type::Base(id)))
+        {
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop type {name} because other objects depend on it"),
+            ));
+        }
         let (Some(local), Statement::ChangeEnum(name, crate::sql::parser::EnumChange::Drop)) =
             (local, statement)
         else {

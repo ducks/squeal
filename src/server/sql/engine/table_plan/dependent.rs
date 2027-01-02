@@ -5,6 +5,7 @@ use crate::sql::functions::Function;
 pub(super) struct Target<'a> {
     index: &'a gist::Definition,
     point: &'a Bound,
+    secondary: Option<&'a Bound>,
 }
 
 impl<'a> Target<'a> {
@@ -15,6 +16,36 @@ impl<'a> Target<'a> {
             || query.distinct
         {
             return None;
+        }
+        if let [
+            (Key::Expression(first), false),
+            (Key::Expression(second), false),
+        ] = query.order.as_slice()
+        {
+            let point_arg = |expr: &'a Bound| {
+                let Kind::Binary(op, left, right) = &expr.kind else {
+                    return None;
+                };
+                let Kind::Column(slot) = left.kind else {
+                    return None;
+                };
+                (op == "<->"
+                    && left.ty == crate::sql::geometry::spatial::POINT
+                    && right.ty == left.ty
+                    && matches!(right.kind, Kind::Parameter(_) | Kind::Literal(_)))
+                .then_some((slot, right.as_ref()))
+            };
+            let (slot, point) = point_arg(first)?;
+            let (other, secondary) = point_arg(second)?;
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|idx| idx.partitioned && idx.column == slot && slot == other)?;
+            return Some(Self {
+                index,
+                point,
+                secondary: Some(secondary),
+            });
         }
         let [(Key::Expression(order), false)] = query.order.as_slice() else {
             return None;
@@ -36,7 +67,11 @@ impl<'a> Target<'a> {
             .gist_indexes
             .iter()
             .find(|idx| idx.column == slot && !idx.partitioned)?;
-        Some(Self { index, point })
+        Some(Self {
+            index,
+            point,
+            secondary: None,
+        })
     }
 
     pub(super) fn scan(
@@ -47,6 +82,12 @@ impl<'a> Target<'a> {
         emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
         let target = bind::evaluate(self.point, &[], parameters, context)?;
+        if let Some(secondary) = self.secondary {
+            let tie = bind::evaluate(secondary, &[], parameters, context)?;
+            return self
+                .index
+                .distance_pair(table, [target, tie], context, emit);
+        }
         if target == Value::Null {
             // All distances compare equal when the target is null.
             for row in table.rows.iter() {

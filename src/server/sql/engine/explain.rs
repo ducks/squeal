@@ -576,6 +576,9 @@ pub(super) fn typed_expression(
             }
             format!("(ROW({}) {op} ROW({}))", left.join(", "), right.join(", "))
         }
+        Kind::Binary(op, a, b) if op == "starts_with" => {
+            format!("starts_with({}, {})", render(a)?, render(b)?)
+        }
         Kind::Binary(op, a, b) => {
             let op = match op.as_str() {
                 "!=" => "<>",

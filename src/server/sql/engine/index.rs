@@ -356,7 +356,7 @@ pub(super) fn create_one(
     } else {
         None
     };
-    let range_key = if let IndexKind::SpGist(_, Some(expression)) = &kind {
+    let range_key = if let IndexKind::SpGist(_, Some(expression), _) = &kind {
         let key = bind::bind_with_context(expression, &target.columns, context.into())?;
         Some(gist::range::expression(&key).ok_or_else(|| {
             SqlError::new(
@@ -454,9 +454,12 @@ pub(super) fn create_one(
                 name,
                 &columns,
                 target,
-                matches!(kind, IndexKind::SpGist(..)),
+                (
+                    matches!(kind, IndexKind::SpGist(..)),
+                    matches!(kind, IndexKind::SpGist(_, _, true)),
+                ),
                 range_key.map(|(_, offset)| offset),
-                if let IndexKind::SpGist(f, _) = kind {
+                if let IndexKind::SpGist(f, ..) = kind {
                     f
                 } else {
                     None
@@ -1182,7 +1185,7 @@ impl Definition {
                 return Err(limit("unsupported stored unique index key type"));
             }
         }
-        if self.matches_key(&self.columns)
+        if !self.attributes().contains(&0)
             || ((self.lower_keys.is_some()
                 || self.upper_keys.is_some()
                 || self.concat_keys.is_some()

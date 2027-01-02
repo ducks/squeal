@@ -1,0 +1,15 @@
+what = "Parse installed Ispell dictionary and affix files for single-word normalization."
+why = "A dictionary lookup may yield multiple stems after prefix and suffix removal."
+how = "Compile trusted resources into a bounded index of word forms, flags, anchored conditions and cross-products."
+backup = "Unknown words return NULL. Unsupported affix syntax fails explicitly."
+[context]
+id = "1047-ispell-lexemes"
+status = "complete"
+branch = "feat/ispell-lexemes-1047"
+depends_on = ["1046-dictionary-lexize"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/spell.c"]
+acceptance = ["Test direct entries, combined affixes, alternative roots, case, and unmatched words.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/ispell_lexemes.py","make lint"]
+evidence = ["docs/ISPELL-LEXEMES.md"]

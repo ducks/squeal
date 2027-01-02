@@ -3,6 +3,18 @@ use crate::sql::parser::typed::Typed;
 use crate::sql::regclass::quote;
 
 impl Catalog {
+    pub(in crate::sql) fn matches_composite(&self, name: &str, id: u32) -> bool {
+        self.tables
+            .get(name)
+            .zip(self.enum_types().base.composites.get(&id))
+            .is_some_and(|(t, fields)| {
+                t.columns
+                    .iter()
+                    .map(|c| (&c.name, c.ty))
+                    .eq(fields.iter().map(|(n, ty)| (n, *ty)))
+            })
+    }
+
     // Called on a staged catalog. A composite owns three distinct identities.
     pub(super) fn create_composite(
         &mut self,
@@ -10,6 +22,9 @@ impl Catalog {
         fields: Vec<(String, Type)>,
         actor: Option<u32>,
     ) -> Result<()> {
+        for (_, ty) in &fields {
+            self.enum_types().base.check_column(*ty)?;
+        }
         let schema = name.schema.filter(|s| s != "public");
         let key = self.schema_relation(schema.as_deref().unwrap_or("public"), &name.name)?;
         if self.relation_oids.contains_key(&key) {
@@ -132,7 +147,12 @@ impl Catalog {
                     .len()
                     != fields.len()
                 || fields.iter().any(|(name, ty)| {
-                    name.is_empty() || name.len() > 63 || !crate::sql::record::composite_field(*ty)
+                    name.is_empty()
+                        || name.len() > 63
+                        || match ty {
+                            Type::Base(_) => registry.base.check_column(*ty).is_err(),
+                            _ => !crate::sql::record::composite_field(*ty),
+                        }
                 })
             {
                 return Err(limit("invalid composite definition"));
@@ -327,6 +347,11 @@ impl Catalog {
         }
         self.range_catalog.take();
         self.namespaces.acls.remove_rights(id);
+        self.relation_comments.remove(&id);
+        if let Some(rel) = e.definitions[&id].relation {
+            self.relation_comments.remove(&rel);
+        }
+        self.description_catalog.take();
         e.base.composites.remove(&id);
         e.definitions.remove(&id);
         Ok(())

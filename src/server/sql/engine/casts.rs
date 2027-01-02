@@ -160,6 +160,23 @@ impl Catalog {
         let mut staged = self.clone();
         let mut dropped = Vec::new();
         let tag = match ddl {
+            Ddl::CommentType(name, text) => {
+                require_writable_with_path(&name, context.search_path, "type")?;
+                let id = staged
+                    .enum_types()
+                    .resolve(None, &name.name)
+                    .ok_or_else(|| {
+                        SqlError::new("42704", format!(r#"type "{}" does not exist"#, name.name))
+                    })?;
+                if !staged.enum_types().base.composites.contains_key(&id) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "type comments require a composite type",
+                    ));
+                }
+                staged.set_comment(id, 0, text)?;
+                "COMMENT"
+            }
             Ddl::Composite(name, fields) => {
                 staged.create_composite(name, fields, context.role_oid)?;
                 "CREATE TYPE"
@@ -400,7 +417,15 @@ impl Catalog {
                     .enum_types()
                     .resolve(None, &name.name)
                     .ok_or_else(unsupported)?;
-                if staged.has_default_hash_class(Type::Base(id)) {
+                if staged.has_default_hash_class(Type::Base(id))
+                    || staged
+                        .enum_types()
+                        .base
+                        .composites
+                        .values()
+                        .flatten()
+                        .any(|(_, ty)| *ty == Type::Base(id))
+                {
                     return Err(dependent());
                 }
                 if staged

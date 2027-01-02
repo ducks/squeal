@@ -372,7 +372,16 @@ pub(super) fn format_type(
         if definition.composite_schema.is_some() {
             return Ok(super::base::name(Type::Composite(oid), registry));
         }
-        super::regclass::quote(&definition.name)
+        let mut name = super::regclass::quote(&definition.name);
+        if let Some(n) = modifier.filter(|n| *n >= 4)
+            && matches!(
+                registry.base.layout(Type::Base(oid)),
+                Ok(super::base::Layout::Widget)
+            )
+        {
+            name.push_str(format_builtin(Type::Numeric, Some(n))?.trim_start_matches("numeric"));
+        }
+        name
     } else if let Some(kind) = registry.multirange(oid) {
         let def = &registry.definitions[&(kind.range().oid() as u32)];
         if def.companion_schema.is_some() {

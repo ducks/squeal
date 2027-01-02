@@ -418,7 +418,7 @@ pub enum IndexKind {
     ),
     Rtree,
     InetGist,
-    SpGist(Option<u8>, Option<Box<Expr>>),
+    SpGist(Option<u8>, Option<Box<Expr>>, bool),
     Gin(Vec<(String, String)>),
     Hash {
         class: Option<IndexClass>,
@@ -677,9 +677,20 @@ pub enum OnCommit {
     DeleteRows,
 }
 
+#[derive(Clone, Debug)]
+pub struct CheckDefinition {
+    pub name: Option<String>,
+    pub sql: String,
+    pub unenforced: bool,
+    pub no_inherit: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub base_modifiers: Vec<(String, i32)>,
     pub compression: Vec<(String, String)>,
+    pub local_not_null: Vec<String>,
+    pub copied_storage: Vec<(String, StorageStrategy)>,
     pub tuple_bound: Option<TupleBound>,
     pub range_offsets: std::collections::BTreeMap<usize, PartitionExpression>,
     pub keys: Vec<TableKey>,
@@ -808,6 +819,7 @@ impl From<&str> for InsertColumn {
 pub enum StorageStrategy {
     Compression(String, bool),
     Plain,
+    Main,
     External,
     Extended,
 }
@@ -933,7 +945,7 @@ pub enum Statement {
     Create(
         RelationName,
         Vec<ColumnDefinition>,
-        Vec<(Option<String>, String)>,
+        Vec<CheckDefinition>,
         Box<CreateOptions>,
     ),
     CreateAs(
@@ -949,7 +961,7 @@ pub enum Statement {
     ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
-    AddCheck(RelationName, Option<String>, String),
+    AddCheck(RelationName, Option<String>, String, bool),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>, bool),
     AddKey(RelationName, Box<TableKey>),
     AddForeignKey(
@@ -1814,6 +1826,40 @@ impl Parser<'_> {
             format!("type \"{name}\" does not exist"),
         ))
     }
+    fn numeric_modifier(&mut self) -> Result<Type> {
+        let mut modifiers = Vec::new();
+        loop {
+            let negative = self.eat("-");
+            if !negative {
+                self.eat("+");
+            }
+            let token = self
+                .tokens
+                .get(self.cursor)
+                .cloned()
+                .ok_or_else(|| self.fail("expected numeric type modifier"))?;
+            let TokenKind::Number(value) = token.kind else {
+                return Err(self.fail("expected numeric type modifier"));
+            };
+            self.cursor += 1;
+            let signed = format!("{}{value}", if negative { "-" } else { "" });
+            modifiers.push(
+                signed
+                    .parse::<i32>()
+                    .map_err(|_| self.fail("numeric type modifier must be a signed integer"))?,
+            );
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        let (precision, scale) = match modifiers.as_slice() {
+            [precision] => (*precision, 0),
+            [precision, scale] => (*precision, *scale),
+            _ => return Err(SqlError::new("22023", "invalid NUMERIC type modifier")),
+        };
+        super::numeric::modifier(precision, scale)
+    }
     fn scalar_datatype(&mut self) -> Result<Type> {
         let type_position = self
             .tokens
@@ -1927,38 +1973,7 @@ impl Parser<'_> {
             ));
         }
         if ty == Type::Numeric && self.eat("(") {
-            let mut modifiers = Vec::new();
-            loop {
-                let negative = self.eat("-");
-                if !negative {
-                    self.eat("+");
-                }
-                let token = self
-                    .tokens
-                    .get(self.cursor)
-                    .cloned()
-                    .ok_or_else(|| self.fail("expected numeric type modifier"))?;
-                let TokenKind::Number(value) = token.kind else {
-                    return Err(self.fail("expected numeric type modifier"));
-                };
-                self.cursor += 1;
-                let signed = format!("{}{value}", if negative { "-" } else { "" });
-                modifiers.push(
-                    signed
-                        .parse::<i32>()
-                        .map_err(|_| self.fail("numeric type modifier must be a signed integer"))?,
-                );
-                if !self.eat(",") {
-                    break;
-                }
-            }
-            self.expect(")")?;
-            let (precision, scale) = match modifiers.as_slice() {
-                [precision] => (*precision, 0),
-                [precision, scale] => (*precision, *scale),
-                _ => return Err(SqlError::new("22023", "invalid NUMERIC type modifier")),
-            };
-            return super::numeric::modifier(precision, scale);
+            return self.numeric_modifier();
         }
         if matches!(
             ty,
@@ -6976,6 +6991,22 @@ impl Parser<'_> {
                     StorageStrategy::Compression(self.identifier()?, true),
                 ));
             }
+            if self.eat("text") {
+                self.expect("search")?;
+                if self.eat("configuration") {
+                    let name = self.relation_name()?;
+                    return Ok(Administration::AlterMapping(
+                        name,
+                        Box::new(self.config_mapping()?),
+                    )
+                    .statement());
+                }
+                self.expect("dictionary")?;
+                let name = self.relation_name()?;
+                return Ok(
+                    Administration::AlterDictionary(name, self.dictionary_options()?).statement(),
+                );
+            }
             if self.is("procedure") || self.is("function") || self.is("routine") {
                 return self.alter_routine();
             }
@@ -7364,11 +7395,12 @@ impl Parser<'_> {
                     ));
                 }
                 if self.eat("check") {
-                    return Ok(Statement::AddCheck(
-                        name,
-                        constraint,
-                        self.check_definition()?,
-                    ));
+                    let sql = self.check_definition()?;
+                    let skip = self.eat("not");
+                    if skip {
+                        self.expect("valid")?;
+                    }
+                    return Ok(Statement::AddCheck(name, constraint, sql, skip));
                 }
                 if self.eat("foreign") {
                     return self.foreign_key(name, constraint);
@@ -7419,6 +7451,7 @@ impl Parser<'_> {
             }
             if set && self.eat("storage") {
                 let strategy = match self.identifier()?.as_str() {
+                    "main" => StorageStrategy::Main,
                     "external" => StorageStrategy::External,
                     "plain" => StorageStrategy::Plain,
                     "default" | "extended" => StorageStrategy::Extended,
@@ -7775,9 +7808,10 @@ impl Parser<'_> {
             let extension = self.eat("extension");
             let view = !extension && self.eat("view");
             let index = !extension && !view && self.eat("index");
+            let type_comment = !extension && !view && !index && self.eat("type");
             let target = if extension {
                 None
-            } else if view || index || self.eat("table") {
+            } else if type_comment || view || index || self.eat("table") {
                 Some((self.relation_name()?, None))
             } else if self.eat("column") {
                 let first = self.identifier()?;
@@ -7818,6 +7852,9 @@ impl Parser<'_> {
                 Some(text)
             };
             return Ok(match target {
+                Some((name, _)) if type_comment => {
+                    Statement::CastDdl(Box::new(super::base::Ddl::CommentType(name, comment)))
+                }
                 Some((name, _)) if index => Statement::CommentIndex(name, comment),
                 Some((name, _)) if view => Statement::CommentView(name, comment),
                 Some((name, column)) => Statement::CommentRelation(name, column, comment),
@@ -7869,22 +7906,7 @@ impl Parser<'_> {
                 self.expect("search")?;
                 if self.eat("dictionary") {
                     let name = self.relation_name()?;
-                    self.expect("(")?;
-                    let mut options = Vec::new();
-                    loop {
-                        let key = self.identifier()?;
-                        self.expect("=")?;
-                        let value = if self.at_identifier() {
-                            self.identifier()?
-                        } else {
-                            self.string_literal()?
-                        };
-                        options.push((key, value));
-                        if !self.eat(",") {
-                            break;
-                        }
-                    }
-                    self.expect(")")?;
+                    let options = self.dictionary_options()?;
                     return Ok(Administration::CreateDictionary(name, options).statement());
                 }
                 self.expect("configuration")?;
@@ -8089,6 +8111,7 @@ impl Parser<'_> {
                 let mut brin_classes = Vec::new();
                 let mut circle_expression = None;
                 let mut range_expression = None;
+                let mut kd_points = false;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
                 self.expect("(")?;
@@ -8310,6 +8333,9 @@ impl Parser<'_> {
                             ));
                         }
                         inet_ops = true;
+                    }
+                    if method == "spgist" && self.eat("kd_point_ops") {
+                        kd_points = true;
                     }
                     if method == "brin"
                         && self.at_identifier()
@@ -8607,7 +8633,7 @@ impl Parser<'_> {
                             Vec::new()
                         })
                     } else if method == "spgist" {
-                        IndexKind::SpGist(fillfactor, range_expression)
+                        IndexKind::SpGist(fillfactor, range_expression, kd_points)
                     } else if obsolete {
                         IndexKind::Rtree
                     } else if method == "gist" {
@@ -9278,7 +9304,7 @@ impl Parser<'_> {
                             "only named table CHECK constraints are supported",
                         ));
                     }
-                    checks.push((check_name, self.check_definition()?));
+                    checks.push(self.create_check(check_name)?);
                     if checks.len() > 32 {
                         return Err(SqlError::new(
                             "54000",
@@ -9306,6 +9332,7 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                let position = self.tokens.get(self.cursor).map_or(1, |t| t.position);
                 let ty = if let Some(ty) = serial {
                     options.serial.push((
                         column.clone(),
@@ -9327,6 +9354,19 @@ impl Parser<'_> {
                 } else {
                     ty
                 };
+                if matches!(ty, Type::Base(_))
+                    && self.is("(")
+                    && self.enums.is_some_and(|r| {
+                        matches!(r.base.layout(ty), Ok(super::base::Layout::Widget))
+                    })
+                {
+                    self.expect("(")?;
+                    let modifier = self
+                        .numeric_modifier()
+                        .map_err(|e| e.at(position))?
+                        .typmod();
+                    options.base_modifiers.push((column.clone(), modifier));
+                }
                 if self.eat("compression") {
                     options
                         .compression
@@ -9374,6 +9414,7 @@ impl Parser<'_> {
                             ));
                         }
                         if !self.is("not")
+                            && !self.is("check")
                             && !self.is("references")
                             && !self.is("unique")
                             && !self.is("primary")
@@ -9387,6 +9428,10 @@ impl Parser<'_> {
                     } else {
                         None
                     };
+                    if self.eat("check") {
+                        checks.push(self.create_check(explicit)?);
+                        continue;
+                    }
                     if self.is("unique") || self.is("primary") {
                         let primary = self.eat("primary");
                         self.expect(if primary { "key" } else { "unique" })?;
@@ -9546,14 +9591,15 @@ impl Parser<'_> {
                         }
                         constraint_name = Some(value);
                     }
+                    if not_null && self.eat("no") {
+                        self.expect("inherit")?;
+                        options.local_not_null.push(column.clone());
+                    }
                     if self.is("no") || self.is("deferrable") || self.is("initially")
                         || (self.is("not") && !self.tokens.get(self.cursor + 1).is_some_and(|token| matches!(&token.kind, TokenKind::Word(word) if word == "null")))
                     {
                         return Err(SqlError::new("0A000", "NOT NULL constraint options are not supported"));
                     }
-                }
-                if self.eat("check") {
-                    checks.push((None, self.check_definition()?));
                 }
                 columns.push((
                     column,
@@ -9690,7 +9736,6 @@ impl Parser<'_> {
                 if temporary
                     || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
                     || !options.parents.is_empty()
-                    || !options.like.is_empty()
                     || options.primary.is_some() && options.deferred_primary
                 {
                     return Err(SqlError::new(
@@ -10286,6 +10331,62 @@ impl Parser<'_> {
         Ok(n as u8)
     }
 
+    fn config_mapping(&mut self) -> Result<administration::Mapping> {
+        use administration::Mapping;
+        let add = self.eat("add");
+        let drop = !add && self.eat("drop");
+        if !add && !drop {
+            self.expect("alter")?;
+        }
+        self.expect("mapping")?;
+        if !add && !drop && self.eat("replace") {
+            let from = self.relation_name()?;
+            self.expect("with")?;
+            return Ok(Mapping::Replace(from, self.relation_name()?));
+        }
+        let missing = drop && self.eat("if");
+        if missing {
+            self.expect("exists")?;
+        }
+        self.expect("for")?;
+        let mut tokens = vec![self.identifier()?];
+        while self.eat(",") {
+            tokens.push(self.identifier()?);
+        }
+        if drop {
+            return Ok(Mapping::Drop { tokens, missing });
+        }
+        self.expect("with")?;
+        let mut names = vec![self.relation_name()?];
+        while self.eat(",") {
+            names.push(self.relation_name()?);
+        }
+        Ok(Mapping::Set { tokens, names, add })
+    }
+    fn dictionary_options(&mut self) -> Result<Vec<(String, String)>> {
+        self.expect("(")?;
+        let mut options = Vec::new();
+        loop {
+            let key = self.identifier()?;
+            self.expect("=")?;
+            let value = if matches!(
+                self.tokens.get(self.cursor).map(|t| &t.kind),
+                Some(TokenKind::Number(_))
+            ) {
+                self.sequence_integer()?.to_string()
+            } else if self.at_identifier() {
+                self.identifier()?
+            } else {
+                self.string_literal()?
+            };
+            options.push((key, value));
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        Ok(options)
+    }
     fn sequence_integer(&mut self) -> Result<i64> {
         let negative = self.eat("-");
         if !negative {

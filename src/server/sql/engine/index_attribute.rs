@@ -306,6 +306,7 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
                 (true, 604) => Some(10087),
                 (false, 604) => Some(10062),
                 (false, 718) => Some(10063),
+                (true, 600) if i.kd_points => Some(10085),
                 (true, 600) => Some(10084),
                 (false, 600) => Some(10061),
                 (false, 603) => Some(10060),

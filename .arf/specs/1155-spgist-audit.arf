@@ -1,0 +1,15 @@
+what = "Audit create_index_spgist dependencies against fresh databases."
+why = "The SP-GiST regression reads two test_setup tables and creates its own indexes."
+how = "Replay only test_setup and create_index_spgist on both engines and require setup for a qualifying match."
+backup = "Do not credit skipped files or reference results."
+[context]
+id = "1155-spgist-audit"
+status = "complete"
+branch = "feat/spgist-audit-1155"
+depends_on = ["1150-point-spgist", "1151-starts-with", "1152-point-window", "1153-point-include", "1154-point-rescan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Replay both files without skips.","Ensure missing setup blocks qualification."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/SPGIST-AUDIT.md"]

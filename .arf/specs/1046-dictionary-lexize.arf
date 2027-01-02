@@ -1,0 +1,15 @@
+what = "Evaluate ts_lexize against installed and live simple dictionaries."
+why = "Dictionary behavior must distinguish stop words, normalized tokens and NULL inputs."
+how = "Resolve names against the statement catalog and return normalized text arrays."
+backup = "Reject missing dictionaries and unsupported templates explicitly."
+[context]
+id = "1046-dictionary-lexize"
+status = "complete"
+branch = "feat/dictionary-lexize-1046"
+depends_on = ["1045-misc-dependency"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/dict_simple.c"]
+acceptance = ["Compare direct calls, lookup, stop words, rollback and recovery.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/dictionary_lexize.py","make lint"]
+evidence = ["docs/DICTIONARY-LEXIZE.md"]

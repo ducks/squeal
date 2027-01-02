@@ -131,8 +131,8 @@ pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
                 format!("({arg})::text")
             }
         }
-        ExprKind::Call(name, args) if name == "cardinality" => {
-            format!("cardinality({})", render_list(args, pretty)?)
+        ExprKind::Call(name, args) if matches!(name.as_str(), "cardinality" | "length") => {
+            format!("{name}({})", render_list(args, pretty)?)
         }
         ExprKind::Literal(Value::Integer(n), Type::Int4) => integer_literal(*n),
         ExprKind::Literal(Value::Text(text), Type::Unknown) => {
@@ -536,7 +536,11 @@ impl Catalog {
                     let pretty = Some(format!("int4range({key}, {key} + {offset})"));
                     (sql.clone(), IndexKey { sql, pretty })
                 } else {
-                    (idx.signature_key(0, column(idx.column)), key.into())
+                    let mut first = idx.signature_key(0, column(idx.column));
+                    if idx.kd_points {
+                        first.push_str(" kd_point_ops");
+                    }
+                    (first, key.into())
                 };
                 let mut columns = vec![description];
                 let mut keys = vec![first];

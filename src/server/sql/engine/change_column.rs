@@ -371,14 +371,21 @@ fn rewrite(
             .into();
     }
     if let Some(opts) = &mut t.options {
+        opts.base_modifiers = std::mem::take(&mut opts.base_modifiers)
+            .into_iter()
+            .filter(|(slot, _)| *slot != i)
+            .map(|(slot, m)| (slot - usize::from(target.is_none() && slot > i), m))
+            .collect();
         opts.external.retain(|&slot| slot != i);
         opts.plain.retain(|&slot| slot != i);
+        opts.main_slots.retain(|&slot| slot != i);
         opts.pglz.retain(|&slot| slot != i);
         if target.is_none() {
             for slot in opts
                 .external
                 .iter_mut()
                 .chain(&mut opts.plain)
+                .chain(&mut opts.main_slots)
                 .chain(&mut opts.pglz)
             {
                 if *slot > i {

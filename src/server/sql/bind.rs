@@ -2140,7 +2140,7 @@ fn bind_scalar(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if matches!(op.as_str(), "~<~" | "~>~" | "~<=~" | "~>=~")
+            } else if matches!(op.as_str(), "~<~" | "~>~" | "~<=~" | "~>=~" | "^@")
                 && [a.ty, b.ty].into_iter().all(|ty| {
                     matches!(
                         ty,
@@ -2828,6 +2828,26 @@ fn bind_scalar(
                     [(child(start)?, start), (child(end)?, end)],
                     expr.position,
                 );
+            }
+            if let ("starts_with", [text, prefix]) = (name.as_str(), args.as_slice()) {
+                let as_text = |arg| {
+                    let value = child(arg)?;
+                    if value.ty != Type::Unknown
+                        && value.ty.domain_base().string_cast_type() != Type::Text
+                    {
+                        return Err(SqlError::new(
+                            "42883",
+                            "starts_with requires two text arguments",
+                        )
+                        .at(expr.position));
+                    }
+                    coerce_with_context(value, Type::Text, context).map(Box::new)
+                };
+                return Ok(Bound {
+                    kind: Kind::Binary(name.clone(), as_text(text)?, as_text(prefix)?),
+                    ty: Type::Bool,
+                    label: name.clone(),
+                });
             }
             if let ("array_append", [array, item]) = (name.as_str(), args.as_slice()) {
                 let array = child(array)?;
@@ -4339,7 +4359,11 @@ fn bind_scalar(
                     return super::geometry::bind(function, a, b, name, expr.position);
                 }
                 Some(
-                    function @ (Function::ToTsQuery | Function::ToTsVector | Function::SetWeight),
+                    function @ (Function::TsLexize
+                    | Function::ToTsQuery
+                    | Function::PhraseToTsQuery
+                    | Function::ToTsVector
+                    | Function::SetWeight),
                 ) => {
                     return super::tsvector::search::bind(function, a, b, expr.position);
                 }
@@ -5067,10 +5091,11 @@ fn evaluate_scalar(
                     }
                 }
                 "and" if a == Value::Bool(false) => Value::Bool(false),
-                "~<~" | "~>~" | "~<=~" | "~>=~" => {
+                "~<~" | "~>~" | "~<=~" | "~>=~" | "^@" | "starts_with" => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
                         (Value::Text(a), Value::Text(b)) => Value::Bool(match op.as_str() {
+                            "^@" | "starts_with" => a.starts_with(&b),
                             "~<~" => a < b,
                             "~>~" => a > b,
                             "~<=~" => a <= b,

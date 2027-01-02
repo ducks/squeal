@@ -571,6 +571,8 @@ pub(super) fn dropped(catalog: &Catalog, t: &Table, i: usize) -> Result<change_c
     let (len, byval, align, storage) = layout(&layouts(catalog)?, ty)?;
     let storage = if t.plain(i) {
         b'p'
+    } else if t.main_storage(i) {
+        b'm'
     } else if t.external(i) {
         b'e'
     } else {
@@ -589,7 +591,9 @@ pub(super) fn dropped(catalog: &Catalog, t: &Table, i: usize) -> Result<change_c
 impl Catalog {
     pub(in crate::sql) fn include_temporary_attributes(&mut self, local: &Catalog) -> Result<()> {
         let mut public = attributes(self)?;
-        let temporary = attributes(local)?;
+        let temporary = local
+            .clone()
+            .with_public_ranges(self, |local| attributes(local))?;
         let mut rows = public.rows.to_vec();
         let mut bytes = rows.iter().flatten().map(Value::bytes).sum();
         for row in temporary.rows.iter() {
@@ -794,7 +798,12 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Integer(len),
                     Value::Integer(number.into()),
                     Value::Integer(i64::from(matches!(ty, Type::Array(_)))),
-                    Value::Integer(ty.typmod().into()),
+                    Value::Integer(
+                        table
+                            .and_then(|t| t.options.as_ref()?.base_modifiers.get(&i).copied())
+                            .unwrap_or_else(|| ty.typmod())
+                            .into(),
+                    ),
                     Value::Bool(required),
                     Value::Bool(default),
                     Value::Byte(identity),
@@ -804,6 +813,8 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     catalog.namespaces.acls.column(oid, number),
                     Value::Byte(if kind == Some(b't') || table.is_some_and(|t| t.plain(i)) {
                         b'p'
+                    } else if table.is_some_and(|t| t.main_storage(i)) {
+                        b'm'
                     } else if table.is_some_and(|t| t.external(i)) {
                         b'e'
                     } else {

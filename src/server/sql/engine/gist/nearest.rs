@@ -26,25 +26,21 @@ impl Probe<'_> {
         query: &PreparedSelect<'_>,
         counts: bool,
     ) -> bool {
-        fn available(key: usize, expr: &Bound) -> bool {
+        fn available(index: &Definition, expr: &Bound) -> bool {
             match &expr.kind {
-                Kind::Column(n) => *n == key,
-                Kind::Literal(_) => true,
+                Kind::Column(n) => *n == index.column || index.include.contains(n),
+                Kind::Literal(_) | Kind::RowNumber => true,
                 Kind::Binary(op, a, b) if matches!(op.as_str(), "[]" | "<->") => {
-                    available(key, a) && available(key, b)
+                    available(index, a) && available(index, b)
                 }
                 _ => false,
             }
         }
-        !self.index.partitioned
+        (!self.index.partitioned || table.columns[self.index.column].ty == POINT)
             && matches!(table.columns[self.index.column].ty, POINT | spatial::BOX)
-            && (counts
-                || query
-                    .projections
-                    .iter()
-                    .all(|p| available(self.index.column, p)))
+            && (counts || query.projections.iter().all(|p| available(self.index, p)))
             && query.order.iter().all(|(k, _)| match k {
-                crate::sql::order::Key::Expression(e) => available(self.index.column, e),
+                crate::sql::order::Key::Expression(e) => available(self.index, e),
                 _ => true,
             })
     }

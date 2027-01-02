@@ -44,6 +44,8 @@ pub(super) struct Definition {
     tree: OnceLock<Arc<Tree>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) partitioned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) kd_points: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) fillfactor: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -51,7 +53,7 @@ pub(super) struct Definition {
     #[serde(skip)]
     space: OnceLock<Arc<space::Partition>>,
     #[serde(skip)]
-    text: OnceLock<Arc<Vec<usize>>>,
+    text: OnceLock<Arc<Vec<(String, usize)>>>,
     #[serde(skip)]
     network: OnceLock<Arc<network::Network>>,
     #[serde(skip)]
@@ -65,6 +67,7 @@ pub(super) struct Definition {
 enum Payload {
     Null,
     Integer(i64),
+    Float(crate::sql::float8::Float8),
     Region(Rect),
 }
 impl Payload {
@@ -73,6 +76,7 @@ impl Payload {
             payload.push(match row.get(i) {
                 Some(Value::Null) => Self::Null,
                 Some(Value::Integer(n)) => Self::Integer(*n),
+                Some(Value::Float8(n)) => Self::Float(*n),
                 Some(v @ Value::Scalar(BoxType, _)) => {
                     Self::Region(crate::sql::geometry::polygon::bounds(v)?)
                 }
@@ -86,14 +90,18 @@ impl Definition {
     fn covered_row(&self, width: usize, key: Rect, payload: &[Payload], pos: usize) -> Vec<Value> {
         let mut row = vec![Value::Null; width];
         row[self.column] = crate::sql::geometry::box_value(key);
+        self.include_values(&mut row, payload, pos);
+        row
+    }
+    fn include_values(&self, row: &mut [Value], payload: &[Payload], pos: usize) {
         for (j, &i) in self.include.iter().enumerate() {
             row[i] = match payload[pos * self.include.len() + j] {
                 Payload::Null => Value::Null,
                 Payload::Integer(n) => Value::Integer(n),
+                Payload::Float(n) => Value::Float8(n),
                 Payload::Region(rect) => crate::sql::geometry::box_value(rect),
             };
         }
-        row
     }
 }
 
@@ -240,7 +248,7 @@ impl Definition {
         name: String,
         columns: &[usize],
         table: &Table,
-        partitioned: bool,
+        (partitioned, kd_points): (bool, bool),
         range_offset: Option<i32>,
         fillfactor: Option<u8>,
         (keys, options, lengths): (usize, Vec<(String, String)>, Vec<Option<u16>>),
@@ -267,6 +275,7 @@ impl Definition {
             overlap: None,
             tree: OnceLock::new(),
             partitioned,
+            kd_points,
             fillfactor,
             space: OnceLock::new(),
             text: OnceLock::new(),
@@ -279,6 +288,16 @@ impl Definition {
     }
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
+        if self.kd_points
+            && (!self.partitioned
+                || self.range_offset.is_some()
+                || table.columns.get(self.column).map(|c| c.ty) != Some(POINT))
+        {
+            return Err(SqlError::new(
+                "42804",
+                "operator class \"kd_point_ops\" does not accept data type of index column",
+            ));
+        }
         if let Some(r) = self.circle_radius
             && (!r.get().is_finite()
                 || r.get() < 0.
@@ -344,17 +363,28 @@ impl Definition {
         }
         if !self.include.is_empty()
             && (self.include.len() >= 32
-                || table.columns.get(self.column).map(|c| c.ty) != Some(Type::Scalar(BoxType))
+                || !(self.partitioned
+                    && table
+                        .columns
+                        .get(self.column)
+                        .is_some_and(|c| c.ty == POINT))
+                    && table.columns.get(self.column).map(|c| c.ty) != Some(Type::Scalar(BoxType))
                 || self.include.iter().any(|&i| {
                     !matches!(
                         table.columns.get(i).map(|c| c.ty),
-                        Some(Type::Int2 | Type::Int4 | Type::Int8 | Type::Scalar(BoxType))
+                        Some(
+                            Type::Int2
+                                | Type::Int4
+                                | Type::Int8
+                                | Type::Float8
+                                | Type::Scalar(BoxType)
+                        )
                     )
                 }))
         {
             return Err(SqlError::new(
                 "0A000",
-                "GiST INCLUDE requires a box key and integer or box payloads",
+                "unsupported spatial key or INCLUDE column type",
             ));
         }
         if table
@@ -431,6 +461,12 @@ impl Definition {
                 + self.name.len()
                 + rows * 192;
         }
+        if let Some(keys) = self.text.get() {
+            return std::mem::size_of::<Self>()
+                + self.name.len()
+                + keys.capacity() * std::mem::size_of::<(String, usize)>()
+                + keys.iter().map(|(key, _)| key.capacity()).sum::<usize>();
+        }
         if self.partitioned {
             return std::mem::size_of::<Self>()
                 + self.name.len()
@@ -489,6 +525,19 @@ pub(super) struct Probe<'a> {
 }
 
 impl<'a> Probe<'a> {
+    pub(super) fn all_points(table: &'a Table) -> Option<Self> {
+        let index = table
+            .gist_indexes
+            .iter()
+            .find(|i| i.partitioned && table.columns[i.column].ty == POINT)?;
+        Some(Self {
+            index,
+            op: "all",
+            key: &Value::Null,
+            distance: None,
+        })
+    }
+
     pub(super) fn resolve(table: &'a Table, condition: &'a Bound) -> Option<Self> {
         if let Kind::Is(arg, None, negate) = &condition.kind
             && matches!(arg.ty, POINT | spatial::BOX)
@@ -497,7 +546,7 @@ impl<'a> Probe<'a> {
             let index = table
                 .gist_indexes
                 .iter()
-                .find(|i| !i.partitioned && i.column == column)?;
+                .find(|i| (!i.partitioned || arg.ty == POINT) && i.column == column)?;
             return Some(Self {
                 index,
                 key: &Value::Null,
@@ -508,18 +557,24 @@ impl<'a> Probe<'a> {
         let Kind::Binary(op, left, right) = &condition.kind else {
             return None;
         };
-        if op == "=" && left.ty == Type::Text {
-            return Self::text_probe(table, left, right);
+        if matches!(
+            op.as_str(),
+            "=" | "<" | ">" | "<=" | ">=" | "~<~" | "~>~" | "~<=~" | "~>=~" | "^@" | "starts_with"
+        ) && left.ty == Type::Text
+        {
+            return Self::text_probe(
+                table,
+                left,
+                right,
+                if op == "starts_with" { "^@" } else { op },
+            );
         }
         if op == "@>"
             && right.ty == POINT
             && let (Kind::Literal(key @ Value::Scalar(BoxType, _)), Kind::Column(column)) =
                 (&left.kind, &right.kind)
         {
-            let index = table
-                .gist_indexes
-                .iter()
-                .find(|i| !i.partitioned && i.column == *column)?;
+            let index = table.gist_indexes.iter().find(|i| i.column == *column)?;
             return Some(Self {
                 index,
                 key,
@@ -534,10 +589,7 @@ impl<'a> Probe<'a> {
             && matches!(key, Value::Scalar(Point, _))
             && matches!(op.as_str(), "<<" | ">>" | "<<|" | "|>>")
         {
-            let index = table
-                .gist_indexes
-                .iter()
-                .find(|i| !i.partitioned && i.column == *column)?;
+            let index = table.gist_indexes.iter().find(|i| i.column == *column)?;
             return Some(Self {
                 index,
                 key,
@@ -707,7 +759,7 @@ impl<'a> Probe<'a> {
     ) -> Result<()> {
         if self.index.partitioned {
             if let Value::Text(key) = self.key {
-                return self.text_scan(table, key, bitmap, emit);
+                return self.text_scan(table, key, bitmap, false, emit);
             }
             return self.space_scan(table, bitmap, emit);
         }

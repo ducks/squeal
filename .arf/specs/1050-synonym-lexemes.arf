@@ -1,0 +1,15 @@
+what = "Read installed synonym files and support transactional CaseSensitive changes."
+why = "PostgreSQL synonym dictionaries preserve lookup case rules and replacement metadata."
+how = "Load resource-verified synonym pairs and normalize lookup keys with staged option validation."
+backup = "Refuse unsupported options and resources explicitly."
+[context]
+id = "1050-synonym-lexemes"
+status = "complete"
+branch = "feat/synonym-lexemes-1050"
+depends_on = ["1049-dictionary-compounds"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/dict_synonym.c"]
+acceptance = ["Check wildcard replacements, case changes, rollback and catalog option rendering.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/synonym_lexemes.py","make lint"]
+evidence = ["docs/SYNONYM-LEXEMES.md"]

@@ -1098,6 +1098,19 @@ impl Catalog {
                 return Err(limit("invalid stored table shape"));
             }
             if let Some(opts) = &table.options {
+                for (&slot, &modifier) in &opts.base_modifiers {
+                    if modifier < 4
+                        || super::numeric::packed_modifier(modifier)?.typmod() != modifier
+                        || table.columns.get(slot).is_none_or(|c| {
+                            !matches!(
+                                self.enum_types().base.layout(c.ty),
+                                Ok(super::base::Layout::Widget)
+                            )
+                        })
+                    {
+                        return Err(limit("invalid base column modifier"));
+                    }
+                }
                 if opts.pglz.iter().copied().collect::<BTreeSet<_>>().len() != opts.pglz.len()
                     || opts.pglz.iter().any(|&slot| {
                         table
@@ -1108,22 +1121,29 @@ impl Catalog {
                 {
                     return Err(limit("invalid stored compression target"));
                 }
-                if (!opts.external.is_empty() || !opts.plain.is_empty())
+                let count = opts.external.len() + opts.plain.len() + opts.main_slots.len();
+                if count > 0
                     && (opts.toast_oid.is_none()
-                        || opts.external.len() + opts.plain.len() > table.columns.len()
+                        || count > table.columns.len()
                         || opts
                             .external
                             .iter()
                             .chain(&opts.plain)
+                            .chain(&opts.main_slots)
                             .collect::<BTreeSet<_>>()
                             .len()
-                            != opts.external.len() + opts.plain.len()
-                        || opts.external.iter().chain(&opts.plain).any(|&i| {
-                            !matches!(
-                                table.columns.get(i).map(|c| c.ty),
-                                Some(Type::Text | Type::Varchar(_) | Type::Bytea)
-                            )
-                        }))
+                            != count
+                        || opts
+                            .external
+                            .iter()
+                            .chain(&opts.plain)
+                            .chain(&opts.main_slots)
+                            .any(|&i| {
+                                !matches!(
+                                    table.columns.get(i).map(|c| c.ty),
+                                    Some(Type::Text | Type::Varchar(_) | Type::Bytea)
+                                )
+                            }))
                 {
                     return Err(limit("invalid column storage strategy"));
                 }
@@ -1175,7 +1195,13 @@ impl Catalog {
             }
             table.validate_replica()?;
             let generated = generated::Plan::compile(&table.columns, &table.defaults)?;
-            let check_plan = checks::compile(&table.checks, &table.columns)?;
+            let mut check_plan = checks::active(table)?;
+            check_plan.retain(|(label, _)| {
+                !table
+                    .constraint_oids
+                    .get(label)
+                    .is_some_and(|id| id.unvalidated)
+            });
             if table
                 .not_null_names
                 .as_ref()
@@ -1750,7 +1776,11 @@ pub(super) fn execute_from(
                 std::mem::take(&mut options.like),
                 checks,
                 &mut BTreeMap::new(),
-                &mut options.compression,
+                table_like::Policies {
+                    compression: &mut options.compression,
+                    storage: &mut options.copied_storage,
+                    local_not_null: &mut options.local_not_null,
+                },
                 context.search_path,
             )?;
         }
@@ -2255,8 +2285,8 @@ pub(super) fn execute_from(
                 primary_key::drop(catalog, name, constraint, context)
             }
         }
-        Statement::AddCheck(name, constraint, sql) => {
-            checks::add(catalog, name, constraint, sql, context.search_path)
+        Statement::AddCheck(name, constraint, sql, skip) => {
+            checks::add(catalog, name, constraint, sql, skip, context.search_path)
         }
         Statement::DatabaseAcl(exprs) => databases::replace_acl(catalog, *exprs, context),
         Statement::CatalogOptions(exprs) => reloptions::replace(catalog, *exprs, context),
@@ -2337,7 +2367,9 @@ pub(super) fn execute_from(
                 .ok_or_else(|| limit("missing overflow relation"))?;
             opts.external.retain(|&i| i != slot);
             opts.plain.retain(|&i| i != slot);
+            opts.main_slots.retain(|&i| i != slot);
             match strategy {
+                StorageStrategy::Main => opts.main_slots.push(slot),
                 StorageStrategy::External => opts.external.push(slot),
                 StorageStrategy::Plain => opts.plain.push(slot),
                 StorageStrategy::Extended => (),
@@ -2465,10 +2497,14 @@ pub(super) fn execute_from(
             let mut range_keys = Vec::new();
             let mut unlogged = false;
             let storage;
+            let mut base_modifiers = Vec::new();
             let mut compression = Vec::new();
+            let mut copied_storage = Vec::new();
+            let mut local_not_null = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut local_columns = BTreeSet::new();
+            let mut inherited_checks = BTreeSet::new();
             let mut generation = BTreeMap::new();
             let mut sequences = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
@@ -2499,7 +2535,10 @@ pub(super) fn execute_from(
                         range_keys = options.range_keys;
                         unlogged = options.unlogged;
                         storage = options.reloptions;
+                        base_modifiers = options.base_modifiers;
                         compression = options.compression;
+                        copied_storage = options.copied_storage;
+                        local_not_null = options.local_not_null;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -2508,7 +2547,11 @@ pub(super) fn execute_from(
                             options.like,
                             &mut checks,
                             &mut copied_defaults,
-                            &mut compression,
+                            table_like::Policies {
+                                compression: &mut compression,
+                                storage: &mut copied_storage,
+                                local_not_null: &mut local_not_null,
+                            },
                             context.search_path,
                         )?;
                         if !options.parents.is_empty() {
@@ -2529,6 +2572,14 @@ pub(super) fn execute_from(
                             context.search_path,
                             notices,
                         )?;
+                        inherited_checks = inheritance::definitions(
+                            catalog,
+                            &parents,
+                            &local_columns,
+                            &mut checks,
+                            &mut copied_defaults,
+                        )?;
+                        table_like::inherit_storage(catalog, &parents, &mut copied_storage)?;
                         (name, definitions, checks, None, parents, tablespace)
                     }
                     Statement::CreateAs(name, aliases, select, options, parameters) => {
@@ -2669,11 +2720,7 @@ pub(super) fn execute_from(
             let mut not_null_names = BTreeMap::new();
             let mut given_names = BTreeSet::new();
             let mut used_names = catalog.constraint_names();
-            used_names.extend(
-                check_definitions
-                    .iter()
-                    .filter_map(|(name, _)| name.clone()),
-            );
+            used_names.extend(check_definitions.iter().filter_map(|def| def.name.clone()));
             let mut defaults = BTreeMap::new();
             let mut bytes = catalog.bounded_metadata_bytes()?
                 + catalog.ownership_bytes()
@@ -2785,7 +2832,26 @@ pub(super) fn execute_from(
                 columns.push(column);
             }
             let mut checks = BTreeMap::new();
-            for (constraint, sql) in check_definitions {
+            if !range_keys.is_empty() && !local_not_null.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "not-null constraints on partitioned tables cannot be NO INHERIT",
+                ));
+            }
+            let mut local_constraints = BTreeSet::new();
+            for (index, label) in &not_null_names {
+                if local_not_null.contains(&columns[*index].name) {
+                    local_constraints.insert(label.clone());
+                }
+            }
+            let mut inactive = BTreeSet::new();
+            for super::parser::CheckDefinition {
+                name: constraint,
+                sql,
+                unenforced,
+                no_inherit,
+            } in check_definitions
+            {
                 let constraint = checks::choose(&name, constraint, &sql, &used_names)?;
                 if not_null_names.values().any(|name| name == &constraint) {
                     return Err(SqlError::new(
@@ -2807,6 +2873,20 @@ pub(super) fn execute_from(
                     &mut used_names,
                     &not_null_names,
                 )?;
+                if no_inherit {
+                    if !range_keys.is_empty() {
+                        return Err(SqlError::new(
+                            "42P16",
+                            format!(
+                                "cannot add NO INHERIT constraint to partitioned table \"{name}\""
+                            ),
+                        ));
+                    }
+                    local_constraints.insert(constraint.clone());
+                }
+                if unenforced {
+                    inactive.insert(constraint.clone());
+                }
                 checks.insert(constraint, sql);
             }
             let plan = generated::Plan::compile(&columns, &defaults)?;
@@ -2966,6 +3046,33 @@ pub(super) fn execute_from(
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
             let (oid, mut options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
+            for (column, strategy) in copied_storage {
+                use super::parser::StorageStrategy;
+                let slot = columns
+                    .iter()
+                    .position(|c| c.name == column)
+                    .ok_or_else(|| limit("missing copied storage column"))?;
+                let opts = options.get_or_insert_with(Default::default);
+                match strategy {
+                    StorageStrategy::External => opts.external.push(slot),
+                    StorageStrategy::Plain => opts.plain.push(slot),
+                    StorageStrategy::Main => opts.main_slots.push(slot),
+                    StorageStrategy::Extended => (),
+                    StorageStrategy::Compression(..) => {
+                        return Err(limit("invalid copied storage strategy"));
+                    }
+                }
+            }
+            for (column, modifier) in base_modifiers {
+                let slot = columns
+                    .iter()
+                    .position(|c| c.name == column)
+                    .ok_or_else(|| limit("unknown base modifier column"))?;
+                options
+                    .get_or_insert_with(Default::default)
+                    .base_modifiers
+                    .insert(slot, modifier);
+            }
             for (column, method) in compression {
                 let slot = columns
                     .iter()
@@ -3020,7 +3127,28 @@ pub(super) fn execute_from(
             }
             catalog.refresh_constraints(&name)?;
             let created = catalog.tables.get_mut(&name).expect("created table");
+            for label in local_constraints {
+                created
+                    .constraint_oids
+                    .get_mut(&label)
+                    .expect("assigned constraint")
+                    .no_inherit = true;
+            }
+            for label in inactive {
+                created
+                    .constraint_oids
+                    .get_mut(&label)
+                    .expect("CHECK identity")
+                    .unenforced = true;
+            }
             if !created.parents.is_empty() {
+                for label in inherited_checks {
+                    created
+                        .constraint_oids
+                        .get_mut(&label)
+                        .expect("inherited CHECK identity")
+                        .local = false;
+                }
                 for (&i, n) in created.not_null_names.iter().flatten() {
                     created
                         .constraint_oids
@@ -3460,7 +3588,7 @@ fn expand_set_source(source: Source, catalog: &Catalog, context: BindingContext)
                     ));
                 }
                 if let Some(sql) = d.sql.as_ref().filter(|s| s.setof && s.outputs.is_empty()) {
-                    let table = sql.set_source(&d.body, catalog.enum_types())?;
+                    let table = sql.set_source(&d.body, catalog)?;
                     return Ok(Source::Table(table, Some(name.clone())));
                 }
             }
@@ -5766,7 +5894,11 @@ impl PreparedSelect<'_> {
         let plain = distinct_on::plain_order(self, context.scans);
         let unique = distinct_on::Plan::choose(self, context.scans.execution(), &plain);
         let order = unique.as_ref().map_or(order.as_slice(), |p| p.order);
-        let table = if window.as_ref().is_none_or(|w| w.rank) && unique.is_none() {
+        let table = if window
+            .as_ref()
+            .is_none_or(|w| w.rank || order.is_empty() && w.spatial_key(projections).is_some())
+            && unique.is_none()
+        {
             table_plan::Plan::build(self, context.scans)
         } else {
             None

@@ -328,6 +328,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "random" => {
             "standalone: defines local statistical test functions and generates samples without fixture tables"
         }
+        "tsdicts" => {
+            "standalone: builds its own dictionaries and configurations using installed resources"
+        }
         "tstypes" => "standalone: text search expressions use builtins and literal inputs",
         "sanity_check" => "standalone: checks catalog invariants with no prerequisite user objects",
         "copyselect" => "standalone: creates the tables, view and data used by COPY queries",
@@ -352,6 +355,34 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if name == "compression" {
         return (
             "requires test_setup: defines fipshash(text) for generated compression inputs",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "amutils" {
+        return (
+            "requires geometry, create_index, create_index_spgist, hash_index, brin and their table fixtures",
+            [
+                "test_setup",
+                "lseg",
+                "line",
+                "box",
+                "path",
+                "polygon",
+                "circle",
+                "geometry",
+                "create_index",
+                "create_index_spgist",
+                "hash_index",
+                "brin",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        );
+    }
+    if name == "create_index_spgist" {
+        return (
+            "requires test_setup: derives point and text heaps from tenk1 and road",
             vec!["test_setup".into()],
         );
     }
@@ -1206,6 +1237,19 @@ mod tests {
     }
 
     #[test]
+    fn spgist_requires_successful_setup() {
+        let prior = vec!["test_setup".to_owned(), "create_index".to_owned()];
+        let required = dependencies("create_index_spgist", &prior).1;
+        assert_eq!(required, ["test_setup"]);
+        let mut report = test_report(&[("create_index_spgist", &[])]);
+        report.tests[0].prerequisite_tests = required;
+        apply_results("ok 1 - create_index_spgist 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
     fn plancache_inputs_requires_successful_setup() {
         let prior = vec!["test_setup".to_owned(), "create_index".to_owned()];
         let required = dependencies("plancache", &prior).1;
@@ -1215,6 +1259,22 @@ mod tests {
         apply_results("ok 1 - plancache 1 ms", &mut report).unwrap();
         qualify_results(&mut report);
         assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
+    fn tsdicts_uses_installed_resources_and_script_local_objects() {
+        let (_, required) =
+            dependencies("tsdicts", &["tsearch".to_owned(), "test_setup".to_owned()]);
+        assert!(required.is_empty());
+        let mut report = test_report(&[("tsearch", &[]), ("tsdicts", &[])]);
+        apply_results("not ok 1 - tsearch 1 ms\nok 2 - tsdicts 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.squeal_upstream_passes, 1);
+        assert!(report.tests[1].qualified_pass);
+        let mut report = test_report(&[("tsdicts", &[])]);
+        apply_results("not ok 1 - tsdicts 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
         assert_eq!(report.squeal_upstream_passes, 0);
     }
 
@@ -1293,7 +1353,43 @@ mod tests {
         ] {
             assert!(dependencies(name, &prior).1.is_empty());
         }
-        assert_eq!(dependencies("amutils", &prior).1, prior);
+    }
+
+    #[test]
+    fn amutils_requires_all_index_producers() {
+        let required = dependencies("amutils", &[]).1;
+        let names = [
+            "test_setup",
+            "lseg",
+            "line",
+            "box",
+            "path",
+            "polygon",
+            "circle",
+            "geometry",
+            "create_index",
+            "create_index_spgist",
+            "hash_index",
+            "brin",
+        ];
+        assert_eq!(required, names);
+        for missing in names {
+            let mut records: Vec<_> = names
+                .iter()
+                .copied()
+                .filter(|&name| name != missing)
+                .map(|name| (name, &[] as &[&str]))
+                .collect();
+            records.push(("amutils", &names));
+            let mut report = test_report(&records);
+            for test in &mut report.tests {
+                test.raw_status = "passed".into();
+            }
+            qualify_results(&mut report);
+            let result = report.tests.last().unwrap();
+            assert_eq!(result.unmet_prerequisites, [missing]);
+            assert!(!result.qualified_pass);
+        }
     }
 
     #[test]

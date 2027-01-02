@@ -771,6 +771,10 @@ impl Catalog {
                 candidate.create_domain(base, name, path, labels, checks)?;
                 "CREATE DOMAIN"
             }
+            AlterDictionary(name, options) => {
+                candidate.search.dictionaries.alter(name, options, path)?;
+                "ALTER TEXT SEARCH DICTIONARY"
+            }
             CreateDictionary(name, options) => {
                 candidate.search.dictionaries.create(name, options, path)?;
                 "CREATE TEXT SEARCH DICTIONARY"
@@ -783,7 +787,11 @@ impl Catalog {
                 },
                 ref name,
                 _,
-            ) if candidate.search.dictionaries.drop_dictionary(name, path) => tag,
+            ) if candidate.search.drop_dictionary(name, path)? => tag,
+            AlterMapping(name, change) => {
+                candidate.search.alter(name, *change, path, notices)?;
+                "ALTER TEXT SEARCH CONFIGURATION"
+            }
             CopyConfig(name, source) => {
                 candidate.search.create(name, source, path)?;
                 "CREATE TEXT SEARCH CONFIGURATION"

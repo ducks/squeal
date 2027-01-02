@@ -636,7 +636,7 @@ impl Mutation {
         };
         let name = &self.target.name;
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
-        let checks = checks::compile(&target.checks, &target.columns)?;
+        let checks = checks::active(target)?;
         let mut rows = Vec::with_capacity(target.rows.len());
         let mut updated = Vec::new();
         let mut layout = target.layout().into_owned();

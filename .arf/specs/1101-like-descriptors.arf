@@ -1,0 +1,15 @@
+what = "Copy view and stand-alone composite descriptors in CREATE TABLE LIKE."
+why = "LIKE accepts non-heap relation schemas without copying their backing objects."
+how = "Read resolved view output types and composite fields; preserve copied column comments."
+backup = "Reject invalid sequence sources with their original position."
+[context]
+id = "1101-like-descriptors"
+status = "complete"
+branch = "feat/like-descriptors-1101"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Copy view and stand-alone composite descriptors in CREATE TABLE LIKE.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/like_descriptors.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/LIKE-DESCRIPTORS.md"]

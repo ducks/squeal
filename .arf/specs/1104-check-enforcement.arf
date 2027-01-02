@@ -1,0 +1,15 @@
+what = "Respect ENFORCED and NOT ENFORCED on CHECK constraints."
+why = "Inactive definitions remain visible and should survive LIKE or inheritance."
+how = "Store enforcement metadata and filter compiled checks for writes and recovery."
+backup = "Reject unsupported attributes and combinations."
+[context]
+id = "1104-check-enforcement"
+status = "complete"
+branch = "feat/check-enforcement-1104"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Respect ENFORCED and NOT ENFORCED on CHECK constraints.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/check_enforcement.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CHECK-ENFORCEMENT.md"]

@@ -1,0 +1,15 @@
+what = "Load installed English thesaurus rules and normalize standalone terms."
+why = "A thesaurus can apply a synonym to a single term or consume multiple tokens."
+how = "Read marker and wildcard rules from the selected pinned resource, stem inputs and outputs, and select the longest applicable match."
+backup = "Unknown terms return NULL. Unsupported dictionary combinations fail explicitly."
+[context]
+id = "1051-thesaurus-lexemes"
+status = "complete"
+branch = "feat/thesaurus-lexemes-1051"
+depends_on = ["1050-synonym-lexemes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/dict_thesaurus.c"]
+acceptance = ["Compare one-word terms, stemmed singular aliases, literal replacements and unknown inputs.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/thesaurus_lexemes.py","make lint"]
+evidence = ["docs/THESAURUS-LEXEMES.md"]

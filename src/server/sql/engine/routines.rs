@@ -338,7 +338,7 @@ impl Catalog {
     }
 
     pub(super) fn validate_routines(&self) -> Result<()> {
-        self.routines.validate(self.enum_types())?;
+        self.routines.validate(self)?;
         self.validate_aggregates()?;
         for table in self.tables.values() {
             for index in &table.brin_indexes {
@@ -837,7 +837,7 @@ impl Catalog {
         let mut remaining = self.routines.clone();
         remaining.invalidate();
         remaining.definitions.remove(&oid);
-        remaining.validate(self.enum_types()).map_err(|_| {
+        remaining.validate(self).map_err(|_| {
             SqlError::new(
                 "2BP01",
                 format!("cannot drop function {name} because other objects depend on it"),

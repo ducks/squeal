@@ -4,8 +4,33 @@ use crate::sql::{
     tsquery::{self, Node, Term, TsQuery},
 };
 
-pub(super) fn normalize(config: &str, text: &str) -> Result<TsQuery> {
-    let mut query = tsquery::input(text)?;
+pub(super) fn normalize(config: &str, text: &str, phrase: bool) -> Result<TsQuery> {
+    let english = super::search::is_english(config)?;
+    mapped(text, phrase, |word| {
+        super::search::tokens(english, word)?
+            .map(|token| token.map(|w| super::search::Position::single(w.into_iter().collect())))
+            .collect()
+    })
+}
+
+pub(super) fn mapped(
+    text: &str,
+    phrase: bool,
+    scan: impl Fn(&str) -> Result<Vec<super::search::Position>>,
+) -> Result<TsQuery> {
+    let mut query = if phrase {
+        TsQuery(
+            vec![Term {
+                word: text.into(),
+                weights: 0,
+                prefix: false,
+                distance: None,
+            }],
+            vec![Node::Word(0)],
+        )
+    } else {
+        tsquery::input(text)?
+    };
     for (i, node) in query.1.iter().enumerate().skip(1) {
         match node {
             Node::Word(n) if i % 2 == 1 && *n == i.div_ceil(2) => {}
@@ -30,37 +55,50 @@ pub(super) fn normalize(config: &str, text: &str) -> Result<TsQuery> {
             "mixed to_tsquery normalization is unsupported",
         ));
     }
-    let english = super::search::is_english(config)?;
     let conjunction = query.0.get(1).is_some_and(|term| term.distance.is_none());
-    let mut terms = Vec::new();
+    let mut built = tsquery::checked(vec![])?;
     let mut gap = 0u16;
     for term in query.0 {
-        // A quoted group expands to a phrase. Count the original positions,
-        // including stop words, before dropping unindexed tokens.
-        for (i, word) in super::search::tokens(english, &term.word)?.enumerate() {
+        for (i, position) in scan(&term.word)?.into_iter().enumerate() {
             if conjunction && i > 0 {
                 return Err(SqlError::new(
                     "0A000",
                     "multiword operands inside conjunctions are unsupported",
                 ));
             }
-            let distance = if i == 0 { term.distance } else { Some(1) };
+            let op = if i == 0 { term.distance } else { Some(1) };
             gap = gap
-                .checked_add(distance.unwrap_or(0))
+                .checked_add(op.unwrap_or(0))
+                .filter(|n| *n <= 16384)
                 .ok_or_else(|| SqlError::new("54001", "phrase distance limit exceeded"))?;
-            let Some(word) = word? else {
+            if position.forms.is_empty() {
                 continue;
-            };
-            let distance = (!terms.is_empty() && distance.is_some()).then_some(gap);
-            terms.push(Term {
-                word,
-                distance,
-                ..term
-            });
+            }
+            let mut variants = tsquery::checked(vec![])?;
+            for parts in position.forms {
+                let group = parts
+                    .into_iter()
+                    .map(|word| Term {
+                        word,
+                        prefix: term.prefix || position.prefix,
+                        weights: term.weights,
+                        distance: None,
+                    })
+                    .collect();
+                variants = variants.combine(tsquery::checked(group)?, Node::Or)?;
+            }
+            built = built.combine(
+                variants,
+                if op.is_some() {
+                    Node::Phrase(gap)
+                } else {
+                    Node::And
+                },
+            )?;
             gap = 0;
         }
     }
-    tsquery::checked(terms)
+    Ok(built)
 }
 
 // Positions are phrase end points. A negative operand represents the
