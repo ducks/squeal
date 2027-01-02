@@ -2537,6 +2537,7 @@ pub(super) fn execute_from(
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut key_positions = Vec::new();
+            let mut key_classes = BTreeMap::new();
             let mut key_calls = Vec::new();
             let mut unlogged = false;
             let storage;
@@ -2577,6 +2578,7 @@ pub(super) fn execute_from(
                         }
                         range_keys = options.range_keys;
                         key_positions = options.key_positions;
+                        key_classes = options.key_classes;
                         key_calls = options.key_calls;
                         unlogged = options.unlogged;
                         storage = options.reloptions;
@@ -3022,7 +3024,8 @@ pub(super) fn execute_from(
                     return Err(limit("too many partition keys"));
                 }
                 let mut unique = BTreeSet::new();
-                for (key, position) in range_keys.iter().zip(key_positions) {
+                for (index, key) in range_keys.iter().enumerate() {
+                    let position = key_positions[index];
                     if inheritance::system_column(key) {
                         return Err(SqlError::new(
                             "42P17",
@@ -3033,12 +3036,15 @@ pub(super) fn execute_from(
                     if !unique.insert(key) {
                         return Err(SqlError::new("42701", "duplicate partition key"));
                     }
-                    if !columns.iter().any(|c| &c.name == key) {
+                    let Some(column) = columns.iter().find(|c| &c.name == key) else {
                         return Err(SqlError::new(
                             "42703",
                             format!("column \"{key}\" named in partition key does not exist"),
                         )
                         .at(position));
+                    };
+                    if hash_ops.is_empty() {
+                        btree_class::partition(catalog, key_classes.get(&index), column.ty)?;
                     }
                 }
                 if !hash_ops.is_empty() {

@@ -708,6 +708,7 @@ pub struct CreateOptions {
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
     pub key_positions: Vec<usize>,
+    pub key_classes: std::collections::BTreeMap<usize, IndexClass>,
     pub key_calls: Vec<Expr>,
     pub references: Vec<Reference>,
     pub unlogged: bool,
@@ -9845,6 +9846,18 @@ impl Parser<'_> {
                         .key_positions
                         .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
                     self.partition_key(&mut options, hash)?;
+                    if !hash && self.at_identifier() && !self.is("collate") {
+                        let position = self.tokens[self.cursor].position;
+                        let name = self.relation_name()?;
+                        options.key_classes.insert(
+                            options.key_positions.len() - 1,
+                            IndexClass {
+                                position,
+                                name,
+                                options: false,
+                            },
+                        );
+                    }
                     if hash {
                         options.hash_ops.push(if self.is(",") || self.is(")") {
                             None
@@ -10458,6 +10471,9 @@ impl Parser<'_> {
                 self.expect("range")?;
             }
             self.expect("(")?;
+            options
+                .key_positions
+                .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
             options.range_keys.push(self.identifier()?);
             self.expect(")")?;
         }
