@@ -2509,6 +2509,7 @@ pub(super) fn execute_from(
                             catalog,
                             definitions,
                             options.parents,
+                            &mut compression,
                             context.search_path,
                             notices,
                         )?;
