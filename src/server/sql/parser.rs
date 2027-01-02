@@ -706,6 +706,7 @@ pub struct CreateOptions {
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
+    pub key_positions: Vec<usize>,
     pub references: Vec<Reference>,
     pub unlogged: bool,
     pub reloptions: Vec<(String, String)>,
@@ -9208,7 +9209,15 @@ impl Parser<'_> {
                 self.expect("not")?;
                 self.expect("exists")?
             }
+            let name_position = self.tokens.get(self.cursor).map_or(1, |t| t.position);
             let mut name = self.relation_name()?;
+            if unlogged && name.schema.as_deref() == Some("pg_temp") {
+                return Err(SqlError::new(
+                    "42P16",
+                    "only temporary relations may be created in temporary schemas",
+                )
+                .at(name_position));
+            }
             if temporary {
                 if name
                     .schema
@@ -9218,7 +9227,8 @@ impl Parser<'_> {
                     return Err(SqlError::new(
                         "42P16",
                         "cannot create temporary relation in non-temporary schema",
-                    ));
+                    )
+                    .at(name_position));
                 }
                 name.schema = Some("pg_temp".into());
             }
@@ -9819,11 +9829,19 @@ impl Parser<'_> {
                 self.expect("by")?;
                 let hash = self.eat("hash");
                 options.list_key = !hash && self.eat("list");
-                if !hash && !options.list_key {
-                    self.expect("range")?;
+                if !hash && !options.list_key && !self.eat("range") {
+                    let strategy = self.identifier()?;
+                    return Err(SqlError::new(
+                        "22023",
+                        format!(r#"unrecognized partitioning strategy "{strategy}""#),
+                    )
+                    .at(self.tokens[self.cursor - 1].position));
                 }
                 self.expect("(")?;
                 loop {
+                    options
+                        .key_positions
+                        .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
                     if options.list_key
                         && self.is("lower")
                         && self
@@ -9900,9 +9918,20 @@ impl Parser<'_> {
                         "unique constraints on range expressions are unsupported",
                     ));
                 }
+                if !options.parents.is_empty() {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "cannot create partitioned table as inheritance child",
+                    ));
+                }
+                if options.list_key && options.range_keys.len() > 1 {
+                    return Err(SqlError::new(
+                        "42P17",
+                        r#"cannot use "list" partition strategy with more than one column"#,
+                    ));
+                }
                 if temporary
                     || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
-                    || !options.parents.is_empty()
                     || options.primary.is_some() && options.deferred_primary
                 {
                     return Err(SqlError::new(
