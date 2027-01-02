@@ -1,3 +1,24 @@
+mod cube;
+pub(super) fn extract_cube(expressions: &mut Vec<Expr>) -> Result<bool> {
+    let [
+        Expr {
+            kind: ExprKind::Call(name, args),
+            ..
+        },
+    ] = expressions.as_mut_slice()
+    else {
+        return Ok(false);
+    };
+    if name != "cube" {
+        return Ok(false);
+    }
+    if !(1..=3).contains(&args.len()) {
+        return Err(SqlError::new("0A000", "CUBE requires one to three columns"));
+    }
+    *expressions = std::mem::take(args);
+    Ok(true)
+}
+
 use super::super::parser::{Expr, ExprKind};
 use super::*;
 use std::collections::btree_map::Entry;
@@ -178,6 +199,9 @@ pub(super) fn scan(
     context: EvaluationContext,
     visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
 ) -> Result<()> {
+    if plan.cube {
+        return cube::scan(plan, parameters, context, visit);
+    }
     if let Some(count) = distinct_count::Plan::build(plan, context.scans.hashagg) {
         return count.scan(context, visit);
     }
@@ -278,8 +302,19 @@ pub(super) fn scan(
             &mut accumulate,
         )?;
     }
+    finish(plan, groups.into_values(), parameters, context, visit)
+}
+
+fn finish(
+    plan: &PreparedSelect<'_>,
+    groups: impl Iterator<Item = (Vec<Value>, aggregate::State)>,
+    parameters: &[Value],
+    context: EvaluationContext,
+    visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+) -> Result<()> {
+    let targets = post_group(&plan.plans);
     let mut generated = 0;
-    for (mut row, totals) in groups.into_values() {
+    for (mut row, totals) in groups {
         let start = row.len();
         // Reserve private slots before appending aggregate results. HAVING
         // can read the latter even when no targets will be generated.

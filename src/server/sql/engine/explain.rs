@@ -137,6 +137,9 @@ pub(super) fn plan(
     context: EvaluationContext,
     verbose: bool,
 ) -> Result<Output> {
+    if query.cube {
+        return Err(unsupported());
+    }
     if verbose {
         if let Some(plan) = ordered_sum::Plan::build(query, context.scans) {
             return plan.explain(query, context);

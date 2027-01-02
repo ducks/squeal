@@ -38,6 +38,9 @@ impl<'a> Ordered<'a> {
         };
         if column >= table.columns.len()
             || function.target_widths.is_empty()
+            || !query.group_by.is_empty()
+            || !query.aggregates.is_empty()
+            || query.having.is_some()
             || query.with_ties
             || query.distinct
             || query.filter.is_some()

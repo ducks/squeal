@@ -1,0 +1,15 @@
+what = "Aggregate over simple CUBE dimensions."
+why = "Subtotals and grand totals contribute rows alongside ordinary groups."
+how = "Build one aggregate state per dimension mask and key, preserve omitted versus SQL NULL dimensions, order by rollup chains."
+backup = "Limit to distinct column dimensions under a shared budget."
+[context]
+id = "1024-cube-groups"
+status = "complete"
+branch = "feat/cube-groups-1024"
+depends_on = ["1023-window-set-output"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/optimizer/plan/planner.c"]
+acceptance = ["Compare subtotal counts, sums, duplicate and null keys, and empty inputs.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/cube_groups.py","make lint"]
+evidence = ["docs/CUBE-GROUPS.md"]
