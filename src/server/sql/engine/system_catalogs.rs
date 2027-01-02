@@ -1123,6 +1123,10 @@ pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
             Value::Integer(length.into()),
             Value::Integer(array.into()),
         ];
+        if matches!(registry.base.types.get(&oid),Some(Some(d)) if d.layout==crate::sql::base::Layout::Int44)
+        {
+            row[2] = Value::Integer(23);
+        }
         type_metadata::append_user(&mut row, registry, oid, kind);
         rows.push(row);
     };

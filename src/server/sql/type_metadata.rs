@@ -63,7 +63,7 @@ pub(super) fn row_type(relation: u32) -> u32 {
 #[derive(Clone, Copy)]
 struct Layout(bool, u8, u8, [u32; 7]);
 
-pub(super) const FIELDS: [(&str, Type); 12] = [
+pub(super) const FIELDS: [(&str, Type); 14] = [
     ("typisdefined", Type::Bool),
     ("typbyval", Type::Bool),
     ("typalign", Type::Char),
@@ -76,6 +76,8 @@ pub(super) const FIELDS: [(&str, Type); 12] = [
     ("typmodout", Type::Regproc),
     ("typanalyze", Type::Regproc),
     ("typdefault", Type::Text),
+    ("typcategory", Type::Char),
+    ("typispreferred", Type::Bool),
 ];
 
 pub(super) fn array_type(oid: u32) -> bool {
@@ -107,6 +109,8 @@ impl Layout {
 
 pub(super) fn append_builtin(row: &mut Vec<Value>, oid: u32) {
     builtin(oid).append(row, true);
+    let (category, preferred) = preference(oid);
+    row.extend([Value::Byte(category), Value::Bool(preferred)]);
 }
 
 fn double_aligned(def: crate::sql::ranges::Definition) -> bool {
@@ -125,11 +129,70 @@ pub(super) fn append_array(row: &mut Vec<Value>, registry: &enums::Registry, ele
         || matches!(registry.base.types.get(&element), Some(Some(d)) if d.layout == base::Layout::Int8);
     // PostgreSQL arrays use integer alignment unless their element needs double alignment.
     builtin(if double { 1016 } else { 1007 }).append(row, true);
+    row.extend([Value::Byte(b'A'), Value::Bool(false)]);
 }
 
 const ENUM: Layout = Layout(true, b'i', b'p', [0, 3507, 3532, 3533, 0, 0, 0]);
 
+// Categories and preferences from PostgreSQL 18.7 pg_type.dat.
+fn preference(oid: u32) -> (u8, bool) {
+    match oid {
+        1000 | 1001 | 1002 | 1003 | 1016 | 1005 | 22 | 1006 | 1007 | 1008 | 1009 | 1028 | 1010
+        | 1011 | 1012 | 30 | 1013 | 210 | 270 | 272 | 273 | 199 | 143 | 271 | 1017 | 1018
+        | 1019 | 1020 | 1027 | 629 | 1021 | 1022 | 719 | 791 | 1040 | 1041 | 651 | 775 | 1034
+        | 1014 | 1015 | 1182 | 1183 | 1115 | 1185 | 1187 | 1270 | 1561 | 1563 | 1231 | 2201
+        | 2207 | 2208 | 2209 | 2210 | 4192 | 2211 | 4097 | 4090 | 2951 | 3221 | 3643 | 3644
+        | 3645 | 3735 | 3770 | 3807 | 4073 | 2949 | 5039 | 3905 | 3907 | 3909 | 3911 | 3913
+        | 3927 | 6150 | 6151 | 6152 | 6153 | 6155 | 6157 | 1263 => (b'A', false),
+        16 => (b'B', true),
+        71 | 75 | 81 | 83 => (b'C', false),
+        1082 | 1083 | 1114 | 1266 => (b'D', false),
+        1184 => (b'D', true),
+        600 | 601 | 602 | 603 | 604 | 718 => (b'G', false),
+        650 => (b'I', false),
+        869 => (b'I', true),
+        20 | 21 | 23 | 24 | 700 | 790 | 1700 | 2202 | 2203 | 2204 | 2205 | 4191 | 2206 | 4096
+        | 4089 | 3734 | 3769 => (b'N', false),
+        26 | 701 => (b'N', true),
+        32 | 2249 | 2287 | 2275 | 2276 | 2277 | 2278 | 2279 | 3838 | 2280 | 2281 | 2283 | 2776
+        | 3500 | 3115 | 325 | 3310 | 269 | 3831 | 5077 | 5078 | 5079 | 5080 | 4537 | 4538 => {
+            (b'P', false)
+        }
+        3904 | 3906 | 3908 | 3910 | 3912 | 3926 | 4451 | 4532 | 4533 | 4534 | 4535 | 4536 => {
+            (b'R', false)
+        }
+        19 | 1042 | 1043 => (b'S', false),
+        25 => (b'S', true),
+        1186 => (b'T', true),
+        1560 => (b'V', false),
+        1562 => (b'V', true),
+        705 => (b'X', false),
+        18 | 194 | 3361 | 3402 | 5017 | 4600 | 4601 => (b'Z', false),
+        _ => (b'U', false),
+    }
+}
+
 pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32, kind: u8) {
+    append_user_layout(row, registry, oid, kind);
+    let (category, preferred) = match kind {
+        b'c' => (b'C', false),
+        b'e' => (b'E', false),
+        b'r' | b'm' => (b'R', false),
+        b'd' => (
+            preference(registry.domain(oid).unwrap().base().oid() as u32).0,
+            false,
+        ),
+        _ => registry
+            .base
+            .types
+            .get(&oid)
+            .and_then(|d| d.as_ref()?.preference)
+            .map_or((b'U', false), |p| (p.category, p.preferred)),
+    };
+    row.extend([Value::Byte(category), Value::Bool(preferred)]);
+}
+
+fn append_user_layout(row: &mut Vec<Value>, registry: &enums::Registry, oid: u32, kind: u8) {
     let layout = match kind {
         b'c' => builtin(2249),
         b'e' => ENUM,
@@ -162,12 +225,16 @@ pub(super) fn append_user(row: &mut Vec<Value>, registry: &enums::Registry, oid:
                 return Layout(true, b'i', b'p', [0, 2399, 0, 0, 0, 0, 0]).append(row, false);
             }
             Some(Some(def)) => {
+                if def.layout == base::Layout::Int44 {
+                    return Layout(false, b'i', b'p', [6180, def.output, 0, 0, 0, 0, 0])
+                        .append(row, true);
+                }
                 if def.layout == base::Layout::Widget {
                     return Layout(false, b'd', b'p', [0, def.output, 0, 0, 2917, 2918, 0])
                         .append(row, true);
                 }
                 let mut meta = builtin(match def.layout {
-                    base::Layout::Widget => unreachable!(),
+                    base::Layout::Widget | base::Layout::Int44 => unreachable!(),
                     base::Layout::Text | base::Layout::VariableBool => 25,
                     base::Layout::Int4 => 23,
                     base::Layout::Int8 => 20,

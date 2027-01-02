@@ -1607,7 +1607,10 @@ impl Call {
         }
         if sql.internal
             || (sql.module.is_some()
-                && matches!(definition.body.as_str(), "widget_in" | "widget_out"))
+                && matches!(
+                    definition.body.as_str(),
+                    "widget_in" | "widget_out" | "int44in" | "int44out"
+                ))
         {
             return super::base::invoke(&definition.body, sql, values, context);
         }

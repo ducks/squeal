@@ -1,0 +1,15 @@
+what = "Store int44 base values with an integer element type."
+why = "PostgreSQL test module integer vectors contain four signed words."
+how = "Validate the native signature and persist the declared element and type preferences."
+backup = "Reject incompatible layouts."
+[context]
+id = "1063-int44-io"
+status = "complete"
+branch = "feat/int44-io-1063"
+depends_on = ["1061-fixed-io"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Verify canonical output, metadata and restart."]
+validation = ["python3 tests/fixed_io.py","make lint"]
+evidence = ["docs/INT44-IO.md"]
