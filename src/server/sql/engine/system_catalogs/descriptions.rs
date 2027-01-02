@@ -990,6 +990,7 @@ pub(super) const BUILTINS: &[(i64, i64, &str)] = &[
     (1255, 2333, "aggregate transition function"),
     (1255, 2334, "aggregate final function"),
     (1255, 2335, "concatenate aggregate input into an array"),
+    (1255, 2331, "expand array to set of rows"),
     (1255, 2338, "implementation of < operator"),
     (1255, 2339, "implementation of <= operator"),
     (1255, 2340, "implementation of = operator"),

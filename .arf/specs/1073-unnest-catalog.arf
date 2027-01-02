@@ -1,0 +1,15 @@
+what = "Expose the array unnest procedure and set signature."
+why = "Array operators must reference an existing executable pg_proc identity."
+how = "Register the pinned procedure with its polymorphic argument and set result."
+backup = "Leave other overloads outside this slice."
+[context]
+id = "1073-unnest-catalog"
+status = "complete"
+branch = "feat/unnest-catalog-1073"
+depends_on = ["928-unnest-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql"]
+acceptance = ["Compare the function metadata and run sanity checks with a live array operator."]
+validation = ["python3 tests/unnest_operators.py","make lint"]
+evidence = ["docs/UNNEST-CATALOG.md"]
