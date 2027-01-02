@@ -571,6 +571,8 @@ pub(super) fn dropped(catalog: &Catalog, t: &Table, i: usize) -> Result<change_c
     let (len, byval, align, storage) = layout(&layouts(catalog)?, ty)?;
     let storage = if t.plain(i) {
         b'p'
+    } else if t.main_storage(i) {
+        b'm'
     } else if t.external(i) {
         b'e'
     } else {
@@ -804,6 +806,8 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     catalog.namespaces.acls.column(oid, number),
                     Value::Byte(if kind == Some(b't') || table.is_some_and(|t| t.plain(i)) {
                         b'p'
+                    } else if table.is_some_and(|t| t.main_storage(i)) {
+                        b'm'
                     } else if table.is_some_and(|t| t.external(i)) {
                         b'e'
                     } else {

@@ -1108,22 +1108,29 @@ impl Catalog {
                 {
                     return Err(limit("invalid stored compression target"));
                 }
-                if (!opts.external.is_empty() || !opts.plain.is_empty())
+                let count = opts.external.len() + opts.plain.len() + opts.main_slots.len();
+                if count > 0
                     && (opts.toast_oid.is_none()
-                        || opts.external.len() + opts.plain.len() > table.columns.len()
+                        || count > table.columns.len()
                         || opts
                             .external
                             .iter()
                             .chain(&opts.plain)
+                            .chain(&opts.main_slots)
                             .collect::<BTreeSet<_>>()
                             .len()
-                            != opts.external.len() + opts.plain.len()
-                        || opts.external.iter().chain(&opts.plain).any(|&i| {
-                            !matches!(
-                                table.columns.get(i).map(|c| c.ty),
-                                Some(Type::Text | Type::Varchar(_) | Type::Bytea)
-                            )
-                        }))
+                            != count
+                        || opts
+                            .external
+                            .iter()
+                            .chain(&opts.plain)
+                            .chain(&opts.main_slots)
+                            .any(|&i| {
+                                !matches!(
+                                    table.columns.get(i).map(|c| c.ty),
+                                    Some(Type::Text | Type::Varchar(_) | Type::Bytea)
+                                )
+                            }))
                 {
                     return Err(limit("invalid column storage strategy"));
                 }
@@ -2337,7 +2344,9 @@ pub(super) fn execute_from(
                 .ok_or_else(|| limit("missing overflow relation"))?;
             opts.external.retain(|&i| i != slot);
             opts.plain.retain(|&i| i != slot);
+            opts.main_slots.retain(|&i| i != slot);
             match strategy {
+                StorageStrategy::Main => opts.main_slots.push(slot),
                 StorageStrategy::External => opts.external.push(slot),
                 StorageStrategy::Plain => opts.plain.push(slot),
                 StorageStrategy::Extended => (),
