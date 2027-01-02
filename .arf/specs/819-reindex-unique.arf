@@ -1,0 +1,15 @@
+what = "Rebuild unique index definitions by name with REINDEX INDEX CONCURRENTLY."
+why = "Unique B-tree definitions must continue to enforce keys after an identity change."
+how = "Reconstruct the unique key set over the current rows before replacing catalog identity."
+backup = "Reject unsupported index types and leave unrelated identities unchanged."
+[context]
+id = "819-reindex-unique"
+status = "complete"
+branch = "feat/reindex-unique-819"
+depends_on = ["793-reindex-btree"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/backend/commands/indexcmds.c"]
+acceptance = ["Compare duplicate rejection, index identity, metadata and restart with the pin."]
+validation = ["python3 tests/reindex_btree.py","make lint"]
+evidence = ["docs/REINDEX-UNIQUE.md"]

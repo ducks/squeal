@@ -18,6 +18,19 @@ impl Catalog {
         if let Some(actor) = context.role_oid {
             self.check_relation_owner(actor, &name.name, "index")?;
         }
+        // Unique keys are derived from stored rows. Rebuild and validate them
+        // before publishing the replacement identity.
+        for table in self.tables.values() {
+            if let Some(index) = table
+                .unique_indexes
+                .iter()
+                .find(|idx| idx.name == name.name)
+            {
+                index.keys(table).map_err(|e| build_error(e, &index.name))?;
+                self.replace_index_identity(&name.name)?;
+                return self.validate();
+            }
+        }
         // Keep all unrelated indexes intact, including BRIN summary state.
         if let Some((owner, pos, mut replacement)) =
             self.tables.iter().find_map(|(owner, table)| {
@@ -47,7 +60,7 @@ impl Catalog {
             .ok_or_else(|| {
                 SqlError::new(
                     "0A000",
-                    "concurrent single-index rebuild requires a BRIN or ordinary B-tree index",
+                    "concurrent single-index rebuild requires a supported BRIN or B-tree index",
                 )
             })?;
         let index = index?;

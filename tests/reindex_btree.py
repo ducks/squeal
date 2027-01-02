@@ -29,12 +29,26 @@ def observe(port, restart=False):
             check("CREATE INDEX a_idx ON metrics USING btree (a)")
             check("CREATE INDEX b_idx ON metrics USING btree (b DESC)")
             check("COMMENT ON INDEX a_idx IS 'a comment'")
+            check("CREATE UNIQUE INDEX ab_unique ON metrics (a,b)")
+            check("COMMENT ON INDEX ab_unique IS 'unique comment'")
             check("UPDATE metrics SET a=-a WHERE a<10")
             check("BEGIN")
             check("REINDEX INDEX CONCURRENTLY a_idx","25001")
             check("ROLLBACK")
             check("REINDEX INDEX CONCURRENTLY absent_idx","42P01")
             check("REINDEX INDEX CONCURRENTLY metrics","42809")
+        def unique_oid():
+            result = rows(query(client, "SELECT 'ab_unique'::regclass::oid"))
+            assert len(result) == 1
+            return result[0]
+
+        other = identity()
+        old_unique = unique_oid()
+        check("REINDEX INDEX CONCURRENTLY ab_unique")
+        assert unique_oid() != old_unique and identity() == other
+        check("SELECT pg_get_indexdef('ab_unique'::regclass)")
+        check("SELECT obj_description('ab_unique'::regclass,'pg_class')")
+        check("INSERT INTO metrics VALUES (20,30)", "23505")
         before = identity()
         if not restart:
             check("REINDEX INDEX CONCURRENTLY a_idx")
