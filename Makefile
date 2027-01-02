@@ -708,6 +708,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/point_widget.py
 	python3 tests/routine_base_modifiers.py
 	python3 tests/varchar_base.py
+	python3 tests/varchar_lower.py
 	python3 tests/type_support.py
 	python3 tests/base_domains.py
 	python3 tests/base_storage.py

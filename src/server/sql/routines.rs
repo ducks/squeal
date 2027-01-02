@@ -482,6 +482,14 @@ impl Registry {
                 } else if sql.internal {
                     if !super::operator::support(definition) {
                         let (id, layout, operation) = super::base::internal(&definition.body, sql)?;
+                        if operation == super::base::Internal::Lower
+                            && enums.base.layout(Type::Base(id))? != layout
+                        {
+                            return Err(SqlError::new(
+                                "42804",
+                                "lower requires a varchar-compatible type",
+                            ));
+                        }
                         if operation == super::base::Internal::HashInt4
                             && !matches!(enums.base.types.get(&id), Some(None))
                             && enums.base.layout(Type::Base(id))? != layout

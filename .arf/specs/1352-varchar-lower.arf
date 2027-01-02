@@ -1,0 +1,15 @@
+what = "Bind internal lower functions over varchar-compatible types."
+why = "Routine signatures validate registered modifiers and then discard widths."
+how = "Use the existing character length checks and C locale lower transformation on text arguments, with explicit diagnostics when a custom argument lacks collation."
+backup = "Reject unsupported layouts and signatures."
+[context]
+id = "1352-varchar-lower"
+status = "complete"
+branch = "feat/varchar-lower-1352"
+depends_on = ["1351-type-support"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql","src/test/regress/expected/create_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_type.out."]
+validation = ["python3 tests/varchar_lower.py","make lint"]
+evidence = ["docs/VARCHAR-LOWER.md"]
