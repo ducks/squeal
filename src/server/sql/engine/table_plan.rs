@@ -2,6 +2,7 @@ use super::*;
 mod analyze;
 mod bitmap;
 mod covering;
+pub(super) mod dependent;
 mod ordered;
 mod regex;
 use crate::sql::{order::Key, regclass::quote};
@@ -53,6 +54,7 @@ pub(super) struct Plan<'a> {
     dependent_exists: bool,
     circle: Option<gist::expression::Scan<'a>>,
     spatial: Option<gist::Probe<'a>>,
+    dependent: Option<dependent::Target<'a>>,
     regex: Option<regex::Probe<'a>>,
     range: Option<gist::range::Scan<'a>>,
     window: bool,
@@ -444,6 +446,7 @@ impl<'a> Plan<'a> {
             dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
             circle: None,
             spatial: None,
+            dependent: None,
             regex: None,
             range: None,
             window: query.window.is_some(),
@@ -457,6 +460,13 @@ impl<'a> Plan<'a> {
             conditions: Vec::new(),
             filters: terms,
         };
+        if scans.indexscan
+            && let Some(target) = dependent::Target::build(table, query)
+        {
+            plan.dependent = Some(target);
+            plan.disabled = false;
+            return Some(plan);
+        }
         if scans.indexscan && scans.indexonlyscan && plan.use_ordered_key(query) {
             return Some(plan);
         }
@@ -798,7 +808,7 @@ impl<'a> Plan<'a> {
         self.ordered_unique
     }
     pub(super) fn ordered(&self) -> bool {
-        self.direction.is_some() || self.spatial_order.is_some()
+        self.direction.is_some() || self.spatial_order.is_some() || self.dependent.is_some()
     }
 
     pub(super) fn scan(
@@ -815,6 +825,7 @@ impl<'a> Plan<'a> {
                 || self.spatial.is_some()
                 || self.spatial_order.is_some()
                 || self.circle.is_some()
+                || self.dependent.is_some()
             {
                 MAX_TABLE_ROWS
             } else {
@@ -916,6 +927,9 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(target) = &self.dependent {
+            return target.scan(self.table, parameters, context, &mut emit);
+        }
         if let Some(key) = self.ordered_key {
             let mut positions = ordered::ranges(self.table, key, &self.conditions)
                 .into_iter()

@@ -190,6 +190,9 @@ pub(super) fn plan(
     if let Some(scan) = tid_plan::Scan::plan(query, scans) {
         return scan.explain(query);
     }
+    if let Some(plan) = table_plan::dependent::explain_series(query, scans) {
+        return Ok(plan);
+    }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query, context)
     } else {
