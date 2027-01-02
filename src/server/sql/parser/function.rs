@@ -337,7 +337,7 @@ impl Parser<'_> {
             None
         } else {
             let start = self.cursor;
-            Some(match self.datatype() {
+            Some(match self.argument_type(false, true) {
                 Ok(ty) => ty,
                 Err(err)
                     if err.code == "42704"

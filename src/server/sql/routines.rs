@@ -904,7 +904,24 @@ impl Signature {
         else {
             return Err(unsupported());
         };
-        if select.items.len() != self.outputs.len().max(1)
+        let row_result = if let Type::Composite(id) = self.result
+            && self.outputs.is_empty()
+            && !self.setof
+        {
+            enums.and_then(|e| e.base.composites.get(&id))
+        } else {
+            None
+        };
+        if let Some(fields) = row_result
+            && select.items.len() != 1
+            && fields.len() != select.items.len()
+        {
+            return Err(SqlError::new(
+                "42P13",
+                "return type mismatch in SQL function",
+            ));
+        }
+        if row_result.is_none() && select.items.len() != self.outputs.len().max(1)
             || !select
                 .items
                 .iter()
@@ -937,7 +954,7 @@ impl Signature {
                 Some(fold),
             ));
         }
-        if self.outputs.len() > 1 || self.setof {
+        if self.outputs.len() > 1 || self.setof || row_result.is_some() && select.items.len() > 1 {
             let fields = select
                 .items
                 .into_iter()
@@ -1112,6 +1129,35 @@ impl Signature {
         if self.outputs.len() > 1 || self.setof {
             return self.compile_outputs(bound);
         }
+        let bound = if let Type::Composite(id) = self.result
+            && bound.ty != self.result
+        {
+            let fields = enums
+                .and_then(|e| e.base.composites.get(&id))
+                .ok_or_else(unsupported)?;
+            let mismatch = || SqlError::new("42P13", "return type mismatch in SQL function");
+            let Kind::Row(items) = &bound.kind else {
+                return Err(mismatch());
+            };
+            if items.len() != fields.len()
+                || !items
+                    .iter()
+                    .zip(fields)
+                    .all(|(v, (_, ty))| v.ty == Type::Unknown || implicit(v.ty, *ty))
+            {
+                return Err(mismatch());
+            }
+            bind::coerce_with_context(
+                bound,
+                self.result,
+                BindingContext {
+                    enums,
+                    ..Default::default()
+                },
+            )?
+        } else {
+            bound
+        };
         if !scalar(&bound) {
             return Err(unsupported());
         }
@@ -1135,7 +1181,14 @@ impl Signature {
                 .discard
                 .map(|expr| bind::bind(&expr, &[]).map(Box::new))
                 .transpose()?,
-            value: bind::coerce(bound, self.result)?,
+            value: bind::coerce_with_context(
+                bound,
+                self.result,
+                BindingContext {
+                    enums,
+                    ..Default::default()
+                },
+            )?,
             notice,
         })
     }
