@@ -542,6 +542,7 @@ impl Catalog {
         rows: Vec<Vec<Value>>,
         context: EvaluationContext,
         returning: bool,
+        reads_row: bool,
     ) -> Result<(usize, Vec<u32>)> {
         let mut inserted = 0;
         // Rows are grouped by child for writes. Remember the original order
@@ -623,10 +624,10 @@ impl Catalog {
                 physical
             };
             if !leaf.triggers.is_empty() {
-                if returning || triggers::has_after(leaf) || self.partitioned(name) {
+                if reads_row || triggers::has_after(leaf) || self.partitioned(name) {
                     return Err(SqlError::new(
                         "0A000",
-                        "partition triggers require a leaf BEFORE INSERT without RETURNING",
+                        "partition triggers require a leaf BEFORE INSERT without row-dependent RETURNING",
                     ));
                 }
                 if !triggers::retain(self, leaf, &mut row, context, None, "INSERT", false)? {
@@ -696,7 +697,8 @@ impl Catalog {
         let mut candidate = self.clone();
         for (name, (positions, rows)) in batches {
             if candidate.partitioned(name) {
-                let (count, oids) = candidate.route_rows(target, name, rows, context, returning)?;
+                let (count, oids) =
+                    candidate.route_rows(target, name, rows, context, returning, reads_row)?;
                 inserted += count;
                 for (position, oid) in positions.into_iter().zip(oids) {
                     destinations[position] = oid;

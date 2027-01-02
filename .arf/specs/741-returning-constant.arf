@@ -1,0 +1,15 @@
+what = "Allow numeric literals in INSERT RETURNING and skip suppressed routed outputs."
+why = "A constant result needs no read privilege and remains unchanged by BEFORE triggers."
+how = "Type literal projections as int4 and omit rows suppressed by BEFORE INSERT routing."
+backup = "Reject row-dependent expressions when partition triggers may change their values."
+[context]
+id = "741-returning-constant"
+status = "complete"
+branch = "feat/returning-constant-741"
+depends_on = ["740-copy-stream"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare literal projections, errors and suppressed rows with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/returning_constant.py","make lint"]
+evidence = ["docs/RETURNING-CONSTANT.md"]
