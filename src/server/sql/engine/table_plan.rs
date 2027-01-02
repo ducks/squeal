@@ -465,12 +465,32 @@ impl<'a> Plan<'a> {
         let count_rows =
             matches!(query.aggregates.as_slice(),[a] if a.counts_rows()) && query.order.is_empty();
         let ordered_unique = ordered::ordered_distinct(query);
+        let mut terms = Vec::new();
+        if let Some(filter) = &query.filter {
+            clauses(filter, &mut terms);
+            if query.distinct {
+                order_equalities(&mut terms);
+            }
+        }
+        let disjunction = if query.order.is_empty()
+            && query.window.is_none()
+            && !count_rows
+            && scans.indexscan
+            && !query.distinct
+            && !locking
+        {
+            disjunction::Scan::build(table, &terms, query)
+        } else {
+            None
+        };
         let correlated_integer = (!locking && scans.indexscan && scans.indexonlyscan)
             .then(|| correlated_integer::Scan::build(query, count_rows))
             .flatten();
         if query.union.is_some()
             || (query.distinct && !ordered_unique && !single_value(query))
-            || correlated_integer.is_none() && !query.memberships.is_empty()
+            || disjunction.is_none()
+                && correlated_integer.is_none()
+                && !query.memberships.is_empty()
             || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
             || query.having.is_some()
@@ -478,7 +498,9 @@ impl<'a> Plan<'a> {
                 .projections
                 .iter()
                 .all(|p| simple(p) || query.window.is_some() && matches!(p.kind, Kind::RowNumber))
-            || correlated_integer.is_none() && query.filter.as_ref().is_some_and(|f| !simple(f))
+            || disjunction.is_none()
+                && correlated_integer.is_none()
+                && query.filter.as_ref().is_some_and(|f| !simple(f))
             || query
                 .order
                 .iter()
@@ -500,13 +522,6 @@ impl<'a> Plan<'a> {
             }
             _ => None,
         };
-        let mut terms = Vec::new();
-        if let Some(filter) = &query.filter {
-            clauses(filter, &mut terms);
-            if query.distinct {
-                order_equalities(&mut terms);
-            }
-        }
         let mut plan = Self {
             table,
             name,
@@ -530,7 +545,7 @@ impl<'a> Plan<'a> {
             spatial_order: None,
             brin: None,
             pair: None,
-            disjunction: None,
+            disjunction,
             composite: None,
             ordered_key: None,
             disabled: !scans.seqscan,
@@ -539,7 +554,7 @@ impl<'a> Plan<'a> {
             filters: terms,
             rechecks: Vec::new(),
         };
-        if plan.correlated_integer.is_some() {
+        if plan.correlated_integer.is_some() || plan.disjunction.is_some() {
             plan.disabled = false;
             return Some(plan);
         }
@@ -557,15 +572,6 @@ impl<'a> Plan<'a> {
             return None;
         }
         if query.order.is_empty() && query.window.is_none() && !count_rows {
-            if scans.indexscan
-                && !query.distinct
-                && !locking
-                && let Some(scan) = disjunction::Scan::build(table, &plan.filters)
-            {
-                plan.disjunction = Some(scan);
-                plan.disabled = false;
-                return Some(plan);
-            }
             plan.composite =
                 covering::Scan::resolve(table, &plan.filters, scans, query.count.is_some());
             if plan.composite.is_some() {
@@ -1071,7 +1077,7 @@ impl<'a> Plan<'a> {
         }
         let rows = &self.table.rows;
         if let Some(scan) = &self.disjunction {
-            return scan.scan(rows, context, visit);
+            return scan.scan(rows, parameters, context, visit);
         }
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
