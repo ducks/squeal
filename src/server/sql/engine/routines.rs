@@ -788,15 +788,16 @@ impl Catalog {
             }
         }
         let base = &self.enum_types().base;
+        if let Some((&id, _)) = base.types.iter().find(|(_, def)| {
+            def.as_ref()
+                .is_some_and(|d| d.input == oid || d.output == oid)
+        }) {
+            return Err(self.base_dependency(id, Some(oid)));
+        }
         if base
-            .types
+            .casts
             .values()
-            .flatten()
-            .any(|d| d.input == oid || d.output == oid)
-            || base
-                .casts
-                .values()
-                .any(|c| matches!(c.method,crate::sql::base::Method::Function(f,_) if f==oid))
+            .any(|c| matches!(c.method,crate::sql::base::Method::Function(f,_) if f==oid))
             || self
                 .tables
                 .values()
