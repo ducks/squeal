@@ -24,6 +24,10 @@ fn show(value: Float8) -> String {
     float8::render(value, EvaluationContext::default().extra_float_digits)
 }
 
+pub(super) fn point_coordinates(text: &str) -> Result<[Float8; 2]> {
+    reader(text, "point").pair()
+}
+
 fn point([x, y]: Point) -> String {
     format!("({},{})", show(x), show(y))
 }
