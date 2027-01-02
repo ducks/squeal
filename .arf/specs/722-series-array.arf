@@ -1,0 +1,15 @@
+what = "Insert bounded generate_series array projections into matching heap columns."
+why = "Array posting indexes require large bulk loads without one expression tree for every cell."
+how = "Permit exact int4[], int8[] and text[] targets in the type-identical full-width projection path with shared row and byte limits."
+backup = "Preserve existing row caps for ordinary SELECTs and source plans requiring coercions."
+[context]
+id = "722-series-array"
+status = "complete"
+branch = "feat/series-array-722"
+depends_on = ["720-gin-array-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql"]
+acceptance = ["Compare 20000-row two-array inserts and rollback.","Rerun test_setup and gin unchanged."]
+validation = ["python3 tests/gin_array_columns.py","make lint"]
+evidence = ["docs/GIN-ARRAY-COLUMNS.md"]

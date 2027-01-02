@@ -41,6 +41,14 @@ def observe(port, restart=False):
             check("DROP INDEX tags_pair")
             check("CREATE INDEX tags_labels ON tags USING gin(labels)")
             check("DROP TABLE tags")
+            check("CREATE TABLE postings(i int[], j int[])")
+            check("CREATE INDEX ON postings USING gin(i,j)")
+            check("BEGIN")
+            check("INSERT INTO postings SELECT array[1,g,g/10], array[2,g,g/10] "
+                  "FROM generate_series(1,20000) g")
+            check("SELECT count(*) FROM postings WHERE j @> array[50]")
+            check("ROLLBACK")
+            check("SELECT count(*) FROM postings")
     return records
 
 

@@ -1056,13 +1056,20 @@ pub fn bytes(array: &Array) -> usize {
             | Value::Bits(_)
             | Value::Record(_)
             | Value::Numeric(_) => value.bytes().saturating_mul(2).saturating_add(4),
+            // A signed 64-bit integer is at most 20 digits including its
+            // sign, plus one delimiter. NULL has no quoting overhead.
+            Value::Integer(_) => 21,
+            Value::Null => 5,
             _ => 76,
         })
         .fold(0usize, usize::saturating_add);
     heap_bytes(array)
         .saturating_add(elements)
         .saturating_add(array.values.len().saturating_mul(2 * MAX_DIMENSIONS))
-        .saturating_add(512)
+        // Each dimension prefix has two signed i32 bounds, two brackets
+        // and a colon. Include the equals sign and empty-array braces.
+        .saturating_add(array.dimensions.len().saturating_mul(25))
+        .saturating_add(3)
 }
 
 struct Binary<'a> {

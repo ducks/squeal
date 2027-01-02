@@ -204,7 +204,16 @@ pub(in super::super) fn prepare_insert_select(
                 .all(|((_, ty), expr)| {
                     matches!(
                         ty,
-                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool | Type::Text
+                        Type::Int2
+                            | Type::Int4
+                            | Type::Int8
+                            | Type::Bool
+                            | Type::Text
+                            | Type::Array(
+                                crate::sql::array::Element::Int4
+                                    | crate::sql::array::Element::Int8
+                                    | crate::sql::array::Element::Text
+                            )
                     ) && (*ty == expr.ty || (*ty == Type::Text && expr.ty == Type::Unknown))
                 })
         {
