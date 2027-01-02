@@ -32,6 +32,25 @@ const CLASSES: &[(&str, i64, i32)] = &[
     ("numeric_minmax_ops", 10153, 1700),
     ("uuid_minmax_ops", 10156, 2950),
     ("pg_lsn_minmax_ops", 10160, 3220),
+    ("int8_minmax_multi_ops", 10099, 20),
+    ("int2_minmax_multi_ops", 10102, 21),
+    ("int4_minmax_multi_ops", 10105, 23),
+    ("oid_minmax_multi_ops", 10110, 26),
+    ("tid_minmax_multi_ops", 10114, 27),
+    ("float4_minmax_multi_ops", 10116, 700),
+    ("float8_minmax_multi_ops", 10119, 701),
+    ("macaddr_minmax_multi_ops", 10122, 829),
+    ("macaddr8_minmax_multi_ops", 10125, 774),
+    ("inet_minmax_multi_ops", 10128, 869),
+    ("time_minmax_multi_ops", 10134, 1083),
+    ("date_minmax_multi_ops", 10137, 1082),
+    ("timestamp_minmax_multi_ops", 10140, 1114),
+    ("timestamptz_minmax_multi_ops", 10143, 1184),
+    ("interval_minmax_multi_ops", 10146, 1186),
+    ("timetz_minmax_multi_ops", 10149, 1266),
+    ("numeric_minmax_multi_ops", 10154, 1700),
+    ("uuid_minmax_multi_ops", 10157, 2950),
+    ("pg_lsn_minmax_multi_ops", 10161, 3220),
 ];
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -39,9 +58,16 @@ const CLASSES: &[(&str, i64, i32)] = &[
 pub(super) struct Key {
     pub(super) column: usize,
     pub(super) oid: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    values_per_range: Option<u16>,
 }
 
 impl Key {
+    fn multi(&self) -> bool {
+        CLASSES
+            .iter()
+            .any(|c| c.1 == self.oid && c.0.ends_with("_minmax_multi_ops"))
+    }
     pub(super) fn inclusion(&self) -> bool {
         matches!(self.oid, 10130 | 10159 | 10163)
     }
@@ -52,12 +78,17 @@ impl Key {
             .ok_or_else(|| limit("invalid BRIN minmax column"))?
             .ty;
         let name = class.map_or("", |c| c.name.as_str());
-        if class.is_some_and(|c| !c.options.is_empty()) {
+        let options = class.map_or(&[][..], |c| c.options.as_slice());
+        let values_per_range = if name.ends_with("_minmax_multi_ops") {
+            multi::options(options)?
+        } else if !options.is_empty() {
             return Err(SqlError::new(
                 "0A000",
                 "minmax operator class options are unsupported",
             ));
-        }
+        } else {
+            None
+        };
         let input = match ty.oid() {
             3904 | 3906 => 3831,
             1043 => 25,
@@ -95,7 +126,11 @@ impl Key {
                 ),
             ));
         }
-        Ok(Self { column, oid })
+        Ok(Self {
+            column,
+            oid,
+            values_per_range,
+        })
     }
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
         if !CLASSES.iter().any(|c| c.1 == self.oid) {
@@ -112,11 +147,20 @@ impl Key {
                 .expect("validated class")
                 .0
                 .into(),
-            options: vec![],
+            options: self
+                .values_per_range
+                .into_iter()
+                .map(|n| ("values_per_range".into(), n.to_string()))
+                .collect(),
         }
     }
     pub(super) fn render(&self, column: String) -> String {
-        if self.oid == 10127 {
+        if self.multi() {
+            let suffix = self
+                .values_per_range
+                .map_or_else(String::new, |n| format!(" (values_per_range='{n}')"));
+            format!("{column} {}{suffix}", self.class().name)
+        } else if self.oid == 10127 {
             format!("{column} inet_minmax_ops")
         } else {
             column
@@ -131,6 +175,8 @@ pub(super) struct Bounds {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) included: Option<Box<inclusion::Inclusion>>,
     values: Option<Box<(Value, Value)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spans: Option<Box<multi::Intervals>>,
 }
 fn canonical(value: &Value) -> Result<std::borrow::Cow<'_, Value>> {
     use std::borrow::Cow;
@@ -147,6 +193,7 @@ impl Bounds {
                 .included
                 .as_deref()
                 .map_or(0, inclusion::Inclusion::bytes)
+            + self.spans.as_deref().map_or(0, multi::Intervals::bytes)
             + self.values.as_ref().map_or(0, |pair| {
                 std::mem::size_of::<(Value, Value)>() + pair.0.bytes() + pair.1.bytes()
             })
@@ -173,9 +220,15 @@ impl Bounds {
         if op == "is null" {
             return self.has_nulls;
         }
+        if let Some(spans) = &self.spans {
+            return spans.any(|pair| Self::overlaps(pair, op, value));
+        }
         let Some(pair) = &self.values else {
             return false;
         };
+        Self::overlaps(pair, op, value)
+    }
+    fn overlaps(pair: &(Value, Value), op: &str, value: Option<&Value>) -> bool {
         let Some(value) = value else {
             return true;
         };
@@ -207,7 +260,12 @@ impl Summary {
             let value = row
                 .get(key.column)
                 .ok_or_else(|| limit("invalid BRIN row"))?;
-            if key.inclusion() && *value != Value::Null {
+            if key.multi() && *value != Value::Null {
+                bounds.spans.get_or_insert_with(Default::default).add(
+                    canonical(value)?.into_owned(),
+                    usize::from(key.values_per_range.unwrap_or(32)),
+                );
+            } else if key.inclusion() && *value != Value::Null {
                 bounds
                     .included
                     .get_or_insert_with(Default::default)

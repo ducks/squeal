@@ -1,0 +1,15 @@
+what = "Support BRIN minmax-multi operator classes with a bounded set of intervals."
+why = "Individual minmax bounds cannot exclude gaps between distant clusters on the same page."
+how = "Insert sorted point intervals and compact adjacent pairs to enforce the configured per-range value limit."
+backup = "Retain lossy candidates for heap rechecks and fail unsupported classes or options explicitly."
+[context]
+id = "729-brin-multi"
+status = "complete"
+branch = "feat/brin-multi-729"
+depends_on = ["713-brin-inclusion"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin_minmax_multi.c","src/include/catalog/pg_opclass.dat","src/test/regress/sql/brin_multi.sql"]
+acceptance = ["Check values_per_range limits, catalog classes and key output.","Compare plans, range filtering, compaction, mutation and recovery with PostgreSQL."]
+validation = ["python3 tests/brin_multi.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-MULTI.md"]
