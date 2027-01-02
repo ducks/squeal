@@ -1129,6 +1129,35 @@ impl<'a> Plan<'a> {
             return target.scan(self.table, parameters, context, &mut emit);
         }
         if let Some(key) = self.ordered_key {
+            if self.covering
+                && key.columns.iter().all(|&i| {
+                    matches!(
+                        self.table.columns[i].ty,
+                        Type::Int2 | Type::Int4 | Type::Int8
+                    )
+                })
+                && !self
+                    .conditions
+                    .iter()
+                    .any(|expr| matches!(expr.kind, Kind::In(_)))
+            {
+                let entries = rows.integer_keys(key);
+                let mut row = vec![Value::Null; self.table.columns.len()];
+                let mut chunks = entries.chunks_exact(key.columns.len());
+                while let Some(values) = if self.direction == Some(true) {
+                    chunks.next_back()
+                } else {
+                    chunks.next()
+                } {
+                    for (&slot, &value) in key.columns.iter().zip(values) {
+                        row[slot] = value.map_or(Value::Null, Value::Integer);
+                    }
+                    if !emit(&row)? {
+                        break;
+                    }
+                }
+                return Ok(());
+            }
             let mut positions = ordered::ranges(self.table, key, &self.conditions)
                 .into_iter()
                 .flatten();

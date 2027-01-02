@@ -125,7 +125,7 @@ fn comparison(key: &ordered_index::Definition, term: &Bound) -> bool {
             matches!(op.as_str(), "<" | "<=" | "=" | ">=" | ">")
                 && matches!(a.kind,Kind::Column(i) if key.columns.contains(&i))
                 && (matches!(b.kind, Kind::Literal(_))
-                    || matches!(&b.kind, Kind::Cast(arg,_) if b.ty==Type::Oid && matches!(arg.kind,Kind::Literal(Value::Integer(_)))))
+                    || matches!(&b.kind, Kind::Cast(arg,_) if matches!(b.ty,Type::Oid|Type::Int2|Type::Int4|Type::Int8) && matches!(arg.kind,Kind::Literal(Value::Integer(_)))))
         }
         Kind::RowCompare(op, pairs) => {
             matches!(op.as_str(), "<" | "<=" | ">=" | ">")
@@ -144,7 +144,18 @@ impl Plan<'_> {
                 .filters
                 .iter()
                 .all(|f| matches!(f.kind, Kind::Is(_, None, _)));
+        let ranges=self.filters.len()>1 && self.filters.iter().any(|f| matches!(&f.kind,Kind::Binary(op,left,_) if matches!(op.as_str(),"<"|"<="|">"|">=")&&matches!(left.ty,Type::Int2|Type::Int4|Type::Int8)));
+        let row_compare =
+            matches!(self.filters.as_slice(),[term] if matches!(term.kind, Kind::RowCompare(_, _)));
+        let covers = |idx: &ordered_index::Definition| {
+            query
+                .projections
+                .iter()
+                .all(|expr| matches!(expr.kind,Kind::Column(i) if idx.columns.contains(&i)))
+        };
         if (query.order.len() < 2
+            && !ranges
+            && !row_compare
             && !repeated_nulls
             && !self
                 .filters
@@ -176,10 +187,7 @@ impl Plan<'_> {
                         };
                         *desc == backward && matches!(expr.kind,Kind::Column(c) if c==*col)
                     })
-                && query
-                    .projections
-                    .iter()
-                    .all(|expr| matches!(expr.kind,Kind::Column(i) if idx.columns.contains(&i)))
+                && (row_compare || covers(idx))
                 && self.filters.iter().all(|p| comparison(idx, p))
         }) else {
             return false;
@@ -190,7 +198,7 @@ impl Plan<'_> {
             access: Access::Ordinary(index),
         });
         self.direction = Some(backward);
-        self.covering = true;
+        self.covering = covers(index);
         self.disabled = false;
         self.ordered_key = Some(index);
         self.conditions = std::mem::take(&mut self.filters);

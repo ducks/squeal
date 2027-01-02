@@ -438,6 +438,9 @@ pub(super) fn typed_expression(
         Kind::Literal(Value::Integer(n)) if matches!(expr.ty, Type::Int2 | Type::Int8) => {
             partition_constraint::integer(*n, expr.ty)
         }
+        Kind::Literal(Value::Integer(n)) if expr.ty == Type::Int4 && *n < 0 => {
+            partition_constraint::integer(*n, Type::Int4)
+        }
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
             let name = &context
