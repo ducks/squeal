@@ -2,7 +2,7 @@ use super::*;
 use crate::sql::parser::ExprKind;
 
 pub(in super::super) fn needs_expansion(statement: &Statement) -> bool {
-    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || !options.references.is_empty() || options.primary.is_some() || options.like.iter().any(|c|c.indexes || c.comments || c.identity))
+    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || !options.references.is_empty() || options.primary.is_some() || options.like.iter().any(|c|c.indexes || c.comments || c.identity || c.statistics))
 }
 
 fn sequence_name(catalog: &Catalog, table: &str, column: &str) -> Result<RelationName> {
