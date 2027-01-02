@@ -328,6 +328,7 @@ impl Definition {
 pub(super) enum Expression {
     Column,
     Lower,
+    Upper,
     Md5,
     Date,
     Numeric(NumericKey),
@@ -361,6 +362,7 @@ impl Keys {
             .columns
             .iter()
             .map(|(i, expression)| match expression {
+                Expression::Upper => index_definition::text_call("upper", &table.columns[*i]).sql,
                 Expression::Lower => index_definition::text_call("lower", &table.columns[*i]).sql,
                 _ => table.columns[*i].name.clone(),
             })
@@ -459,7 +461,10 @@ impl Keys {
                     ));
                 }
                 (Expression::Date, Type::Timestamp(_))
-                | (Expression::Md5 | Expression::Lower, Type::Text | Type::Varchar(_)) => (),
+                | (
+                    Expression::Md5 | Expression::Lower | Expression::Upper,
+                    Type::Text | Type::Varchar(_),
+                ) => (),
                 (Expression::Date, Type::Timestamptz(_)) => {
                     return Err(SqlError::new(
                         "42P17",
@@ -534,7 +539,7 @@ impl Keys {
                 | (Expression::Coalesce(_), Value::Integer(_))
                 | (Expression::Date, Value::Timestamp(_))
                 | (_, Value::Null)
-                | (Expression::Lower, Value::Text(_)) => value.bytes(),
+                | (Expression::Lower | Expression::Upper, Value::Text(_)) => value.bytes(),
                 // PostgreSQL md5(text) returns 32 lowercase hexadecimal bytes.
                 (Expression::Md5, Value::Text(text)) => value.bytes() - text.len() + 32,
                 _ => return Err(limit("invalid stored index expression input")),
@@ -565,6 +570,9 @@ impl Keys {
                     }
                     (Expression::Date, Value::Timestamp(t)) => {
                         Value::Date(crate::sql::date::from_timestamp(*t))
+                    }
+                    (Expression::Upper, Value::Text(text)) => {
+                        Value::Text(text.to_ascii_uppercase())
                     }
                     (Expression::Lower, Value::Text(text)) => {
                         Value::Text(text.to_ascii_lowercase())

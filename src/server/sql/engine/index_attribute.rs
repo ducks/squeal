@@ -167,7 +167,7 @@ pub(super) fn collations(catalog: &Catalog, table: &Table, index: &str, keys: &[
             if has(&idx.c_collation) {
                 return Some(950);
             }
-            if has(&idx.lower_keys) || has(&idx.md5_keys) {
+            if has(&idx.lower_keys) || has(&idx.upper_keys) || has(&idx.md5_keys) {
                 return Some(system_catalogs::collation(Type::Text).into());
             }
         }

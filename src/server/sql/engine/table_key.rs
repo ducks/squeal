@@ -225,6 +225,7 @@ pub(super) fn unique_index(include: usize) -> IndexKind {
         include,
         c_collation: vec![],
         lower_keys: vec![],
+        upper_keys: vec![],
         md5_keys: vec![],
         numeric_keys: vec![],
         date_keys: vec![],

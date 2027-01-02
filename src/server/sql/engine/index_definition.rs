@@ -308,6 +308,8 @@ impl Catalog {
                                     format!("(({} + {n}))", column(c)).into()
                                 }
                             }
+                        } else if has(&idx.upper_keys) {
+                            text_call("upper", &table.columns[c])
                         } else if has(&idx.lower_keys) {
                             text_call("lower", &table.columns[c])
                         } else if has(&idx.md5_keys) {

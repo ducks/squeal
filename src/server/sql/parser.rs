@@ -312,6 +312,7 @@ pub enum IndexKind {
         nulls_not_distinct: bool,
         c_collation: Vec<usize>,
         lower_keys: Vec<usize>,
+        upper_keys: Vec<usize>,
         md5_keys: Vec<usize>,
         numeric_keys: Vec<(usize, NumericKey)>,
         date_keys: Vec<usize>,
@@ -392,6 +393,7 @@ pub enum InsertReturn {
 pub enum ConflictExpression {
     Column,
     Lower,
+    Upper,
     Coalesce(i32),
 }
 
@@ -5232,10 +5234,15 @@ impl Parser<'_> {
         let mut keys = Vec::new();
         loop {
             let mut name = self.identifier()?;
-            let expression = if name == "lower" && self.eat("(") {
+            let expression = if matches!(name.as_str(), "lower" | "upper") && self.eat("(") {
+                let upper = name == "upper";
                 name = self.identifier()?;
                 self.expect(")")?;
-                ConflictExpression::Lower
+                if upper {
+                    ConflictExpression::Upper
+                } else {
+                    ConflictExpression::Lower
+                }
             } else if name == "coalesce" && self.is("(") {
                 let (column, fallback) = self.coalesce_index_key()?;
                 name = column;
@@ -7326,6 +7333,7 @@ impl Parser<'_> {
                 let mut expressions = Vec::new();
                 let mut c_collation = Vec::new();
                 let mut lower_keys = Vec::new();
+                let mut upper_keys = Vec::new();
                 let mut md5_keys = Vec::new();
                 let mut numeric_keys = Vec::new();
                 let mut date_keys = Vec::new();
@@ -7425,7 +7433,7 @@ impl Parser<'_> {
                                 .push((columns.len(), self.source[start..end].iter().collect()));
                             columns.push(name);
                         } else if ((method == "btree" && name == "lower")
-                            || (unique && name == "md5"))
+                            || (unique && matches!(name.as_str(), "md5" | "upper")))
                             && self.eat("(")
                         {
                             let arg = self.expr(0)?;
@@ -7442,6 +7450,8 @@ impl Parser<'_> {
                             };
                             if name == "md5" {
                                 md5_keys.push(columns.len());
+                            } else if name == "upper" {
+                                upper_keys.push(columns.len());
                             } else {
                                 lower_keys.push(columns.len());
                             }
@@ -7788,6 +7798,7 @@ impl Parser<'_> {
                             classes,
                             c_collation,
                             lower_keys,
+                            upper_keys,
                             md5_keys,
                             numeric_keys,
                             date_keys,

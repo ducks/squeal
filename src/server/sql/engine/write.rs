@@ -859,9 +859,11 @@ impl UniqueArbiter {
                     i64::from(fallback) == *n
                 }
                 (_, Value::Null, Value::Null) => self.nulls_equal,
-                (ConflictExpression::Lower, Value::Text(a), Value::Text(b)) => {
-                    a.eq_ignore_ascii_case(b)
-                }
+                (
+                    ConflictExpression::Lower | ConflictExpression::Upper,
+                    Value::Text(a),
+                    Value::Text(b),
+                ) => a.eq_ignore_ascii_case(b),
                 _ => a == b,
             }
         })
@@ -970,10 +972,19 @@ impl PreparedInsert {
                         .ok_or_else(|| {
                             SqlError::new("42703", format!("column \"{name}\" does not exist"))
                         })?;
-                    if term.expression == ConflictExpression::Lower
-                        && !matches!(target.columns[i].ty, Type::Text | Type::Varchar(_))
+                    if matches!(
+                        term.expression,
+                        ConflictExpression::Lower | ConflictExpression::Upper
+                    ) && !matches!(target.columns[i].ty, Type::Text | Type::Varchar(_))
                     {
-                        return Err(SqlError::new("42883", "lower requires a text argument"));
+                        return Err(SqlError::new(
+                            "42883",
+                            if term.expression == ConflictExpression::Upper {
+                                "upper requires a text argument"
+                            } else {
+                                "lower requires a text argument"
+                            },
+                        ));
                     }
                     if matches!(term.expression, ConflictExpression::Coalesce(_))
                         && !matches!(target.columns[i].ty, Type::Int4 | Type::Int8)
@@ -1020,6 +1031,12 @@ impl PreparedInsert {
                             .is_some_and(|v| v.contains(&pos))
                         {
                             ConflictExpression::Lower
+                        } else if index
+                            .upper_keys
+                            .as_deref()
+                            .is_some_and(|v| v.contains(&pos))
+                        {
+                            ConflictExpression::Upper
                         } else {
                             ConflictExpression::Column
                         }

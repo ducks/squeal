@@ -107,6 +107,7 @@ impl Catalog {
                     "coalesce"
                 }
                 IndexKind::Unique { lower_keys, .. } if lower_keys.contains(&position) => "lower",
+                IndexKind::Unique { upper_keys, .. } if upper_keys.contains(&position) => "upper",
                 IndexKind::Unique { md5_keys, .. } if md5_keys.contains(&position) => "md5",
                 _ => column.as_str(),
             };
@@ -422,6 +423,7 @@ fn create_one(
             classes,
             c_collation,
             lower_keys,
+            upper_keys,
             md5_keys,
             numeric_keys,
             date_keys,
@@ -434,7 +436,10 @@ fn create_one(
                 let position = class.position;
                 let ty = if columns[position] == target.columns.len() {
                     Type::Int4
-                } else if lower_keys.contains(&position) || md5_keys.contains(&position) {
+                } else if lower_keys.contains(&position)
+                    || upper_keys.contains(&position)
+                    || md5_keys.contains(&position)
+                {
                     Type::Text
                 } else if date_keys.contains(&position) {
                     Type::Date
@@ -475,6 +480,7 @@ fn create_one(
                 c_collation: (!c_collation.is_empty()).then(|| c_collation.into_boxed_slice()),
                 pattern_keys: (!pattern_keys.is_empty()).then(|| pattern_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
+                upper_keys: (!upper_keys.is_empty()).then(|| upper_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
             };
             definition
@@ -673,6 +679,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lower_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) upper_keys: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) md5_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) date_keys: Option<Box<[usize]>>,
@@ -721,9 +729,14 @@ impl Definition {
     }
     pub(super) fn attributes(&self) -> Vec<usize> {
         let mut attributes: Vec<_> = self.columns.iter().map(|c| c + 1).collect();
-        for keys in [&self.lower_keys, &self.md5_keys, &self.date_keys]
-            .into_iter()
-            .flatten()
+        for keys in [
+            &self.lower_keys,
+            &self.upper_keys,
+            &self.md5_keys,
+            &self.date_keys,
+        ]
+        .into_iter()
+        .flatten()
         {
             for &position in keys.iter() {
                 attributes[position] = 0;
@@ -761,6 +774,7 @@ impl Definition {
             && self.columns.iter().all(|k| key.contains(k))
             && self.predicate.is_none()
             && self.lower_keys.is_none()
+            && self.upper_keys.is_none()
             && self.md5_keys.is_none()
             && self.date_keys.is_none()
             && self.numeric_keys.is_none()
@@ -780,6 +794,7 @@ impl Definition {
                 self.c_collation.as_deref(),
                 self.pattern_keys.as_deref(),
                 self.lower_keys.as_deref(),
+                self.upper_keys.as_deref(),
                 self.md5_keys.as_deref(),
                 self.date_keys.as_deref(),
             ]
@@ -845,6 +860,9 @@ impl Definition {
                 return Err(limit("invalid text key positions"));
             }
         }
+        if let Some(positions) = &self.upper_keys {
+            keys.set_expression(positions, &table.columns, primary_key::Expression::Upper)?;
+        }
         if let Some(positions) = &self.lower_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
         }
@@ -888,7 +906,7 @@ impl Definition {
             }
         }
         if self.matches_key(&self.columns)
-            || (self.lower_keys.is_some()
+            || ((self.lower_keys.is_some() || self.upper_keys.is_some())
                 && self.numeric_keys.is_none()
                 && self.date_keys.is_none()
                 && self.coalesce_keys.is_none()
@@ -1101,6 +1119,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             order: None,
             dedup: None,
             lower_keys: None,
+            upper_keys: None,
             md5_keys: None,
             numeric_keys: None,
             date_keys: None,
@@ -1190,6 +1209,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 order: None,
                 dedup: None,
                 lower_keys: None,
+                upper_keys: None,
                 md5_keys: None,
                 numeric_keys: None,
                 date_keys: None,
