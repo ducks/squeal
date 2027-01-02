@@ -1126,7 +1126,7 @@ pub fn cast_context(
             _ => Err(SqlError::new("42846", "expected text for composite input")),
         };
     }
-    if matches!(source, Type::Composite(_)) && target == Type::Text && explicit {
+    if matches!(source, Type::Composite(_)) && target == Type::Text {
         return match value {
             Value::Null => Ok(Value::Null),
             Value::Record(r) => Ok(Value::Text(r.output(context))),

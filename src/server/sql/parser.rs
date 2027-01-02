@@ -9839,7 +9839,7 @@ impl Parser<'_> {
                             ));
                         }
                         let outer = self.memberships.replace(Vec::new());
-                        let parsed = self.expr(0);
+                        let parsed = self.column_default_expr();
                         self.memberships = outer;
                         let value = parsed.map_err(|error| {
                             if ["+", "-", "*", "/", "."].iter().any(|token| self.is(token)) {

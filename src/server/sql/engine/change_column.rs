@@ -171,6 +171,15 @@ fn rewrite(
             }
         }
         for (dependent, relation) in &catalog.tables {
+            if let Some((&index, _)) = relation.defaults.iter().find(|(_, d)| d.uses_row(*id)) {
+                return Err(SqlError::new(
+                    "0A000",
+                    format!(
+                        r#"cannot alter table "{key}" because default value for column {} of table {dependent} uses its row type"#,
+                        relation.columns[index].name
+                    ),
+                ));
+            }
             if let Some(field) = relation
                 .columns
                 .iter()

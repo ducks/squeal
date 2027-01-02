@@ -1765,11 +1765,17 @@ pub(super) fn execute_using(
     // An unresolved table type carries its relation identity until DDL binds it.
     if let Statement::Create(name, definitions, _, options) = &mut statement
         && !(options.if_not_exists && catalog.relation_oids.contains_key(&name.name))
-        && definitions.iter().any(|d|matches!(d.1,Type::Composite(id) if !catalog.enum_types().base.composites.contains_key(&id)))
+        && definitions.iter().any(|d| {
+            let unresolved = |ty: Type| matches!(ty,Type::Composite(id) if !catalog.enum_types().base.composites.contains_key(&id));
+            unresolved(d.1) || matches!(d.3.as_ref().map(|expr| &expr.kind),Some(super::parser::ExprKind::Cast(_,ty,..)) if unresolved(*ty))
+        })
     {
         let mut staged = catalog.clone();
-        for (_, ty, _, _) in definitions {
+        for (_, ty, _, default) in definitions {
             staged.bind_row_type(ty)?;
+            if let Some(super::parser::ExprKind::Cast(_, target,..)) = default.as_mut().map(|e| &mut e.kind) {
+                staged.bind_row_type(target)?;
+            }
         }
         let output=execute_using(statement, &mut staged, context, notices, source)?;
         *catalog=staged;
