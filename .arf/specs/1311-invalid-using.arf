@@ -1,0 +1,15 @@
+what = "Parse empty SELECT INTO targets and reject invalid USING clauses."
+why = "Sequence and SELECT INTO syntax do not provide an access method clause."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1311-invalid-using"
+status = "complete"
+branch = "feat/invalid-using-1311"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/test/regress/sql/create_am.sql"]
+acceptance = ["Parse empty SELECT INTO targets and reject invalid USING clauses.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/invalid_using.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INVALID-USING.md"]

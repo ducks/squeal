@@ -5042,7 +5042,10 @@ impl Parser<'_> {
         let mut items = Vec::new();
         loop {
             if items.is_empty()
-                && (self.cursor == self.tokens.len() || self.is(";") || self.is("from"))
+                && (self.cursor == self.tokens.len()
+                    || self.is(";")
+                    || self.is("from")
+                    || (into.is_some() && self.is("into")))
             {
                 if distinct {
                     return Err(self.syntax());
@@ -5224,6 +5227,9 @@ impl Parser<'_> {
                         ));
                     }
                     name.schema = Some("pg_temp".into());
+                }
+                if self.is("using") {
+                    return Err(self.syntax());
                 }
                 *target = Some(name);
             }
@@ -10674,6 +10680,9 @@ impl Parser<'_> {
         let mut seen = std::collections::BTreeSet::new();
         while self.cursor < self.tokens.len() && !self.is(";") && !self.is(")") {
             let position = self.tokens[self.cursor].position;
+            if self.is("using") {
+                return Err(self.syntax());
+            }
             let no = self.eat("no");
             let Some(Token {
                 kind: TokenKind::Word(option),
