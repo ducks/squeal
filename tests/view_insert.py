@@ -26,6 +26,8 @@ def observe(port, restart=False):
             check("INSERT INTO items VALUES(1,3) ON CONFLICT(a) DO UPDATE SET b=items.b+excluded.b RETURNING *")
             check("INSERT INTO items AS v VALUES(1,4) ON CONFLICT(a) DO UPDATE SET b=v.b+excluded.b RETURNING v.*")
             check("EXPLAIN (COSTS OFF) INSERT INTO items VALUES(1,1) ON CONFLICT(a) DO NOTHING")
+            check("EXPLAIN (COSTS OFF, FORMAT JSON) INSERT INTO items VALUES(1,1) ON CONFLICT(a) DO NOTHING")
+            check("EXPLAIN (COSTS OFF) INSERT INTO items AS v VALUES(1,1) ON CONFLICT(a) DO NOTHING")
             check("INSERT INTO items VALUES(1,7) ON CONFLICT(a) WHERE items.b=7 DO NOTHING")
             check("INSERT INTO items VALUES(1,2)", "23505")
             check("INSERT INTO items VALUES(2,2),(1,1)", "23505")

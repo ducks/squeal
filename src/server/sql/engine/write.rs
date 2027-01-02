@@ -1191,7 +1191,7 @@ impl PreparedInsert {
                 Conflict::Update(.., Some(name))
                 | Conflict::Ignore(_, Some(name))
                 | Conflict::Nothing(Some(name)),
-            ) => {
+            ) if self.view_name.is_none() => {
                 header.push(' ');
                 header.push_str(&quote(name));
                 name.as_str()
@@ -1255,8 +1255,8 @@ impl PreparedInsert {
                     alias.get_or_insert_with(|| name.clone());
                     Some(target)
                 }
-                Conflict::Ignore(target) => Some(target),
-                Conflict::Nothing => None,
+                Conflict::Ignore(target, _) => Some(target),
+                Conflict::Nothing(_) => None,
             };
             if let Some(ConflictTarget::Keys(_, Some(filter))) = target {
                 filter.1.get_or_insert_with(|| name.clone());
