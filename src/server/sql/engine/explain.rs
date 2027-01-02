@@ -137,6 +137,22 @@ pub(super) fn plan(
     context: EvaluationContext,
     verbose: bool,
 ) -> Result<Output> {
+    if let Some(scan) = &query.row_scan {
+        if verbose
+            || query.cube
+            || query.distinct
+            || query.count.is_some()
+            || query.offset.is_some()
+            || !query.order.is_empty()
+            || !query.aggregates.is_empty()
+            || !query.group_by.is_empty()
+            || query.window.is_some()
+            || query.union.is_some()
+        {
+            return Err(unsupported());
+        }
+        return Ok(scan.explain());
+    }
     if query.cube {
         return Err(unsupported());
     }

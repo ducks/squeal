@@ -235,36 +235,42 @@ impl Catalog {
                 *id = *ty;
                 continue;
             }
-            let table = self.tables.get(&name).ok_or_else(unsupported)?;
-            if scoped::unpack(&name).is_some()
-                || self.temporary.is_some()
-                || self.materialized(&name)
-                || self.partitioned(&name)
-                || table.columns.is_empty()
-                || table
-                    .columns
-                    .iter()
-                    .any(|c| !crate::sql::record::composite_field(c.ty))
-            {
-                return Err(unsupported());
-            }
-            let descriptor = table
-                .columns
-                .iter()
-                .map(|c| (c.name.clone(), c.ty))
-                .collect();
-            let oid = self.reserve_relation_oid()?;
-            let base = &mut self
-                .enums
-                .get_or_insert_with(|| crate::sql::enums::empty_registry().clone())
-                .base;
-            base.row_types.insert(name, (*id, oid));
-            base.composites.insert(oid, descriptor);
-            *id = oid;
-            self.class_catalog.take();
-            self.enum_type_catalog.take();
+            *id = self.register_row_type(name, *id)?;
         }
         Ok(())
+    }
+
+    pub(super) fn register_row_type(&mut self, name: String, relation: u32) -> Result<u32> {
+        let unsupported = || SqlError::new("0A000", "unsupported table row type");
+        let table = self.tables.get(&name).ok_or_else(unsupported)?;
+        if scoped::unpack(&name).is_some()
+            || self.temporary.is_some()
+            || self.materialized(&name)
+            || self.partitioned(&name) && !self.partitions.row_keys.contains_key(&name)
+            || table.columns.is_empty()
+            || table
+                .columns
+                .iter()
+                .any(|c| !crate::sql::record::composite_field(c.ty))
+        {
+            return Err(unsupported());
+        }
+        let descriptor = table
+            .columns
+            .iter()
+            .map(|c| (c.name.clone(), c.ty))
+            .collect();
+        let oid = self.reserve_relation_oid()?;
+        let base = &mut self
+            .enums
+            .get_or_insert_with(|| crate::sql::enums::empty_registry().clone())
+            .base;
+        base.row_types.insert(name, (relation, oid));
+        base.composites.insert(oid, descriptor);
+
+        self.class_catalog.take();
+        self.enum_type_catalog.take();
+        Ok(oid)
     }
 
     pub(super) fn validate_typed_tables(&self) -> Result<()> {
