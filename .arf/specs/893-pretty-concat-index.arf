@@ -1,0 +1,15 @@
+what = "Render pretty concatenation index definitions in catalog queries."
+why = "Table descriptions request pretty expressions from pg_get_indexdef."
+how = "Recognize supported concatenation forms in the validated expression metadata."
+backup = "Unsupported expressions retain explicit errors."
+[context]
+id = "893-pretty-concat-index"
+status = "complete"
+branch = "feat/pretty-concat-index-893"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Render pretty concatenation index definitions in catalog queries.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/concat_unique.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/PRETTY-CONCAT-INDEX.md"]
