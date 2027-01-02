@@ -30,6 +30,8 @@ pub(super) struct Entry {
     summary: Option<Summary>,
     #[serde(default)]
     concat: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) comment: Option<String>,
     name: String,
     pub(super) table: u32,
     owner: u32,
@@ -254,6 +256,7 @@ impl Catalog {
                 return Err(SqlError::new("42501", "must own statistics object"));
             }
             self.statistics.remove(&oid);
+            self.description_catalog.take();
             self.column_catalogs = Default::default();
             return Ok(Output::command("DROP STATISTICS"));
         };
@@ -308,6 +311,7 @@ impl Catalog {
         let s = Entry {
             summary: (kind == StatisticsKind::Default).then(Summary::default),
             concat,
+            comment: None,
             name: name.name,
             table: self.relation_oids[&table.name],
             owner,
@@ -328,6 +332,7 @@ impl Catalog {
         source: &str,
         table: &Table,
         target: &RelationName,
+        comments: bool,
         steps: &mut Vec<Statement>,
     ) -> Result<()> {
         let Some(&oid) = self.relation_oids.get(source) else {
@@ -359,7 +364,7 @@ impl Catalog {
                 })
                 .ok_or_else(|| limit("statistics name search exhausted"))?;
             steps.push(Statement::Statistics(
-                RelationName::new(target.schema.clone(), name),
+                RelationName::new(target.schema.clone(), name.clone()),
                 Some(Box::new((
                     target.clone(),
                     columns.to_vec(),
@@ -372,8 +377,45 @@ impl Catalog {
                     },
                 ))),
             ));
+            if comments && let Some(text) = &entry.comment {
+                steps.push(Statement::CommentStatistics(
+                    RelationName::new(target.schema.clone(), name),
+                    Some(text.clone()),
+                ));
+            }
         }
         Ok(())
+    }
+
+    pub(super) fn comment_statistics(
+        &mut self,
+        name: RelationName,
+        text: Option<String>,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        require_writable_with_path(&name, context.search_path, "statistics object")?;
+        let mut staged = self.clone();
+        let entry = staged
+            .statistics
+            .values_mut()
+            .find(|s| s.name == name.name)
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42704",
+                    format!("statistics object \"{}\" does not exist", name.name),
+                )
+            })?;
+        if let Some(role) = context.role_oid
+            && role != 10
+            && role != entry.owner
+        {
+            return Err(SqlError::new("42501", "must own statistics object"));
+        }
+        entry.comment = text;
+        staged.description_catalog.take();
+        staged.validate()?;
+        *self = staged;
+        Ok(Output::command("COMMENT"))
     }
 
     pub(super) fn stats_columns(&self) -> BTreeMap<u32, String> {

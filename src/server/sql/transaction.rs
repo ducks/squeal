@@ -2467,6 +2467,7 @@ impl Session {
                 | Statement::Materialized(..)
                 | Statement::DropView(..)
                 | Statement::CommentIndex(..)
+                | Statement::CommentStatistics(..)
                 | Statement::CommentConstraint(..)
                 | Statement::CommentView(..)
                 | Statement::Administration(..)

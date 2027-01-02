@@ -1,0 +1,15 @@
+what = "Track descriptions on extended statistics objects."
+why = "Copied objects may retain source comments."
+how = "Check LIKE inclusion and exclusion and removal across restart."
+backup = "Keep unsupported kinds explicit."
+[context]
+id = "1119-statistics-comments"
+status = "complete"
+branch = "feat/statistics-comments-1119"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/comment.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Track descriptions on extended statistics objects.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/statistics_comments.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/STATISTICS-COMMENTS.md"]
