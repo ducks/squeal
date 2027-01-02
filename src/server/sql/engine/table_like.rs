@@ -4,11 +4,52 @@ use crate::sql::{
     parser::{ColumnDefinition, LikeClause},
 };
 
-fn source<'a>(catalog: &'a Catalog, clause: &LikeClause, path: SearchPath) -> Result<&'a Table> {
+struct SourceDescriptor<'a> {
+    table: Option<&'a Table>,
+    columns: std::borrow::Cow<'a, [Column]>,
+}
+fn source<'a>(
+    catalog: &'a Catalog,
+    clause: &LikeClause,
+    path: SearchPath,
+) -> Result<SourceDescriptor<'a>> {
     let name = &clause.source;
     require_writable_with_path(name, path, "relation").map_err(|e| e.at(clause.position))?;
-    if catalog.views.contains_key(&name.name) {
-        return Err(SqlError::new("0A000", "LIKE on views is unsupported").at(clause.position));
+    if let Some(view) = catalog.views.get(&name.name) {
+        return Ok(SourceDescriptor {
+            table: None,
+            columns: view_query::StoredQuery::decode(view.as_bytes())?
+                .columns()
+                .to_vec()
+                .into(),
+        });
+    }
+    if catalog.sequences.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "42809",
+            format!("relation \"{name}\" is invalid in LIKE clause"),
+        )
+        .detail("This operation is not supported for sequences.")
+        .at(clause.position));
+    }
+    let registry = catalog.enum_types();
+    if !catalog.tables.contains_key(&name.name)
+        && let Some(fields) = registry
+            .resolve(None, &name.name)
+            .and_then(|id| registry.base.composites.get(&id))
+    {
+        return Ok(SourceDescriptor {
+            table: None,
+            columns: fields
+                .iter()
+                .map(|(field, ty)| Column {
+                    qualifier: None,
+                    name: field.clone(),
+                    ty: *ty,
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        });
     }
     if catalog.relation_oids.contains_key(&name.name) && !catalog.tables.contains_key(&name.name) {
         return Err(SqlError::new(
@@ -17,7 +58,11 @@ fn source<'a>(catalog: &'a Catalog, clause: &LikeClause, path: SearchPath) -> Re
         )
         .at(clause.position));
     }
-    table_with_path(catalog, name, path).map_err(|e| e.at(clause.position))
+    let table = table_with_path(catalog, name, path).map_err(|e| e.at(clause.position))?;
+    Ok(SourceDescriptor {
+        table: Some(table),
+        columns: table.columns.as_slice().into(),
+    })
 }
 
 pub(super) fn columns(
@@ -39,17 +84,21 @@ pub(super) fn columns(
     for clause in clauses {
         columns.extend(local.by_ref().take(clause.after - position));
         position = clause.after;
-        let table = source(catalog, &clause, path)?;
-        if columns.len() + table.columns.len() + local.len() > MAX_COLUMNS {
+        let descriptor = source(catalog, &clause, path)?;
+        if columns.len() + descriptor.columns.len() + local.len() > MAX_COLUMNS {
             return Err(limit("catalog capacity exceeded"));
         }
-        for (index, column) in table.columns.iter().enumerate() {
-            if !copied.insert(&column.name) {
+        for (index, column) in descriptor.columns.iter().enumerate() {
+            if !copied.insert(column.name.clone()) {
                 return Err(SqlError::new(
                     "42701",
                     format!("column \"{}\" specified more than once", column.name),
                 ));
             }
+            let Some(table) = descriptor.table else {
+                columns.push((column.name.clone(), column.ty, None, None));
+                continue;
+            };
             let required = table.not_null.contains(&index).then(|| {
                 table
                     .not_null_names
@@ -78,7 +127,9 @@ pub(super) fn columns(
                 }
             }
         }
-        if clause.constraints {
+        if clause.constraints
+            && let Some(table) = descriptor.table
+        {
             checks.extend(
                 table
                     .checks
@@ -101,7 +152,7 @@ pub(super) fn extras(
     let mut steps = Vec::new();
     let mut sources = BTreeSet::new();
     for clause in &mut options.like {
-        let table = source(catalog, clause, path)?;
+        let descriptor = source(catalog, clause, path)?;
         if !sources.insert(&clause.source.name) {
             // Repeated columns are diagnosed when definitions are merged.
             clause.indexes = false;
@@ -109,7 +160,9 @@ pub(super) fn extras(
             clause.identity = false;
             continue;
         }
-        if std::mem::take(&mut clause.identity) {
+        if std::mem::take(&mut clause.identity)
+            && let Some(table) = descriptor.table
+        {
             for (&i, default) in &table.defaults {
                 if let Some(mode) = default.generation.as_ref().filter(|g| g.identity()) {
                     let column = &table.columns[i];
@@ -124,7 +177,9 @@ pub(super) fn extras(
                 }
             }
         }
-        if std::mem::take(&mut clause.indexes) {
+        if std::mem::take(&mut clause.indexes)
+            && let Some(table) = descriptor.table
+        {
             if !table.unique_indexes.is_empty()
                 || !table.ordered_indexes.is_empty()
                 || !table.gist_indexes.is_empty()
@@ -157,14 +212,19 @@ pub(super) fn extras(
             }
         }
         if std::mem::take(&mut clause.comments) {
-            let oid = catalog.relation_oids[&clause.source.name];
+            let Some(&oid) = catalog.relation_oids.get(&clause.source.name) else {
+                continue;
+            };
             if let Some(comments) = catalog.relation_comments.get(&oid) {
                 for (&number, text) in comments.range(1..) {
-                    let column = table
+                    let column = descriptor
                         .columns
                         .iter()
                         .enumerate()
-                        .find(|(i, _)| table.physical_slot(*i) + 1 == number as usize)
+                        .find(|(i, _)| {
+                            descriptor.table.map_or(*i, |table| table.physical_slot(*i)) + 1
+                                == number as usize
+                        })
                         .ok_or_else(|| limit("missing commented column"))?
                         .1
                         .name
