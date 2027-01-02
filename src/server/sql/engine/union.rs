@@ -10,6 +10,7 @@ pub(super) struct Tail<'a> {
     order: Vec<(usize, bool)>,
     pub(super) offset: Option<Bound>,
     pub(super) count: Option<Bound>,
+    with_ties: bool,
 }
 
 pub(super) fn prepare<'a>(
@@ -25,6 +26,7 @@ pub(super) fn prepare<'a>(
     let order = std::mem::take(&mut select.order);
     let offset = select.offset.take();
     let count = select.limit.take();
+    let with_ties = std::mem::take(&mut select.with_ties);
     let arm = |query| {
         prepare_select_arm(
             query,
@@ -169,6 +171,7 @@ pub(super) fn prepare<'a>(
     first.union = Some(Box::new(Tail {
         arms,
         order: keys,
+        with_ties,
         offset,
         count,
     }));
@@ -242,7 +245,12 @@ impl Tail<'_> {
         }
         let start = offset.min(rows.len() as u64) as usize;
         let length = count.min((rows.len() - start) as u64) as usize;
-        for row in &rows[start..start + length] {
+        let end = page_end(&rows, start, length, self.with_ties, |a, b| {
+            self.order
+                .iter()
+                .all(|&(i, _)| order::compare(&a[i], &b[i]).is_eq())
+        });
+        for row in &rows[start..end] {
             if !consume(row)? {
                 break;
             }

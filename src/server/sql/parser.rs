@@ -220,6 +220,8 @@ pub struct Select {
     pub having: Option<Expr>,
     pub order: Vec<(Expr, bool)>,
     pub limit: Option<Expr>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_ties: bool,
     pub offset: Option<Expr>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -3780,6 +3782,7 @@ impl Parser<'_> {
                 having: None,
                 order: vec![],
                 limit: None,
+                with_ties: false,
                 offset: None,
             });
             if !self.eat(",") {
@@ -4039,6 +4042,7 @@ impl Parser<'_> {
                         having: None,
                         order: Vec::new(),
                         limit: None,
+                        with_ties: false,
                         offset: None,
                     }),
                     Some(alias),
@@ -4529,6 +4533,7 @@ impl Parser<'_> {
             having: None,
             order: vec![],
             limit: None,
+            with_ties: false,
             offset: None,
         }))
     }
@@ -4963,6 +4968,7 @@ impl Parser<'_> {
             having,
             order: Vec::new(),
             limit: None,
+            with_ties: false,
             offset: None,
         })
     }
@@ -5074,6 +5080,7 @@ impl Parser<'_> {
             having: None,
             order: Vec::new(),
             limit: None,
+            with_ties: false,
             offset: None,
         }
     }
@@ -5197,9 +5204,62 @@ impl Parser<'_> {
                 if !self.eat("all") {
                     limit = Some(self.expr(0)?);
                 }
+            } else if !seen_limit && self.eat("fetch") {
+                seen_limit = true;
+                if !self.eat("first") {
+                    self.expect("next")?;
+                }
+                let value = if self.is("row") || self.is("rows") {
+                    Expr {
+                        position: self.tokens[self.cursor].position,
+                        kind: ExprKind::Literal(Value::Integer(1), Type::Int4),
+                    }
+                } else {
+                    self.expr(0)?
+                };
+                if !self.eat("row") {
+                    self.expect("rows")?;
+                }
+                if self.eat("with") {
+                    let position = self.tokens[self.cursor - 1].position;
+                    self.expect("ties")?;
+                    if order.is_empty() {
+                        return Err(SqlError::new(
+                            "42601",
+                            "WITH TIES cannot be specified without ORDER BY clause",
+                        )
+                        .at(position));
+                    }
+                    let mark = self.cursor;
+                    if self.eat("for")
+                        && self.eat("update")
+                        && self.eat("skip")
+                        && self.eat("locked")
+                    {
+                        return Err(SqlError::new(
+                            "42601",
+                            "SKIP LOCKED and WITH TIES options cannot be used together",
+                        )
+                        .at(position));
+                    }
+                    self.cursor = mark;
+                    if matches!(value.kind, ExprKind::Literal(Value::Null, _)) {
+                        return Err(SqlError::new(
+                            "2201W",
+                            "row count cannot be null in FETCH FIRST ... WITH TIES clause",
+                        ));
+                    }
+                    query.with_ties = true;
+                } else {
+                    self.expect("only")?;
+                }
+                limit = Some(value);
             } else if !seen_offset && self.eat("offset") {
                 seen_offset = true;
                 offset = Some(self.expr(0)?);
+                if !self.eat("row") {
+                    self.eat("rows");
+                }
             } else {
                 break;
             }
