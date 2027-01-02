@@ -1,0 +1,15 @@
+what = "Expose GIN array entry types and storage parameters to clients."
+why = "Index columns store array elements and psql requests the entry type and reloptions separately."
+how = "Resolve the GIN key type from the heap array element and render the explicitly declared options in pg_class."
+backup = "Keep heap and hash attributes unchanged and preserve absent options on legacy stores."
+[context]
+id = "870-gin-index-description"
+status = "complete"
+branch = "feat/gin-index-description-870"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/gin/ginutil.c","src/backend/catalog/index.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare pg_attribute and pg_class with PostgreSQL across restart.","Cover multi-column indexes and default options."]
+validation = ["python3 tests/gin_description.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/GIN-DESCRIPTION.md"]

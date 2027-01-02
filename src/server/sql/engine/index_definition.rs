@@ -21,6 +21,10 @@ fn btree_options(
     factor: Option<u8>,
 ) {
     let opts = index::options(dedup, factor);
+    suffix.push_str(&render_options(&opts));
+}
+
+pub(super) fn render_options(opts: &[String]) -> String {
     if !opts.is_empty() {
         let rendered = opts
             .iter()
@@ -33,7 +37,9 @@ fn btree_options(
                 }
             })
             .collect::<Vec<_>>();
-        suffix.push_str(&format!(" WITH ({})", rendered.join(", ")));
+        format!(" WITH ({})", rendered.join(", "))
+    } else {
+        String::new()
     }
 }
 
