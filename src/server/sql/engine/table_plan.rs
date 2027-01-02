@@ -551,6 +551,25 @@ impl<'a> Plan<'a> {
             }
         }
         if scans.bitmapscan {
+            if (!scans.seqscan || table.rows.len() >= 1000)
+                && let Some(idx) = table
+                    .gin_indexes
+                    .iter()
+                    .find(|idx| plan.filters.iter().any(|term| idx.supports_array(term)))
+            {
+                plan.index = Some(Index {
+                    name: &idx.name,
+                    column: idx.column,
+                    access: Access::Gin(idx),
+                });
+                (plan.conditions, plan.filters) = plan
+                    .filters
+                    .into_iter()
+                    .partition(|term| idx.supports_array(term));
+                plan.bitmap = true;
+                plan.disabled = false;
+                return Some(plan);
+            }
             for (i, term) in plan.filters.iter().enumerate() {
                 let Kind::Binary(op, a, b) = &term.kind else {
                     continue;
@@ -828,7 +847,11 @@ impl<'a> Plan<'a> {
                 Ok(())
             };
             if let Access::Gin(gin) = index.access {
-                gin.scalar_positions(self.conditions[0], context, mark)?;
+                if gin.class.is_some() {
+                    gin.scalar_positions(self.conditions[0], context, mark)?;
+                } else {
+                    gin.array_positions(&self.conditions, context, &mut bits)?;
+                }
             } else {
                 self.positions(index, |pos, _| {
                     mark(pos)?;

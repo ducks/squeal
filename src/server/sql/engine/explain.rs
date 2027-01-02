@@ -538,6 +538,20 @@ pub(super) fn clauses_with_context(
     let filters = clauses
         .iter()
         .map(|filter| {
+            if name == "Index Cond"
+                && let Kind::Binary(op, a, b) = &filter.kind
+                && matches!(op.as_str(), "<@" | "&&")
+                && matches!(a.kind, Kind::Literal(Value::Array(_)))
+                && matches!(b.kind, Kind::Column(_))
+            {
+                let mut commuted = (*filter).clone();
+                commuted.kind = Kind::Binary(
+                    if op == "<@" { "@>".into() } else { op.clone() },
+                    b.clone(),
+                    a.clone(),
+                );
+                return typed_expression(&commuted, sources, false, context);
+            }
             if name == "Recheck Cond" {
                 if let Kind::Binary(op, a, b) = &filter.kind {
                     if let ("=", Kind::Literal(Value::Bool(truth))) = (op.as_str(), &b.kind) {
