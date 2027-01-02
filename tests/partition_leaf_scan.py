@@ -32,6 +32,8 @@ def observe(port, restart=False):
             check("CREATE TABLE second_leaf PARTITION OF items FOR VALUES IN (2)")
             check("INSERT INTO items VALUES(1,1),(2,2)")
         check(plan + "items")
+        check(plan + "items TABLESAMPLE bernoulli(100)")
+        check("SELECT * FROM items TABLESAMPLE bernoulli(100)")
         check("SELECT tableoid::regclass,* FROM items")
         check("SELECT * FROM ONLY items")
         if restart:

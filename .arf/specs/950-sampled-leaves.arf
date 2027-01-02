@@ -1,0 +1,15 @@
+what = "Include all storage leaves in sampled partition plans."
+why = "The partition root is already absent from leaf-only scans."
+how = "Assign one-based child names without skipping the first relation."
+backup = "Verify both row delivery and rendered plans."
+[context]
+id = "950-sampled-leaves"
+status = "complete"
+branch = "feat/sampled-leaves-950"
+depends_on = ["844-partition-leaf-scan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tablesample.sql"]
+acceptance = ["Compare the unmodified tablesample file and sampled children."]
+validation = ["python3 tests/partition_leaf_scan.py","make lint"]
+evidence = ["docs/SAMPLED-LEAVES.md"]
