@@ -140,6 +140,42 @@ fn canonical(value: &Value) -> Result<std::borrow::Cow<'_, Value>> {
         _ => Cow::Borrowed(value),
     })
 }
+fn constant_cast(expr: &Bound) -> bool {
+    match &expr.kind {
+        Kind::Literal(_) => true,
+        Kind::Cast(arg, _)
+            if matches!(
+                expr.ty,
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Float4
+                    | Type::Float8
+                    | Type::Bit(_)
+                    | Type::Varbit(_)
+            ) =>
+        {
+            constant_cast(arg)
+        }
+        _ => false,
+    }
+}
+fn widens(from: Type, to: Type) -> bool {
+    matches!(
+        (from, to),
+        (Type::Int2, Type::Int4 | Type::Int8)
+            | (Type::Int4, Type::Int8)
+            | (Type::Float4, Type::Float8)
+            | (Type::Bit(_) | Type::Varbit(_), Type::Varbit(None))
+    )
+}
+fn compare_bound(bound: &Value, literal: &Value) -> std::cmp::Ordering {
+    if let (Value::Float4(a), Value::Float8(_)) = (bound, literal) {
+        let wide = crate::sql::float8::Float8::new(f64::from(a.get()));
+        return compare(&Value::Float8(wide), literal);
+    }
+    compare(bound, literal)
+}
 impl Bounds {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
@@ -179,12 +215,21 @@ impl Bounds {
         let Some(value) = value else {
             return true;
         };
+        // Mixed timestamp probes depend on the session zone. Keep all
+        // non-null ranges for the heap's zone-aware recheck.
+        if matches!(
+            (&pair.0, value),
+            (Value::Timestamp(_), Value::Timestamptz(_))
+                | (Value::Timestamptz(_), Value::Timestamp(_))
+        ) {
+            return true;
+        }
         match op {
-            "=" => !compare(&pair.0, value).is_gt() && !compare(&pair.1, value).is_lt(),
-            "<" => compare(&pair.0, value).is_lt(),
-            "<=" => !compare(&pair.0, value).is_gt(),
-            ">" => compare(&pair.1, value).is_gt(),
-            ">=" => !compare(&pair.1, value).is_lt(),
+            "=" => !compare_bound(&pair.0, value).is_gt() && !compare_bound(&pair.1, value).is_lt(),
+            "<" => compare_bound(&pair.0, value).is_lt(),
+            "<=" => !compare_bound(&pair.0, value).is_gt(),
+            ">" => compare_bound(&pair.1, value).is_gt(),
+            ">=" => !compare_bound(&pair.1, value).is_lt(),
             _ => true,
         }
     }
@@ -227,12 +272,21 @@ impl<'a> Probe<'a> {
         let (left, op, value) = match &predicate.kind {
             Kind::Binary(op, left, right)
                 if matches!(op.as_str(), "=" | "<" | "<=" | ">" | ">=")
-                    && left.ty.oid() == right.ty.oid() =>
+                    && (left.ty.oid() == right.ty.oid()
+                        || matches!(
+                            (left.ty, right.ty),
+                            (Type::Timestamp(_), Type::Timestamptz(_))
+                                | (Type::Timestamptz(_), Type::Timestamp(_))
+                        )) =>
             {
-                let Kind::Literal(value) = &right.kind else {
-                    return None;
+                let value = match &right.kind {
+                    Kind::Literal(v) => canonical(v).ok()?,
+                    Kind::Cast(..) if constant_cast(right) => std::borrow::Cow::Owned(
+                        bind::evaluate(right, &[], &[], EvaluationContext::default()).ok()?,
+                    ),
+                    _ => return None,
                 };
-                (left, op.as_str(), Some(canonical(value).ok()?))
+                (left, op.as_str(), Some(value))
             }
             Kind::Is(left, None, negative) => (
                 left,
@@ -248,7 +302,9 @@ impl<'a> Probe<'a> {
                 &args[0]
             }
             Kind::Cast(arg, _)
-                if left.ty == Type::Scalar(K::Bpchar) && matches!(arg.ty, Type::Character(_)) =>
+                if widens(arg.ty, left.ty)
+                    || (left.ty == Type::Scalar(K::Bpchar)
+                        && matches!(arg.ty, Type::Character(_))) =>
             {
                 arg
             }
