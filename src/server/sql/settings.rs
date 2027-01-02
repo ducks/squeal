@@ -641,10 +641,17 @@ impl Settings {
                     );
                 }
                 if value != "heap" {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only native heap row storage is supported",
-                    ));
+                    if super::type_metadata::ACCESS_METHODS
+                        .iter()
+                        .any(|m| m.1 == value && m.3 == b'i')
+                    {
+                        return Err(SqlError::new(
+                            "55000",
+                            format!("access method \"{value}\" is not of type TABLE"),
+                        ));
+                    }
+                    return Err(invalid()
+                        .detail(format!("Table access method \"{value}\" does not exist.")));
                 }
             }
             "xmloption" => {
@@ -1000,7 +1007,7 @@ mod tests {
                     .assign("default_table_access_method", value)
                     .unwrap_err()
                     .code,
-                "0A000"
+                if value == "btree" { "55000" } else { "22023" }
             );
             assert_eq!(settings, before);
         }

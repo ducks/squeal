@@ -57,8 +57,10 @@ def qualify(reference_only=False):
                 compare(sql)
             compare("SET default_table_access_method=''", '22023')
             compare('SHOW default_table_access_method')
-            for name, values in [('default_tablespace', ['pg_global', 'missing', 'PG_DEFAULT', ' pg_default', 'pg_default ']),
-                                 ('default_table_access_method', ['btree', 'missing', 'HEAP', ' heap', 'heap '])]:
+            for method in ['btree', 'hash', 'missing', 'HEAP', ' heap', 'heap ', 'I do not exist AM']:
+                compare(f"SET default_table_access_method='{method}'", '55000' if method in ['btree', 'hash'] else '22023')
+                compare('SHOW default_table_access_method')
+            for name, values in [('default_tablespace', ['pg_global', 'missing', 'PG_DEFAULT', ' pg_default', 'pg_default '])]:
                 for value in values:
                     sql = f"SET {name}='{value}'"
                     events = query(clients[0], sql)

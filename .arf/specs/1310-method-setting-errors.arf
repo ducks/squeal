@@ -1,0 +1,15 @@
+what = "Diagnose invalid default storage methods by catalog kind."
+why = "SET must distinguish indexes from missing table methods."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1310-method-setting-errors"
+status = "complete"
+branch = "feat/method-setting-errors-1310"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/table/tableamapi.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Diagnose invalid default storage methods by catalog kind.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/default_storage_settings.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/METHOD-SETTING-ERRORS.md"]
