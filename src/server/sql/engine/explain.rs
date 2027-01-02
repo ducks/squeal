@@ -180,6 +180,9 @@ pub(super) fn plan(
         detail(&mut lines, 0, "One-Time Filter", "false");
         return Ok(output(lines));
     }
+    if let Some(plan) = parameter_or::Plan::build(query, scans.indexscan) {
+        return Ok(plan.explain());
+    }
     if let Some(plan) = tid_join::Plan::build(query, scans.hashjoin) {
         return plan.explain(query);
     }
