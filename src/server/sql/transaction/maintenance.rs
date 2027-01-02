@@ -79,7 +79,6 @@ impl Session {
                     }
                     return Ok(Output::command("REINDEX"));
                 }
-                return Err(SqlError::new("0A000", "schema-wide reindex is unsupported"));
             }
             Statement::ReindexScope(..) => {
                 return Err(SqlError::new(
@@ -91,7 +90,40 @@ impl Session {
         }
         let mut working = db.catalog.clone();
         let mut notices = Vec::new();
-        let output = if matches!(statement, Statement::Rewrite(_, None)) {
+        let output = if let Statement::ReindexScope(ReindexScope::Schema(name), concurrent) =
+            &statement
+        {
+            let targets = working.reindex_targets(name)?;
+            let generation = db.generation;
+            drop(db);
+            let concurrent = *concurrent;
+            let (candidate, staged) = tokio::task::spawn_blocking(move || {
+                let mut staged = Vec::new();
+                for target in targets {
+                    context.check_timeout()?;
+                    engine::execute_with_notices(
+                        Statement::ReindexTable(target, concurrent),
+                        &mut working,
+                        context,
+                        &mut staged,
+                    )?;
+                }
+                Ok::<_, SqlError>((working, staged))
+            })
+            .await
+            .map_err(|_| SqlError::new("XX000", "schema reindex worker failed"))??;
+            db = self.lock().await?;
+            context.check_timeout()?;
+            if generation != db.generation {
+                return Err(SqlError::new(
+                    "40001",
+                    "catalog changed during schema reindex",
+                ));
+            }
+            db.publish_transaction(candidate)?;
+            notices = staged;
+            Output::command("REINDEX")
+        } else if matches!(statement, Statement::Rewrite(_, None)) {
             let identity = super::super::txid::Transaction::default();
             let output = engine::execute_with_context(
                 statement,

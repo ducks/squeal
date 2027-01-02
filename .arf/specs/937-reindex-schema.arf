@@ -1,0 +1,15 @@
+what = "Rebuild indexes owned by tables in one schema."
+why = "REINDEX SCHEMA must change only indexes in the selected namespace."
+how = "Resolve the schema OID and use table rebuilds with a staged catalog and publication check."
+backup = "Reject concurrent catalog changes and unsupported storage explicitly."
+[context]
+id = "937-reindex-schema"
+status = "complete"
+branch = "feat/reindex-schema-937"
+depends_on = ["934-reindex-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare schema scoping and replacement identities in two schemas."]
+validation = ["python3 tests/reindex_catalog.py","make lint"]
+evidence = ["docs/REINDEX-SCHEMA.md"]
