@@ -436,6 +436,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/scalar_blocks.py
 	python3 tests/catalog_foreign_keys.py
 	python3 tests/catalog_link_data.py
+	python3 tests/bootstrap_triggers.py
 	python3 tests/catalog_links.py
 	python3 tests/base_comparisons.py
 	python3 tests/routine_languages.py
