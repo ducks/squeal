@@ -104,6 +104,7 @@ test-unique-indexes:
 	python3 tests/conflict_batch.py
 	python3 tests/conflict_alias.py
 	python3 tests/conflict_explain.py
+	python3 tests/row_assignment.py
 	python3 tests/unique_pattern.py
 	python3 tests/insert_arity.py
 	python3 tests/insert_subquery.py

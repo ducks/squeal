@@ -1,0 +1,15 @@
+what = "Bind row-valued SET lists in UPDATE and ON CONFLICT."
+why = "The upstream conflict workload assigns several EXCLUDED columns together."
+how = "Expand row constructors into the existing simultaneous assignment binder after validating width and complexity."
+backup = "Reject unsupported row sources and mismatched column counts."
+[context]
+id = "792-row-assignment"
+status = "complete"
+branch = "feat/row-assignment-792"
+depends_on = ["791-conflict-update-plan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/parse_expr.c"]
+acceptance = ["Check simultaneous swaps, default values, mixed assignments, EXCLUDED references and arity errors."]
+validation = ["python3 tests/row_assignment.py","make lint"]
+evidence = ["docs/ROW-ASSIGNMENT.md"]

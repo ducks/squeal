@@ -255,7 +255,7 @@ impl Mutation {
                 names.into_iter().zip(values).collect(),
                 &schema,
                 &aliases,
-                target_len,
+                table,
                 binding,
             )?)
         };

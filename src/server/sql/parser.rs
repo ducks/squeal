@@ -5071,11 +5071,39 @@ impl Parser<'_> {
             if assignments.len() == 128 {
                 return Err(SqlError::new("54000", "UPDATE assignment limit exceeded"));
             }
-            let column = self.identifier()?;
-            self.expect("=")?;
-            let value = self.expr(0)?;
-            value.require_scalar("UPDATE")?;
-            assignments.push((column, value));
+            if self.eat("(") {
+                let mut columns = vec![self.identifier()?];
+                while self.eat(",") {
+                    if assignments.len() + columns.len() >= 128 {
+                        return Err(SqlError::new("54000", "UPDATE assignment limit exceeded"));
+                    }
+                    columns.push(self.identifier()?);
+                }
+                self.expect(")")?;
+                self.expect("=")?;
+                let row = self.expr(0)?;
+                let ExprKind::Row(fields) = row.kind else {
+                    return Err(SqlError::new("0A000","source for a multiple-column UPDATE item must be a sub-SELECT or ROW() expression").at(row.position));
+                };
+                if fields.len() != columns.len() {
+                    return Err(SqlError::new(
+                        "42601",
+                        "number of columns does not match number of values",
+                    )
+                    .at(row.position));
+                }
+                // Mutation preparation binds every RHS to the same old row.
+                for (name, value) in columns.into_iter().zip(fields) {
+                    value.require_scalar("UPDATE")?;
+                    assignments.push((name, value));
+                }
+            } else {
+                let column = self.identifier()?;
+                self.expect("=")?;
+                let value = self.expr(0)?;
+                value.require_scalar("UPDATE")?;
+                assignments.push((column, value));
+            }
             if !self.eat(",") {
                 break;
             }
