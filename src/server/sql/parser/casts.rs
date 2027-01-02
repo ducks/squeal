@@ -9,6 +9,9 @@ impl Parser<'_> {
         let mut input = None;
         let mut output = None;
         let mut layout = None;
+        let mut category = None;
+        let mut preferred = None;
+        let mut element = false;
         let mut double = false;
         let mut typmod_in = false;
         let mut typmod_out = false;
@@ -48,6 +51,24 @@ impl Parser<'_> {
                 }
                 "typmod_in" if !typmod_in && self.eat("numerictypmodin") => typmod_in = true,
                 "typmod_out" if !typmod_out && self.eat("numerictypmodout") => typmod_out = true,
+                "internallength"
+                    if layout.is_none()
+                        && matches!(self.tokens.get(self.cursor).map(|t| &t.kind),Some(TokenKind::Number(n)) if n=="16") =>
+                {
+                    self.cursor += 1;
+                    layout = Some(Layout::Int44);
+                }
+                "element" if !element && self.eat("int4") => element = true,
+                "category" if category.is_none() => {
+                    let value = self.setting_value(false)?;
+                    if value.len() != 1 || !value.as_bytes()[0].is_ascii_graphic() {
+                        return Err(SqlError::new("22023", "invalid type category"));
+                    }
+                    category = Some(value.as_bytes()[0]);
+                }
+                "preferred" if preferred.is_none() => {
+                    preferred = Some(crate::sql::types::boolean(&self.setting_value(false)?)?)
+                }
                 "default" if default.is_none() => {
                     let Some(TokenKind::String(text) | TokenKind::Number(text)) =
                         self.tokens.get(self.cursor).map(|t| &t.kind)
@@ -85,6 +106,14 @@ impl Parser<'_> {
             }
             self.expect(",")?;
         }
+        if element != (layout == Some(Layout::Int44)) {
+            return Err(SqlError::new("0A000", "unsupported element layout"));
+        }
+        let preference =
+            (category.is_some() || preferred.is_some()).then_some(crate::sql::base::Preference {
+                category: category.unwrap_or(b'U'),
+                preferred: preferred.unwrap_or(false),
+            });
         let widget = layout == Some(Layout::Widget);
         if double != widget
             || typmod_in != widget
@@ -110,7 +139,7 @@ impl Parser<'_> {
             ));
         };
         Ok(Statement::CastDdl(Box::new(Ddl::Complete(
-            name, input, output, layout, default,
+            name, input, output, layout, default, preference,
         ))))
     }
     pub(super) fn cast_ddl(&mut self, drop: bool) -> Result<Statement> {

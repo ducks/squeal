@@ -112,6 +112,12 @@ impl Catalog {
                 return Err(invalid());
             }
             if let Some(def) = def {
+                if def
+                    .preference
+                    .is_some_and(|p| !p.category.is_ascii_graphic())
+                {
+                    return Err(invalid());
+                }
                 for (oid, input) in [
                     (def.input, base::Internal::Input),
                     (def.output, base::Internal::Output),
@@ -239,7 +245,7 @@ impl Catalog {
                 staged.create_function(name, body, false, context)?;
                 "CREATE FUNCTION"
             }
-            Ddl::Complete(name, input, output, layout, default) => {
+            Ddl::Complete(name, input, output, layout, default, preference) => {
                 name.require_public_write()?;
                 let id = self
                     .enum_types()
@@ -256,6 +262,7 @@ impl Catalog {
                     input,
                     output: self.cast_function(&output, Type::Base(id))?,
                     layout,
+                    preference,
                     default,
                 };
                 let entry = staged

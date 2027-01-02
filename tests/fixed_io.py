@@ -28,6 +28,15 @@ def observe(port, restart=False):
             check("INSERT INTO regions VALUES ('(2,3,4)'), ('(-4,6.125,1.25)'), (NULL)")
             check("INSERT INTO regions VALUES ('(2,3)')", "22P02")
         check("SELECT typlen,typbyval,typalign,typstorage,typmodin,typmodout FROM pg_type WHERE typname='disk'")
+        if not restart:
+            check(f"CREATE FUNCTION read_words(cstring) RETURNS words AS '{MODULE}', 'int44in' LANGUAGE C IMMUTABLE STRICT")
+            check(f"CREATE FUNCTION write_words(words) RETURNS cstring AS '{MODULE}', 'int44out' LANGUAGE C IMMUTABLE STRICT")
+            check("CREATE TYPE words (internallength=16, input=read_words, output=write_words, "
+                  "element=int4, category='x', preferred=true)")
+            check("CREATE TABLE vectors(v words)")
+            check("INSERT INTO vectors VALUES ('100,127,1000'),('123456, 127,-1000,6789'),('12,bad,3'),(NULL)")
+        check("SELECT typlen,typbyval,typalign,typstorage,typelem,typcategory,typispreferred,typsubscript FROM pg_type WHERE typname='words'")
+        check("SELECT v FROM vectors")
         check("SELECT d FROM regions")
         check("SELECT '(1000000,0.00001,1.234567)'::disk")
     return results
