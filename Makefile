@@ -714,6 +714,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/type_support.py
 	python3 tests/base_domains.py
 	python3 tests/base_storage.py
+	python3 tests/base_dependents.py
 	python3 tests/varchar_binary.py
 	python3 tests/result_column_type.py
 	python3 tests/fixed_io.py

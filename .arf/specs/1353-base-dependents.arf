@@ -1,0 +1,15 @@
+what = "Track custom type dependents for DROP and CASCADE."
+why = "Domain output and send depend on the base codecs directly. Restricted drops must enumerate the correct dependent objects."
+how = "Collect dependent functions and domains in OID order and stage removal with the paired arrays and support functions."
+backup = "Reject unsupported dependencies including table columns without changing live data."
+[context]
+id = "1353-base-dependents"
+status = "complete"
+branch = "feat/base-dependents-1353"
+depends_on = ["1351-type-support"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql","src/test/regress/expected/create_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_type.out."]
+validation = ["python3 tests/base_dependents.py","make lint"]
+evidence = ["docs/BASE-DEPENDENTS.md"]
