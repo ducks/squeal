@@ -205,22 +205,21 @@ impl Database {
             )),
             _ => None,
         };
-        // A procedure may allocate table row types before its own OID.
+        // A routine may allocate table row types before its own OID.
         // Reserve that complete range together, including OUT-only types.
-        let composite_procedure = match &statement {
+        let composite_routine = match &statement {
             Statement::CreateFunction(_, body, _) => body.sql.as_ref().is_some_and(|sig| {
-                sig.procedure
-                    && sig
-                        .args
-                        .iter()
-                        .map(|arg| arg.1)
-                        .chain(sig.outputs.iter().map(|out| out.ty))
-                        .any(|ty| matches!(ty, super::types::Type::Composite(_)))
+                sig.args
+                    .iter()
+                    .map(|arg| arg.1)
+                    .chain(sig.outputs.iter().map(|out| out.ty))
+                    .chain(std::iter::once(sig.result))
+                    .any(|ty| matches!(ty, super::types::Type::Composite(_)))
             }),
             _ => false,
         };
         let new_function =
-            if !composite_procedure && let Statement::CreateFunction(name, body, _) = &statement {
+            if !composite_routine && let Statement::CreateFunction(name, body, _) = &statement {
                 let schema = working.function_schema(name, context.search_path)?;
                 working
                     .function_oid(&schema, &name.name, &body.types())
@@ -236,7 +235,7 @@ impl Database {
             _ => None,
         };
         // Reserve all identities for a multi-object DDL statement together across rollback.
-        let reserve_ids = composite_procedure
+        let reserve_ids = composite_routine
             || partition_index
             || matches!(&statement,Statement::CreateExtension(n,_,_) if n=="btree_gin")
             || matches!(

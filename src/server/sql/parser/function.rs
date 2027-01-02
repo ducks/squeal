@@ -82,7 +82,7 @@ impl Parser<'_> {
     pub(super) fn argument_type(&mut self, procedure: bool, declaration: bool) -> Result<Type> {
         let start = self.cursor;
         match self.datatype() {
-            Err(err) if err.code == "42704" && (procedure || !declaration) => {
+            Err(err) if err.code == "42704" => {
                 let Some(registry) = self.enums else {
                     return Err(err);
                 };
@@ -92,7 +92,9 @@ impl Parser<'_> {
                     if let Some((_, ty)) = registry.base.row_types.get(&name.name) {
                         return Ok(Type::Composite(*ty));
                     }
-                    if procedure && let Some(relation) = registry.row_candidates.get(&name.name) {
+                    if (procedure || declaration)
+                        && let Some(relation) = registry.row_candidates.get(&name.name)
+                    {
                         return Ok(Type::Composite(*relation));
                     }
                 }
