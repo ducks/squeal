@@ -4,6 +4,7 @@ mod expression;
 mod heap_aggregate;
 mod inclusion;
 mod minmax;
+mod multi;
 use crate::sql::parser::BrinClass;
 pub(super) use heap_aggregate::HeapAggregate;
 
@@ -96,6 +97,7 @@ impl Definition {
             || classes.iter().any(|class| {
                 class.name.is_empty()
                     || class.name.ends_with("_minmax_ops")
+                    || class.name.ends_with("_minmax_multi_ops")
                     || class.name.ends_with("_inclusion_ops")
             })
         {
