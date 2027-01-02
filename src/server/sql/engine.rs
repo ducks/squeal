@@ -2957,6 +2957,11 @@ pub(super) fn execute_from(
             use crate::sql::parser::ExplainMode;
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
+            if mode == ExplainMode::AnalyzeJson {
+                return table_plan::Plan::build(&query, context.scans)
+                    .ok_or_else(explain::unsupported)?
+                    .analyze_json(&query, context);
+            }
             if mode == ExplainMode::Analyze {
                 return table_plan::Plan::build(&query, context.scans)
                     .ok_or_else(explain::unsupported)?
