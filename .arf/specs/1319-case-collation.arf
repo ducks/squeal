@@ -1,0 +1,15 @@
+what = "Bind C collation on a CASE expression with text alternatives."
+why = "Honor bytewise ordering on a conditional projection and reject nontext alternatives."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1319-case-collation"
+status = "complete"
+branch = "feat/case-collation-1319"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_collate.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Bind C collation on a CASE expression with text alternatives.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/case_collation.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CASE-COLLATION.md"]

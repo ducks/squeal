@@ -5135,7 +5135,10 @@ fn prepare_select_arm<'a>(
         let scalar = select.items.iter().any(|item| {
             matches!(item, Item::Expr(Expr { kind: super::parser::ExprKind::ScalarSelect(i), .. }, _) if *i == slot)
         });
+        // A scalar nested in CASE, like one in WHERE, cannot use
+        // the dedicated top-level scalar projection path.
         let filter_scalar = filter_slots.contains(&slot);
+        let parameterized = filter_scalar || !scalar && query.exists_keys.is_none();
         let outer_parameters = if filter_scalar
             || query.exists_keys == Some(0) && query.filter.is_some()
             || !array
@@ -5152,7 +5155,7 @@ fn prepare_select_arm<'a>(
                 &aliases,
                 binding,
                 parameter_types.len(),
-                filter_scalar,
+                parameterized,
             )?
         } else {
             vec![]

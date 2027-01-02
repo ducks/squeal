@@ -907,6 +907,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/materialized_method.py
 	python3 tests/invalid_using.py
 	python3 tests/heap_using.py
+	python3 tests/case_collation.py
 	python3 tests/default_method.py
 	python3 tests/toast_method.py
 	python3 tests/gist_box_class.py
