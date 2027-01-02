@@ -425,6 +425,7 @@ test-numeric-ranges:
 	python3 tests/explain_floating_casts.py
 	python3 tests/ordered_sum.py
 	python3 tests/explain_ordered_sum.py
+	python3 tests/series_group_keys.py
 	python3 tests/integer_function_targets.py
 	python3 tests/nested_series.py
 	python3 tests/series_expressions.py

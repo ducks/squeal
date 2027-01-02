@@ -4582,6 +4582,7 @@ fn prepare_select_arm<'a>(
     {
         let lower = project_set::bind_targets(
             true,
+            &mut [],
             &mut select.items,
             &mut [],
             &mut columns,
@@ -4592,6 +4593,7 @@ fn prepare_select_arm<'a>(
     }
     let expansions = project_set::bind_targets(
         false,
+        &mut select.group_by,
         &mut select.items,
         &mut select.order,
         &mut columns,
@@ -4911,10 +4913,11 @@ fn prepare_select_arm<'a>(
         if columns.len() > MAX_SOURCE_COLUMNS {
             return Err(limit("unnest column limit exceeded"));
         }
+        let grouped = !aggregates.is_empty() || !group_by.is_empty() || having.is_some();
         if plans.len() > 1
-            || !aggregates.is_empty()
-            || !group_by.is_empty()
-            || having.is_some()
+            || grouped
+                && project_set::grouping_slots(&group_by, columns.len(), expansions.len())
+                    != expansions.len()
             || window.is_some()
             || distinct_on.is_some()
             || projections
