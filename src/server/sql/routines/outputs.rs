@@ -17,7 +17,7 @@ impl Signature {
             || self.module.is_some()
             || self.return_body
             || self.result
-                != if self.outputs.len() == 1 {
+                != if !self.procedure && self.outputs.len() == 1 {
                     self.outputs[0].ty
                 } else {
                     Type::Record

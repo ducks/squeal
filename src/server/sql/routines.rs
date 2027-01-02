@@ -344,7 +344,12 @@ impl Registry {
                 if sql.procedure {
                     if sql.module.is_some()
                         || sql.return_body
-                        || sql.result != Type::Void
+                        || sql.result
+                            != if sql.outputs.is_empty() {
+                                Type::Void
+                            } else {
+                                Type::Record
+                            }
                         || sql.setof
                         || sql.internal
                         || sql.variadic
@@ -352,8 +357,7 @@ impl Registry {
                         || sql.leakproof
                         || sql.volatility != b'v'
                         || sql.parallel != b'u'
-                        || !sql.outputs.is_empty()
-                        || sql.plpgsql && sql.polymorphic()
+                        || sql.plpgsql && (!sql.outputs.is_empty() || sql.polymorphic())
                     {
                         return Err(SqlError::new("0A000", "invalid procedure signature"));
                     }
@@ -361,7 +365,33 @@ impl Registry {
                     if sql.plpgsql {
                         parser::function::empty_procedure(&definition.body)?;
                     } else {
-                        parser::function::sql_procedure(&definition.body, enums, sql.args.len())?;
+                        let body = parser::function::sql_procedure(
+                            &definition.body,
+                            enums,
+                            sql.args.len(),
+                        )?;
+                        if !sql.outputs.is_empty() {
+                            match body.last() {
+                                Some(Statement::Select(q))
+                                    if q.items.len() == sql.outputs.len() => {}
+                                Some(Statement::Call(..)) => {
+                                    let mut err = SqlError::new(
+                                        "0A000",
+                                        "calling procedures with output arguments is not supported in SQL functions",
+                                    );
+                                    err.context = Some(
+                                        format!("SQL function \"{}\"", definition.name).into(),
+                                    );
+                                    return Err(err);
+                                }
+                                _ => {
+                                    return Err(SqlError::new(
+                                        "42P13",
+                                        "return type mismatch in SQL function",
+                                    ));
+                                }
+                            }
+                        }
                     }
                     continue;
                 }
@@ -626,6 +656,16 @@ pub(super) fn implicit(from: Type, to: Type) -> bool {
 }
 
 impl Signature {
+    fn call_signature(&self) -> Self {
+        let mut full = self.clone();
+        full.args = self
+            .declared_args()
+            .into_iter()
+            .map(|(n, t, _)| (Some(n.to_owned()), t))
+            .collect();
+        full
+    }
+
     pub(in crate::sql) fn declared_args(&self) -> Vec<(&str, Type, u8)> {
         let mut args: Vec<_> = self
             .args
@@ -1052,12 +1092,12 @@ pub(super) fn bind_procedure<'a>(
     candidates: impl Iterator<Item = (u32, &'a Definition)>,
     args: Vec<Bound>,
     context: BindingContext,
-) -> Result<(u32, Vec<Bound>)> {
-    let (call, _, _) = bind_resolved(name, candidates, args, context, CallSite::Procedure)?;
+) -> Result<(u32, Vec<Bound>, Vec<Column>)> {
+    let (call, columns, _) = bind_resolved(name, candidates, args, context, CallSite::Procedure)?;
     let Kind::SqlCall(call, args) = call.kind else {
         unreachable!()
     };
-    Ok((call.oid, args))
+    Ok((call.oid, args, columns))
 }
 
 fn bind_resolved<'a>(
@@ -1117,6 +1157,17 @@ fn bind_resolved<'a>(
             Some(&expanded)
         } else {
             d.sql.as_ref()
+        };
+        // CALL resolves against every declared parameter. The identity used by
+        // CREATE and DROP retains only IN and INOUT arguments.
+        let full;
+        let signature = if let Some(sig) =
+            signature.filter(|s| procedure && s.procedure && !s.outputs.is_empty())
+        {
+            full = sig.call_signature();
+            Some(&full)
+        } else {
+            signature
         };
         let types = signature.map_or_else(Vec::new, Signature::types);
         if args.len() != types.len()
@@ -1216,6 +1267,19 @@ fn bind_resolved<'a>(
             "set-returning function requires a FROM source",
         ));
     }
+    let full;
+    let mut out_indices = BTreeSet::new();
+    let sql = if procedure && !sql.outputs.is_empty() {
+        for (i, (_, _, mode)) in sql.declared_args().iter().enumerate() {
+            if *mode == b'o' {
+                out_indices.insert(i);
+            }
+        }
+        full = sql.call_signature();
+        &full
+    } else {
+        sql
+    };
     let (args, actual) = if sql.variadic && !explicit {
         let packed = sql.pack(args, context)?;
         let types = packed.iter().map(|a| a.ty).collect();
@@ -1233,7 +1297,12 @@ fn bind_resolved<'a>(
         sql
     };
     let mut values = Vec::new();
-    for (arg, (_, target)) in args.into_iter().zip(&sql.args) {
+    for (i, (arg, (_, target))) in args.into_iter().zip(&sql.args).enumerate() {
+        // OUT placeholders are type checked during resolution but are not
+        // evaluated, even if their expression would raise an error.
+        if out_indices.contains(&i) {
+            continue;
+        }
         if composite_arg(&arg, *target) {
             values.push(arg)
         } else {
@@ -1245,7 +1314,7 @@ fn bind_resolved<'a>(
         arg_types,
         volatile: sql.volatility == b'v',
     };
-    let columns = if from {
+    let columns = if from || procedure && !sql.outputs.is_empty() {
         sql.output_columns()?
     } else {
         Vec::new()

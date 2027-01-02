@@ -1,0 +1,15 @@
+what = "Resolve SQL procedure output parameters and emit CALL result rows."
+why = "OUT arguments participate in CALL lookup but must never be evaluated."
+how = "Bind the declared parameter list, evaluate input slots and use the final scalar query for the output tuple."
+backup = "Reject unsupported output shapes and nested procedure outputs before publication."
+[context]
+id = "689-procedure-outputs"
+status = "complete"
+branch = "feat/procedure-outputs-689"
+depends_on = ["688-routine-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_procedure.sql","src/backend/commands/functioncmds.c"]
+acceptance = ["Compare INOUT and OUT calls including skipped output expressions and restart.","Rerun unchanged create_procedure."]
+validation = ["python3 tests/procedure_outputs.py","make lint"]
+evidence = ["docs/PROCEDURE-OUTPUTS.md"]

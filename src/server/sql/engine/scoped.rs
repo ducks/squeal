@@ -275,8 +275,8 @@ impl Scope<'_> {
                     .iter()
                     .find(|s| self.catalog.namespaces.oid(s).is_some())
                 {
-                    for (n, _) in functions {
-                        n.schema.get_or_insert_with(|| schema.into());
+                    for target in functions {
+                        target.name.schema.get_or_insert_with(|| schema.into());
                     }
                 }
             }
