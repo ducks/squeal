@@ -2215,6 +2215,7 @@ impl Session {
                 | Statement::AttachPartition(..)
                 | Statement::AttachIndex(..)
                 | Statement::IndexColumn(..)
+                | Statement::GinOptions(..)
                 | Statement::HashMaintenance(..)
                 | Statement::Rewrite(..)
                 | Statement::ReindexTable(..)

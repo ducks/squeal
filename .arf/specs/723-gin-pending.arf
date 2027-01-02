@@ -1,0 +1,15 @@
+what = "Stage array GIN updates, expose pending-list cleanup and flush on vacuum."
+why = "Fast update, explicit cleanup, reloptions and vacuum affect the same persisted posting buffer."
+how = "Track a pending tail of indexed rows, budget its packed tuple pages and flush it at configured thresholds, vacuum or explicit maintenance."
+backup = "Reject operations on non-array posting indexes and unsupported expressions."
+[context]
+id = "723-gin-pending"
+status = "complete"
+branch = "feat/gin-pending-723"
+depends_on = ["720-gin-array-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql","src/backend/access/gin/ginfast.c"]
+acceptance = ["Compare cleanup page counts, fastupdate and vacuum with PostgreSQL.","Verify restart and rollback and rerun gin unchanged."]
+validation = ["python3 tests/gin_pending.py","make lint"]
+evidence = ["docs/GIN-PENDING.md"]

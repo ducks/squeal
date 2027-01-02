@@ -5,6 +5,9 @@ pub(super) fn clean(
     parallel: Option<u16>,
     context: EvaluationContext,
 ) -> Result<usize> {
+    for index in &mut table.gin_indexes {
+        index.flush();
+    }
     if !table.brin_indexes.is_empty() {
         let pages = table.layout().allocated() / 8192;
         for index in &mut table.brin_indexes {

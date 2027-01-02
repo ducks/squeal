@@ -264,7 +264,7 @@ pub enum IndexKind {
     Rtree,
     InetGist,
     SpGist(Option<u8>, Option<Box<Expr>>),
-    Gin,
+    Gin(Vec<(String, String)>),
     Hash {
         class: Option<IndexClass>,
         predicate: Option<String>,
@@ -637,6 +637,7 @@ pub enum Statement {
     ReindexIndex(RelationName),
     Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
+    GinOptions(RelationName, Vec<(String, String)>),
     AttachPartition(RelationName, RelationName, PartitionBound),
     AttachIndex(RelationName, RelationName),
     IndexColumn(RelationName, IndexColumnAction),
@@ -6188,6 +6189,11 @@ impl Parser<'_> {
                     ));
                 }
                 self.expect("set")?;
+                if self.is("(")
+                    && matches!(self.tokens.get(self.cursor+1).map(|t|&t.kind), Some(TokenKind::Word(n)) if matches!(n.as_str(),"fastupdate"|"gin_pending_list_limit"))
+                {
+                    return Ok(Statement::GinOptions(name, self.storage_options(false)?));
+                }
                 return Ok(Statement::HashMaintenance(
                     name,
                     Some(self.index_fillfactor()?),
@@ -7492,7 +7498,11 @@ impl Parser<'_> {
                             fillfactor,
                         }
                     } else if method == "gin" {
-                        IndexKind::Gin
+                        IndexKind::Gin(if self.eat("with") {
+                            self.storage_options(false)?
+                        } else {
+                            Vec::new()
+                        })
                     } else if method == "spgist" {
                         IndexKind::SpGist(fillfactor, range_expression)
                     } else if obsolete {
@@ -10063,6 +10073,7 @@ pub(super) fn validate_enum_references(
         | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
         | Statement::IndexColumn(..)
+        | Statement::GinOptions(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
         | Statement::ReindexTable(..)

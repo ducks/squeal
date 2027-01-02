@@ -1968,6 +1968,7 @@ pub(super) fn execute_from(
                 }
             }
         }
+        Statement::GinOptions(name, options) => catalog.alter_gin(name, options, context),
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }

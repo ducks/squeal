@@ -234,7 +234,7 @@ fn create_one(
     let btree_keys = match &kind {
         IndexKind::Ordinary { order, .. } => order.len(),
         IndexKind::Unique { include, .. } => columns.len() - include,
-        IndexKind::Gin
+        IndexKind::Gin(..)
         | IndexKind::Hash { .. }
         | IndexKind::Brin(..)
         | IndexKind::Rtree
@@ -297,12 +297,18 @@ fn create_one(
         IndexKind::Brin(pages, classes, None) => owner.brin_indexes.push(brin::Definition::build(
             name, &columns, target, pages, classes,
         )?),
-        IndexKind::Gin => owner.gin_indexes.push(gin_array::Definition::build(
-            name,
-            &columns,
-            target,
-            catalog.enum_types().scalar_gin.as_ref(),
-        )?),
+        IndexKind::Gin(options) => {
+            let mut index = gin_array::Definition::build(
+                name,
+                &columns,
+                target,
+                catalog.enum_types().scalar_gin.as_ref(),
+            )?;
+            if !options.is_empty() {
+                index.set_options(target, options)?;
+            }
+            owner.gin_indexes.push(index);
+        }
         IndexKind::Hash {
             class,
             predicate,

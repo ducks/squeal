@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::{Arc, OnceLock, Weak};
 mod hash;
+mod pending;
 use crate::sql::array::Element;
 pub(super) use hash::{maintain, resolve};
 
@@ -46,6 +47,12 @@ type Posting = (Key, usize);
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fastupdate: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     additional: Vec<usize>,
     // Keep legacy GIN postings byte compatible when the method is absent.
@@ -91,6 +98,9 @@ impl Definition {
         Self {
             name,
             hash: false,
+            fastupdate: None,
+            pending_limit: None,
+            pending: Vec::new(),
             class: gin.and_then(|g| g.class(table.columns[column].ty)),
             column,
             additional: others.to_vec(),
@@ -151,6 +161,21 @@ impl Definition {
             ));
         }
         let ty = table.columns.get(self.column).map(|c| c.ty);
+        if self
+            .pending_limit
+            .is_some_and(|n| !(64..=2_147_483_647).contains(&n))
+            || (!self.pending.is_empty()
+                || self.fastupdate.is_some()
+                || self.pending_limit.is_some())
+                && (!matches!(ty, Some(Type::Array(_))) || self.hash || self.class.is_some())
+            || self.pending.windows(2).any(|pair| pair[1] <= pair[0])
+            || self
+                .pending
+                .last()
+                .is_some_and(|n| *n as usize >= table.rows.len())
+        {
+            return Err(limit("invalid GIN pending list"));
+        }
         if self.class.is_some() {
             if self.hash
                 || self.fillfactor.is_some()
@@ -217,6 +242,7 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            + self.pending.len() * std::mem::size_of::<u32>()
             + self.name.len()
             + self.additional.len() * 2 * std::mem::size_of::<usize>()
             + self.directory_bytes(self.postings.len())
@@ -259,6 +285,13 @@ impl Definition {
 
     pub(super) fn project_delta(&mut self, previous: usize, appended: usize) -> anyhow::Result<()> {
         self.buckets.take();
+        self.pending.retain_mut(|pos| {
+            if (*pos as usize) < previous {
+                return false;
+            }
+            *pos -= previous as u32;
+            true
+        });
         // Partial hash indexes omit rows outside their key predicate.
         let mut seen = vec![false; previous + appended];
         anyhow::ensure!(
@@ -365,9 +398,16 @@ pub(super) fn append(table: &mut Table, rows: &[Vec<Value>], mut available: usiz
         available = available
             .checked_sub(growth)
             .ok_or_else(|| limit("index posting memory limit exceeded"))?;
-        additions.push(entries);
+        let pending = index.stage_pending(table, rows.len(), &entries);
+        available = available
+            .checked_sub(
+                pending.len().saturating_sub(index.pending.len()) * std::mem::size_of::<u32>(),
+            )
+            .ok_or_else(|| limit("GIN pending list memory limit exceeded"))?;
+        additions.push((entries, pending));
     }
-    for (index, entries) in table.gin_indexes.iter_mut().zip(additions) {
+    for (index, (entries, pending)) in table.gin_indexes.iter_mut().zip(additions) {
+        index.pending = pending;
         index.buckets.take();
         index.validated.take();
         let postings = Arc::make_mut(&mut index.postings);
@@ -415,15 +455,20 @@ fn gin_posting_budget_is_shared_and_atomic() {
     }
     let table = catalog.tables.get_mut("lists").unwrap();
     let rows = vec![vec![Value::Null]];
-    let bytes = std::mem::size_of::<Posting>() * 2;
+    let bytes = (std::mem::size_of::<Posting>() + std::mem::size_of::<u32>()) * 2;
     assert_eq!(append(table, &rows, bytes - 1).unwrap_err().code, "54000");
-    assert!(table.gin_indexes.iter().all(|i| i.postings.is_empty()));
+    assert!(
+        table
+            .gin_indexes
+            .iter()
+            .all(|i| i.postings.is_empty() && i.pending.is_empty())
+    );
     append(table, &rows, bytes).unwrap();
     assert!(
         table
             .gin_indexes
             .iter()
-            .all(|i| *i.postings == [(Key::NullItem, 0)])
+            .all(|i| *i.postings == [(Key::NullItem, 0)] && i.pending == [0])
     );
 }
 
