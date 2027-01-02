@@ -4700,7 +4700,25 @@ fn prepare_select_arm<'a>(
                     ty: table_function::element(arg.ty)?,
                     label: alias.unwrap_or(name),
                 });
-                expansions.push(arg);
+                expansions.push(vec![arg]);
+            }
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if name == "generate_series" => {
+                let plan = series::plan(name.clone(), args, &columns, binding)?;
+                let (SourceKind::Series(args) | SourceKind::LateralSeries(args)) = plan.kind else {
+                    unreachable!("series plan")
+                };
+                projections.push(Bound {
+                    kind: Kind::Column(columns.len() + expansions.len()),
+                    ty: plan.columns[0].ty,
+                    label: alias.unwrap_or(name),
+                });
+                expansions.push(args);
             }
             Item::Expr(expr, alias) => {
                 let mut bound = match aggregate::bind_aggregate(
