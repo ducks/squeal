@@ -1,4 +1,5 @@
 use super::*;
+mod analyze;
 mod bitmap;
 mod covering;
 mod regex;

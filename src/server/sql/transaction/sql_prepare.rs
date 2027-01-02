@@ -237,8 +237,12 @@ impl Session {
                 } else {
                     self.revalidate_statement(&plan).await?;
                 }
-                self.execute_statement(Statement::Explain(query, false, false))
-                    .await?
+                self.execute_statement(Statement::Explain(
+                    query,
+                    false,
+                    crate::sql::parser::ExplainMode::Plan,
+                ))
+                .await?
             }
             SqlPrepared::Execute(name, args, into) => {
                 let plan = self

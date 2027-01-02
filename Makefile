@@ -82,6 +82,7 @@ test-brin:
 	python3 tests/brin_expression.py
 	python3 tests/fillfactor_updates.py
 	python3 tests/brin_heap_plans.py
+	python3 tests/brin_analyze.py
 	python3 tests/unnest_ordinality.py
 	python3 tests/with_insert.py
 	python3 tests/brin_minmax.py

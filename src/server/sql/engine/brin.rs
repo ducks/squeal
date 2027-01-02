@@ -562,6 +562,14 @@ impl<'a> Probe<'a> {
         context: EvaluationContext,
         emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
+        self.scan_blocks(table, context, &mut |_, row| emit(row))
+    }
+    pub(super) fn scan_blocks(
+        &self,
+        table: &Table,
+        context: EvaluationContext,
+        emit: &mut dyn FnMut(u32, &[Value]) -> Result<bool>,
+    ) -> Result<()> {
         let layout = table.layout();
         for (row, &(block, _)) in table.rows.iter().zip(&layout.live) {
             context.check_timeout()?;
@@ -571,7 +579,7 @@ impl<'a> Probe<'a> {
                 .ranges
                 .binary_search_by_key(&group, |s| s.group)
                 .map_err(|_| limit("missing BRIN summary"))?;
-            if self.candidates[pos] && !emit(row)? {
+            if self.candidates[pos] && !emit(block, row)? {
                 break;
             }
         }
