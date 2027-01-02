@@ -4635,7 +4635,14 @@ fn prepare_select_arm<'a>(
         membership_types: &types,
         ..binding
     };
-    row_target::expand(&mut select, &mut columns, &mut plans, catalog, binding)?;
+    row_target::expand(
+        &mut select,
+        &mut columns,
+        &mut plans,
+        catalog,
+        binding,
+        &aliases,
+    )?;
     let binding = BindingContext {
         scalar_sources: &table_function::scalar_sources(&plans),
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),

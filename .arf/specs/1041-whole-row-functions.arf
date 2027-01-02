@@ -1,0 +1,15 @@
+what = "Accept qualified computed attributes on whole table rows."
+why = "An absent column may name a function taking that relation as its sole argument."
+how = "Check real columns first, then resolve a public row function with the matching table descriptor and pass the alias as a whole row."
+backup = "Preserve real column precedence and undefined-column errors."
+[context]
+id = "1041-whole-row-functions"
+status = "complete"
+branch = "feat/whole-row-functions-1041"
+depends_on = ["1040-row-filter-names"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/parser/parse_func.c"]
+acceptance = ["Check ordinary and inherited aliases, ONLY, attribute syntax and distinct filtering.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/whole_row_functions.py","make lint"]
+evidence = ["docs/WHOLE-ROW-FUNCTIONS.md"]
