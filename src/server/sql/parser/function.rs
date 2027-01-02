@@ -463,6 +463,9 @@ impl Parser<'_> {
         };
         if setof
             && !table
+            && !(language.as_deref() == Some("plpgsql")
+                && matches!(args.as_slice(), [(Some(_), Type::Text)])
+                && result == Some(Type::Text))
             && !(language.as_deref() == Some("plpgsql") && args.is_empty() && !outputs.is_empty())
             && (!matches!(result, Some(Type::Composite(_)))
                 || language.as_deref() != Some("sql")
@@ -1019,4 +1022,70 @@ pub(in crate::sql) fn ddl_block(
         statement,
         context,
     }))
+}
+
+pub(in crate::sql) struct Dynamic {
+    pub prefix: String,
+    pub scans: [Option<bool>; 2],
+    pub result: Type,
+}
+
+pub(in crate::sql) fn dynamic(source: &str, sig: &Signature) -> Result<Dynamic> {
+    let unsupported = || SqlError::new("0A000", "unsupported dynamic query function");
+    let [(Some(arg), Type::Text)] = sig.args.as_slice() else {
+        return Err(unsupported());
+    };
+    if !sig.setof
+        || !sig.plpgsql
+        || sig.result != Type::Text
+        || !sig.outputs.is_empty()
+        || sig.strict
+        || sig.volatility != b'v'
+        || sig.parallel != b'u'
+    {
+        return Err(unsupported());
+    }
+    let mut p = statement_parser(source, None, crate::sql::SearchPath::Public)?;
+    p.expect("begin")?;
+    let mut scans = [None; 2];
+    while p.eat("set") {
+        let setting = match p.identifier()?.as_str() {
+            "enable_seqscan" => 0,
+            "enable_bitmapscan" => 1,
+            _ => return Err(unsupported()),
+        };
+        p.expect("=")?;
+        scans[setting] = Some(if p.eat("on") {
+            true
+        } else {
+            p.expect("off")?;
+            false
+        });
+        p.expect(";")?;
+    }
+    for token in ["return", "query", "execute"] {
+        p.expect(token)?;
+    }
+    let mut prefix = String::new();
+    if matches!(
+        p.tokens.get(p.cursor).map(|t| &t.kind),
+        Some(TokenKind::String(_))
+    ) {
+        prefix = p.string_literal()?;
+        p.expect("||")?;
+    }
+    if &p.identifier()? != arg {
+        return Err(unsupported());
+    }
+    p.expect(";")?;
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(unsupported());
+    }
+    Ok(Dynamic {
+        prefix,
+        scans,
+        result: sig.result,
+    })
 }

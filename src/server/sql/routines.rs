@@ -422,6 +422,10 @@ impl Registry {
                     }
                     continue;
                 }
+                if sql.plpgsql && sql.setof && !sql.args.is_empty() {
+                    parser::function::dynamic(&definition.body, sql)?;
+                    continue;
+                }
                 if sql.plpgsql && sql.setof && !sql.outputs.is_empty() {
                     parser::function::return_query(&definition.body, enums)?;
                     continue;
