@@ -660,6 +660,20 @@ pub fn describe(class: i64, obj: i64, sub: i64, context: EvaluationContext) -> R
         return Err(err());
     }
     Ok(Value::Text(match class {
+        2601 => {
+            let name = super::type_metadata::ACCESS_METHODS
+                .iter()
+                .find_map(|m| (m.0 == id).then_some(m.1))
+                .or_else(|| {
+                    context
+                        .relations?
+                        .access_methods
+                        .get(&id)
+                        .map(String::as_str)
+                })
+                .ok_or_else(err)?;
+            format!("access method {name}")
+        }
         2615 if id == 2200 => "schema public".to_string(),
         2615 => {
             let (name, _) = context

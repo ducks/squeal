@@ -1,0 +1,15 @@
+what = "Describe registered access methods by their OID."
+why = "Object descriptions need the same method identity as pg_am."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1309-method-description"
+status = "complete"
+branch = "feat/method-description-1309"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/objectaddress.c","src/test/regress/sql/create_am.sql"]
+acceptance = ["Describe registered access methods by their OID.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/method_description.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/METHOD-DESCRIPTION.md"]
