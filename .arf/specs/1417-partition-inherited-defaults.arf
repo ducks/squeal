@@ -1,0 +1,15 @@
+what = "Support inherited constant defaults and attribute metadata."
+why = "A child must use parent defaults for omitted values."
+how = "Copy constant stored defaults while retaining parent NOT NULL requirements and inherited attribute identity."
+backup = "Reject unsupported default bodies and mixed inheritance."
+[context]
+id = "1417-partition-inherited-defaults"
+status = "complete"
+branch = "feat/partition-inherited-defaults-1417"
+depends_on = ["1416-partition-key-comparators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare pg_attribute, inserts and recovery.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_inherited_defaults.py"]
+evidence = ["docs/PARTITION-INHERITED-DEFAULTS.md"]
