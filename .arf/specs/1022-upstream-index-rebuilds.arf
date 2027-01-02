@@ -1,0 +1,15 @@
+what = "Measure complete index rebuilds and set-returning queries on the pinned schedule."
+why = "Track newly verified prerequisites and their dependent files."
+how = "Build a locked release, repeat core and standalone runs, inspect dependency closures and retain hashes."
+backup = "Keep blocked matches and contrib comparisons separate from the score."
+[context]
+id = "1022-upstream-index-rebuilds"
+status = "complete"
+branch = "feat/upstream-index-rebuilds-1022"
+depends_on = ["1021-upstream-plancache","951-index-prerequisites","1005-index-effects","1026-tsrf-dependency","1060-snapshot-boundary"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/create_index.sql","src/test/regress/sql/tsrf.sql"]
+acceptance = ["Record exact commands, complete pass list, remaining failures, run hashes and qualified counts."]
+validation = ["cargo build --release --locked --bin squeal --bin squeal-regress","make lint","RUST_MIN_STACK=8388608 make test","make test-sql"]
+evidence = ["evidence/milestones/1022-upstream-index-rebuilds.json","docs/COMPATIBILITY-REPORTING.md"]

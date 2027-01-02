@@ -2,6 +2,32 @@
 
 ## In-memory SQL compatibility
 
+At 3eabecb5, Squeal passed **139 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1022](../evidence/milestones/1022-upstream-index-rebuilds.json) records
+144 raw matches. The remaining exact outputs
+(amutils, collate.icu.utf8, copy, insert, insert_conflict) have skipped checks or unmet prerequisites.
+The direct failures were type_sanity, oidjoins.
+There were 94 blocked files.
+
+The complete create_index script passed, including a
+[nested DROP during a live rebuild](INDEX-EFFECTS.md).
+[Eight audited files](INDEX-PREREQUISITES.md) require both test_setup
+and create_index. [tsrf](TSRF-DEPENDENCY.md) uses test_setup.
+The run gained brin, brin_bloom, brin_multi, btree_index, create_index, limit, opr_sanity, select, select_distinct, select_distinct_on, tablesample, tsrf over milestone 1021.
+It lost oidjoins, type_sanity. Missing TOAST index attributes
+caused the type_sanity mismatch. The oidjoins check reported a missing
+pg_proc reference for an operator using unnest. The earlier opr_sanity and tablesample
+failures are resolved. Both engines passed all 93 standalone files.
+The separate btree_gin comparison held at 28 of 30, with timetz and
+enum still open.
+
+The combined build passed lint, 517 server tests with six ignored,
+14 runner tests, 26 Python unit tests, 47 changed scripts and 2,108
+SQL comparisons. A fresh replay running opr_sanity after create_index
+also identified a polymorphic array coercion gap outside schedule order.
+
+## Prepared plans (1021)
+
 At 9cedb03e, Squeal passed **129 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 1021](../evidence/milestones/1021-upstream-plancache.json)
 gained [plancache](PLANCACHE-DEPENDENCY.md). The temporary view

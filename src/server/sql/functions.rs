@@ -660,6 +660,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        2331 => return Some("unnest"),
         6339..=6341 => return Some("random"),
         6331 => return Some("to_bin"),
         6333 => return Some("to_oct"),
