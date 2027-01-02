@@ -1,0 +1,15 @@
+what = "Retain bitmap scans on mixed-width integer predicates."
+why = "BRIN supports cross-type comparisons within its integer operator family."
+how = "Match all integer widths when evaluating BRIN eligibility and retain exact heap rechecks."
+backup = "Keep unrelated type families ineligible."
+[context]
+id = "971-brin-cross-integer"
+status = "complete"
+branch = "feat/brin-cross-integer-971"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin_minmax.c","src/test/regress/sql/brin.sql","src/test/regress/sql/brin_multi.sql"]
+acceptance = ["Retain bitmap scans on mixed-width integer predicates.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/brin_widening.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BRIN-CROSS-INTEGER.md"]
