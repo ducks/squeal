@@ -233,7 +233,7 @@ impl Session {
                     ));
                 }
                 if self.prepared[&name].local {
-                    plan.revalidate(self.local_catalog().ok_or_else(temporary::unsupported)?)?;
+                    plan.revalidate(self.local_catalog().unwrap_or(&Catalog::default()))?;
                 } else {
                     self.revalidate_statement(&plan).await?;
                 }
@@ -258,7 +258,10 @@ impl Session {
                     if into.is_some() {
                         return Err(temporary::unsupported());
                     }
-                    let catalog = self.local_catalog().ok_or_else(temporary::unsupported)?;
+                    // An empty local catalog still participates in analysis when the
+                    // last temporary relation was dropped after PREPARE.
+                    let empty = Catalog::default();
+                    let catalog = self.local_catalog().unwrap_or(&empty);
                     let local_names = catalog.relation_names();
                     let rows = plan
                         .execute_select(catalog, &values, context.with_relations(&local_names))

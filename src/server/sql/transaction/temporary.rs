@@ -350,9 +350,14 @@ impl Session {
             }
             Administration(crate::sql::parser::Administration::RoleCommand(command), _) => {
                 use crate::sql::parser::RoleCommand;
+                if let RoleCommand::AddColumn(name, ..) = command.as_mut()
+                    && self.is_temporary(name)
+                {
+                    name.schema = None;
+                    return Ok(true);
+                }
                 if matches!(command.as_ref(), RoleCommand::RenameTable(name, ..)
-                | RoleCommand::RenameColumn(name, ..)
-                | RoleCommand::AddColumn(name, ..) if self.is_temporary(name))
+                | RoleCommand::RenameColumn(name, ..) if self.is_temporary(name))
                 {
                     return Err(unsupported());
                 }
@@ -389,7 +394,11 @@ impl Session {
             AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
                 sources.table(self, name)
             }
-            ColumnStorage(name, ..) | StorageOptions(name, ..) if self.is_temporary(name) => {
+            ChangeColumn(name, _, None, _, None)
+            | ColumnStorage(name, ..)
+            | StorageOptions(name, ..)
+                if self.is_temporary(name) =>
+            {
                 name.schema = None;
                 return Ok(true);
             }
