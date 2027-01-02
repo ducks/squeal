@@ -282,6 +282,94 @@ fn partial_indexes<'a>(
     })
 }
 
+impl Catalog {
+    pub(crate) fn explain_nextval(
+        &self,
+        input: Select,
+        slot: usize,
+        sequence: &str,
+        context: EvaluationContext,
+    ) -> Result<Output> {
+        use explain::{detail, node, unsupported};
+        let query = prepare_select_with_parameters_with_context(input, self, &[], context.into())?;
+        let plan = Plan::build(&query, context.scans).ok_or_else(unsupported)?;
+        if plan.bitmap || plan.covering || plan.ordered_key.is_some() {
+            return Err(unsupported());
+        }
+        let [(key, descending)] = query.order.as_slice() else {
+            return Err(unsupported());
+        };
+        let sort = match key {
+            Key::Output(i) => &query.projections[*i],
+            Key::Expression(e) => e,
+        };
+        let Kind::Column(sort) = sort.kind else {
+            return Err(unsupported());
+        };
+        let column = |i: usize| quote(&plan.table.columns[i].name);
+        let mut input = Vec::new();
+        let mut outputs = Vec::new();
+        let mut wrapped = Vec::new();
+        for (i, expr) in query.projections.iter().enumerate() {
+            if i == slot {
+                let next = format!(
+                    "nextval('{}'::regclass)",
+                    quote(sequence).replace(char::from(39), "''")
+                );
+                wrapped.push(format!("({next})"));
+                outputs.push(next);
+            } else {
+                let Kind::Column(col) = expr.kind else {
+                    return Err(unsupported());
+                };
+                let name = column(col);
+                if !input.contains(&name) {
+                    input.push(name.clone());
+                }
+                outputs.push(name.clone());
+                wrapped.push(name);
+            }
+        }
+        let key = column(sort);
+        if !input.contains(&key) {
+            input.push(key.clone());
+            outputs.push(key.clone());
+            wrapped.push(key.clone());
+        }
+        let table = quote(plan.name);
+        let mut lines = Vec::new();
+        node(&mut lines, 0, "Limit");
+        detail(&mut lines, 0, "Output", &wrapped.join(", "));
+        let direction = if *descending { " DESC" } else { "" };
+        if let Some(index) = plan.index {
+            let backward = if *descending { " Backward" } else { "" };
+            node(
+                &mut lines,
+                1,
+                &format!(
+                    "Index Scan{backward} using {} on public.{table}",
+                    quote(index.name)
+                ),
+            );
+            detail(&mut lines, 1, "Output", &outputs.join(", "));
+        } else {
+            node(&mut lines, 1, "Result");
+            detail(&mut lines, 1, "Output", &outputs.join(", "));
+            node(&mut lines, 2, "Sort");
+            detail(&mut lines, 2, "Output", &input.join(", "));
+            detail(
+                &mut lines,
+                2,
+                "Sort Key",
+                &format!("{table}.{key}{direction}"),
+            );
+            node(&mut lines, 3, &format!("Seq Scan on public.{table}"));
+            detail(&mut lines, 3, "Output", &input.join(", "));
+        }
+        Ok(explain::output(lines))
+    }
+}
+
 fn spatial_key(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Parameter(_) | Kind::Literal(_) => true,
