@@ -706,7 +706,7 @@ fn supported(ty: Type) -> bool {
 pub(super) fn scalar(expr: &Bound) -> bool {
     (supported(expr.ty) || expr.ty == Type::Unknown)
         && match &expr.kind {
-            Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
+            Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) | Kind::Random => true,
             Kind::Row(args) if matches!(expr.ty, Type::Composite(_)) => args.iter().all(scalar),
             Kind::Size(_, args) | Kind::Txid(_, args) => args.iter().all(scalar),
             Kind::Field(a, _)

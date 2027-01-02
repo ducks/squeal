@@ -905,7 +905,10 @@ pub(in crate::sql) fn integer_values(source: &str) -> Result<Vec<crate::sql::bin
     }
     let mut p = statement_parser(source, None, crate::sql::SearchPath::Public)?;
     let mut rows = Vec::new();
-    p.expect("values")?;
+    let select = p.eat("select");
+    if !select {
+        p.expect("values")?;
+    }
     loop {
         if rows.len() >= 512 {
             return Err(SqlError::new(
@@ -913,9 +916,13 @@ pub(in crate::sql) fn integer_values(source: &str) -> Result<Vec<crate::sql::bin
                 "SQL function VALUES row limit exceeded",
             ));
         }
-        p.expect("(")?;
+        if !select {
+            p.expect("(")?;
+        }
         let mut args = vec![p.expr(0)?];
-        p.expect(")")?;
+        if !select {
+            p.expect(")")?;
+        }
         crate::sql::parameters::resolve_rows(std::slice::from_mut(&mut args), &[Type::Int4])?;
         let bound = bind::bind(&args[0], &[])?;
         if bound.ty != Type::Int4 || !supported(&bound) {
@@ -925,7 +932,7 @@ pub(in crate::sql) fn integer_values(source: &str) -> Result<Vec<crate::sql::bin
             ));
         }
         rows.push(bound);
-        if !p.eat(",") {
+        if select || !p.eat(",") {
             break;
         }
     }

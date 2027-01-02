@@ -1,0 +1,15 @@
+what = "Support integer set-returning SELECT bodies and volatile scalar random calls."
+why = "Partition key legality depends on function properties and signatures."
+how = "Bind a single SELECT expression with integer parameter using the bounded integer set executor. Evaluate scalar random calls through the session stream."
+backup = "Reject source scans and unsupported bodies."
+[context]
+id = "1401-partition-sql-functions"
+status = "complete"
+branch = "feat/partition-sql-functions-1401"
+depends_on = ["1400-create-table"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/executor/functions.c"]
+acceptance = ["Compare SELECT, FROM, strict nulls, repeatable random bounds and restart results.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_sql_functions.py"]
+evidence = ["docs/PARTITION-SQL-FUNCTIONS.md"]
