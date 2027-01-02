@@ -914,8 +914,9 @@ pub enum ReindexScope {
     System(Option<String>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatisticsKind {
+    FieldNull(String, bool),
     Default,
     Mcv,
     Concat,
@@ -8132,11 +8133,23 @@ impl Parser<'_> {
                 }
                 self.expect("on")?;
                 let (keys, kind) = if defaults && self.eat("(") {
-                    let first = self.identifier()?;
-                    self.expect("||")?;
-                    let second = self.identifier()?;
-                    self.expect(")")?;
-                    (vec![first, second], StatisticsKind::Concat)
+                    if self.eat("(") {
+                        let source = self.identifier()?;
+                        self.expect(")")?;
+                        self.expect(".")?;
+                        let field = self.identifier()?;
+                        self.expect("is")?;
+                        let negated = self.eat("not");
+                        self.expect("null")?;
+                        self.expect(")")?;
+                        (vec![source], StatisticsKind::FieldNull(field, negated))
+                    } else {
+                        let first = self.identifier()?;
+                        self.expect("||")?;
+                        let second = self.identifier()?;
+                        self.expect(")")?;
+                        (vec![first, second], StatisticsKind::Concat)
+                    }
                 } else {
                     let mut keys = vec![self.identifier()?];
                     while self.eat(",") {
