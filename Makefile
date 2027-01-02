@@ -502,6 +502,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/returning_constant.py
 	python3 tests/returning_whole.py
 	python3 tests/returning_tableoid.py
+	python3 tests/unique_only.py
 	python3 tests/replace_column.py
 	python3 tests/unique_attach.py
 	python3 tests/integer_list.py

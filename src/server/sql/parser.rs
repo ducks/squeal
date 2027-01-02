@@ -302,6 +302,7 @@ pub enum IndexKind {
     },
     Unique {
         dedup: Option<Box<BtreeDedup>>,
+        only: bool,
         include: usize,
         classes: Vec<IndexClass>,
         nulls_not_distinct: bool,
@@ -7190,7 +7191,7 @@ impl Parser<'_> {
                 } else {
                     "btree".into()
                 };
-                if only && (unique || method != "btree") {
+                if only && method != "btree" {
                     return Err(SqlError::new(
                         "0A000",
                         "ONLY requires an ordinary B-tree index",
@@ -7669,6 +7670,7 @@ impl Parser<'_> {
                     } else if unique {
                         IndexKind::Unique {
                             dedup,
+                            only,
                             include,
                             classes,
                             c_collation,
