@@ -56,6 +56,10 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             }
         }
         for index in &table.gin_indexes {
+            let options = index.storage_options();
+            if !options.is_empty() {
+                index_options.insert(index.name.as_str(), options);
+            }
             methods.insert(index.name.as_str(), if index.hash { 405 } else { 2742 });
         }
     }

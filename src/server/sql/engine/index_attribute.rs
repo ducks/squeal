@@ -32,7 +32,18 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
                 .collect();
         }
         if let Some(index) = t.gin_indexes.iter().find(|i| i.name == name) {
-            return index.columns().map(|i| t.columns.get(i).cloned()).collect();
+            return index
+                .columns()
+                .map(|i| {
+                    let mut column = t.columns.get(i)?.clone();
+                    if !index.hash
+                        && let Type::Array(element) = column.ty
+                    {
+                        column.ty = element.ty();
+                    }
+                    Some(column)
+                })
+                .collect();
         }
         let i = t.gist_indexes.iter().find(|i| i.name == name)?;
         if i.range_offset.is_some() {

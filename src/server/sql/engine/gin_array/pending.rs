@@ -82,18 +82,18 @@ impl Definition {
         }
         Ok(())
     }
-    pub(super) fn gin_suffix(&self) -> String {
+    pub(in crate::sql::engine) fn storage_options(&self) -> Vec<String> {
         let mut settings = Vec::new();
         if let Some(on) = self.fastupdate {
-            settings.push(format!("fastupdate='{}'", if on { "on" } else { "off" }));
+            settings.push(format!("fastupdate={}", if on { "on" } else { "off" }));
         }
         if let Some(n) = self.pending_limit {
-            settings.push(format!("gin_pending_list_limit='{n}'"));
+            settings.push(format!("gin_pending_list_limit={n}"));
         }
-        if settings.is_empty() {
-            return String::new();
-        }
-        format!(" WITH ({})", settings.join(", "))
+        settings
+    }
+    pub(super) fn gin_suffix(&self) -> String {
+        index_definition::render_options(&self.storage_options())
     }
 
     // Use one canonical posting vector for validation and WAL. The pending

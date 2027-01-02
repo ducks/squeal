@@ -101,6 +101,7 @@ test-unique-indexes:
 	python3 tests/unique_indexes.py
 	python3 tests/gin_array_columns.py
 	python3 tests/gin_pending.py
+	python3 tests/gin_description.py
 	python3 tests/dynamic_return.py
 	python3 tests/gin_array_bitmap.py
 	python3 tests/gin_fuzzy.py
