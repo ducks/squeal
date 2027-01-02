@@ -12,12 +12,37 @@ impl Predicate {
         Ok(Self(Some(predicate)))
     }
 
+    pub(super) fn implied_by(&self, inference: Option<&Bound>) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|stored| inference.is_some_and(|filter| implies(filter, stored)))
+    }
+
     pub(super) fn matches(&self, row: &[Value]) -> Result<bool> {
         let Some(predicate) = &self.0 else {
             return Ok(true);
         };
         Ok(bind::evaluate(predicate, row, &[], EvaluationContext::default())? == Value::Bool(true))
     }
+}
+
+// A conjunction implies each of its terms. For a compound
+// index predicate all required terms must follow from the filter.
+fn implies(filter: &Bound, stored: &Bound) -> bool {
+    if filter == stored {
+        return true;
+    }
+    if let bind::Kind::Binary(op, a, b) = &stored.kind
+        && op == "and"
+    {
+        return implies(filter, a) && implies(filter, b);
+    }
+    if let bind::Kind::Binary(op, a, b) = &filter.kind
+        && op == "and"
+    {
+        return implies(a, stored) || implies(b, stored);
+    }
+    false
 }
 
 fn compile(sql: &str, columns: &[Column], context: BindingContext) -> Result<Bound> {

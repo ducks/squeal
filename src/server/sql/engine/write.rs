@@ -842,11 +842,12 @@ use crate::sql::parser::ConflictExpression;
 
 enum Arbiter {
     Gist(usize),
-    Unique(UniqueArbiter),
+    Unique(Vec<UniqueArbiter>),
 }
 struct UniqueArbiter {
     keys: Vec<(usize, ConflictExpression)>,
     nulls_equal: bool,
+    predicate: Option<index_predicate::Predicate>,
 }
 impl UniqueArbiter {
     fn matches(&self, old: &[Value], row: &[Value]) -> bool {
@@ -904,13 +905,14 @@ impl PreparedInsert {
             ) => {
                 record(name);
                 let unique = |columns: &[usize], nulls_equal| {
-                    Some(Arbiter::Unique(UniqueArbiter {
+                    Some(Arbiter::Unique(vec![UniqueArbiter {
                         keys: columns
                             .iter()
                             .map(|&i| (i, ConflictExpression::Column))
                             .collect(),
                         nulls_equal,
-                    }))
+                        predicate: None,
+                    }]))
                 };
                 let exclusion = matches!(self.conflict.as_deref(), Some(Conflict::Update(..)))
                     && (target
@@ -956,8 +958,8 @@ impl PreparedInsert {
                 }
             }
             Some(
-                Conflict::Update(ConflictTarget::Keys(names), ..)
-                | Conflict::Ignore(ConflictTarget::Keys(names)),
+                Conflict::Update(ConflictTarget::Keys(names, filter), ..)
+                | Conflict::Ignore(ConflictTarget::Keys(names, filter)),
             ) => {
                 let mut key = Vec::new();
                 let mut requirements = Vec::new();
@@ -991,7 +993,18 @@ impl PreparedInsert {
                         requirements.push((i, term));
                     }
                 }
-                let mut matched = false;
+                let inference = filter
+                    .as_deref()
+                    .map(|(expr, alias)| {
+                        let mut columns = target.columns.clone();
+                        for col in &mut columns {
+                            col.qualifier =
+                                Some(alias.as_ref().unwrap_or(&self.target.name).clone());
+                        }
+                        bind::boolean_expr(bind::bind(expr, &columns)?)
+                    })
+                    .transpose()?;
+                let mut arbiters = Vec::new();
                 if let Some(pk) = &target.primary_key
                     && requirements.is_empty()
                     && pk.columns.len() == key.len()
@@ -1001,9 +1014,12 @@ impl PreparedInsert {
                         .all(|&i| key.contains(&(i, ConflictExpression::Column)))
                 {
                     record(&pk.name);
-                    matched = true;
+                    arbiters.push(UniqueArbiter {
+                        keys: key.clone(),
+                        nulls_equal: false,
+                        predicate: None,
+                    });
                 }
-                let mut nulls_equal = false;
                 for index in &target.unique_indexes {
                     let expression = |pos| {
                         if let Some((_, n)) = index
@@ -1025,7 +1041,6 @@ impl PreparedInsert {
                         }
                     };
                     if index.constraint != Some(table_key::Kind::Exclusion)
-                        && index.predicate.is_none()
                         && index.md5_keys.is_none()
                         && index.date_keys.is_none()
                         && index.numeric_keys.is_none()
@@ -1049,21 +1064,27 @@ impl PreparedInsert {
                             })
                         })
                     {
-                        record(&index.name);
-                        matched = true;
-                        nulls_equal |= index.nulls_not_distinct;
+                        let predicate = index_predicate::Predicate::compile(
+                            index.predicate.as_deref(),
+                            &target.columns,
+                        )?;
+                        if predicate.implied_by(inference.as_ref()) {
+                            record(&index.name);
+                            arbiters.push(UniqueArbiter {
+                                keys: key.clone(),
+                                nulls_equal: index.nulls_not_distinct,
+                                predicate: Some(predicate),
+                            });
+                        }
                     }
                 }
-                if !matched {
+                if arbiters.is_empty() {
                     return Err(SqlError::new(
                         "42P10",
                         "there is no unique or exclusion constraint matching the ON CONFLICT specification",
                     ));
                 }
-                Some(Arbiter::Unique(UniqueArbiter {
-                    keys: key,
-                    nulls_equal,
-                }))
+                Some(Arbiter::Unique(arbiters))
             }
             _ => None,
         })
@@ -1891,8 +1912,30 @@ impl PreparedInsert {
                 if let Some(arbiter) = &arbiter {
                     let target = table(catalog, &self.target)?;
                     let existing = match arbiter {
-                        Arbiter::Unique(index) => {
-                            target.rows.iter().position(|old| index.matches(old, &row))
+                        Arbiter::Unique(indexes) => {
+                            // Inference is a planning condition. Only the stored predicate
+                            // determines which rows participate in uniqueness checks.
+                            let mut found = None;
+                            'probe: for index in indexes {
+                                if let Some(predicate) = &index.predicate
+                                    && !predicate.matches(&row)?
+                                {
+                                    continue;
+                                }
+                                for (slot, old) in target.rows.iter().enumerate() {
+                                    if !index.matches(old, &row) {
+                                        continue;
+                                    }
+                                    if let Some(predicate) = &index.predicate
+                                        && !predicate.matches(old)?
+                                    {
+                                        continue;
+                                    }
+                                    found = Some(slot);
+                                    break 'probe;
+                                }
+                            }
+                            found
                         }
                         Arbiter::Gist(i) => {
                             if target.gist_indexes[*i].conflicts(target, &row, exclusion_context)? {

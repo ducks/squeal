@@ -1,0 +1,15 @@
+what = "Infer partial unique indexes whose predicate follows from an ON CONFLICT WHERE condition."
+why = "Arbiter rows must belong to the stored index predicate, even when the inference predicate is stricter."
+how = "Bind target-qualified predicates and compare bound conjunctions. Check proposed and existing tuples against each matching partial index."
+backup = "Reject inference without a matching arbiter and preserve full unique indexes."
+[context]
+id = "799-partial-arbiter"
+status = "complete"
+branch = "feat/partial-arbiter-799"
+depends_on = ["798-conflict-binding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/optimizer/util/plancat.c"]
+acceptance = ["Compare matching predicates, stronger conjunctions, nonmatching disjunctions and partial updates after restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/partial_arbiter.py","make lint"]
+evidence = ["docs/PARTIAL-ARBITER.md"]
