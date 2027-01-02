@@ -1,0 +1,15 @@
+what = "Resolve pg_column_compression across inheritance scans."
+why = "Inherited rows use child storage settings."
+how = "Validate direct column mapping across scanned heaps and preserve policy in the bound function."
+backup = "Reject mixed storage eligibility."
+[context]
+id = "992-inherited-compression-query"
+status = "complete"
+branch = "feat/inherited-compression-query-992"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Resolve pg_column_compression across inheritance scans.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/inherited_compression_query.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INHERITED-COMPRESSION-QUERY.md"]
