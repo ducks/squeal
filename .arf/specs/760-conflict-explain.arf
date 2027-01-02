@@ -1,0 +1,15 @@
+what = "Plan EXPLAIN (COSTS OFF) INSERT VALUES ON CONFLICT DO NOTHING."
+why = "Upstream insert_conflict inspects unique index inference separately from execution."
+how = "Share column arbiter resolution with writes and report matched indexes without evaluating source values."
+backup = "Reject unsupported target clauses or source shapes explicitly."
+[context]
+id = "760-conflict-explain"
+status = "complete"
+branch = "feat/conflict-explain-760"
+depends_on = ["646-conflict-batch"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare primary keys, multiple unique indexes, repeated columns, errors and non-execution."]
+validation = ["python3 tests/conflict_explain.py","make lint"]
+evidence = ["docs/CONFLICT-EXPLAIN.md"]

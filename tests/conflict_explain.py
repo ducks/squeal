@@ -1,0 +1,56 @@
+"""Compare INSERT conflict plans against PostgreSQL."""
+from contextlib import closing
+from pathlib import Path
+import tempfile
+
+from copy_cases import error_code, query
+from search_path_reference import NamedClient, rows
+from storage import Server
+from transaction_timeout_reference import reference
+
+
+def observe(port):
+    results = []
+    with closing(NamedClient(port)) as client:
+        def run(sql, code=None):
+            events = query(client, sql)
+            assert error_code(events) == code, (sql, events)
+            errors = [tuple(e['fields'].get(k) for k in ('C', 'M', 'P', 'H', 'D'))
+                      for e in events if e['tag'] == 'E']
+            results.append((sql, rows(events), errors, events[-1]['status'],
+                            [e['command'] for e in events if e['tag'] == 'C']))
+
+        run("CREATE TABLE stock(id int PRIMARY KEY, qty int, price int)")
+        run("CREATE UNIQUE INDEX by_qty ON stock(qty,price)")
+        run("CREATE UNIQUE INDEX by_price ON stock(price,qty)")
+        prefix = "EXPLAIN (COSTS OFF) INSERT INTO stock VALUES(1,2,3) ON CONFLICT "
+        run(prefix + "DO NOTHING")
+        run(prefix + "(id) DO NOTHING")
+        run(prefix + "(qty,price) DO NOTHING")
+        run(prefix + "(price,qty,price) DO NOTHING")
+        run(prefix + "(qty) DO NOTHING", "42P10")
+        run("EXPLAIN (COSTS OFF) INSERT INTO stock VALUES(1,2,3),(2,3,4) "
+            "ON CONFLICT (id) DO NOTHING")
+        run("SELECT * FROM stock")
+        run("INSERT INTO stock VALUES(1,2,3) ON CONFLICT(id) DO NOTHING")
+        run("INSERT INTO stock VALUES(2,2,3) ON CONFLICT(price,qty) DO NOTHING")
+        run("SELECT * FROM stock")
+    return results
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='squeal-conflict-explain-') as temp:
+        base = Path(temp)
+        pg = reference(base)
+        try:
+            expected = observe(pg.port)
+        finally:
+            pg.kill()
+        db = Server(base / 'store', base)
+        try:
+            actual = observe(db.port)
+        finally:
+            db.kill()
+        for left, right in zip(expected, actual, strict=True):
+            assert left == right, (left, right)
+        print(len(expected), 'INSERT conflict plan observations matched PostgreSQL')
