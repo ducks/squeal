@@ -52,12 +52,6 @@ pub(super) fn add(
     let mut staged = catalog.clone();
     let mut adopted = None;
     if let Some(existing) = &spec.using_index {
-        if spec.name.as_ref().is_some_and(|n| n != existing) {
-            return Err(SqlError::new(
-                "0A000",
-                "renaming an adopted index is unsupported",
-            ));
-        }
         let index = t
             .unique_indexes
             .iter()
@@ -83,7 +77,38 @@ pub(super) fn add(
             .detail("Cannot create a primary key or unique constraint using such an index."));
         }
         let names = |cols: &[usize]| cols.iter().map(|&i| t.columns[i].name.clone()).collect();
-        spec.name = Some(existing.clone());
+        let requested = spec.name.get_or_insert_with(|| existing.clone());
+        if requested != existing {
+            if catalog.relation_name_in_use(requested) {
+                return Err(SqlError::new(
+                    "42P07",
+                    format!(r#"relation "{requested}" already exists"#),
+                ));
+            }
+            if t.replica_index() == Some(existing) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "renaming a replica identity index is unsupported",
+                ));
+            }
+            catalog.require_no_view_dependents(existing)?;
+            if !spec.primary {
+                let oid = staged
+                    .relation_oids
+                    .remove(existing)
+                    .ok_or_else(|| limit("missing unique index identity"))?;
+                staged.relation_oids.insert(requested.clone(), oid);
+                let entry = staged
+                    .tables
+                    .get_mut(owner)
+                    .unwrap()
+                    .unique_indexes
+                    .iter_mut()
+                    .find(|i| &i.name == existing)
+                    .expect("resolved unique index");
+                entry.name.clone_from(requested);
+            }
+        }
         spec.columns = names(&index.columns);
         spec.include = names(&index.include);
         if spec.primary {
