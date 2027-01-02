@@ -227,11 +227,31 @@ pub(super) fn choose(
     Err(limit("CHECK constraint name capacity exceeded"))
 }
 
+pub(super) fn validate(table: &Table, constraint: &str, key: &str) -> Result<()> {
+    let mut plan = active(table)?;
+    plan.retain(|(label, _)| label == constraint);
+    for row in &table.rows {
+        if let Err(error) = enforce(&plan, row, key) {
+            if error.code == "23514" {
+                return Err(SqlError::new(
+                    "23514",
+                    format!(
+                        r#"check constraint "{constraint}" of relation "{key}" is violated by some row"#
+                    ),
+                ));
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn add(
     catalog: &mut Catalog,
     name: RelationName,
     constraint: Option<String>,
     sql: String,
+    skip: bool,
     path: crate::sql::SearchPath,
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
@@ -249,21 +269,20 @@ pub(super) fn add(
         }
         let child = staged.tables.get_mut(key).unwrap();
         child.checks.insert(constraint.clone(), sql.clone());
-        let plan = active(child)?;
-        for row in &child.rows {
-            if let Err(error) = enforce(&plan, row, key) {
-                if error.code == "23514" {
-                    return Err(SqlError::new(
-                        "23514",
-                        format!(
-                            r#"check constraint "{constraint}" of relation "{key}" is violated by some row"#
-                        ),
-                    ));
-                }
-                return Err(error);
-            }
+        if !skip {
+            validate(child, &constraint, key)?;
         }
         staged.refresh_constraints(key)?;
+        if skip {
+            staged
+                .tables
+                .get_mut(key)
+                .unwrap()
+                .constraint_oids
+                .get_mut(&constraint)
+                .unwrap()
+                .unvalidated = true;
+        }
         if key != name.name {
             staged
                 .tables

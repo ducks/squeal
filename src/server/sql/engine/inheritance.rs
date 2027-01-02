@@ -168,10 +168,10 @@ pub(super) fn definitions(
             if identity.no_inherit {
                 continue;
             }
-            if identity.unvalidated || checks.iter().any(|def| def.name.as_ref() == Some(label)) {
+            if checks.iter().any(|def| def.name.as_ref() == Some(label)) {
                 return Err(SqlError::new(
                     "0A000",
-                    "unvalidated or repeated inherited CHECK constraints are unsupported",
+                    "repeated inherited CHECK constraints are unsupported",
                 ));
             }
             inherited.insert(label.clone());
