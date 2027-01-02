@@ -1718,6 +1718,9 @@ impl Session {
         let Statement::ConditionalDrop(target, tag) = statement else {
             return self.execute_command(statement, failure).await;
         };
+        if self.mixed_drop(&target) {
+            return Err(temporary::unsupported());
+        }
         let signature = parser::missing_signature(&target);
         match self.execute_command(*target, failure).await {
             Err(e) if parser::missing_target(tag, e.code) => {
@@ -1998,6 +2001,22 @@ impl Session {
                 self.sync().await?;
             }
             return Ok((Output::command(tag), None));
+        }
+        if self.mixed_drop(&statement) {
+            let Statement::Drop(names, false) = statement else {
+                return Err(temporary::unsupported());
+            };
+            let (local, public) = names.into_iter().partition(|n| self.is_temporary(n));
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            // One implicit transaction spans both catalogs. Each group still
+            // checks dependencies against all other targets in its namespace.
+            Box::pin(self.execute_statement(Statement::Drop(local, false))).await?;
+            let result = Box::pin(self.execute_statement(Statement::Drop(public, false))).await?;
+            if idle {
+                self.sync().await?;
+            }
+            return Ok(result);
         }
         if matches!(statement, Statement::Analyze(None)) && self.has_temporary_tables() {
             self.execute_temporary(Statement::Analyze(None)).await?;
