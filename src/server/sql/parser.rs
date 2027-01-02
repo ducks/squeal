@@ -626,7 +626,7 @@ pub enum IndexColumnAction {
 }
 #[derive(Clone, Debug)]
 pub enum Statement {
-    InsertCte(Box<Statement>, Vec<String>, Box<Select>),
+    InsertCte(Box<Statement>, Vec<String>, Box<Statement>),
     Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
@@ -4207,10 +4207,19 @@ impl Parser<'_> {
                     ));
                 }
                 self.expect(")")?;
-                self.expect("select")?;
-                let mut outer = self.select()?;
+                let mut consumer = if self.is("insert") {
+                    self.statement()?
+                } else {
+                    self.expect("select")?;
+                    Statement::Select(self.select()?)
+                };
                 let invalid =
                     || SqlError::new("0A000", "expected one direct SELECT from the INSERT result");
+                let outer = match &mut consumer {
+                    Statement::Select(select) => select,
+                    Statement::InsertSelect(_, _, select, _, None) => select.as_mut(),
+                    _ => return Err(invalid()),
+                };
                 let [Source::Table(table, alias)] = outer.sources.as_mut_slice() else {
                     return Err(invalid());
                 };
@@ -4226,7 +4235,7 @@ impl Parser<'_> {
                 return Ok(Statement::InsertCte(
                     Box::new(write),
                     labels,
-                    Box::new(outer),
+                    Box::new(consumer),
                 ));
             }
             if !labels.is_empty() {
@@ -9990,7 +9999,7 @@ pub(super) fn validate_enum_references(
         }
         Statement::InsertCte(write, _, outer) => {
             validate_enum_references(write, enums)?;
-            validate_select_enum_references(outer, enums)
+            validate_enum_references(outer, enums)
         }
         Statement::LockRows(select)
         | Statement::CreateAs(_, _, select, ..)

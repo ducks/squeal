@@ -132,6 +132,7 @@ pub(in super::super) fn prepare_insert_select(
     catalog: &Catalog,
     context: EvaluationContext,
     conflict: Option<Box<Conflict>>,
+    working_columns: &[Column],
 ) -> Result<PreparedInsert> {
     use super::super::parser::{ExprKind, Item};
     let unknown = select
@@ -152,7 +153,15 @@ pub(in super::super) fn prepare_insert_select(
         .collect::<Vec<_>>();
     let preserve_literals =
         select.unions.is_empty() && select.items.iter().all(|i| matches!(i, Item::Expr(..)));
-    let plan = prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
+    let plan = prepare_select_with_parameters_with_context(
+        select,
+        catalog,
+        &[],
+        BindingContext {
+            working_columns,
+            ..context.into()
+        },
+    )?;
     let literal = |(index, field): (usize, &Bound), value| Expr {
         kind: ExprKind::Literal(
             value,

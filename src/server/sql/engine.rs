@@ -2919,7 +2919,7 @@ pub(super) fn execute_from(
             "INSERT WITH requires session execution",
         )),
         Statement::InsertSelect(name, columns, select, returning, conflict) => {
-            prepare_insert_select(name, columns, *select, catalog, context, conflict)?
+            prepare_insert_select(name, columns, *select, catalog, context, conflict, &[])?
                 .with_returning(&returning)?
                 .execute_with_context(catalog, &[], context)
         }

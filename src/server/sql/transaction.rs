@@ -1996,13 +1996,19 @@ impl Session {
                 }
                 Statement::InsertSelect(name, columns, select, returning, conflict) => {
                     engine::prepare_insert_select(
-                        name, columns, *select, catalog, context, conflict,
+                        name,
+                        columns,
+                        *select,
+                        catalog,
+                        context,
+                        conflict,
+                        &[],
                     )?
                     .with_returning(&returning)?
                 }
                 _ => unreachable!(),
             };
-            let output = if let Some((labels, select)) = consumer {
+            let output = if let Some((labels, consumer)) = consumer {
                 // Bind before executing the write. The SELECT uses the original
                 // snapshot and can only read the materialized RETURNING rows.
                 let mut columns = plan.describe();
@@ -2016,27 +2022,60 @@ impl Session {
                     column.name = label;
                 }
                 let snapshot = catalog.clone();
-                let outer = engine::prepare_select_with_parameters_with_context(
-                    *select,
-                    &snapshot,
-                    &[],
-                    super::types::BindingContext {
-                        working_columns: &columns,
-                        ..context.into()
-                    },
-                )?;
-                let rows = self.execute_prepared_insert(plan, &[]).await?;
-                let result = outer.execute_with_context(
-                    &[],
-                    super::EvaluationContext {
-                        working_rows: Some(&rows.rows),
-                        ..context
-                    },
-                );
-                if result.is_err() {
-                    self.extended_error();
+                match *consumer {
+                    Statement::Select(select) => {
+                        let outer = engine::prepare_select_with_parameters_with_context(
+                            select,
+                            &snapshot,
+                            &[],
+                            super::types::BindingContext {
+                                working_columns: &columns,
+                                ..context.into()
+                            },
+                        )?;
+                        let rows = self.execute_prepared_insert(plan, &[]).await?;
+                        let result = outer.execute_with_context(
+                            &[],
+                            super::EvaluationContext {
+                                working_rows: Some(&rows.rows),
+                                ..context
+                            },
+                        );
+                        if result.is_err() {
+                            self.extended_error();
+                        }
+                        result?
+                    }
+                    Statement::InsertSelect(name, targets, select, returning, None) => {
+                        if self.is_temporary(&name) {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "temporary INSERT WITH is unsupported",
+                            ));
+                        }
+                        let prepare = |rows: &[Vec<super::Value>]| {
+                            engine::prepare_insert_select(
+                                name.clone(),
+                                targets.clone(),
+                                (*select).clone(),
+                                &snapshot,
+                                super::EvaluationContext {
+                                    working_rows: Some(rows),
+                                    ..context
+                                },
+                                None,
+                                &columns,
+                            )?
+                            .with_returning(&returning)
+                        };
+                        // Type-check even an empty source before running the producer.
+                        prepare(&[])?;
+                        let rows = self.execute_prepared_insert(plan, &[]).await?;
+                        let outer = prepare(&rows.rows).inspect_err(|_| self.extended_error())?;
+                        self.execute_prepared_insert(outer, &[]).await?
+                    }
+                    _ => unreachable!("parser restricts INSERT WITH consumers"),
                 }
-                result?
             } else {
                 self.execute_prepared_insert(plan, &[]).await?
             };
