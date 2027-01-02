@@ -1,0 +1,15 @@
+what = "Expand series after ordering base rows when the sort is independent."
+why = "Early LIMIT must bound expanded output and avoid exhausting the set for later rows."
+how = "Choose a complete ordered btree or sort row positions, then execute the target functions in input order."
+backup = "Use the normal materialized path for ordering by expanded values."
+[context]
+id = "908-ordered-project-set"
+status = "complete"
+branch = "feat/ordered-project-set-908"
+depends_on = ["907-series-targets"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/executor/nodeProjectSet.c"]
+acceptance = ["Check projected and hidden ordering columns, offsets, early termination and index scans.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/ordered_project_set.py","make lint"]
+evidence = ["docs/ORDERED-PROJECT-SET.md"]
