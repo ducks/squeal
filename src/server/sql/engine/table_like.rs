@@ -161,12 +161,17 @@ pub(super) fn columns(
 }
 
 // These objects need the new relation identity and final column ordinals.
+pub(super) struct Extras {
+    pub(super) steps: Vec<Statement>,
+    pub(super) index_comments: BTreeMap<usize, String>,
+}
 pub(super) fn extras(
     catalog: &Catalog,
     target: &RelationName,
     options: &mut crate::sql::parser::CreateOptions,
     path: SearchPath,
-) -> Result<Vec<Statement>> {
+) -> Result<Extras> {
+    let mut index_comments = BTreeMap::new();
     let mut steps = Vec::new();
     let mut sources = BTreeSet::new();
     for clause in &mut options.like {
@@ -213,7 +218,19 @@ pub(super) fn extras(
                     "LIKE INCLUDING INDEXES supports B-tree indexes only",
                 ));
             }
+            let mut copy_comment = |step: usize, name: &str| {
+                if clause.comments
+                    && let Some(text) = catalog
+                        .relation_oids
+                        .get(name)
+                        .and_then(|oid| catalog.relation_comments.get(oid))
+                        .and_then(|comments| comments.get(&0))
+                {
+                    index_comments.insert(step, text.clone());
+                }
+            };
             for idx in &table.unique_indexes {
+                copy_comment(steps.len(), &idx.name);
                 if idx.invalid || idx.nulls_not_distinct && idx.constraint.is_some() {
                     return Err(SqlError::new("0A000", "unsupported LIKE index options"));
                 }
@@ -243,9 +260,11 @@ pub(super) fn extras(
                 }
             }
             for idx in &table.ordered_indexes {
+                copy_comment(steps.len(), &idx.name);
                 steps.push(copy_index(catalog, &idx.name, target, path)?);
             }
             if let Some(pk) = &table.primary_key {
+                copy_comment(steps.len(), &pk.name);
                 if pk.deferred {
                     return Err(SqlError::new(
                         "0A000",
@@ -309,7 +328,10 @@ pub(super) fn extras(
             }
         }
     }
-    Ok(steps)
+    Ok(Extras {
+        steps,
+        index_comments,
+    })
 }
 
 fn column_strategy(table: &Table, index: usize) -> StorageStrategy {
