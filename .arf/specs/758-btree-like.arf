@@ -1,0 +1,15 @@
+what = "Use fixed LIKE prefixes to scan ordered name and bpchar keys."
+why = "Case-sensitive and insensitive patterns admit different safe byte order bounds."
+how = "Derive fixed prefixes and successors, collect ordered or bitmap candidates, and recheck every original predicate."
+backup = "Fall back to general execution for unsupported keys, collations and patterns."
+[context]
+id = "758-btree-like"
+status = "complete"
+branch = "feat/btree-like-758"
+depends_on = ["755-bpchar-like"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/like_support.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare fixed, escaped and case-insensitive prefixes.","Verify exact and wildcard bpchar scans including trailing spaces."]
+validation = ["python3 tests/btree_like.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BTREE-LIKE.md"]
