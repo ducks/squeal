@@ -1,0 +1,15 @@
+what = "Support fixed-width character LIST partition keys."
+why = "PostgreSQL insert.sql reports a missing partition for a null character key."
+how = "Use character typmod coercion for bounds and preserve padding through routing and constraint rendering."
+backup = "Reject invalid character lengths and unnormalized persisted bounds."
+[context]
+id = "693-character-list"
+status = "complete"
+branch = "feat/character-list-693"
+depends_on = ["692-trigger-assignment"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/utils/adt/varchar.c"]
+acceptance = ["Compare padding, overlap, direct writes, defaults and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/character_list.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/CHARACTER-LIST.md"]
