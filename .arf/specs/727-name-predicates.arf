@@ -1,0 +1,15 @@
+what = "Support name columns in immutable partial index predicates."
+why = "The create_index script filters name columns in two partial btree indexes."
+how = "Use existing name binding and comparison when evaluating predicates for index builds and writes."
+backup = "Preserve unsupported expression and mutable function errors."
+[context]
+id = "727-name-predicates"
+status = "complete"
+branch = "feat/name-predicates-727"
+depends_on = ["011b97-index-predicate-text"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/backend/commands/indexcmds.c"]
+acceptance = ["Compare partial index membership across inserts, updates, rollback and restart."]
+validation = ["python3 tests/name_predicates.py","make lint"]
+evidence = ["docs/NAME-PREDICATES.md"]
