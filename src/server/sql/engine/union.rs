@@ -205,7 +205,7 @@ impl Tail<'_> {
             .chain(self.arms.iter().map(|(op, arm)| (*op, arm)))
         {
             let split = rows.len();
-            arm.visit_single(parameters, context, &mut |row| {
+            let mut input = |row: &[Value]| {
                 seen += 1;
                 bytes += row.iter().map(Value::bytes).sum::<usize>();
                 if seen > max_input as u64 || bytes > MAX_BYTES {
@@ -219,7 +219,17 @@ impl Tail<'_> {
                     rows.push(row.to_vec());
                 }
                 Ok(!done)
-            })?;
+            };
+            if stream && let Some(table) = identity_table(arm) {
+                for row in table.rows.iter() {
+                    context.check_timeout()?;
+                    if !input(row)? {
+                        break;
+                    }
+                }
+            } else {
+                arm.visit_single(parameters, context, &mut input)?;
+            }
             if done {
                 return Ok(());
             }
@@ -281,6 +291,40 @@ fn subtract(rows: &mut Vec<Vec<Value>>, split: usize, all: bool) {
             true
         }
     });
+}
+
+// An unordered UNION ALL can consume a heap's own row image when every
+// field is forwarded in storage order. Coerced columns need the ordinary
+// projection path, including type resolution across the union arms.
+fn identity_table<'a>(plan: &PreparedSelect<'a>) -> Option<&'a Table> {
+    let [
+        SourcePlan {
+            kind: SourceKind::Table(table, _),
+            ..
+        },
+    ] = plan.plans.as_slice()
+    else {
+        return None;
+    };
+    (table.rows.len() > MAX_ROWS
+        && plan.filter.is_none()
+        && plan.aggregates.is_empty()
+        && plan.group_by.is_empty()
+        && plan.having.is_none()
+        && plan.order.is_empty()
+        && plan.offset.is_none()
+        && plan.count.is_none()
+        && plan.window.is_none()
+        && !plan.distinct
+        && plan.distinct_on.is_none()
+        && plan.memberships.is_empty()
+        && table.columns.len() == plan.projections.len()
+        && plan
+            .projections
+            .iter()
+            .enumerate()
+            .all(|(i, e)| matches!(e.kind,Kind::Column(j) if j==i && e.ty==table.columns[i].ty)))
+    .then_some(*table)
 }
 
 #[cfg(test)]
