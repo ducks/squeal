@@ -1,0 +1,15 @@
+what = "Track column defaults that use table row types."
+why = "A converted row constant depends on its original row descriptor."
+how = "Resolve a direct literal cast in a staged catalog and retain its dependency through reopening."
+backup = "Limit binding to direct casts on CREATE TABLE."
+[context]
+id = "1361-row-defaults"
+status = "complete"
+branch = "feat/row-defaults-1361"
+depends_on = ["1359-function-arg-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/row_defaults.py","make lint"]
+evidence = ["docs/ROW-DEFAULTS.md"]

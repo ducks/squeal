@@ -255,6 +255,14 @@ fn type_sql(ty: Type, catalog: &Catalog) -> Result<String> {
     Ok(match ty {
         Type::Array(element) => format!("{}[]", type_sql(element.ty(), catalog)?),
         Type::Domain(domain) => format!("information_schema.{}", domain.name()),
+        Type::Composite(oid) => crate::sql::column_functions::format_type(
+            oid,
+            None,
+            EvaluationContext {
+                enums: Some(catalog.enum_types()),
+                ..Default::default()
+            },
+        )?,
         Type::MultiRange(kind) if matches!(kind.range(), super::super::ranges::Kind::User(..)) => {
             let def = catalog
                 .enum_types()
@@ -740,7 +748,9 @@ impl StoredDefault {
                 )
             })
             || !supported_type(self.ty)
-            || !stored_value_valid(&self.value, self.ty)
+            // validate_enums checks the row against its catalog descriptor.
+            || (!matches!((&self.value,self.ty),(Value::Record(_), Type::Composite(_)))
+                && !stored_value_valid(&self.value, self.ty))
             || self.steps.len() > MAX_STEPS
         {
             return Err(invalid());
@@ -815,9 +825,18 @@ impl StoredDefault {
         super::enum_catalog::rename_label(&mut self.value, oid, old, new);
     }
 
+    pub(super) fn uses_row(&self, id: u32) -> bool {
+        self.ty == Type::Composite(id)
+            || self
+                .steps
+                .iter()
+                .any(|step| matches!(step,Step::Cast{target,..} if *target==Type::Composite(id)))
+    }
+
     pub(super) fn validate_enums(&self, registry: &super::super::enums::Registry) -> Result<()> {
         let valid_type = |ty| match ty {
             Type::Enum(oid) => registry.definition(oid).is_some(),
+            Type::Composite(id) => registry.base.composites.contains_key(&id),
             Type::Range(kind) => kind.registered(registry),
             Type::MultiRange(kind) => kind.registered(registry),
             Type::Hstore(oid) => registry.hstore_oid() == Some(oid),
@@ -826,6 +845,7 @@ impl StoredDefault {
             _ => true,
         };
         if !valid_type(self.ty)
+            || matches!((&self.value,self.ty), (Value::Record(r),Type::Composite(id)) if !r.matches_descriptor(&registry.base.composites[&id]))
             || matches!(&self.value,Value::Enum(v) if !super::super::enums::valid_value(v,registry))
             || self
                 .steps

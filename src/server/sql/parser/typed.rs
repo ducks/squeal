@@ -12,6 +12,43 @@ pub(in crate::sql) struct Typed {
     pub unique: Vec<String>,
 }
 impl Parser<'_> {
+    pub(super) fn column_default_expr(&mut self) -> Result<Expr> {
+        let start = self.cursor;
+        let expr = self.expr(0);
+        if let Err(err) = &expr
+            && err.code == "42704"
+            && let Some(Token {
+                kind: TokenKind::String(value),
+                position,
+                ..
+            }) = self.tokens.get(start)
+            && matches!(self.tokens.get(start+1).map(|t|&t.kind),Some(TokenKind::Symbol(s)) if s=="::")
+        {
+            let value = Expr {
+                kind: ExprKind::Literal(Value::Text(value.clone()), Type::Unknown),
+                position: *position,
+            };
+            let position = value.position;
+            let cast_position = self.tokens[start + 1].position;
+            self.cursor = start + 2;
+            let name = self.relation_name()?;
+            if self.search_path.public_visible(name.schema.as_deref())
+                && let Some(id) = self.enums.and_then(|r| r.row_candidates.get(&name.name))
+            {
+                return Ok(Expr {
+                    kind: ExprKind::Cast(
+                        Box::new(value),
+                        Type::Composite(*id),
+                        Some(cast_position),
+                        Some(name.name),
+                    ),
+                    position,
+                });
+            }
+        }
+        expr
+    }
+
     pub(super) fn table_column_datatype(&mut self, column: &str) -> Result<Type> {
         let start = self.cursor;
         match self.column_datatype(column) {
