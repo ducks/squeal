@@ -290,7 +290,7 @@ impl Catalog {
         candidate.bootstrap_user(user);
         let tag = match cmd {
             Conversion(command) => candidate.conversion_command(*command, context)?,
-            Foreign(command) => candidate.foreign_command(*command, path)?,
+            Foreign(command) => candidate.foreign_command(*command, context, notices)?,
             DefaultInsert(name, grant) => {
                 let roles = &mut candidate.namespaces.acls.roles;
                 let role = roles.get_mut(&name).ok_or_else(|| {
@@ -594,6 +594,7 @@ impl Catalog {
                     }
                     let acl = &candidate.namespaces.acls;
                     let mut dependency = Vec::new();
+                    dependency.extend(candidate.objects.owned(role.oid));
                     if role.database.is_some() {
                         dependency.push(format!(
                             "privileges for database {}",
@@ -770,6 +771,10 @@ impl Catalog {
             CreateDomain(name, base, labels, checks) => {
                 candidate.create_domain(base, name, path, labels, checks)?;
                 "CREATE DOMAIN"
+            }
+            Large(id, change) => {
+                let roles = candidate.namespaces.acls.role_oids();
+                candidate.objects.alter(id, actor, change, &roles)?
             }
             AlterDictionary(name, options) => {
                 candidate.search.dictionaries.alter(name, options, path)?;

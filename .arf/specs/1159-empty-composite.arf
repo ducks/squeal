@@ -1,0 +1,15 @@
+what = "Allow zero-field composite types and stored ROW() values."
+why = "Attribute changes can start with a zero-field row type. A zero-field record remains distinct from SQL NULL."
+how = "Parse an immediate closing parenthesis and permit zero fields when decoding a named record. Validate rows against their exact descriptors after recovery."
+backup = "Keep row-type validation and maximum field counts for nonempty layouts."
+[context]
+id = "1159-empty-composite"
+status = "complete"
+branch = "feat/empty-composite-1159"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/attribute_version.sql","src/test/regress/expected/attribute_version.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to attribute_version.out."]
+validation = ["python3 tests/empty_composite.py","make lint"]
+evidence = ["docs/EMPTY-COMPOSITE.md"]

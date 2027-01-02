@@ -1,0 +1,15 @@
+what = "Support bytea fields in named composites."
+why = "Existing records can carry binary values and report them in text and binary formats."
+how = "Permit bytea in the shared composite field validator for DDL and recovery. Compare values across restarts."
+backup = "Preserve existing record size and depth limits."
+[context]
+id = "1157-binary-composite"
+status = "complete"
+branch = "feat/binary-composite-1157"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/attribute_version.sql","src/test/regress/expected/attribute_version.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to attribute_version.out."]
+validation = ["python3 tests/binary_composite.py","make lint"]
+evidence = ["docs/BINARY-COMPOSITE.md"]

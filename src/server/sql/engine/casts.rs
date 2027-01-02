@@ -9,37 +9,76 @@ fn dependent() -> SqlError {
 }
 
 impl Catalog {
-    pub(super) fn base_dependency(&self, id: u32, function: Option<u32>) -> SqlError {
+    fn base_dependents(&self, id: u32) -> BTreeMap<u32, String> {
         let types = self.enum_types();
         let target = Type::Base(id);
-        let type_label = format!("type {}", base::name(target, types));
-        let label = |oid: u32| {
-            let f = &self.routines.definitions[&oid];
-            let args = f
-                .types()
-                .into_iter()
-                .map(|ty| base::name(ty, types))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("function {}({args})", crate::sql::regclass::quote(&f.name))
-        };
+        let mut objects = BTreeMap::new();
+        for (&oid, f) in &self.routines.definitions {
+            if f.sql
+                .as_ref()
+                .is_some_and(|sig| sig.result == target || sig.types().contains(&target))
+            {
+                let args = f
+                    .types()
+                    .into_iter()
+                    .map(|ty| base::name(ty, types))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                objects.insert(
+                    oid,
+                    format!("function {}({args})", crate::sql::regclass::quote(&f.name)),
+                );
+            }
+        }
+        for (&oid, d) in &types.definitions {
+            if d.scalar_domain == Some(target) {
+                objects.insert(
+                    oid,
+                    format!("type {}", crate::sql::regclass::quote(&d.name)),
+                );
+            }
+        }
+        objects
+    }
+
+    pub(super) fn base_dependency(&self, id: u32, function: Option<u32>) -> SqlError {
+        let types = self.enum_types();
+        let type_label = format!("type {}", base::name(Type::Base(id), types));
+        let mut objects = self.base_dependents(id);
         let mut details = Vec::new();
+        let mut domain_edges = Vec::new();
         let object = if let Some(oid) = function {
-            let name = label(oid);
+            let Some(name) = objects.remove(&oid) else {
+                return dependent();
+            };
             details.push(format!("{type_label} depends on {name}"));
+            if types
+                .base
+                .types
+                .get(&id)
+                .and_then(Option::as_ref)
+                .is_some_and(|d| d.output == oid || d.support.send == Some(oid))
+            {
+                // Domain output and send are direct dependencies on the codec.
+                objects.retain(|child, label| {
+                    if types.definitions.contains_key(child) {
+                        domain_edges.push(format!("{label} depends on {name}"));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
             name
         } else {
             type_label.clone()
         };
-        for (&oid, f) in &self.routines.definitions {
-            if Some(oid) != function
-                && f.sql
-                    .as_ref()
-                    .is_some_and(|sig| sig.result == target || sig.types().contains(&target))
-            {
-                details.push(format!("{} depends on {type_label}", label(oid)));
-            }
-        }
+        details.extend(
+            objects
+                .into_values()
+                .map(|label| format!("{label} depends on {type_label}")),
+        );
+        details.extend(domain_edges);
         SqlError::new(
             "2BP01",
             format!("cannot drop {object} because other objects depend on it"),
@@ -112,16 +151,23 @@ impl Catalog {
                 return Err(invalid());
             }
             if let Some(def) = def {
+                if def.storage.is_some_and(|s| {
+                    def.layout.size() != -1 || !matches!(s, b'p' | b'm' | b'x' | b'e')
+                }) {
+                    return Err(invalid());
+                }
                 if def
                     .preference
                     .is_some_and(|p| !p.category.is_ascii_graphic())
                 {
                     return Err(invalid());
                 }
-                for (oid, input) in [
-                    (def.input, base::Internal::Input),
-                    (def.output, base::Internal::Output),
-                ] {
+                if (!def.support.empty() && def.layout != base::Layout::Varchar)
+                    || (def.support.varchar_mod_out && !def.support.varchar_mod_in)
+                {
+                    return Err(invalid());
+                }
+                for (oid, input) in def.codecs() {
                     let f = self.routines.definitions.get(&oid).ok_or_else(invalid)?;
                     let sig = f.sql.as_ref().ok_or_else(invalid)?;
                     if (!sig.internal && sig.module.is_none())
@@ -160,6 +206,88 @@ impl Catalog {
         let mut staged = self.clone();
         let mut dropped = Vec::new();
         let tag = match ddl {
+            Ddl::AlterBase(name, options) => {
+                name.require_public_write()?;
+                if context.role_oid.is_some_and(|actor| actor != 10) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "changing type storage under SET ROLE is unsupported",
+                    ));
+                }
+                let id = self.enum_types().resolve(None, &name.name).ok_or_else(|| {
+                    SqlError::new("42704", format!(r#"type "{name}" does not exist"#))
+                })?;
+                let def = staged
+                    .enums
+                    .as_mut()
+                    .and_then(|r| r.base.types.get_mut(&id))
+                    .ok_or_else(invalid)?
+                    .as_mut()
+                    .ok_or_else(|| {
+                        SqlError::new("42704", format!(r#"type "{name}" is only a shell"#))
+                    })?;
+                if let Some(storage) = options.storage {
+                    if storage == b'p' && def.storage.is_some_and(|s| s != b'p') {
+                        return Err(SqlError::new(
+                            "42P17",
+                            "cannot change type's storage to PLAIN",
+                        ));
+                    }
+                    if def.layout.size() != -1
+                        || self.tables.values().any(|t| {
+                            t.columns
+                                .iter()
+                                .any(|c| c.ty.domain_base() == Type::Base(id))
+                        })
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "type storage requires an unused variable-length base type",
+                        ));
+                    }
+                    def.storage = Some(storage);
+                }
+                let mut support = options.support;
+                if let Some(send) = options.send {
+                    support.send = Some(self.cast_function(&send, Type::Base(id))?);
+                }
+                if let Some(receive) = options.receive {
+                    receive.require_public_write()?;
+                    support.receive = Some(
+                        self.routines
+                            .resolve_signature(
+                                "public",
+                                &receive.name,
+                                &[Type::Internal, Type::Oid, Type::Int4],
+                            )
+                            .ok_or_else(|| {
+                                SqlError::new("42883", format!("function {receive} does not exist"))
+                            })?,
+                    );
+                }
+                if !support.empty() {
+                    if def.layout != base::Layout::Varchar {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported base type support function layout",
+                        ));
+                    }
+                    support.send = support.send.or(def.support.send);
+                    support.receive = support.receive.or(def.support.receive);
+                    support.varchar_mod_in |= def.support.varchar_mod_in;
+                    support.varchar_mod_out |= def.support.varchar_mod_out;
+                    support.raw_subscript |= def.support.raw_subscript;
+                    support.ts_analyze |= def.support.ts_analyze;
+                    if support.varchar_mod_out && !support.varchar_mod_in {
+                        return Err(SqlError::new(
+                            "42P17",
+                            "type modifier output function is useless without a type modifier input function",
+                        ));
+                    }
+                    def.support = support;
+                }
+                "ALTER TYPE"
+            }
             Ddl::CommentType(name, text) => {
                 require_writable_with_path(&name, context.search_path, "type")?;
                 let id = staged
@@ -176,6 +304,14 @@ impl Catalog {
                 }
                 staged.set_comment(id, 0, text)?;
                 "COMMENT"
+            }
+            Ddl::AlterAttribute(name, field, ty) => {
+                staged.alter_attribute(name, &field, ty)?;
+                "ALTER TYPE"
+            }
+            Ddl::AddAttribute(name, field, ty) => {
+                staged.append_attribute(name, field, ty)?;
+                "ALTER TYPE"
             }
             Ddl::Composite(name, fields) => {
                 staged.create_composite(name, fields, context.role_oid)?;
@@ -252,12 +388,14 @@ impl Catalog {
                         .ok_or_else(invalid)?
                         .is_none()
                 {
-                    notices.push(if input == base::Internal::Input {
-                        SqlError::new("42809", format!("return type {ty} is only a shell"))
-                    } else {
-                        SqlError::new("42809", format!("argument type {ty} is only a shell"))
-                            .at(pos)
-                    });
+                    notices.push(
+                        if matches!(input, base::Internal::Input | base::Internal::Receive) {
+                            SqlError::new("42809", format!("return type {ty} is only a shell"))
+                        } else {
+                            SqlError::new("42809", format!("argument type {ty} is only a shell"))
+                                .at(pos)
+                        },
+                    );
                 }
                 staged.create_function(name, body, false, context)?;
                 "CREATE FUNCTION"
@@ -301,7 +439,18 @@ impl Catalog {
                     .enum_types()
                     .resolve(None, &name.name)
                     .ok_or_else(invalid)?;
-                let input = self.cast_function(&input, Type::Cstring)?;
+                let input = if layout == base::Layout::Varchar {
+                    input.require_public_write()?;
+                    self.routines
+                        .resolve_signature(
+                            "public",
+                            &input.name,
+                            &[Type::Cstring, Type::Oid, Type::Int4],
+                        )
+                        .ok_or_else(invalid)?
+                } else {
+                    self.cast_function(&input, Type::Cstring)?
+                };
                 let layout = match layout {
                     base::Layout::Text if self.routines.definitions[&input].body == "boolin" => {
                         base::Layout::VariableBool
@@ -312,6 +461,8 @@ impl Catalog {
                     input,
                     output: self.cast_function(&output, Type::Base(id))?,
                     layout,
+                    support: Default::default(),
+                    storage: (layout == base::Layout::Varchar).then_some(b'm'),
                     preference,
                     default,
                 };
@@ -428,11 +579,12 @@ impl Catalog {
                 {
                     return Err(dependent());
                 }
-                if staged
-                    .tables
-                    .values()
-                    .any(|table| table.columns.iter().any(|c| c.ty == Type::Base(id)))
-                {
+                if staged.tables.values().any(|table| {
+                    table
+                        .columns
+                        .iter()
+                        .any(|c| c.ty.domain_base() == Type::Base(id))
+                }) {
                     if !cascade {
                         return Err(dependent());
                     }
@@ -444,23 +596,19 @@ impl Catalog {
                 let types = staged.enums.as_mut().ok_or_else(unsupported)?;
                 types.base.types.remove(&id).ok_or_else(unsupported)?;
                 types.definitions.remove(&id);
-                for (&oid, f) in &self.routines.definitions {
-                    if let Some(sig) = &f.sql {
-                        if sig.result == Type::Base(id) || sig.types().contains(&Type::Base(id)) {
-                            if !cascade {
-                                return Err(self.base_dependency(id, None));
-                            }
-                            if !sig.internal {
-                                return Err(dependent());
-                            }
-                            dropped.push(format!(
-                                "function {}({})",
-                                f.name,
-                                base::name(sig.types()[0], self.enum_types())
-                            ));
-                            staged.routines.definitions.remove(&oid);
-                        }
+                for (oid, label) in self.base_dependents(id) {
+                    if !cascade {
+                        return Err(self.base_dependency(id, None));
                     }
+                    if let Some(f) = staged.routines.definitions.remove(&oid) {
+                        if !f.sql.as_ref().is_some_and(|sig| sig.internal) {
+                            return Err(dependent());
+                        }
+                    } else {
+                        types.definitions.remove(&oid).ok_or_else(dependent)?;
+                        staged.namespaces.acls.remove_rights(oid);
+                    }
+                    dropped.push(label);
                 }
                 types.base.casts.retain(|_, cast| {
                     if cast.source == Type::Base(id) || cast.target == Type::Base(id) {

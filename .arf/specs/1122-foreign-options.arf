@@ -1,0 +1,15 @@
+what = "Expose foreign metadata and materialize quoted option pairs from arrays."
+why = "Support foreign options in correlated ARRAY projections."
+how = "Check nonempty, null and catalog arrays against PostgreSQL."
+backup = "Reject unsupported option projections."
+[context]
+id = "1122-foreign-options"
+status = "complete"
+branch = "feat/foreign-options-1122"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/foreign/foreign.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Expose foreign metadata and materialize quoted option pairs from arrays.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/foreign_options.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/FOREIGN-OPTIONS.md"]

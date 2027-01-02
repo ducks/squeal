@@ -1,6 +1,7 @@
 mod binary_casts;
 mod widget;
 pub(super) use binary_casts::BINARY_CASTS;
+pub(super) use widget::coordinates as widget_coordinates;
 
 use super::{
     bind::{self, Bound, Kind},
@@ -13,6 +14,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub enum Ddl {
+    AddAttribute(RelationName, String, Type),
+    AlterAttribute(RelationName, String, Type),
+    AlterBase(RelationName, TypeOptions),
     CommentType(RelationName, Option<String>),
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
@@ -42,6 +46,7 @@ pub enum MethodSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
+    Varchar,
     Widget,
     Int44,
     VariableBool,
@@ -50,12 +55,52 @@ pub enum Layout {
     Int8,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct TypeOptions {
+    pub storage: Option<u8>,
+    pub send: Option<RelationName>,
+    pub receive: Option<RelationName>,
+    pub support: Support,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Support {
+    pub send: Option<u32>,
+    pub receive: Option<u32>,
+    pub varchar_mod_in: bool,
+    pub varchar_mod_out: bool,
+    pub ts_analyze: bool,
+    pub raw_subscript: bool,
+}
+impl Support {
+    pub fn empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+impl Definition {
+    pub(super) fn codecs(&self) -> impl Iterator<Item = (u32, Internal)> {
+        [
+            (Some(self.input), Internal::Input),
+            (Some(self.output), Internal::Output),
+            (self.support.send, Internal::Send),
+            (self.support.receive, Internal::Receive),
+        ]
+        .into_iter()
+        .filter_map(|(oid, role)| oid.map(|id| (id, role)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub input: u32,
     pub output: u32,
     pub layout: Layout,
+    #[serde(default, skip_serializing_if = "Support::empty")]
+    pub support: Support,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,6 +138,8 @@ pub struct Registry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub composites: BTreeMap<u32, Vec<(String, Type)>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attribute_changes: BTreeMap<u32, Vec<u64>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tables: BTreeMap<String, u32>,
     pub types: BTreeMap<u32, Option<Definition>>,
     pub casts: BTreeMap<u32, Cast>,
@@ -111,7 +158,7 @@ impl enums::Registry {
 impl Layout {
     pub(super) fn size(self) -> i16 {
         match self {
-            Self::Text | Self::VariableBool => -1,
+            Self::Varchar | Self::Text | Self::VariableBool => -1,
             Self::Int4 => 4,
             Self::Int8 => 8,
             Self::Widget => 24,
@@ -135,6 +182,7 @@ impl Registry {
             && self.casts.is_empty()
             && self.row_types.is_empty()
             && self.composites.is_empty()
+            && self.attribute_changes.is_empty()
             && self.tables.is_empty()
     }
     pub fn bytes(&self) -> usize {
@@ -147,6 +195,11 @@ impl Registry {
                 .map(String::len)
                 .sum::<usize>()
             + self.casts.len() * 256
+            + self
+                .attribute_changes
+                .values()
+                .map(|v| 128 + v.len() * 8)
+                .sum::<usize>()
             + self.row_types.len() * 160
             + self.tables.len() * 160
             + self
@@ -224,7 +277,10 @@ pub fn name(ty: Type, types: &enums::Registry) -> String {
 pub(super) enum Internal {
     Input,
     Output,
+    Send,
+    Receive,
     HashInt4,
+    Lower,
 }
 
 pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, Layout, Internal)> {
@@ -237,7 +293,12 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
     if !sig.strict
         || sig.setof
         || !sig.outputs.is_empty()
-        || sig.volatility != b'i'
+        || sig.volatility
+            != if matches!(body, "varcharsend" | "varcharrecv") {
+                b's'
+            } else {
+                b'i'
+            }
         || sig.plpgsql
         || sig.return_body
         || sig.leakproof
@@ -262,11 +323,27 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         };
     }
     match (body, sig.types().as_slice(), sig.result) {
+        ("lower", [Type::Text], Type::Base(id)) => Ok((id, Layout::Varchar, Internal::Lower)),
+        ("lower", [Type::Base(id)], Type::Base(result)) if id == &result => {
+            Ok((*id, Layout::Varchar, Internal::Lower))
+        }
+        ("varcharsend", [Type::Base(id)], Type::Bytea) => {
+            Ok((*id, Layout::Varchar, Internal::Send))
+        }
+        ("varcharrecv", [Type::Internal, Type::Oid, Type::Int4], Type::Base(id)) => {
+            Ok((id, Layout::Varchar, Internal::Receive))
+        }
         ("boolin", [Type::Cstring], Type::Base(oid)) => {
             Ok((oid, Layout::VariableBool, Internal::Input))
         }
         ("boolout", [Type::Base(oid)], Type::Cstring) => {
             Ok((*oid, Layout::VariableBool, Internal::Output))
+        }
+        ("varcharin", [Type::Cstring, Type::Oid, Type::Int4], Type::Base(id)) => {
+            Ok((id, Layout::Varchar, Internal::Input))
+        }
+        ("varcharout", [Type::Base(id)], Type::Cstring) => {
+            Ok((*id, Layout::Varchar, Internal::Output))
         }
         ("textin", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Text, Internal::Input)),
         ("textout", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Text, Internal::Output)),
@@ -277,6 +354,63 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         ("int4out", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Int4, Internal::Output)),
         _ => Err(invalid()),
     }
+}
+
+// The regression module raises errors directly. Array framing remains soft.
+pub(super) fn validate_widget_input(
+    text: &str,
+    name: &str,
+    context: EvaluationContext,
+) -> Option<Result<bool>> {
+    let types = context.enums?;
+    if !types
+        .base
+        .types
+        .values()
+        .flatten()
+        .any(|d| d.layout == Layout::Widget)
+    {
+        return None;
+    }
+    if !types.row_columns.is_empty()
+        && let Ok(relation) = super::parser::parse_relation_name(name)
+        && matches!(relation.schema.as_deref(), None | Some("pg_temp"))
+        && let Some(fields) = types.row_columns.get(&relation.name)
+        && !fields.is_empty()
+        && fields.iter().all(|(_, ty)| {
+            matches!(ty, Type::Base(_)) && matches!(types.base.layout(*ty), Ok(Layout::Widget))
+        })
+    {
+        return Some(widget::validate_row(text, fields.len()));
+    }
+    let element = name.trim_end().strip_suffix("[]");
+    let ty = super::parser::parse_type_name_with_path(
+        element.unwrap_or(name),
+        types,
+        context.search_path,
+    )
+    .ok()?;
+    if !matches!(ty, Type::Base(_)) || !matches!(types.base.layout(ty), Ok(Layout::Widget)) {
+        return None;
+    }
+    if element.is_none() {
+        return Some(widget::parse(text).map(|_| true));
+    }
+    let array = match super::array::input(text, super::array::Element::Text, false, context) {
+        Ok(array) => array,
+        Err(error) if error.code == "22P02" => return Some(Ok(false)),
+        Err(error) => return Some(Err(error)),
+    };
+    Some(
+        array
+            .values
+            .iter()
+            .try_for_each(|v| match v {
+                Value::Text(s) => widget::parse(s).map(|_| ()),
+                _ => Ok(()),
+            })
+            .map(|_| true),
+    )
 }
 
 fn input(layout: Layout, text: String) -> Result<Value> {
@@ -302,7 +436,7 @@ fn input(layout: Layout, text: String) -> Result<Value> {
         }
         Layout::Widget => Value::Text(widget::parse(&text)?),
         Layout::VariableBool => Value::Bool(boolean(&text)?),
-        Layout::Text => Value::Text(text),
+        Layout::Text | Layout::Varchar => Value::Text(text),
         Layout::Int8 => Value::Integer(super::integer::input(&text, Type::Int8)?),
         Layout::Int4 => Value::Integer(super::integer::input(&text, Type::Int4)?),
     })
@@ -323,9 +457,52 @@ pub fn invoke(
         return Err(SqlError::new("42804", "wrong I/O layout"));
     }
     match (operation, values) {
+        // A custom, noncollatable argument supplies no input collation.
+        (Internal::Lower, [Value::Text(_)]) if matches!(sig.args[0].1, Type::Base(_)) => {
+            Err(SqlError::new(
+                "42P22",
+                "could not determine which collation to use for lower() function",
+            )
+            .hint("Use the COLLATE clause to set the collation explicitly."))
+        }
+        (Internal::Lower, [Value::Text(s)]) => Ok(Value::Text(
+            super::collation::Locale::C.apply(super::collation::Transform::Lower, s),
+        )),
+        (Internal::Send, [Value::Text(s)]) => Ok(Value::Bytes(s.as_bytes().to_vec())),
+        (
+            Internal::Receive,
+            [
+                Value::Bytes(bytes),
+                Value::Integer(_),
+                Value::Integer(modifier),
+            ],
+        ) => {
+            let s = std::str::from_utf8(bytes)
+                .map_err(|_| SqlError::new("22021", "invalid UTF-8 input"))?;
+            if s.contains('\0') {
+                return Err(SqlError::new("22021", "invalid zero byte in text"));
+            }
+            Ok(Value::Text(super::varchar::input(
+                s.to_owned(),
+                (*modifier >= 4).then_some((*modifier - 4) as u32),
+                false,
+            )?))
+        }
         (Internal::HashInt4, [Value::Integer(n)]) if i32::try_from(*n).is_ok() => Ok(
             Value::Integer(i64::from(super::hash_functions::int(*n, 0) as i32)),
         ),
+        (
+            Internal::Input,
+            [
+                Value::Text(text),
+                Value::Integer(_),
+                Value::Integer(modifier),
+            ],
+        ) if layout == Layout::Varchar => Ok(Value::Text(super::varchar::input(
+            text.clone(),
+            (*modifier >= 4).then_some((*modifier - 4) as u32),
+            false,
+        )?)),
         (Internal::Input, [Value::Text(text)]) => input(layout, text.clone()),
         (Internal::Output, [v]) => Ok(Value::Text(
             v.wire_with_context(context)

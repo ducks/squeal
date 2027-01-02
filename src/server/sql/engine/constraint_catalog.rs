@@ -5,10 +5,12 @@ use crate::sql::{
     regclass::{IndexDefinitions, IndexKey, quote},
 };
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Identity {
     pub(super) oid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) comment: Option<String>,
     pub(super) local: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) deferrable: bool,
@@ -83,6 +85,7 @@ impl Catalog {
             if let std::collections::btree_map::Entry::Vacant(entry) = ids.entry(n) {
                 entry.insert(Identity {
                     oid: self.reserve_relation_oid()?,
+                    comment: None,
                     local: true,
                     deferrable: false,
                     unvalidated: false,
@@ -97,6 +100,7 @@ impl Catalog {
             .constraint_oids = ids;
         self.column_catalogs = Default::default();
         self.class_catalog.take();
+        self.description_catalog.take();
         Ok(())
     }
 
@@ -121,7 +125,7 @@ impl Catalog {
         seen: &mut BTreeSet<u32>,
         next: u64,
     ) -> Result<()> {
-        for t in self.tables.values() {
+        for (_, t) in self.descriptors() {
             // Legacy catalogs acquire their first map after NOT NULL name migration.
             if t.constraint_oids.is_empty() {
                 continue;
@@ -245,7 +249,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
             ],
         )?;
     }
-    for (name, t) in &catalog.tables {
+    for (name, t) in catalog.descriptors() {
         let Some(&relid) = catalog.relation_oids.get(name) else {
             return Err(limit("missing constraint relation identity"));
         };
@@ -258,6 +262,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 unenforced,
                 unvalidated,
                 deferrable,
+                ..
             } = t
                 .constraint_oids
                 .get(label)
@@ -283,7 +288,16 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     (b'n', local_keys(&[i]))
                 }
                 Constraint::Check(sql) => {
-                    inherited = i64::from(!local);
+                    for parent in &t.parents {
+                        if catalog.tables.get(parent).is_some_and(|p| {
+                            p.checks.contains_key(label)
+                                && p.constraint_oids
+                                    .get(label)
+                                    .is_some_and(|id| !id.no_inherit)
+                        }) {
+                            inherited += 1;
+                        }
+                    }
                     let columns = checks::referenced_columns(sql)?
                         .into_iter()
                         .map(|name| {
@@ -444,6 +458,29 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
     ))
 }
 
+// Comparison operators on varchar resolve to the text overload. Stored
+// expressions keep the original SQL, so recover its implicit relabel here.
+fn comparison_casts(expr: &mut Expr, table: &Table) {
+    use crate::sql::parser::ExprKind;
+    if let ExprKind::Binary(op, left, right) = &mut expr.kind {
+        if matches!(op.as_str(), "and" | "or") {
+            comparison_casts(left, table);
+            comparison_casts(right, table);
+        } else if matches!(op.as_str(), "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=") {
+            for operand in [left, right] {
+                if let ExprKind::Column(_, name) = &operand.kind
+                    && table
+                        .columns
+                        .iter()
+                        .any(|c| c.name == *name && matches!(c.ty, Type::Varchar(_)))
+                {
+                    operand.kind = ExprKind::Cast(operand.clone(), Type::Text, None, None);
+                }
+            }
+        }
+    }
+}
+
 fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey> {
     let column = |i: usize| quote(&t.columns[i].name);
     Ok(match kind {
@@ -525,7 +562,8 @@ fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey
             .into()
         }
         Constraint::Check(sql) => {
-            let expr = stored_expression(sql)?;
+            let mut expr = stored_expression(sql)?;
+            comparison_casts(&mut expr, t);
             let render = |pretty| {
                 index_definition::render(&expr, pretty)
                     .map(|s| format!("CHECK ({s})"))
@@ -540,7 +578,7 @@ fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey
 }
 
 pub(super) fn definitions(catalog: &Catalog, out: &mut IndexDefinitions) {
-    for t in catalog.tables.values() {
+    for (_, t) in catalog.descriptors() {
         for (label, kind) in t.constraints() {
             if let Some(&Identity {
                 oid,

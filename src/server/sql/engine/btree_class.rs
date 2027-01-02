@@ -140,3 +140,22 @@ pub(super) fn class_oid(input: i32, alternate: Option<TextOrder>) -> Option<i64>
     };
     Some(oid)
 }
+
+/// LIST and RANGE both require a btree ordering, even without any indexes.
+pub(super) fn partition(catalog: &Catalog, spec: Option<&IndexClass>, ty: Type) -> Result<()> {
+    if let Some(spec) = spec {
+        if resolve(catalog, spec, ty.domain_base())?.is_some() {
+            return Err(SqlError::new(
+                "0A000",
+                "alternate partition key ordering is unsupported",
+            ));
+        }
+    } else if matches!(
+        ty.domain_base(),
+        Type::Scalar(crate::sql::discovery::Kind::Point)
+    ) {
+        return Err(SqlError::new("42704", format!(r#"data type {} has no default operator class for access method "btree""#,ty.display_name()))
+            .hint("You must specify a btree operator class or define a default btree operator class for the data type."));
+    }
+    Ok(())
+}

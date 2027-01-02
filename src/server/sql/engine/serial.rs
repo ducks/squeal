@@ -2,7 +2,7 @@ use super::*;
 use crate::sql::parser::ExprKind;
 
 pub(in super::super) fn needs_expansion(statement: &Statement) -> bool {
-    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || !options.references.is_empty() || options.primary.is_some() || options.like.iter().any(|c|c.indexes || c.comments || c.identity))
+    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || !options.references.is_empty() || options.primary.is_some() || options.like.iter().any(|c|c.indexes || c.comments || c.identity || c.statistics))
 }
 
 fn sequence_name(catalog: &Catalog, table: &str, column: &str) -> Result<RelationName> {
@@ -82,8 +82,23 @@ pub(in super::super) fn expand(
             definition.deferred = true;
         }
     }
-    for step in extras {
+    for (i, step) in extras.steps.into_iter().enumerate() {
+        let next = staged.next_relation_oid.unwrap_or_default();
         execute(step, &mut staged)?;
+        if let Some(comment) = extras.index_comments.get(&i) {
+            let index = staged.tables[&name.name]
+                .index_names()
+                .find(|key| u64::from(staged.relation_oids[*key]) >= next)
+                .ok_or_else(|| limit("missing new LIKE index identity"))?
+                .to_string();
+            execute(
+                Statement::CommentIndex(
+                    RelationName::new(name.schema.clone(), index),
+                    Some(comment.clone()),
+                ),
+                &mut staged,
+            )?;
+        }
     }
     for reference in references {
         let step = foreign_key::inline(&name, reference);

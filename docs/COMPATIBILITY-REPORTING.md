@@ -2,6 +2,25 @@
 
 ## In-memory SQL compatibility
 
+At 1d7fb4f1, Squeal passed **153 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1455](../evidence/milestones/1455-upstream-types.json) records
+154 raw matches. All 153 credited outputs matched the pinned files
+byte for byte with complete prerequisites. The runner excluded `collate.icu.utf8`.
+The only direct failure was `create_table`. Of the 81 blocked files,
+`event_trigger` timed out while connecting and its client exited with code 2.
+
+The run gained `create_table_like`, `create_type` and `largeobject` over
+milestone 1075. All 150 previous passes held.
+The [type](CREATE-TYPE-AUDIT.md) and [table copying](LIKE-AUDIT.md)
+scripts run independently. The [large object](LARGEOBJECT-DEPENDENCY.md)
+script requires test_setup. Both engines passed all 97 standalone files.
+The separate btree_gin comparison held at 28 of 30.
+
+Lint, 519 server tests with six ignored, 19 runner tests, 26 Python unit
+tests, 19 focused suites and 2,108 SQL comparisons passed.
+
+## Index methods and dictionaries (1075)
+
 At d67f13c5, Squeal passed **150 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 1075](../evidence/milestones/1075-upstream-index-methods.json) records
 151 raw matches. All 150 credited outputs were byte-identical to the

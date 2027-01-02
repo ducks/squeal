@@ -428,6 +428,11 @@ test-numeric-ranges:
 	python3 tests/temporary_set_queries.py
 	python3 tests/update_source_filter.py
 	python3 tests/temporary_like.py
+	python3 tests/create_table_options.py
+	python3 tests/range_substring.py
+	python3 tests/partition_btree_classes.py
+	python3 tests/partition_expression_checks.py
+	python3 tests/partition_sql_functions.py
 	python3 tests/partitioned_window_sum.py
 	python3 tests/cube_groups.py
 	python3 tests/window_set_output.py
@@ -522,6 +527,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/cursor_composite.py
 	python3 tests/starts_with.py
 	python3 tests/point_window.py
 	python3 tests/point_include.py
@@ -635,6 +641,14 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/mapped_vectors.py
 	python3 tests/mapped_queries.py
 	python3 tests/phrase_conversion.py
+	python3 tests/large_object_pages.py
+	python3 tests/large_object_fragments.py
+	python3 tests/large_object_descriptors.py
+	python3 tests/large_object_metadata.py
+	python3 tests/large_object_fastpath.py
+	python3 tests/transaction_read_only.py
+	python3 tests/large_object_files.py
+	python3 tests/anonymous_file_errors.py
 	python3 tests/scalar_range_expression.py
 	python3 tests/redundant_update.py
 	python3 tests/attach_range.py
@@ -689,9 +703,22 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/implicit_shell.py
 	python3 tests/type_options.py
 	python3 tests/base_composite.py
+	python3 tests/binary_composite.py
 	python3 tests/composite_comments.py
+	python3 tests/empty_composite.py
 	python3 tests/base_typmods.py
 	python3 tests/temp_base_types.py
+	python3 tests/base_input_checks.py
+	python3 tests/base_row_input.py
+	python3 tests/point_widget.py
+	python3 tests/routine_base_modifiers.py
+	python3 tests/varchar_base.py
+	python3 tests/varchar_lower.py
+	python3 tests/type_support.py
+	python3 tests/base_domains.py
+	python3 tests/base_storage.py
+	python3 tests/base_dependents.py
+	python3 tests/varchar_binary.py
 	python3 tests/result_column_type.py
 	python3 tests/fixed_io.py
 	python3 tests/boolean_io.py
@@ -836,6 +863,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/reindex_btree_storage.py
 	python3 tests/format_array_aggregates.py
 	python3 tests/column_compression_query.py
+	python3 tests/drop_if_many.py
 	python3 tests/main_storage.py
 	python3 tests/like_storage.py
 	python3 tests/inherited_storage.py
@@ -843,10 +871,27 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/like_compression.py
 	python3 tests/like_descriptors.py
 	python3 tests/no_inherit_definitions.py
+	python3 tests/constraint_comments.py
+	python3 tests/like_index_comments.py
+	python3 tests/default_statistics.py
+	python3 tests/like_constraint_comments.py
+	python3 tests/like_statistics.py
+	python3 tests/scoped_statistics.py
+	python3 tests/foreign_like.py
+	python3 tests/cascade_wrapper.py
+	python3 tests/catalog_shadow.py
+	python3 tests/check_varchar.py
+	python3 tests/foreign_options.py
+	python3 tests/text_statistics.py
+	python3 tests/expression_statistics.py
+	python3 tests/cross_unnest.py
+	python3 tests/ordered_names.py
+	python3 tests/statistics_comments.py
 	python3 tests/check_length.py
 	python3 tests/like_btree.py
 	python3 tests/inherit_compression.py
 	python3 tests/check_enforcement.py
+	python3 tests/merge_inherited_checks.py
 	python3 tests/check_not_valid.py
 	python3 tests/inherited_definitions.py
 	python3 tests/column_compression.py
@@ -921,6 +966,9 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/user_ranges.py
 	python3 tests/range_subtypes.py
 	python3 tests/composite_ranges.py
+	python3 tests/composite_append.py
+	python3 tests/composite_change.py
+	python3 tests/composite_mismatch.py
 	python3 tests/range_opclass.py
 	python3 tests/async_notify.py
 	python3 tests/create_table_as.py
@@ -975,6 +1023,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/aggregate_ddl.py
 	python3 tests/scoped_ctas.py
 	python3 tests/ctas_functions.py
+	python3 tests/dynamic_temp.py
 	python3 tests/hash_functions.py
 	python3 tests/relation_locks.py
 	python3 tests/view_subqueries.py
@@ -1007,6 +1056,9 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/gist_include.py
 	python3 tests/drop_indexes.py
 	python3 tests/drop_temp_commit.py
+	python3 tests/bit_length.py
+	python3 tests/temp_foreign_keys.py
+	python3 tests/temp_partitions.py
 	python3 tests/gist_series.py
 	python3 tests/gist_distance_order.py
 	python3 tests/gist_regions.py

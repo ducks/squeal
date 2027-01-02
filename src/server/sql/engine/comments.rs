@@ -4,16 +4,38 @@ const MAX_COMMENT_BYTES: usize = 64 * 1024;
 const MAX_COMMENTS: usize = 4096;
 
 impl Catalog {
+    pub(super) fn constraint_comments(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.descriptors()
+            .map(|(_, table)| table)
+            .flat_map(|t| t.constraint_oids.values())
+            .filter_map(|id| id.comment.as_deref().map(|text| (id.oid, text)))
+    }
+
+    pub(super) fn object_comments(&self) -> impl Iterator<Item = (u32, u32, &str)> {
+        self.constraint_comments()
+            .map(|(oid, text)| (2606, oid, text))
+            .chain(
+                self.statistics
+                    .iter()
+                    .filter_map(|(&oid, s)| Some((3381, oid, s.comment.as_deref()?))),
+            )
+    }
     pub(super) fn comment_bytes(&self) -> usize {
         // Charge the builtin rows once when the static catalog cannot be shared.
         // The extension registry reserves them if it already needs a copy.
-        let builtin =
-            if !self.relation_comments.is_empty() && !self.enum_types().has_extension_catalog() {
-                builtin_description_cache_bytes()
-            } else {
-                0
-            };
+        let builtin = if (!self.relation_comments.is_empty()
+            || self.object_comments().next().is_some())
+            && !self.enum_types().has_extension_catalog()
+        {
+            builtin_description_cache_bytes()
+        } else {
+            0
+        };
         builtin
+            + self
+                .object_comments()
+                .map(|(_, _, text)| (512 + text.len()) * 4)
+                .sum::<usize>()
             + self
                 .relation_comments
                 .values()
@@ -28,6 +50,16 @@ impl Catalog {
 
     pub(super) fn validate_comments(&self) -> Result<()> {
         let mut count = 0;
+        for (_, _, text) in self.object_comments() {
+            count += 1;
+            if count > MAX_COMMENTS
+                || text.is_empty()
+                || text.len() > MAX_COMMENT_BYTES
+                || text.contains('\0')
+            {
+                return Err(limit("invalid stored object comment"));
+            }
+        }
         for (oid, comments) in &self.relation_comments {
             let types = self.enum_types();
             let name = self
@@ -47,7 +79,7 @@ impl Catalog {
                     }
                     fields.len()
                 } else if let Some(name) = name {
-                    if let Some(table) = self.tables.get(name) {
+                    if let Some(table) = self.descriptor(name) {
                         table.attribute_count()
                     } else if let Some(view) = self.views.get(name) {
                         view_query::StoredQuery::decode(view.as_bytes())?
@@ -195,6 +227,18 @@ impl Catalog {
 
     pub(super) fn descriptions(&self) -> Table {
         let mut result = system_catalogs::descriptions(self.enum_types());
+        result.rows.extend(
+            self.object_comments()
+                .map(|(class, oid, text)| {
+                    vec![
+                        Value::Integer(oid.into()),
+                        Value::Integer(class.into()),
+                        Value::Integer(0),
+                        Value::Text(text.into()),
+                    ]
+                })
+                .collect(),
+        );
         result.rows.extend(
             self.relation_comments
                 .iter()

@@ -397,6 +397,16 @@ pub(super) fn integer_literal(expr: &Bound) -> Option<(usize, i64)> {
         return None;
     }
     for (x, y) in [(a, b), (b, a)] {
+        // Resolved regclass constants already carry their OID. The implicit
+        // relabel to OID cannot repeat name lookup or raise narrowing errors.
+        if x.ty == Type::Oid
+            && let Kind::Column(i) = x.kind
+            && let Kind::Cast(value, ..) = &y.kind
+            && value.ty == Type::Regclass
+            && let Kind::Literal(Value::Relation(oid)) = value.kind
+        {
+            return Some((i, i64::from(oid)));
+        }
         if let (Some(i), Kind::Literal(Value::Integer(n))) = (integer_column(x), &y.kind) {
             if x.ty != Type::Oid || matches!(x.kind, Kind::Column(_)) {
                 return Some((i, *n));
@@ -429,7 +439,7 @@ pub(super) fn comma_key(filter: &Bound) -> Option<(&Bound, bool)> {
                 .or_else(|| comma_key(b));
         }
     }
-    (!integer_comparison(filter)).then_some((filter, false))
+    (!integer_comparison(filter) && integer_literal(filter).is_none()).then_some((filter, false))
 }
 
 // Attach simple integer predicates as soon as their operands are available.

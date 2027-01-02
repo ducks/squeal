@@ -1,0 +1,15 @@
+what = "Support ON COMMIT actions for temporary CREATE TABLE AS."
+why = "Rows from the source query must follow the lifetime of the target."
+how = "Reuse table action parsing and register the new temporary relation identity."
+backup = "Keep existing relations unchanged on IF NOT EXISTS."
+[context]
+id = "1450-temp-ctas"
+status = "complete"
+branch = "feat/temp-ctas-1450"
+depends_on = ["882-temp-commit-drop"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare commit, rollback, name reuse and invalid targets."]
+validation = ["python3 tests/drop_temp_commit.py","make lint"]
+evidence = ["docs/TEMP-CTAS.md"]

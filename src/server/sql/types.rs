@@ -17,6 +17,7 @@ pub struct EvaluationContext<'a> {
     pub(crate) restricted: bool,
     pub(crate) path_text: Option<&'a str>,
     pub(crate) portals: Option<&'a super::transaction::cursors::Frame<'a>>,
+    pub(crate) objects: Option<&'a super::large_object::Frame>,
     pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
     pub(crate) backend_pid: i32,
     pub(crate) temp_namespace: u32,
@@ -54,6 +55,7 @@ pub struct EvaluationContext<'a> {
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            objects: None,
             resolver: None,
             backend_pid: 0,
             temp_namespace: 0,
@@ -128,6 +130,7 @@ impl<'a> EvaluationContext<'a> {
         'a: 'b,
     {
         EvaluationContext {
+            objects: self.objects,
             resolver: self.resolver,
             backend_pid: self.backend_pid,
             temp_namespace: self.temp_namespace,
@@ -936,11 +939,7 @@ impl Value {
             Self::Registered(k, v) => Some(k.output(*v, context)),
             Self::Namespace(v) => Some(super::regtype::namespace_output(*v, context)),
             Self::TypeOid(v) => Some(super::regtype::output(*v, context)),
-            Self::Relation(v) => Some(super::regclass::output_with_path(
-                *v,
-                context.relations,
-                context.search_path,
-            )),
+            Self::Relation(v) => Some(super::regclass::output_with_context(*v, context)),
             Self::Timestamp(v) => Some(super::timestamp::output(*v, context.date_style)),
             Self::Timestamptz(v) => Some(super::timestamptz::output(
                 *v,
@@ -1486,9 +1485,7 @@ pub fn cast_context(
                 Value::Registered(k, v) => k.output(v, context),
                 Value::Namespace(value) => super::regtype::namespace_output(value, context),
                 Value::TypeOid(value) => super::regtype::output(value, context),
-                Value::Relation(value) => {
-                    super::regclass::output_with_path(value, context.relations, context.search_path)
-                }
+                Value::Relation(value) => super::regclass::output_with_context(value, context),
                 Value::Timestamp(value) => super::timestamp::output(value, context.date_style),
                 Value::Timetz(value) => value.output(),
                 Value::Timestamptz(value) => {

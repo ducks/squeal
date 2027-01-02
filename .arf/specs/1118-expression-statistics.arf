@@ -1,0 +1,15 @@
+what = "Analyze concatenated column expressions and rebind LIKE copies."
+why = "Keep key order and dropped column offsets distinct."
+how = "Compare copied definitions and catalog kinds against PostgreSQL."
+backup = "Reject unsupported expressions explicitly."
+[context]
+id = "1118-expression-statistics"
+status = "complete"
+branch = "feat/expression-statistics-1118"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/statistics/extended_stats.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Analyze concatenated column expressions and rebind LIKE copies.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/expression_statistics.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/EXPRESSION-STATISTICS.md"]

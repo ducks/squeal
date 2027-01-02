@@ -2454,7 +2454,7 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Drop(names, _)
+    if let Statement::Drop(names, ..)
     | Statement::Truncate(names, _)
     | Statement::DropIndex(names, _) = &statement
     {
@@ -2514,6 +2514,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentIndex(..)
+        | Statement::CommentStatistics(..)
+        | Statement::CommentConstraint(..)
         | Statement::CommentView(..)
         | Statement::Administration(..)
         | Statement::LoginEvent(..)

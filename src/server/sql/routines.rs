@@ -403,6 +403,7 @@ impl Registry {
                 }
                 if sql.args.iter().any(|a| a.1 == Type::Internal)
                     && !super::operator::support(definition)
+                    && !(sql.internal && definition.body == "varcharrecv")
                 {
                     return Err(SqlError::new("0A000", "unsupported internal argument"));
                 }
@@ -481,6 +482,14 @@ impl Registry {
                 } else if sql.internal {
                     if !super::operator::support(definition) {
                         let (id, layout, operation) = super::base::internal(&definition.body, sql)?;
+                        if operation == super::base::Internal::Lower
+                            && enums.base.layout(Type::Base(id))? != layout
+                        {
+                            return Err(SqlError::new(
+                                "42804",
+                                "lower requires a varchar-compatible type",
+                            ));
+                        }
                         if operation == super::base::Internal::HashInt4
                             && !matches!(enums.base.types.get(&id), Some(None))
                             && enums.base.layout(Type::Base(id))? != layout
@@ -493,6 +502,14 @@ impl Registry {
                     }
                 } else if let Some(path) = &sql.module {
                     super::regress_module::validate(path, &definition.body, sql)?;
+                    if definition.body == "pt_in_widget"
+                        && enums.base.layout(sql.args[1].1)? != super::base::Layout::Widget
+                    {
+                        return Err(SqlError::new(
+                            "42804",
+                            "point containment requires a widget layout",
+                        ));
+                    }
                 } else if sql.polymorphic() {
                     sql.shape(&definition.body, Some(enums))?;
                 } else {
@@ -697,7 +714,7 @@ fn supported(ty: Type) -> bool {
 pub(super) fn scalar(expr: &Bound) -> bool {
     (supported(expr.ty) || expr.ty == Type::Unknown)
         && match &expr.kind {
-            Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
+            Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) | Kind::Random => true,
             Kind::Row(args) if matches!(expr.ty, Type::Composite(_)) => args.iter().all(scalar),
             Kind::Size(_, args) | Kind::Txid(_, args) => args.iter().all(scalar),
             Kind::Field(a, _)

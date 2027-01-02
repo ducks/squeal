@@ -161,12 +161,17 @@ pub(super) fn columns(
 }
 
 // These objects need the new relation identity and final column ordinals.
+pub(super) struct Extras {
+    pub(super) steps: Vec<Statement>,
+    pub(super) index_comments: BTreeMap<usize, String>,
+}
 pub(super) fn extras(
     catalog: &Catalog,
     target: &RelationName,
     options: &mut crate::sql::parser::CreateOptions,
     path: SearchPath,
-) -> Result<Vec<Statement>> {
+) -> Result<Extras> {
+    let mut index_comments = BTreeMap::new();
     let mut steps = Vec::new();
     let mut sources = BTreeSet::new();
     for clause in &mut options.like {
@@ -175,8 +180,20 @@ pub(super) fn extras(
             // Repeated columns are diagnosed when definitions are merged.
             clause.indexes = false;
             clause.comments = false;
+            clause.statistics = false;
             clause.identity = false;
             continue;
+        }
+        if std::mem::take(&mut clause.statistics)
+            && let Some(table) = descriptor.table
+        {
+            catalog.copy_statistics(
+                &clause.source.name,
+                table,
+                target,
+                clause.comments,
+                &mut steps,
+            )?;
         }
         if std::mem::take(&mut clause.identity)
             && let Some(table) = descriptor.table
@@ -207,7 +224,19 @@ pub(super) fn extras(
                     "LIKE INCLUDING INDEXES supports B-tree indexes only",
                 ));
             }
+            let mut copy_comment = |step: usize, name: &str| {
+                if clause.comments
+                    && let Some(text) = catalog
+                        .relation_oids
+                        .get(name)
+                        .and_then(|oid| catalog.relation_comments.get(oid))
+                        .and_then(|comments| comments.get(&0))
+                {
+                    index_comments.insert(step, text.clone());
+                }
+            };
             for idx in &table.unique_indexes {
+                copy_comment(steps.len(), &idx.name);
                 if idx.invalid || idx.nulls_not_distinct && idx.constraint.is_some() {
                     return Err(SqlError::new("0A000", "unsupported LIKE index options"));
                 }
@@ -237,9 +266,11 @@ pub(super) fn extras(
                 }
             }
             for idx in &table.ordered_indexes {
+                copy_comment(steps.len(), &idx.name);
                 steps.push(copy_index(catalog, &idx.name, target, path)?);
             }
             if let Some(pk) = &table.primary_key {
+                copy_comment(steps.len(), &pk.name);
                 if pk.deferred {
                     return Err(SqlError::new(
                         "0A000",
@@ -260,6 +291,23 @@ pub(super) fn extras(
             }
         }
         if std::mem::take(&mut clause.comments) {
+            if let Some(table) = descriptor.table {
+                for (name, id) in &table.constraint_oids {
+                    let required = table
+                        .not_null_names
+                        .as_ref()
+                        .is_some_and(|m| m.values().any(|n| n == name));
+                    if (required || clause.constraints && table.checks.contains_key(name))
+                        && let Some(text) = &id.comment
+                    {
+                        steps.push(Statement::CommentConstraint(
+                            target.clone(),
+                            name.clone(),
+                            Some(text.clone()),
+                        ));
+                    }
+                }
+            }
             let Some(&oid) = catalog.relation_oids.get(&clause.source.name) else {
                 continue;
             };
@@ -286,7 +334,10 @@ pub(super) fn extras(
             }
         }
     }
-    Ok(steps)
+    Ok(Extras {
+        steps,
+        index_comments,
+    })
 }
 
 fn column_strategy(table: &Table, index: usize) -> StorageStrategy {

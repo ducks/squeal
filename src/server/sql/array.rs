@@ -852,6 +852,48 @@ pub fn output(array: &Array, context: EvaluationContext) -> String {
     result
 }
 
+pub(super) fn options(
+    input: Value,
+    mut project: impl FnMut(&[Value]) -> Result<Value>,
+) -> Result<Value> {
+    let mut values = match input {
+        Value::Array(a) => a.values,
+        Value::Null => vec![],
+        _ => return Err(SqlError::new("XX000", "invalid options array")),
+    };
+    let mut bytes = 0usize;
+    for value in &mut values {
+        let Value::Text(option) = value else {
+            return Err(SqlError::new("0A000", "null options are unsupported"));
+        };
+        let (name, argument) = option
+            .split_once('=')
+            .map_or((option.as_str(), Value::Null), |(key, value)| {
+                (key, Value::Text(value.into()))
+            });
+        *value = project(&[Value::Text(name.into()), argument])?;
+        if let Value::Text(s) = value {
+            bytes = bytes.saturating_add(s.len());
+            if bytes > MAX_INPUT {
+                return Err(capacity("array memory limit exceeded"));
+            }
+        }
+    }
+    let dimensions = if values.is_empty() {
+        vec![]
+    } else {
+        vec![Dimension {
+            lower: 1,
+            length: values.len(),
+        }]
+    };
+    Ok(Value::Array(Box::new(Array {
+        dimensions,
+        values,
+        element: Element::Text,
+    })))
+}
+
 pub(super) fn prefix(prefix: Value, array: Value) -> Result<Value> {
     let Value::Text(prefix) = prefix else {
         return Err(SqlError::new("XX000", "invalid text prefix"));

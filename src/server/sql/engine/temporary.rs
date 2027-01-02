@@ -34,7 +34,7 @@ impl Catalog {
                 && local.resolve(None, &definition.name).is_none()
             {
                 if let Some(base) = base {
-                    for routine in [base.input, base.output] {
+                    for (routine, _) in base.codecs() {
                         let function = public
                             .routines
                             .definitions
@@ -54,8 +54,9 @@ impl Catalog {
             for oid in added {
                 local.definitions.remove(&oid);
                 if let Some(Some(base)) = local.base.types.remove(&oid) {
-                    self.routines.definitions.remove(&base.input);
-                    self.routines.definitions.remove(&base.output);
+                    for (routine, _) in base.codecs() {
+                        self.routines.definitions.remove(&routine);
+                    }
                 }
             }
             self.range_catalog.take();
@@ -268,6 +269,20 @@ impl Catalog {
         self.end_commands();
         let mut drop = Vec::new();
         if let Some(state) = &self.temporary {
+            // DELETE ROWS truncates the set together, even if a referencing
+            // table is empty. Check before clearing any rows.
+            for (child, table) in &self.tables {
+                if state.actions.get(&self.relation_oids[child]) == Some(&OnCommit::DeleteRows) {
+                    continue;
+                }
+                for key in &table.foreign_keys {
+                    if state.actions.get(&key.parent) == Some(&OnCommit::DeleteRows) {
+                        let (parent, _) = key.parent(self)?;
+                        return Err(SqlError::new("0A000", "unsupported ON COMMIT and foreign key combination")
+                            .detail(format!(r#"Table "{child}" references "{parent}", but they do not have the same ON COMMIT setting."#)));
+                    }
+                }
+            }
             for (name, t) in &mut self.tables {
                 let action = state.actions.get(&self.relation_oids[name]);
                 if action == Some(&OnCommit::Drop) {
@@ -280,6 +295,7 @@ impl Catalog {
             }
         }
         if !drop.is_empty() {
+            drop_tables::expand_inheritance(self, &mut drop, &mut Vec::new());
             drop_tables::execute(self, &drop, crate::sql::SearchPath::Public)?;
             let state = self.temporary.as_mut().expect("session catalog");
             state.names.clone_from(&self.relation_oids);
@@ -315,6 +331,11 @@ impl Catalog {
         class.rows = rows.into();
         view.class_catalog = std::sync::OnceLock::from(Box::new(class));
         view.temporary = local.temporary.clone();
+        if let Some(types) = view.enums.as_mut()
+            && !types.base.types.is_empty()
+        {
+            local.result_columns(types);
+        }
         if let Some(id) = local.temp_namespace() {
             let mut namespaces = self.namespaces.table();
             let mut rows = namespaces.rows.to_vec();

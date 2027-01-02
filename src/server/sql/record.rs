@@ -31,10 +31,9 @@ impl<'de> serde::Deserialize<'de> for Record {
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
         let fields: Vec<(Type, Value)> = serde::Deserialize::deserialize(deserializer)?;
-        if fields.is_empty()
-            || fields
-                .iter()
-                .any(|(ty, v)| !composite_field(*ty) || !super::engine::stored_value_valid(v, *ty))
+        if fields
+            .iter()
+            .any(|(ty, v)| !composite_field(*ty) || !super::engine::stored_value_valid(v, *ty))
         {
             return Err(serde::de::Error::custom("invalid stored composite field"));
         }
@@ -66,6 +65,7 @@ pub(super) fn composite_field(ty: Type) -> bool {
             | Type::Float8
             | Type::Varbit(_)
             | Type::Jsonb
+            | Type::Bytea
     )
 }
 

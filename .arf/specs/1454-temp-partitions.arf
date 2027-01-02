@@ -1,0 +1,15 @@
+what = "Apply commit actions to temporary partition trees."
+why = "Leaf tables independently preserve or clear rows at commit."
+how = "Parse trailing actions and remove descendants on parent drop."
+backup = "Reject mixed persistence."
+[context]
+id = "1454-temp-partitions"
+status = "complete"
+branch = "feat/temp-partitions-1454"
+depends_on = ["1452-temp-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Test matching, mixed and cascading actions on partitions and inheritance trees."]
+validation = ["python3 tests/temp_partitions.py","make lint"]
+evidence = ["docs/TEMP-PARTITIONS.md"]

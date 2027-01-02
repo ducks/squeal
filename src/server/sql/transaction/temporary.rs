@@ -101,7 +101,8 @@ impl Session {
             }
             ReindexScope(parser::ReindexScope::Schema(_), _) => true,
             Administration(
-                crate::sql::parser::Administration::Owner(..)
+                crate::sql::parser::Administration::Large(..)
+                | crate::sql::parser::Administration::Owner(..)
                 | crate::sql::parser::Administration::RangeOwner(..)
                 | crate::sql::parser::Administration::RangeUsage(..)
                 | crate::sql::parser::Administration::Operator(_)
@@ -141,9 +142,13 @@ impl Session {
                 (name.schema.as_deref() == Some("pg_temp")
                     || opts.parents.is_empty() && opts.like.is_empty())
                     && opts.parents.iter().all(owned)
+                    && opts
+                        .references
+                        .iter()
+                        .all(|r| !self.is_temporary(&r.parent) || owned(&r.parent))
                     && opts.like.iter().all(|item| owned(&item.source))
             }
-            Drop(names, _) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
+            Drop(names, ..) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
             WriteRule(_, n, _) => !self.is_temporary(n),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
             DropIndex(..) | DropView(..) | LockTable(..) => true,
@@ -219,7 +224,12 @@ impl Session {
                         || (n.catalog_visible()
                             && (matches!(
                                 n.name.as_str(),
-                                "pg_class" | "pg_type" | "pg_enum" | "pg_namespace" | "pg_locks"
+                                "pg_largeobject_metadata"
+                                    | "pg_class"
+                                    | "pg_type"
+                                    | "pg_enum"
+                                    | "pg_namespace"
+                                    | "pg_locks"
                             ) || superuser
                                 && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })
@@ -243,7 +253,7 @@ impl Session {
     }
 
     pub(super) fn mixed_drop(&self, statement: &Statement) -> bool {
-        matches!(statement,Statement::Drop(names,_) if names.len()>1 && names.iter().any(|n|self.is_temporary(n)) && names.iter().any(|n|!self.is_temporary(n)))
+        matches!(statement,Statement::Drop(names,..) if names.len()>1 && names.iter().any(|n|self.is_temporary(n)) && names.iter().any(|n|!self.is_temporary(n)))
     }
 
     pub(super) fn is_temporary(&self, name: &RelationName) -> bool {
@@ -298,6 +308,17 @@ impl Session {
                         clause.source.schema = None;
                     }
                 }
+                for reference in &mut options.references {
+                    let parent = &mut reference.parent;
+                    let local = self.is_temporary(parent)
+                        || (temporary && parent.schema.is_none() && parent.name == name.name);
+                    if temporary != local {
+                        return Err(unsupported());
+                    }
+                    if temporary {
+                        parent.schema = None;
+                    }
+                }
                 for parent in &mut options.parents {
                     if self.is_temporary(parent) != temporary {
                         return Err(unsupported());
@@ -329,7 +350,7 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
-            Drop(names, _) | Truncate(names, _) => {
+            Drop(names, ..) | Truncate(names, _) => {
                 for name in names {
                     sources.table(self, name);
                 }
@@ -649,6 +670,9 @@ impl Session {
                 | Statement::StorageOptions(..)
         );
         let on_commit = match &statement {
+            Statement::CreateAs(name, _, _, options, _) if !options.explain => {
+                options.on_commit.map(|action| (name.name.clone(), action))
+            }
             Statement::Create(name, _, _, options) => {
                 options.on_commit.map(|action| (name.name.clone(), action))
             }

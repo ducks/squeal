@@ -650,6 +650,7 @@ fn ordered_scalar(ty: Type) -> Result<()> {
     if matches!(
         ty,
         Type::Uuid
+            | Type::Name
             | Type::Int2
             | Type::Int4
             | Type::Int8

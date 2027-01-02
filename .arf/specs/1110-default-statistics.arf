@@ -1,0 +1,15 @@
+what = "Collect default kinds of statistics for two integer keys."
+why = "Omitted kinds request ndistinct, dependencies and MCV sampling."
+how = "Count distinct pairs and both functional dependencies alongside the existing MCV sample."
+backup = "Reject unsupported keys or shapes."
+[context]
+id = "1110-default-statistics"
+status = "complete"
+branch = "feat/default-statistics-1110"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/statistics/dependencies.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Collect default kinds of statistics for two integer keys.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/default_statistics.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DEFAULT-STATISTICS.md"]

@@ -54,7 +54,7 @@ impl Definition {
         std::mem::size_of::<Self>() + self.name.len()
     }
 
-    fn parent<'a>(&self, catalog: &'a Catalog) -> Result<(&'a str, &'a Table)> {
+    pub(super) fn parent<'a>(&self, catalog: &'a Catalog) -> Result<(&'a str, &'a Table)> {
         catalog
             .tables
             .iter()

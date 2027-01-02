@@ -197,6 +197,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "xid" => "standalone: builds its own xid8 and snapshot tables",
         "portals_inflight" => "standalone: creates its range partitions and opens its own cursors",
         "gin" => "standalone: creates its own array tables, GIN indexes and PL/pgSQL functions",
+        "create_type" => {
+            "standalone: creates types, functions and tables with the pinned regression module and built-in catalogs"
+        }
         "tuplesort" => "standalone: generates its own UUID and integer tables and indexes",
         "gist" => "standalone: generates all spatial and range data and creates every GiST index",
         "index_including_gist" => "standalone: builds and probes GiST indexes on its own box table",
@@ -273,6 +276,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
         "psql_crosstab" => "standalone: client pivots use only locally created tables",
+        "create_table_like" => {
+            "standalone: creates all LIKE sources, inheritance parents and foreign definitions and reads built-in catalogs"
+        }
         "compression_pglz" => {
             "standalone: binds two private functions from the pinned regression library"
         }
@@ -495,6 +501,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if name == "errors" {
         return (
             "requires test_setup: checks emp, student and stud_emp inheritance and name collisions",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "largeobject" {
+        return (
+            "requires test_setup for fipshash(bytea)",
             vec!["test_setup".into()],
         );
     }
@@ -832,6 +844,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
                 | "test_setup"
                 | "standalone"
                 | "create_function_c"
+                | "create_type"
                 | "compression_pglz"
                 | "indirect_toast"
         ) {
@@ -1279,6 +1292,31 @@ mod tests {
     }
 
     #[test]
+    fn largeobject_requires_setup_but_no_later_fixture() {
+        let prior = vec![
+            "test_setup".to_owned(),
+            "insert".to_owned(),
+            "create_index".to_owned(),
+        ];
+        let required = dependencies("largeobject", &prior).1;
+        assert_eq!(required, ["test_setup"]);
+        let mut report = test_report(&[("largeobject", &[])]);
+        report.tests[0].prerequisite_tests = required;
+        apply_results("ok 1 - largeobject 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+        let mut report = test_report(&[("test_setup", &[]), ("largeobject", &["test_setup"])]);
+        apply_results(
+            "ok 1 - test_setup 1 ms\nok 2 - largeobject 1 ms",
+            &mut report,
+        )
+        .unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.squeal_upstream_passes, 2);
+    }
+
+    #[test]
     fn misc_requires_setup_but_no_later_fixture() {
         let prior = vec![
             "test_setup".to_owned(),
@@ -1327,6 +1365,8 @@ mod tests {
         assert!(standalone_audit("random").is_some());
         assert!(standalone_audit("truncate").is_some());
         assert!(standalone_audit("create_aggregate").is_some());
+        assert!(standalone_audit("create_table_like").is_some());
+        assert!(dependencies("create_table_like", &prior).1.is_empty());
         assert_eq!(dependencies("compression", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("tablesample", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
@@ -1348,6 +1388,7 @@ mod tests {
             "oidjoins",
             "drop_if_exists",
             "gin",
+            "create_type",
             "tuplesort",
             "gist",
         ] {

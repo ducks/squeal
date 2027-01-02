@@ -1,0 +1,15 @@
+what = "Copy B-tree index descriptions through LIKE INCLUDING COMMENTS."
+why = "Index names are assigned on creation and can differ from source names."
+how = "Match each copied index to its new relation identity before applying its description."
+backup = "Skip index comments when indexes or comments were excluded."
+[context]
+id = "1117-like-index-comments"
+status = "complete"
+branch = "feat/like-index-comments-1117"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Copy B-tree index descriptions through LIKE INCLUDING COMMENTS.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/like_index_comments.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/LIKE-INDEX-COMMENTS.md"]

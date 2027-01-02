@@ -18,6 +18,12 @@ pub struct Bound {
     pub label: String,
 }
 #[derive(Clone, Debug, PartialEq)]
+pub enum LengthUnit {
+    Characters,
+    Bytes,
+    Bits,
+}
+#[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     BackendPid,
     TempNamespace,
@@ -34,6 +40,7 @@ pub enum Kind {
     Literal(Value),
     Column(usize),
     Registered(Box<Bound>, bool, usize),
+    LargeObject(super::large_object::Operation, Vec<Bound>),
     Txid(super::txid::Function, Vec<Bound>),
     Perform(Box<Bound>, Box<(String, String, String)>),
     Cast(Box<Bound>, bool),
@@ -51,7 +58,7 @@ pub enum Kind {
     Valid(Box<Bound>, Box<Bound>),
     ExtractEpoch(Box<Bound>),
     TimestampAge(Box<Bound>, Box<Bound>),
-    CharLength(Box<Bound>, bool),
+    CharLength(Box<Bound>, LengthUnit),
     PathFunction(super::functions::Function, Box<Bound>),
     GeometryProperty(super::geometry::Property, Box<Bound>),
     ScalarOutput(super::functions::Function, Box<Bound>),
@@ -248,6 +255,7 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::Size(_, args)
+        | Kind::LargeObject(_, args)
         | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
@@ -345,6 +353,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::RandomUuid(_)
         | Kind::ColumnFunction(super::functions::Function::CurrTid, _)
         | Kind::UuidFunction(super::functions::Function::UuidV7, _)
+        | Kind::LargeObject(..)
         | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
         Kind::GroupedSelect(e, ..)
@@ -550,7 +559,10 @@ pub fn coerce_mode_with_context(
             kind: Kind::Row(fields),
         });
     }
-    if matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)) {
+    if (matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)))
+        && !matches!(expr.ty, Type::Domain(super::domains::Domain::UserBase(..)))
+        && !matches!(target, Type::Domain(super::domains::Domain::UserBase(..)))
+    {
         return super::base::coerce(expr, target, explicit, context);
     }
     if explicit
@@ -2592,6 +2604,31 @@ fn bind_scalar(
                 context,
             );
         }
+        ExprKind::Call(name, args) if name == "\0option_array" => {
+            let ty = Type::Array(super::array::Element::Text);
+            let input = coerce(child(&args[0])?, ty)?;
+            let inner = ["option_name", "option_value"].map(|name| Column {
+                qualifier: Some("pg_options_to_table".to_owned()),
+                name: name.into(),
+                ty: Type::Text,
+            });
+            let project = bind_depth(&args[1], &inner, depth + 1, None, None, context)?;
+            if !matches!(project.ty, Type::Text | Type::Unknown) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "foreign option arrays require a text projection",
+                ));
+            }
+            (
+                Kind::Binary(
+                    name.clone(),
+                    Box::new(input),
+                    Box::new(coerce(project, Type::Text)?),
+                ),
+                ty,
+                "array".into(),
+            )
+        }
         ExprKind::Call(name, args) if name == "pg_catalog.like_escape" => {
             return super::binary_string::bind(
                 super::functions::Function::LikeEscape,
@@ -3044,6 +3081,13 @@ fn bind_scalar(
                     return super::binary_string::bind(Function::Overlay, name, bound, context);
                 }
                 return super::bits::bind(name, bound, expr.position, context);
+            }
+            if let Some(f) = super::large_object::Operation::named(name) {
+                return f.bind(
+                    name,
+                    args.iter().map(child).collect::<Result<Vec<_>>>()?,
+                    context,
+                );
             }
             if let Some(f) = super::txid::Function::named(name) {
                 return f.bind(
@@ -4099,6 +4143,7 @@ fn bind_scalar(
             if let Some(
                 function @ (Function::Length
                 | Function::CharLength
+                | Function::BitLength
                 | Function::OctetLength
                 | Function::Lower
                 | Function::Upper
@@ -4137,14 +4182,19 @@ fn bind_scalar(
                 if name == "length" && input.ty == super::geometry::segment::LSEG {
                     return Ok(super::geometry::segment::unary(name, input));
                 }
-                if function == Function::Length && input.ty.is_bits() {
-                    return super::bits::bind("length", vec![input], expr.position, context);
-                }
-                if input.ty == Type::Bytea
-                    && matches!(function, Function::Length | Function::OctetLength)
+                if matches!(function, Function::Length | Function::BitLength) && input.ty.is_bits()
                 {
+                    return super::bits::bind(name, vec![input], expr.position, context);
+                }
+                let unit = match function {
+                    Function::BitLength => LengthUnit::Bits,
+                    Function::OctetLength => LengthUnit::Bytes,
+                    Function::Length if input.ty == Type::Bytea => LengthUnit::Bytes,
+                    _ => LengthUnit::Characters,
+                };
+                if input.ty == Type::Bytea && unit != LengthUnit::Characters {
                     return Ok(Bound {
-                        kind: Kind::CharLength(Box::new(input), true),
+                        kind: Kind::CharLength(Box::new(input), unit),
                         ty: Type::Int4,
                         label: name.clone(),
                     });
@@ -4176,10 +4226,7 @@ fn bind_scalar(
                     Function::Initcap => (Kind::CaseMap(Transform::Title, input), output),
                     Function::Casefold => (Kind::CaseMap(Transform::Fold, input), output),
                     Function::Upper => (Kind::CaseMap(Transform::Upper, input), output),
-                    _ => (
-                        Kind::CharLength(input, function == Function::OctetLength),
-                        Type::Int4,
-                    ),
+                    _ => (Kind::CharLength(input, unit), Type::Int4),
                 };
                 return Ok(Bound {
                     kind,
@@ -4615,6 +4662,13 @@ fn evaluate_scalar(
             context,
         )
         .map_err(|e| e.at(*pos))?,
+        Kind::LargeObject(function, args) => function.evaluate(
+            &args
+                .iter()
+                .map(|e| evaluate(e, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?,
+            context,
+        )?,
         Kind::Txid(function, args) => function.evaluate(
             expr.ty,
             &args
@@ -4834,6 +4888,9 @@ fn evaluate_scalar(
                             ));
                         }
                     }
+                }
+                "\0option_array" => {
+                    super::array::options(a, |pair| evaluate(b, pair, parameters, context))?
                 }
                 "unnest_prefix" => super::array::prefix(a, evaluate(b, row, parameters, context)?)?,
                 "path_inter" => {
@@ -5742,21 +5799,23 @@ fn evaluate_scalar(
             Value::Text(text) => Value::Text(super::collation::locale(input.ty).apply(*op, &text)),
             _ => return Err(SqlError::new("XX000", "invalid case conversion argument")),
         },
-        Kind::CharLength(input, bytes) => match evaluate(input, row, parameters, context)? {
-            Value::Null => Value::Null,
-            Value::RawText(b) => Value::Integer(if *bytes {
-                b.len()
-            } else {
-                super::raw_text::length(&b)?
-            } as i64),
-            Value::Bytes(data) if *bytes => Value::Integer(data.len() as i64),
-            Value::Text(text) => Value::Integer(if *bytes {
-                text.len()
-            } else {
-                text.chars().count()
-            } as i64),
-            _ => return Err(SqlError::new("XX000", "invalid char_length argument")),
-        },
+        Kind::CharLength(input, unit) => {
+            let characters = *unit == LengthUnit::Characters;
+            let len = match evaluate(input, row, parameters, context)? {
+                Value::Null => return Ok(Value::Null),
+                Value::RawText(b) if characters => super::raw_text::length(&b)?,
+                Value::RawText(b) | Value::Bytes(b) => b.len(),
+                Value::Text(text) if characters => text.chars().count(),
+                Value::Text(text) => text.len(),
+                _ => return Err(SqlError::new("XX000", "invalid char_length argument")),
+            };
+            let scale = if *unit == LengthUnit::Bits { 8 } else { 1 };
+            let size = i32::try_from(len)
+                .ok()
+                .and_then(|n| n.checked_mul(scale))
+                .ok_or_else(|| SqlError::new("22003", "integer out of range"))?;
+            Value::Integer(i64::from(size))
+        }
         Kind::IndexDefinition(args) => {
             let values = args
                 .iter()
@@ -5848,6 +5907,10 @@ fn evaluate_scalar(
             evaluate(datatype, row, parameters, context)?,
         ) {
             (Value::Text(input), Value::Text(datatype)) => {
+                if let Some(result) = super::base::validate_widget_input(&input, &datatype, context)
+                {
+                    return result.map(Value::Bool);
+                }
                 let ty = super::parser::parse_type_name_with_path(
                     &datatype,
                     context

@@ -10,6 +10,7 @@ mod anonymous;
 mod casts;
 pub(super) mod local_sql;
 mod number;
+mod partition_key;
 pub(super) mod portal;
 pub(super) mod scalar_block;
 pub use administration::{
@@ -22,7 +23,7 @@ pub(super) mod login;
 mod table_like;
 mod trigger_body;
 pub(super) mod typed;
-pub(super) use anonymous::{execute as execute_anonymous, table_commands};
+pub(super) use anonymous::{execute as execute_anonymous, table_command, table_commands};
 pub(super) use table_like::{Generation, LikeClause};
 
 pub(super) use trigger_body::parse as parse_trigger_body;
@@ -661,6 +662,7 @@ pub enum PartitionBound {
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum PartitionFunction {
     Abs,
+    Substr { start: i32, length: i32 },
 }
 
 // Integer offsets predate function expressions and serialize as plain numbers.
@@ -706,6 +708,9 @@ pub struct CreateOptions {
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
+    pub key_positions: Vec<usize>,
+    pub key_classes: std::collections::BTreeMap<usize, IndexClass>,
+    pub key_calls: Vec<Expr>,
     pub references: Vec<Reference>,
     pub unlogged: bool,
     pub reloptions: Vec<(String, String)>,
@@ -756,6 +761,7 @@ pub enum Materialize {
 }
 #[derive(Clone, Debug)]
 pub struct Ctas {
+    pub on_commit: Option<OnCommit>,
     pub reloptions: Vec<(String, String)>,
     pub data: bool,
     pub if_not_exists: bool,
@@ -765,6 +771,7 @@ impl Ctas {
     pub fn new(data: bool, if_not_exists: bool) -> Self {
         Self {
             data,
+            on_commit: None,
             if_not_exists,
             reloptions: Vec::new(),
             explain: false,
@@ -876,6 +883,13 @@ pub enum ReindexScope {
     System(Option<String>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatisticsKind {
+    Default,
+    Mcv,
+    Concat,
+}
+
 #[derive(Clone, Debug)]
 pub enum Statement {
     ReindexScope(ReindexScope, bool),
@@ -914,7 +928,10 @@ pub enum Statement {
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
-    Statistics(RelationName, Option<Box<(RelationName, Vec<String>)>>),
+    Statistics(
+        RelationName,
+        Option<Box<(RelationName, Vec<String>, StatisticsKind)>>,
+    ),
     CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
@@ -925,13 +942,15 @@ pub enum Statement {
     Materialized(RelationName, Materialize),
     CommentView(RelationName, Option<String>),
     CommentIndex(RelationName, Option<String>),
+    CommentConstraint(RelationName, String, Option<String>),
+    CommentStatistics(RelationName, Option<String>),
     CreateExtension(String, Option<String>, bool),
     CommentExtension(String, Option<String>),
     CommentRelation(RelationName, Option<String>, Option<String>),
     Setting(super::settings::SettingsCommand),
     Load(String),
     Notify(super::notify::Command),
-    Begin(Isolation, &'static str),
+    Begin(Isolation, bool, &'static str),
     Savepoint(String),
     Release(String),
     RollbackTo(String),
@@ -1022,7 +1041,7 @@ pub enum Statement {
     ),
     UnresolvedDrop(Box<SqlError>),
     ConditionalDrop(Box<Statement>, &'static str),
-    Drop(Vec<RelationName>, bool),
+    Drop(Vec<RelationName>, bool, bool),
     DropSequence(RelationName),
     CopyFrom(
         RelationName,
@@ -2243,6 +2262,43 @@ impl Parser<'_> {
 
     fn array_prefix(&mut self) -> Result<Option<ExprKind>> {
         let start = self.cursor;
+        // Look ahead only at the immediate ARRAY source. Leave all other
+        // SELECTs to the ordinary subquery binder without consuming tokens.
+        let mut nesting = 0usize;
+        while self.cursor < self.tokens.len() {
+            if self.is("(") {
+                nesting += 1;
+            } else if self.is(")") {
+                if nesting == 0 {
+                    break;
+                }
+                nesting -= 1;
+            } else if nesting == 0 && self.eat("from") {
+                if self.eat("pg_catalog") {
+                    self.expect(".")?;
+                }
+                if self.is("pg_options_to_table") {
+                    self.cursor = start;
+                    let projection = self.expr(0)?;
+                    self.expect("from")?;
+                    if self.eat("pg_catalog") {
+                        self.expect(".")?;
+                    }
+                    self.expect("pg_options_to_table")?;
+                    self.expect("(")?;
+                    let input = self.expr(0)?;
+                    self.expect(")")?;
+                    self.expect(")")?;
+                    return Ok(Some(ExprKind::Call(
+                        "\0option_array".into(),
+                        vec![input, projection],
+                    )));
+                }
+                break;
+            }
+            self.cursor += 1;
+        }
+        self.cursor = start;
         if let Some(Token {
             kind: TokenKind::String(prefix),
             position,
@@ -5774,25 +5830,38 @@ impl Parser<'_> {
     }
 
     fn begin_transaction(&mut self, tag: &'static str) -> Result<Statement> {
-        if !self.eat("isolation") {
-            return Ok(Statement::Begin(Isolation::default(), tag));
-        }
-        self.expect("level")?;
-        let mode = if self.eat("serializable") {
-            Isolation::Serializable
-        } else if self.eat("repeatable") {
-            self.expect("read")?;
-            Isolation::RepeatableRead
-        } else {
-            self.expect("read")?;
-            if self.eat("committed") {
-                Isolation::ReadCommitted
+        let mut mode = Isolation::default();
+        let mut read_only = false;
+        loop {
+            if self.eat("isolation") {
+                self.expect("level")?;
+                mode = if self.eat("serializable") {
+                    Isolation::Serializable
+                } else if self.eat("repeatable") {
+                    self.expect("read")?;
+                    Isolation::RepeatableRead
+                } else {
+                    self.expect("read")?;
+                    if self.eat("committed") {
+                        Isolation::ReadCommitted
+                    } else {
+                        self.expect("uncommitted")?;
+                        Isolation::ReadUncommitted
+                    }
+                };
+            } else if self.eat("read") {
+                read_only = self.eat("only");
+                if !read_only {
+                    self.expect("write")?;
+                }
             } else {
-                self.expect("uncommitted")?;
-                Isolation::ReadUncommitted
+                break;
             }
-        };
-        Ok(Statement::Begin(mode, tag))
+            if self.eat(",") && !self.is("isolation") && !self.is("read") {
+                return Err(self.syntax());
+            }
+        }
+        Ok(Statement::Begin(mode, read_only, tag))
     }
 
     fn conflict(&mut self, target: &str, alias: Option<&str>) -> Result<Option<Box<Conflict>>> {
@@ -6397,6 +6466,31 @@ impl Parser<'_> {
         ))
     }
 
+    fn on_commit(&mut self, name: &RelationName) -> Result<Option<OnCommit>> {
+        if self.eat("on") {
+            self.expect("commit")?;
+            if name.schema.as_deref() != Some("pg_temp") {
+                return Err(SqlError::new(
+                    "42P16",
+                    "ON COMMIT can only be used on temporary tables",
+                ));
+            }
+            return Ok(if self.eat("drop") {
+                Some(OnCommit::Drop)
+            } else {
+                let action = if self.eat("delete") {
+                    Some(OnCommit::DeleteRows)
+                } else {
+                    self.expect("preserve")?;
+                    None
+                };
+                self.expect("rows")?;
+                action
+            });
+        }
+        Ok(None)
+    }
+
     fn with_data(&mut self) -> Result<bool> {
         if !self.eat("with") {
             return Ok(true);
@@ -6612,6 +6706,18 @@ impl Parser<'_> {
             if !grant {
                 self.expect("revoke")?;
             }
+            let start = self.cursor;
+            if self.eat("select") && self.eat("on") && self.eat("large") && self.eat("object") {
+                let id = self.object_id()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                self.expect("public")?;
+                return Ok(Administration::Large(
+                    id,
+                    administration::LargeChange::PublicRead(grant),
+                )
+                .statement());
+            }
+            self.cursor = start;
             if let Some(stmt) = self.table_grant(grant)? {
                 return Ok(stmt);
             }
@@ -6977,6 +7083,17 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.eat("large") {
+                self.expect("object")?;
+                let id = self.object_id()?;
+                self.expect("owner")?;
+                self.expect("to")?;
+                return Ok(Administration::Large(
+                    id,
+                    administration::LargeChange::Owner(self.identifier()?),
+                )
+                .statement());
+            }
             if self.eat("materialized") {
                 self.expect("view")?;
                 let name = self.relation_name()?;
@@ -7145,12 +7262,28 @@ impl Parser<'_> {
                     };
                     return Ok(Statement::ChangeEnum(name, change));
                 }
+                if self.eat("alter") {
+                    self.expect("attribute")?;
+                    let field = self.identifier()?;
+                    if self.eat("set") {
+                        self.expect("data")?;
+                    }
+                    self.expect("type")?;
+                    let ty = self.column_datatype(&field)?;
+                    return Ok(Statement::CastDdl(Box::new(
+                        super::base::Ddl::AlterAttribute(name, field, ty),
+                    )));
+                }
+                if self.eat("set") {
+                    self.expect("(")?;
+                    return self.base_options(name);
+                }
                 if !self.eat("add") {
                     return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
                 }
                 if self.eat("attribute") {
-                    self.identifier()?;
-                    let ty = self.datatype()?;
+                    let field = self.identifier()?;
+                    let ty = self.column_datatype(&field)?;
                     let component = match ty {
                         Type::MultiRange(kind) => Type::Range(kind.range()),
                         other => other,
@@ -7171,10 +7304,9 @@ impl Parser<'_> {
                             ));
                         }
                     }
-                    return Err(SqlError::new(
-                        "0A000",
-                        "unsupported ALTER TYPE ADD ATTRIBUTE",
-                    ));
+                    return Ok(Statement::CastDdl(Box::new(
+                        super::base::Ddl::AddAttribute(name, field, ty),
+                    )));
                 }
                 if !self.eat("value") {
                     return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
@@ -7788,6 +7920,21 @@ impl Parser<'_> {
         }
         if self.eat("comment") {
             self.expect("on")?;
+            if self.eat("large") {
+                self.expect("object")?;
+                let id = self.object_id()?;
+                self.expect("is")?;
+                let comment = if self.eat("null") {
+                    None
+                } else {
+                    Some(self.string_literal()?).filter(|s| !s.is_empty())
+                };
+                return Ok(Administration::Large(
+                    id,
+                    administration::LargeChange::Comment(comment),
+                )
+                .statement());
+            }
             if self.eat("role") {
                 let name = self.identifier()?;
                 self.expect("is")?;
@@ -7804,6 +7951,28 @@ impl Parser<'_> {
             }
             if self.eat("operator") {
                 return self.operator_comment();
+            }
+            if self.eat("statistics") {
+                let target = self.relation_name()?;
+                self.expect("is")?;
+                let text = if self.eat("null") {
+                    None
+                } else {
+                    Some(self.string_literal()?).filter(|s| !s.is_empty())
+                };
+                return Ok(Statement::CommentStatistics(target, text));
+            }
+            if self.eat("constraint") {
+                let label = self.identifier()?;
+                self.expect("on")?;
+                let target = self.relation_name()?;
+                self.expect("is")?;
+                let text = if self.eat("null") {
+                    None
+                } else {
+                    Some(self.string_literal()?).filter(|s| !s.is_empty())
+                };
+                return Ok(Statement::CommentConstraint(target, label, text));
             }
             let extension = self.eat("extension");
             let view = !extension && self.eat("view");
@@ -7864,18 +8033,36 @@ impl Parser<'_> {
         if self.eat("create") {
             if self.eat("statistics") {
                 let name = self.relation_name()?;
-                self.expect("(")?;
-                self.expect("mcv")?;
-                self.expect(")")?;
-                self.expect("on")?;
-                let mut keys = vec![self.identifier()?];
-                while self.eat(",") {
-                    keys.push(self.identifier()?)
+                let defaults = !self.eat("(");
+                if !defaults {
+                    self.expect("mcv")?;
+                    self.expect(")")?;
                 }
+                self.expect("on")?;
+                let (keys, kind) = if defaults && self.eat("(") {
+                    let first = self.identifier()?;
+                    self.expect("||")?;
+                    let second = self.identifier()?;
+                    self.expect(")")?;
+                    (vec![first, second], StatisticsKind::Concat)
+                } else {
+                    let mut keys = vec![self.identifier()?];
+                    while self.eat(",") {
+                        keys.push(self.identifier()?)
+                    }
+                    (
+                        keys,
+                        if defaults {
+                            StatisticsKind::Default
+                        } else {
+                            StatisticsKind::Mcv
+                        },
+                    )
+                };
                 self.expect("from")?;
                 return Ok(Statement::Statistics(
                     name,
-                    Some(Box::new((self.relation_name()?, keys))),
+                    Some(Box::new((self.relation_name()?, keys, kind))),
                 ));
             }
             if self.is("conversion") || self.is("default") {
@@ -8030,6 +8217,7 @@ impl Parser<'_> {
                         | Type::Varchar(None)
                         | Type::Text
                         | Type::TsVector
+                        | Type::Base(_)
                 ) {
                     return Err(SqlError::new("0A000", "unsupported domain base type"));
                 }
@@ -9041,7 +9229,15 @@ impl Parser<'_> {
                 self.expect("not")?;
                 self.expect("exists")?
             }
+            let name_position = self.tokens.get(self.cursor).map_or(1, |t| t.position);
             let mut name = self.relation_name()?;
+            if unlogged && name.schema.as_deref() == Some("pg_temp") {
+                return Err(SqlError::new(
+                    "42P16",
+                    "only temporary relations may be created in temporary schemas",
+                )
+                .at(name_position));
+            }
             if temporary {
                 if name
                     .schema
@@ -9051,14 +9247,15 @@ impl Parser<'_> {
                     return Err(SqlError::new(
                         "42P16",
                         "cannot create temporary relation in non-temporary schema",
-                    ));
+                    )
+                    .at(name_position));
                 }
                 name.schema = Some("pg_temp".into());
             }
             if !temporary && !unlogged && self.eat("of") {
                 return self.typed_table(name, if_not_exists);
             }
-            if !temporary && self.eat("partition") {
+            if self.eat("partition") {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
                 let mut keys = Vec::new();
@@ -9099,6 +9296,7 @@ impl Parser<'_> {
                         ..Default::default()
                     };
                     self.partition_tail(&mut options)?;
+                    options.on_commit = self.on_commit(&name)?;
                     return Ok(Statement::Create(name, vec![], vec![], Box::new(options)));
                 }
                 self.expect("for")?;
@@ -9124,12 +9322,13 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
-            if !aliases.is_empty() || self.is("as") || self.is("with") {
+            if !aliases.is_empty() || self.is("as") || self.is("with") || self.is("on") {
                 let reloptions = if self.eat("with") {
                     self.relation_options(false, true)?
                 } else {
                     Vec::new()
                 };
+                let on_commit = self.on_commit(&name)?;
                 self.expect("as")?;
                 if self.eat("execute") {
                     let (id, args) = self.execution()?;
@@ -9148,6 +9347,7 @@ impl Parser<'_> {
                             aliases,
                             Ctas {
                                 reloptions,
+                                on_commit,
                                 ..Ctas::new(data, if_not_exists)
                             },
                         )),
@@ -9174,6 +9374,7 @@ impl Parser<'_> {
                     Box::new(query),
                     Ctas {
                         reloptions,
+                        on_commit,
                         ..Ctas::new(with_data, if_not_exists)
                     },
                     Vec::new(),
@@ -9452,12 +9653,6 @@ impl Parser<'_> {
                         continue;
                     }
                     if self.eat("references") {
-                        if temporary || name.schema.as_deref() == Some("pg_temp") {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "temporary foreign keys are not supported",
-                            ));
-                        }
                         let parent = self.relation_name()?;
                         let target = if self.eat("(") {
                             let field = self.identifier()?;
@@ -9627,85 +9822,35 @@ impl Parser<'_> {
             } else if self.eat("without") {
                 self.expect("oids")?;
             }
-            if self.eat("on") {
-                self.expect("commit")?;
-                if name.schema.as_deref() != Some("pg_temp") {
-                    return Err(SqlError::new(
-                        "42P16",
-                        "ON COMMIT can only be used on temporary tables",
-                    ));
-                }
-                options.on_commit = if self.eat("drop") {
-                    Some(OnCommit::Drop)
-                } else {
-                    let action = if self.eat("delete") {
-                        Some(OnCommit::DeleteRows)
-                    } else {
-                        self.expect("preserve")?;
-                        None
-                    };
-                    self.expect("rows")?;
-                    action
-                };
-            }
             if self.eat("partition") {
                 self.expect("by")?;
                 let hash = self.eat("hash");
                 options.list_key = !hash && self.eat("list");
-                if !hash && !options.list_key {
-                    self.expect("range")?;
+                if !hash && !options.list_key && !self.eat("range") {
+                    let strategy = self.identifier()?;
+                    return Err(SqlError::new(
+                        "22023",
+                        format!(r#"unrecognized partitioning strategy "{strategy}""#),
+                    )
+                    .at(self.tokens[self.cursor - 1].position));
                 }
                 self.expect("(")?;
                 loop {
-                    if options.list_key
-                        && self.is("lower")
-                        && self
-                            .tokens
-                            .get(self.cursor + 1)
-                            .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(s) if s == "("))
-                    {
-                        self.cursor += 2;
-                        options.list_lower = true;
-                        options.range_keys.push(self.identifier()?);
-                        self.expect(")")?;
-                    } else if !hash
-                        && self.is("abs")
-                        && self
-                            .tokens
-                            .get(self.cursor + 1)
-                            .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(op) if op=="("))
-                    {
-                        self.cursor += 2;
-                        options.range_offsets.insert(
-                            options.range_keys.len(),
-                            PartitionExpression::Function(PartitionFunction::Abs),
+                    options
+                        .key_positions
+                        .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
+                    self.partition_key(&mut options, hash)?;
+                    if !hash && self.at_identifier() && !self.is("collate") {
+                        let position = self.tokens[self.cursor].position;
+                        let name = self.relation_name()?;
+                        options.key_classes.insert(
+                            options.key_positions.len() - 1,
+                            IndexClass {
+                                position,
+                                name,
+                                options: false,
+                            },
                         );
-                        options.range_keys.push(self.identifier()?);
-                        self.expect(")")?;
-                    } else if !hash && self.eat("(") {
-                        let key = self.identifier()?;
-                        if options.list_key && self.eat("%") {
-                            let divisor = self.sequence_integer()?;
-                            if !(1..=i64::from(i32::MAX)).contains(&divisor) {
-                                return Err(SqlError::new(
-                                    "0A000",
-                                    "expected a positive integer partition divisor",
-                                ));
-                            }
-                            options.list_divisor = Some(divisor as i32);
-                        } else {
-                            self.expect("+")?;
-                            let offset = i32::try_from(self.sequence_integer()?)
-                                .map_err(|_| SqlError::new("22003", "integer out of range"))?;
-                            options.range_offsets.insert(
-                                options.range_keys.len(),
-                                PartitionExpression::Offset(offset),
-                            );
-                        }
-                        self.expect(")")?;
-                        options.range_keys.push(key);
-                    } else {
-                        options.range_keys.push(self.identifier()?);
                     }
                     if hash {
                         options.hash_ops.push(if self.is(",") || self.is(")") {
@@ -9733,9 +9878,19 @@ impl Parser<'_> {
                         "unique constraints on range expressions are unsupported",
                     ));
                 }
-                if temporary
-                    || options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
-                    || !options.parents.is_empty()
+                if !options.parents.is_empty() {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "cannot create partitioned table as inheritance child",
+                    ));
+                }
+                if options.list_key && options.range_keys.len() > 1 {
+                    return Err(SqlError::new(
+                        "42P17",
+                        r#"cannot use "list" partition strategy with more than one column"#,
+                    ));
+                }
+                if options.list_lower && (options.primary.is_some() || !options.keys.is_empty())
                     || options.primary.is_some() && options.deferred_primary
                 {
                     return Err(SqlError::new(
@@ -9744,6 +9899,7 @@ impl Parser<'_> {
                     ));
                 }
             }
+            options.on_commit = self.on_commit(&name)?;
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)
             } else {
@@ -10170,6 +10326,7 @@ impl Parser<'_> {
             PartitionBound::Tuple(bounds) => options.tuple_bound = Some(bounds),
         }
         self.partition_tail(&mut options)?;
+        options.on_commit = self.on_commit(&name)?;
         Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
     }
     fn partition_bound(&mut self) -> Result<PartitionBound> {
@@ -10309,6 +10466,9 @@ impl Parser<'_> {
                 self.expect("range")?;
             }
             self.expect("(")?;
+            options
+                .key_positions
+                .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
             options.range_keys.push(self.identifier()?);
             self.expect(")")?;
         }
@@ -10386,6 +10546,11 @@ impl Parser<'_> {
         }
         self.expect(")")?;
         Ok(options)
+    }
+    fn object_id(&mut self) -> Result<u32> {
+        self.sequence_integer()?
+            .try_into()
+            .map_err(|_| SqlError::new("22003", "OID out of range"))
     }
     fn sequence_integer(&mut self) -> Result<i64> {
         let negative = self.eat("-");
@@ -11468,6 +11633,8 @@ pub(super) fn validate_enum_references(
         | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentIndex(..)
+        | Statement::CommentStatistics(..)
+        | Statement::CommentConstraint(..)
         | Statement::CommentView(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)

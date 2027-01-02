@@ -1,0 +1,15 @@
+what = "Check btree operator classes on LIST and RANGE partition keys."
+why = "Point inputs lack btree ordering. Missing or invalid operator classes must reject the table definition."
+how = "Resolve explicit btree classes against the catalog and enforce key type compatibility. Accept default-equivalent classes only."
+backup = "Reject alternate orderings until their comparison behavior is implemented."
+[context]
+id = "1403-partition-btree-classes"
+status = "complete"
+branch = "feat/partition-btree-classes-1403"
+depends_on = ["1402-partition-expression-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare point keys, missing classes, type mismatch, NO INHERIT and default ordering across restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_btree_classes.py"]
+evidence = ["docs/PARTITION-BTREE-CLASSES.md"]

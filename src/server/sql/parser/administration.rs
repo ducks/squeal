@@ -6,8 +6,9 @@ pub enum Foreign {
     Wrapper(String),
     Server(String, String),
     Table(RelationName, Vec<(String, Type)>, String),
-    DropWrapper(String),
-    DropServer(String),
+    Like(RelationName, Box<LikeClause>, String),
+    DropWrapper(String, bool),
+    DropServer(String, bool),
     DropTable(RelationName),
 }
 
@@ -52,7 +53,14 @@ pub enum Mapping {
     Replace(RelationName, RelationName),
 }
 #[derive(Clone, Debug)]
+pub enum LargeChange {
+    Owner(String),
+    Comment(Option<String>),
+    PublicRead(bool),
+}
+#[derive(Clone, Debug)]
 pub enum Administration {
+    Large(u32, LargeChange),
     AlterMapping(RelationName, Box<Mapping>),
     Conversion(Box<Conversion>),
     AlterDictionary(RelationName, Vec<(String, String)>),
@@ -106,6 +114,9 @@ impl Administration {
 }
 
 impl Parser<'_> {
+    fn drop_cascade(&mut self) -> bool {
+        !self.eat("restrict") && self.eat("cascade")
+    }
     pub(super) fn foreign_command(
         &mut self,
         create: bool,
@@ -122,7 +133,7 @@ impl Parser<'_> {
                 self.expect("wrapper")?;
                 Foreign::Server(name, self.identifier()?)
             } else {
-                Foreign::DropServer(name)
+                Foreign::DropServer(name, self.drop_cascade())
             }
         } else {
             self.expect("foreign")?;
@@ -132,7 +143,7 @@ impl Parser<'_> {
                     Foreign::Wrapper(self.identifier()?)
                 } else {
                     self.drop_condition(conditional, "DROP FOREIGN DATA WRAPPER")?;
-                    Foreign::DropWrapper(self.identifier()?)
+                    Foreign::DropWrapper(self.identifier()?, self.drop_cascade())
                 }
             } else {
                 self.expect("table")?;
@@ -142,30 +153,44 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 if create {
                     self.expect("(")?;
-                    let mut cols = Vec::new();
-                    loop {
-                        let col = self.identifier()?;
-                        let ty = self.datatype()?;
-                        if !matches!(
-                            ty,
-                            Type::Int2
-                                | Type::Int4
-                                | Type::Int8
-                                | Type::Bool
-                                | Type::Text
-                                | Type::Uuid
-                                | Type::Date
-                        ) {
-                            return Err(SqlError::new("0A000", "unsupported foreign column type"));
+                    if self.eat("like") {
+                        let mut clause = self.like_clause(0)?;
+                        clause.compression = false;
+                        clause.storage = false;
+                        clause.indexes = false;
+                        clause.identity = false;
+                        self.expect(")")?;
+                        self.expect("server")?;
+                        Foreign::Like(name, Box::new(clause), self.identifier()?)
+                    } else {
+                        let mut cols = Vec::new();
+                        loop {
+                            let col = self.identifier()?;
+                            let ty = self.datatype()?;
+                            if !matches!(
+                                ty,
+                                Type::Int2
+                                    | Type::Int4
+                                    | Type::Int8
+                                    | Type::Bool
+                                    | Type::Text
+                                    | Type::Uuid
+                                    | Type::Date
+                            ) {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "unsupported foreign column type",
+                                ));
+                            }
+                            cols.push((col, ty));
+                            if !self.eat(",") {
+                                break;
+                            }
                         }
-                        cols.push((col, ty));
-                        if !self.eat(",") {
-                            break;
-                        }
+                        self.expect(")")?;
+                        self.expect("server")?;
+                        Foreign::Table(name, cols, self.identifier()?)
                     }
-                    self.expect(")")?;
-                    self.expect("server")?;
-                    Foreign::Table(name, cols, self.identifier()?)
                 } else {
                     Foreign::DropTable(name)
                 }
@@ -475,6 +500,8 @@ impl Parser<'_> {
                 || left == Type::Unknown
                     && right == Type::AnyArray
                     && function.as_ref().is_some_and(|f| f.name == "unnest")
+                || (left == Type::Scalar(crate::sql::discovery::Kind::Point)
+                    && matches!(right, Type::Base(_)))
                 || (matches!(symbol.as_str(), "=" | "<>")
                     && matches!(left, Type::Base(_))
                     && left == right)

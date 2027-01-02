@@ -144,6 +144,7 @@ pub(super) fn definitions(
     local: &BTreeSet<String>,
     checks: &mut Vec<crate::sql::parser::CheckDefinition>,
     defaults: &mut BTreeMap<String, defaults::StoredDefault>,
+    notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<BTreeSet<String>> {
     let mut inherited = BTreeSet::new();
     for name in parents {
@@ -168,11 +169,21 @@ pub(super) fn definitions(
             if identity.no_inherit {
                 continue;
             }
-            if checks.iter().any(|def| def.name.as_ref() == Some(label)) {
-                return Err(SqlError::new(
-                    "0A000",
-                    "repeated inherited CHECK constraints are unsupported",
-                ));
+            if let Some(local) = checks.iter().find(|def| def.name.as_ref() == Some(label)) {
+                if local.sql != *sql || local.unenforced != identity.unenforced || local.no_inherit
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "incompatible inherited CHECK definitions",
+                    ));
+                }
+                if !inherited.contains(label) {
+                    notices.push(SqlError::new(
+                        "00000",
+                        format!("merging constraint \"{label}\" with inherited definition"),
+                    ));
+                }
+                continue;
             }
             inherited.insert(label.clone());
             checks.push(crate::sql::parser::CheckDefinition {
@@ -248,10 +259,13 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
                     return false;
                 }
                 child.checks.get(label) != Some(sql)
-                    || child
-                        .constraint_oids
-                        .get(label)
-                        .is_none_or(|id| id.local || id.no_inherit)
+                    || child.constraint_oids.get(label).is_none_or(|id| {
+                        id.no_inherit
+                            || table
+                                .constraint_oids
+                                .get(label)
+                                .is_none_or(|parent| id.unenforced != parent.unenforced)
+                    })
             }) {
                 return Err(invalid());
             }

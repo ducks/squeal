@@ -690,6 +690,7 @@ pub async fn session(
     let Some(mut session) = startup(&mut stream, &databases).await? else {
         return Ok(());
     };
+    session.file_roots = copy_directory.clone();
     let mut extended = extended::State::default();
     let mut idle = idle::Timer::default();
     loop {
@@ -765,24 +766,24 @@ pub async fn session(
                 }
             }
             (b'F', data) => {
-                let failure = if session.status() == b'E' {
-                    sql::SqlError::new(
+                let result = if session.status() == b'E' {
+                    Err(sql::SqlError::new(
                         "25P02",
                         "current transaction is aborted, commands ignored until end of transaction block",
-                    )
+                    ))
                 } else {
-                    extended::check_function_call(&data)
-                        .err()
-                        .unwrap_or_else(|| {
-                            sql::SqlError::new("0A000", "FunctionCall execution is not supported")
-                        })
+                    extended::function_call(&data, &mut session).await
                 };
-                let encoding = session.client_encoding();
-                extended.fail(&mut session);
-                extended.discard = false;
+                match result {
+                    Ok(data) => send(&mut stream, b'V', &data).await?,
+                    Err(failure) => {
+                        extended.fail(&mut session);
+                        extended.discard = false;
+                        sql_error(&mut stream, failure, session.client_encoding()).await?;
+                    }
+                }
                 session.finish_statement();
                 extended.reap(&mut session);
-                sql_error(&mut stream, failure, encoding).await?;
                 report_settings(&mut stream, &mut session).await?;
                 ready(&mut stream, &mut session, &mut idle).await?;
             }

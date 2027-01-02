@@ -1,0 +1,15 @@
+what = "Expose copied foreign constraints and implicit text coercions."
+why = "Render VARCHAR comparisons using effective operator operand types."
+how = "Check deparsed expressions and identities after restart."
+backup = "Keep other CHECK expressions restricted."
+[context]
+id = "1121-check-varchar"
+status = "complete"
+branch = "feat/check-varchar-1121"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/ruleutils.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Expose copied foreign constraints and implicit text coercions.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/check_varchar.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CHECK-VARCHAR.md"]

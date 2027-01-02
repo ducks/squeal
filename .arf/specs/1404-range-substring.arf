@@ -1,0 +1,15 @@
+what = "Route mixed RANGE expressions with a text substring key."
+why = "Mixed integer and text keys require routing, row diagnostics and metadata to reflect computed values."
+how = "Represent substring position and length in durable typed partition expressions and evaluate character ranges for parent and leaf checks. Reject ordinary inheritance from partition roots."
+backup = "Limit substring expressions to three arguments with integer constants."
+[context]
+id = "1404-range-substring"
+status = "complete"
+branch = "feat/range-substring-1404"
+depends_on = ["1403-partition-btree-classes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare mixed range keys, Unicode, failure details, inherited relation checks and deparsed constraints after restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/range_substring.py"]
+evidence = ["docs/RANGE-SUBSTRING.md"]

@@ -1,0 +1,15 @@
+what = "Use schema search order for scoped visibility and statistics names."
+why = "Disambiguate a LIKE target which masks its source."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1301-scoped-statistics"
+status = "complete"
+branch = "feat/scoped-statistics-1301"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Use schema search order for scoped visibility and statistics names.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/scoped_statistics.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/SCOPED-STATISTICS.md"]

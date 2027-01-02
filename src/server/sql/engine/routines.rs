@@ -806,7 +806,7 @@ impl Catalog {
         let base = &self.enum_types().base;
         if let Some((&id, _)) = base.types.iter().find(|(_, def)| {
             def.as_ref()
-                .is_some_and(|d| d.input == oid || d.output == oid)
+                .is_some_and(|d| d.codecs().any(|(id, _)| id == oid))
         }) {
             return Err(self.base_dependency(id, Some(oid)));
         }

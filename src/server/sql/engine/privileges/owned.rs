@@ -119,7 +119,11 @@ impl Catalog {
                 }
                 return Ok(());
             }
-            if let Ddl::DropType(name, _) | Ddl::CommentType(name, _) = ddl.as_ref() {
+            if let Ddl::DropType(name, _)
+            | Ddl::CommentType(name, _)
+            | Ddl::AddAttribute(name, _, _)
+            | Ddl::AlterAttribute(name, _, _) = ddl.as_ref()
+            {
                 let schema = name.schema.as_deref().unwrap_or("public");
                 let acl = &self.namespaces.acls;
                 if !acl.schema_privilege(actor, schema, &self.namespaces, 1) {
@@ -231,7 +235,7 @@ impl Catalog {
                     }
                 }
             }
-            Drop(names, _) => {
+            Drop(names, ..) => {
                 for n in names {
                     self.check_relation_owner(actor, &n.name, "table")?
                 }

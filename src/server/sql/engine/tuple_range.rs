@@ -22,6 +22,7 @@ impl TupleBound {
             values
                 .iter()
                 .map(|v| match v {
+                    Datum::Integer(i) if *i < 0 => format!("'{i}'"),
                     Datum::Integer(i) => i.to_string(),
                     Datum::Text(s) => format!("'{}'", s.replace('\'', "''")),
                     Datum::Min => "MINVALUE".into(),
@@ -49,6 +50,7 @@ impl PartitionExpression {
             .and_then(|n| match self {
                 Self::Offset(delta) => n.checked_add(delta),
                 Self::Function(PartitionFunction::Abs) => n.checked_abs(),
+                Self::Function(PartitionFunction::Substr { .. }) => None,
             })
             .map(i64::from)
             .ok_or_else(|| SqlError::new("22003", "integer out of range"))
@@ -66,6 +68,9 @@ impl PartitionExpression {
                 }
             }
             Self::Function(PartitionFunction::Abs) => format!("abs({key})"),
+            Self::Function(PartitionFunction::Substr { start, length }) => {
+                format!("substr({key}, {start}, {length})")
+            }
         }
     }
 }
@@ -117,7 +122,19 @@ impl TupleKey {
             .iter()
             .map(|(i, ty, offset)| match (row.get(*i), ty) {
                 (Some(Value::Null), _) => Ok(Value::Null),
-                (Some(v @ Value::Text(_)), Type::Text) => Ok(v.clone()),
+                (Some(v @ Value::Text(text)), Type::Text) => {
+                    if let Some(PartitionExpression::Function(PartitionFunction::Substr {
+                        start,
+                        length,
+                    })) = offset
+                    {
+                        let skip = (*start - 1).max(0) as usize;
+                        let take = (*length - i32::from(*start == 0)).max(0) as usize;
+                        Ok(Value::Text(text.chars().skip(skip).take(take).collect()))
+                    } else {
+                        Ok(v.clone())
+                    }
+                }
                 (Some(Value::Integer(n)), Type::Int2 | Type::Int4 | Type::Int8) => {
                     if let Some(offset) = offset {
                         Ok(Value::Integer(offset.evaluate(*n)?))
@@ -180,7 +197,14 @@ impl Catalog {
                     .ok_or_else(invalid)?;
                 let offset = offsets.and_then(|m| m.get(&i)).copied();
                 if !matches!(col.ty, Type::Text | Type::Int2 | Type::Int4 | Type::Int8)
-                    || offset.is_some() && col.ty != Type::Int4
+                    || match offset {
+                        Some(PartitionExpression::Function(PartitionFunction::Substr {
+                            start,
+                            length,
+                        })) => col.ty != Type::Text || start < 0 || length < 0,
+                        Some(_) => col.ty != Type::Int4,
+                        None => false,
+                    }
                 {
                     return Err(invalid());
                 }
@@ -334,6 +358,12 @@ impl Catalog {
                 let slot = self.range_key(parent)?;
                 if expressions.len() != 1
                     || !expressions.contains_key(&0)
+                    || matches!(
+                        expressions.get(&0),
+                        Some(PartitionExpression::Function(
+                            PartitionFunction::Substr { .. }
+                        ))
+                    )
                     || self.partitions.divisors.contains_key(parent)
                     || self.tables[parent].columns[slot].ty != Type::Int4
                 {

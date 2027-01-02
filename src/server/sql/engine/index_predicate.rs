@@ -237,6 +237,7 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize, context: BindingCont
         {
             Ok(())
         }
+        ExprKind::Call(name, args) if name == "bit_length" && args.len() == 1 => child(&args[0]),
         ExprKind::Call(name, args) if name == "char_length" => match args.as_slice() {
             [arg]
                 if matches!(arg.kind, ExprKind::Column(..))

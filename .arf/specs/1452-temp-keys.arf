@@ -1,0 +1,15 @@
+what = "Enforce references between session-local tables."
+why = "Clearing a referenced table cannot strand preserved child rows."
+how = "Resolve foreign keys in the temporary catalog and check delete actions at commit."
+backup = "Reject unsupported cross-catalog references."
+[context]
+id = "1452-temp-keys"
+status = "complete"
+branch = "feat/temp-keys-1452"
+depends_on = ["1450-temp-ctas"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Verify key violations, matching cleanup and commit failure rollback."]
+validation = ["python3 tests/temp_foreign_keys.py","make lint"]
+evidence = ["docs/TEMP-FOREIGN-KEYS.md"]

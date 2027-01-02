@@ -1,0 +1,15 @@
+what = "Collect name arrays in aggregate order."
+why = "Expose catalog attribute names in key order after dropped columns."
+how = "Compare live catalog observations across restart."
+backup = "Reject unsupported operations explicitly."
+[context]
+id = "1304-ordered-names"
+status = "complete"
+branch = "feat/ordered-names-1304"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/array_userfuncs.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Collect name arrays in aggregate order.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/ordered_names.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ORDERED-NAMES.md"]

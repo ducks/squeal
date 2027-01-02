@@ -79,6 +79,11 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
             ("widget_in" | "int44in", [Cstring], Base(_))
                 | ("widget_out" | "int44out", [Base(_)], Cstring)
                 | ("test_atomic_ops", [], Bool)
+                | (
+                    "pt_in_widget",
+                    [Scalar(super::discovery::Kind::Point), Base(_)],
+                    Bool
+                )
                 | ("reverse_name", [Name], Name)
                 | ("overpaid", [Composite(_)], Bool)
                 | ("is_catalog_text_unique_index_oid", [Oid], Bool)
@@ -165,6 +170,18 @@ pub(super) fn invoke(
     context: EvaluationContext,
 ) -> Result<Value> {
     match (symbol, values) {
+        (
+            "pt_in_widget",
+            [
+                Value::Scalar(super::discovery::Kind::Point, point),
+                Value::Text(widget),
+            ],
+        ) => {
+            let [x, y] = super::geometry::point_coordinates(point)?;
+            let [cx, cy, radius] = super::base::widget_coordinates(widget)?;
+            let distance = super::geometry::circle::distance([x, y], [cx, cy])?;
+            Ok(Value::Bool(distance.get() < radius.get()))
+        }
         ("test_atomic_ops", []) => atomic::run(),
         ("overpaid", [Value::Record(record)]) => {
             let [(_, Type::Composite(id))] = sig.args.as_slice() else {

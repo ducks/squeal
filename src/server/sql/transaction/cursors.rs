@@ -35,6 +35,96 @@ impl Tuples {
     }
 }
 
+// A held portal keeps its original tuples, including across rollback. Expand only
+// the fetched copy against the current descriptor when attributes were appended.
+fn expand_composites(
+    rows: &mut [Vec<Value>],
+    output: &Output,
+    generations: &[u64],
+    catalog: &Catalog,
+    context: EvaluationContext,
+    mismatch: &str,
+    warnings: &mut Vec<SqlError>,
+) -> Result<(), SqlError> {
+    use crate::sql::types::Type;
+    let mut extra_bytes = 0usize;
+    for (index, col) in output.columns.iter().enumerate() {
+        let Type::Composite(oid) = col.ty else {
+            continue;
+        };
+        let Some(desc) = catalog.enum_types().base.composites.get(&oid) else {
+            continue;
+        };
+        for row in rows.iter_mut() {
+            let Some(value) = row.get_mut(index) else {
+                continue;
+            };
+            let Value::Record(record) = value else {
+                continue;
+            };
+            if catalog
+                .enum_types()
+                .base
+                .attribute_changes
+                .get(&oid)
+                .is_some_and(|changes| {
+                    changes
+                        .iter()
+                        .take(record.len())
+                        .any(|stamp| *stamp > generations[index])
+                })
+            {
+                let mut diagnostic = SqlError::new(
+                    "22P07",
+                    "row type of datum tuple was altered after the datum's creation",
+                )
+                .hint("See server log for additional details.");
+                if mismatch != "error"
+                    && !desc
+                        .get(..record.len())
+                        .is_some_and(|prefix| record.matches_descriptor(prefix))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "cannot decode a changed composite field type with mismatch checking relaxed",
+                    ));
+                }
+                match mismatch {
+                    "disabled" => {}
+                    "warn" => {
+                        diagnostic.warning = true;
+                        warnings.push(diagnostic);
+                    }
+                    _ => return Err(diagnostic),
+                }
+            }
+            if record.len() >= desc.len() {
+                continue;
+            }
+            let previous = record.bytes();
+            let Value::Record(old) = std::mem::replace(value, Value::Null) else {
+                unreachable!()
+            };
+            let mut fields = old.into_fields();
+            fields.extend(
+                desc[fields.len()..]
+                    .iter()
+                    .map(|(_, ty)| (*ty, Value::Null)),
+            );
+            let expanded = crate::sql::record::build(fields.into_iter().map(Ok), context)?;
+            extra_bytes = extra_bytes.saturating_add(expanded.bytes().saturating_sub(previous));
+            if extra_bytes > 32 * 1024 * 1024 {
+                return Err(SqlError::new(
+                    "54000",
+                    "expanded composite cursor limit exceeded",
+                ));
+            }
+            *value = expanded;
+        }
+    }
+    Ok(())
+}
+
 struct Cursor {
     hold: bool,
     committed: bool,
@@ -42,6 +132,7 @@ struct Cursor {
     serial: u64,
     output: Output,
     tuples: Tuples,
+    generations: Vec<u64>,
     sorted: bool,
     bytes: usize,
     // Rows are 1-based. Zero and len + 1 are the two boundaries.
@@ -99,6 +190,8 @@ impl Cursors {
         command: CursorCommand,
         catalog: &Catalog,
         context: super::super::types::EvaluationContext,
+        mismatch: &str,
+        warnings: &mut Vec<SqlError>,
     ) -> Result<Output, SqlError> {
         let missing =
             |name: &str| SqlError::new("34000", format!("cursor \"{name}\" does not exist"));
@@ -124,9 +217,26 @@ impl Cursors {
                 if let Some(error) = error {
                     return Err(error);
                 }
+                let generations = output
+                    .columns
+                    .iter()
+                    .map(|column| match column.ty {
+                        crate::sql::types::Type::Composite(id) => catalog
+                            .enum_types()
+                            .base
+                            .attribute_changes
+                            .get(&id)
+                            .and_then(|v| v.iter().max())
+                            .copied()
+                            .unwrap_or(0),
+                        _ => 0,
+                    })
+                    .collect::<Vec<_>>();
                 let tuples = Tuples::pack(std::mem::take(&mut output.rows));
-                let bytes =
-                    output.relations.bytes() + output.columns.len() * 256 + tuples.total_bytes();
+                let bytes = output.relations.bytes()
+                    + output.columns.len() * 256
+                    + generations.capacity() * size_of::<u64>()
+                    + tuples.total_bytes();
                 if bytes + self.entries.values().map(|c| c.bytes).sum::<usize>() > 32 * 1024 * 1024
                 {
                     return Err(SqlError::new("54000", "cursor storage limit exceeded"));
@@ -141,6 +251,7 @@ impl Cursors {
                         serial: self.serial,
                         output,
                         tuples,
+                        generations,
                         sorted,
                         bytes,
                         position: Default::default(),
@@ -190,6 +301,15 @@ impl Cursors {
                 if let Some((oid, tid, fields)) = &cursor.headers {
                     catalog.refresh_cids(*oid, *tid, fields, &mut rows)
                 }
+                expand_composites(
+                    &mut rows,
+                    output,
+                    &cursor.generations,
+                    catalog,
+                    context,
+                    mismatch,
+                    warnings,
+                )?;
                 if backward {
                     rows.reverse();
                 }
@@ -338,6 +458,8 @@ impl<'a> Frame<'a> {
             CursorCommand::Declare(name.clone(), block.query.clone(), false),
             self.catalog,
             context,
+            "error",
+            &mut Vec::new(),
         )?;
         if let Some(fmt) = &block.notice {
             let result = staged.run(
@@ -350,6 +472,8 @@ impl<'a> Frame<'a> {
                 },
                 self.catalog,
                 context,
+                "error",
+                &mut Vec::new(),
             )?;
             let text = match result.rows.first().and_then(|r| r.first()) {
                 Some(Value::Integer(n)) => n.to_string(),

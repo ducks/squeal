@@ -282,7 +282,20 @@ impl Database {
         } else {
             None
         };
-        let output = engine::execute_using(statement, working, context, notices, source.as_ref())?;
+        let objects = super::large_object::Frame::new(&working.objects);
+        let output = engine::execute_using(
+            statement,
+            working,
+            super::EvaluationContext {
+                objects: Some(&objects),
+                ..context
+            },
+            notices,
+            source.as_ref(),
+        )?;
+        if let Some(updated) = objects.changes() {
+            working.set_objects(updated);
+        }
         if let Some(oid) = existing_enum {
             working.mark_enum_additions(oid, &self.catalog);
         }
@@ -357,6 +370,7 @@ impl Database {
 struct Savepoint {
     held: advisory::Held,
     relations: std::collections::BTreeSet<(u32, &'static str)>,
+    large_mark: u64,
     cursor_mark: u64,
     notification_count: usize,
     temporary: Option<Box<Catalog>>,
@@ -404,6 +418,9 @@ impl Transaction {
             Some(db.notifications.prepare(endpoint, self.notifications)?)
         };
         if self.dirty {
+            if self.identity.read_only {
+                return Err(read_only_error("write"));
+            }
             db.publish_transaction(self.working)?;
         }
         if let Some(delivery) = pending {
@@ -508,6 +525,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    pub(crate) file_roots: Arc<crate::copy_directory::Directories>,
     random: Arc<super::random_stream::Stream>,
     held_cursors: cursors::Cursors,
     prepared: BTreeMap<String, sql_prepare::Entry>,
@@ -530,7 +548,16 @@ pub struct Session {
     notices: Vec<crate::sql::Notice>,
 }
 
+pub(super) fn read_only_error(name: &str) -> SqlError {
+    SqlError::new(
+        "25006",
+        format!("cannot execute {name} in a read-only transaction"),
+    )
+}
 impl Session {
+    fn read_only(&self) -> bool {
+        matches!(&self.ownership,Ownership::Explicit(tx) if tx.identity.read_only)
+    }
     fn execute_sequence_call(&mut self, call: &SequenceCall) -> Result<Output, SqlError> {
         let tx = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx,
@@ -588,6 +615,15 @@ impl Session {
                     })?)
                 }
                 SequenceOperation::Next | SequenceOperation::Set => {
+                    if tx.identity.read_only {
+                        return Err(read_only_error(
+                            if call.operation == SequenceOperation::Set {
+                                "setval()"
+                            } else {
+                                "nextval()"
+                            },
+                        ));
+                    }
                     let setting = if call.operation == SequenceOperation::Set {
                         Some((
                             call.value
@@ -651,7 +687,8 @@ impl Session {
             }
         }
         let named = !matches!(path, "" | "\"\"" | "public" | "\"$user\", public");
-        if (named || sql.contains('.'))
+        let catalog_name = matches!(&statement, Statement::Create(n,..) if super::regclass::catalog_oid(&n.name).is_some());
+        if (named || sql.contains('.') || catalog_name)
             && !matches!(
                 statement,
                 Statement::Begin(..)
@@ -947,6 +984,9 @@ impl Session {
                     self.execute_statement(syntax.clone()).await
                 }
                 super::prepared::Plan::Mutation(plan) => {
+                    if self.read_only() {
+                        return Err(read_only_error("modification"));
+                    }
                     self.start_extended_command().await?;
                     let context = self.command_context();
                     let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership
@@ -1044,6 +1084,7 @@ impl Session {
 
     pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
+            file_roots: Default::default(),
             lock_owner: Default::default(),
             random: Default::default(),
             user: "postgres".into(),
@@ -1222,7 +1263,7 @@ impl Session {
         self.ownership = Ownership::Implicit(Transaction {
             isolation: parser::Isolation::default(),
             reads: None,
-            identity: super::txid::Transaction::for_session(&self.random),
+            identity: super::txid::Transaction::for_session(&self.random, &self.file_roots),
             held: Default::default(),
             relations: Default::default(),
             notifications: Vec::new(),
@@ -1348,6 +1389,9 @@ impl Session {
         let result = match self.start_extended_command().await {
             Ok(()) => match &mut self.ownership {
                 Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    if tx.identity.read_only {
+                        return Err(read_only_error("INSERT"));
+                    }
                     context.transaction_timestamp = Some(tx.started_at.micros());
                     let mut changes = SequenceChanges::new();
                     let mut allocate = |working: &mut Catalog, id| {
@@ -1362,11 +1406,13 @@ impl Session {
                         )
                         .map(super::Value::Integer)
                     };
+                    let objects = super::large_object::Frame::new(&tx.working.objects);
                     let result = plan
                         .execute_with_sequence_access(
                             &mut tx.working,
                             values,
                             super::EvaluationContext {
+                                objects: Some(&objects),
                                 txid: Some(&tx.identity),
                                 ..context
                             },
@@ -1384,6 +1430,9 @@ impl Session {
                     // An INSERT error rolls back rows but still consumes its defaults.
                     let result = publish_sequences(&mut tx.committed, changes).and(result);
                     if result.is_ok() {
+                        if let Some(changed) = objects.changes() {
+                            tx.working.set_objects(changed);
+                        }
                         tx.dirty = true;
                         tx.executed = true;
                     }
@@ -1456,6 +1505,48 @@ impl Session {
         std::mem::take(&mut self.notices)
     }
 
+    pub(crate) async fn fast_call(
+        &mut self,
+        name: &'static str,
+        values: Vec<(super::Value, super::Type)>,
+    ) -> Result<Output, SqlError> {
+        if matches!(self.ownership, Ownership::Implicit(_)) {
+            return Err(Self::unsynchronized_query());
+        }
+        self.arm_statement();
+        self.notices.clear();
+        let args = values
+            .into_iter()
+            .map(|(v, t)| parser::Expr {
+                kind: parser::ExprKind::Literal(v, t),
+                position: 1,
+            })
+            .collect();
+        let expr = parser::Expr {
+            kind: parser::ExprKind::Call(name.into(), args),
+            position: 1,
+        };
+        let query = parser::Select {
+            distinct: false,
+            distinct_on: Default::default(),
+            unions: vec![],
+            exists_keys: None,
+            array_probe: false,
+            memberships: vec![],
+            items: vec![parser::Item::Expr(expr, None)],
+            sources: vec![],
+            filter: None,
+            group_by: vec![],
+            having: None,
+            order: vec![],
+            limit: None,
+            with_ties: false,
+            offset: None,
+        };
+        self.execute_statement(Statement::Select(query))
+            .await
+            .map(|(output, _)| output)
+    }
     pub async fn query_partial(
         &mut self,
         sql: &str,
@@ -1510,6 +1601,12 @@ impl Session {
         if self.status() == b'E' {
             return Err(Self::aborted());
         }
+        if self.read_only() {
+            return Err(SqlError::new(
+                "0A000",
+                "anonymous blocks in read-only transactions are unsupported",
+            ));
+        }
         match &self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx.committed.available()?,
             _ => {
@@ -1521,6 +1618,21 @@ impl Session {
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
             for stmt in commands {
+                let stmt = if matches!(stmt, Statement::Select(_)) {
+                    let (output, _) = self.execute_statement(stmt).await?;
+                    let [row] = output.rows.as_slice() else {
+                        return Err(SqlError::new("21000", "expected a single command row"));
+                    };
+                    let [super::Value::Text(sql)] = row.as_slice() else {
+                        return Err(SqlError::new(
+                            "22004",
+                            "query string argument of EXECUTE is null",
+                        ));
+                    };
+                    parser::table_command(sql, self.command_context())?
+                } else {
+                    stmt
+                };
                 self.execute_statement(stmt).await?;
             }
             if idle {
@@ -1564,9 +1676,15 @@ impl Session {
         let idle = matches!(self.ownership, Ownership::Idle);
         self.start_extended_command().await?;
         let context = self.evaluation_context();
-        let mut working = match &self.ownership {
-            Ownership::Explicit(tx) | Ownership::Implicit(tx) => tx.working.clone(),
+        let (mut working, identity) = match &self.ownership {
+            Ownership::Explicit(tx) | Ownership::Implicit(tx) => (tx.working.clone(), &tx.identity),
             _ => unreachable!(),
+        };
+        let objects = super::large_object::Frame::read_only(&working.objects);
+        let context = super::EvaluationContext {
+            txid: Some(identity),
+            objects: Some(&objects),
+            ..context
         };
         let mut notices = Vec::new();
         let mut settings = self.settings.clone();
@@ -1576,6 +1694,9 @@ impl Session {
             &mut notices,
             &mut settings,
             |statement| {
+                if context.role_oid.is_some() {
+                    return Err(temporary::outside_role_scope());
+                }
                 if self.uses_temporary(statement)? {
                     return Err(temporary::unsupported());
                 }
@@ -1617,6 +1738,10 @@ impl Session {
         ) else {
             return Ok(None);
         };
+        if self.read_only() && !self.is_temporary(&name) {
+            self.fail();
+            return Err(read_only_error("COPY FROM"));
+        }
         if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
             self.fail();
             return Err(Self::unsynchronized_query());
@@ -1833,6 +1958,14 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
+        if self.read_only() {
+            match &statement {
+                Statement::InsertCte(..) => return Err(read_only_error("INSERT")),
+                Statement::LockRows(..) => return Err(read_only_error("SELECT FOR UPDATE")),
+                Statement::Call(..) => return Err(read_only_error("CALL")),
+                _ => (),
+            }
+        }
         self.validate_role_scope(&statement).await?;
         if !matches!(self.ownership, Ownership::Idle) {
             let tag = match &statement {
@@ -1927,6 +2060,7 @@ impl Session {
                 tx.points.push(Savepoint {
                     held: tx.held.clone(),
                     relations: tx.relations.clone(),
+                    large_mark: tx.identity.large.lock().unwrap().mark(),
                     cursor_mark: tx.cursors.mark(),
                     notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
@@ -1953,6 +2087,7 @@ impl Session {
             tx.notifications.truncate(point.notification_count);
             tx.held.clone_from(&point.held);
             tx.relations.clone_from(&point.relations);
+            tx.identity.large.lock().unwrap().rollback(point.large_mark);
             tx.cursors.rollback(point.cursor_mark);
             let aborted = std::mem::replace(&mut tx.temporary, point.temporary.clone());
             if let (Some(base), Some(aborted)) = (&mut tx.temporary, aborted) {
@@ -1968,6 +2103,8 @@ impl Session {
         }
         if let Statement::Cursor(mut command) = statement {
             let context = self.command_context();
+            let mode = self.settings.composite_type_mismatch();
+            let mut warnings = Vec::new();
             let local = match &mut *command {
                 super::parser::CursorCommand::Declare(_, query, _) => self.local_cursor(query)?,
                 _ => self.has_temporary_tables(),
@@ -1992,26 +2129,39 @@ impl Session {
                 } else {
                     &db.catalog
                 };
-                let output = self.held_cursors.run(*command, catalog, context)?;
+                let output =
+                    self.held_cursors
+                        .run(*command, catalog, context, mode, &mut warnings)?;
                 self.held_cursors.finish(true);
+                drop(db);
+                self.notices.extend(
+                    warnings
+                        .into_iter()
+                        .filter_map(|w| self.settings.warning(w)),
+                );
                 return Ok((output, None));
             }
             let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
                 return Err(Self::aborted());
             };
             tx.executed = true;
-            return tx
-                .cursors
-                .run(
-                    *command,
-                    if local {
-                        tx.temporary.as_deref().ok_or_else(temporary::unsupported)?
-                    } else {
-                        &tx.working
-                    },
-                    context,
-                )
-                .map(|out| (out, None));
+            let output = tx.cursors.run(
+                *command,
+                if local {
+                    tx.temporary.as_deref().ok_or_else(temporary::unsupported)?
+                } else {
+                    &tx.working
+                },
+                context,
+                mode,
+                &mut warnings,
+            )?;
+            self.notices.extend(
+                warnings
+                    .into_iter()
+                    .filter_map(|w| self.settings.warning(w)),
+            );
+            return Ok((output, None));
         }
         if let Statement::Load(path) = &statement {
             super::regress_module::load(path)?;
@@ -2031,7 +2181,7 @@ impl Session {
             return Ok((Output::command(tag), None));
         }
         if self.mixed_drop(&statement) {
-            let Statement::Drop(names, false) = statement else {
+            let Statement::Drop(names, false, false) = statement else {
                 return Err(temporary::unsupported());
             };
             let (local, public) = names.into_iter().partition(|n| self.is_temporary(n));
@@ -2039,8 +2189,9 @@ impl Session {
             self.start_extended_command().await?;
             // One implicit transaction spans both catalogs. Each group still
             // checks dependencies against all other targets in its namespace.
-            Box::pin(self.execute_statement(Statement::Drop(local, false))).await?;
-            let result = Box::pin(self.execute_statement(Statement::Drop(public, false))).await?;
+            Box::pin(self.execute_statement(Statement::Drop(local, false, false))).await?;
+            let result =
+                Box::pin(self.execute_statement(Statement::Drop(public, false, false))).await?;
             if idle {
                 self.sync().await?;
             }
@@ -2067,7 +2218,7 @@ impl Session {
                 .await
                 .map(|out| (out, None));
         }
-        if let Statement::Drop(names, _) = &statement
+        if let Statement::Drop(names, ..) = &statement
             && let Some(local) = self.local_catalog()
         {
             match &self.ownership {
@@ -2098,6 +2249,9 @@ impl Session {
             statement,
             Statement::Insert(..) | Statement::InsertSelect(..)
         ) {
+            if self.read_only() {
+                return Err(read_only_error("INSERT"));
+            }
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
             let catalog = match &self.ownership {
@@ -2105,6 +2259,7 @@ impl Session {
                 _ => unreachable!(),
             };
             let context = self.evaluation_context();
+            let objects = super::large_object::Frame::new(&catalog.objects);
             let plan = match statement {
                 Statement::Insert(name, columns, inputs, returning, conflict, queries) => {
                     engine::prepare_insert_values(
@@ -2125,7 +2280,10 @@ impl Session {
                         columns,
                         *select,
                         catalog,
-                        context,
+                        super::EvaluationContext {
+                            objects: Some(&objects),
+                            ..context
+                        },
                         conflict,
                         &[],
                     )?
@@ -2207,6 +2365,14 @@ impl Session {
             } else {
                 self.execute_prepared_insert(plan, &[]).await?
             };
+            if let Some(changed) = objects.changes() {
+                let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership
+                else {
+                    unreachable!()
+                };
+                tx.working.set_objects(changed);
+                tx.dirty = true;
+            }
             if idle {
                 super::encoding::check_output(&output, self.client_encoding(), context)?;
                 self.sync().await?;
@@ -2276,7 +2442,7 @@ impl Session {
                 return Ok((output, None));
             }
         }
-        if let Statement::Begin(mode, tag) = statement {
+        if let Statement::Begin(mode, read_only, tag) = statement {
             if matches!(self.ownership, Ownership::Explicit(_)) {
                 return Ok((
                     Output::command(tag),
@@ -2298,13 +2464,14 @@ impl Session {
             // session can publish a newer committed snapshot during the block.
             // Only serializable transactions need predicate read tracking.
             tx.isolation = mode;
+            tx.identity.read_only = read_only;
             if mode == parser::Isolation::Serializable {
                 tx.reads = Some(Default::default())
             }
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command(tag), None));
         }
-        if let Statement::Drop(names, _) | Statement::Truncate(names, _) = &statement {
+        if let Statement::Drop(names, ..) | Statement::Truncate(names, _) = &statement {
             let command = if matches!(statement, Statement::Drop(..)) {
                 "DROP TABLE"
             } else {
@@ -2348,13 +2515,20 @@ impl Session {
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             }
             let result = if let super::settings::SettingsCommand::Show { name } = &command
-                && name == "transaction_isolation"
-            {
+                && matches!(
+                    name.as_str(),
+                    "transaction_isolation" | "transaction_read_only"
+                ) {
                 let mut output = command_result(
                     name.clone(),
                     super::Type::Text,
                     Some(super::Value::Text(
-                        self.evaluation_context().isolation.name().into(),
+                        if name == "transaction_read_only" {
+                            if self.read_only() { "on" } else { "off" }
+                        } else {
+                            self.evaluation_context().isolation.name()
+                        }
+                        .into(),
                     )),
                 );
                 output.tag = "SHOW".into();
@@ -2433,6 +2607,8 @@ impl Session {
                 | Statement::Materialized(..)
                 | Statement::DropView(..)
                 | Statement::CommentIndex(..)
+                | Statement::CommentStatistics(..)
+                | Statement::CommentConstraint(..)
                 | Statement::CommentView(..)
                 | Statement::Administration(..)
                 | Statement::CreateSchema(..)
@@ -2480,6 +2656,16 @@ impl Session {
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)
         );
+        if write && self.read_only() {
+            let tag = match &statement {
+                Statement::Create(..) | Statement::CreateAs(..) => "CREATE TABLE",
+                Statement::Drop(..) => "DROP TABLE",
+                Statement::Truncate(..) => "TRUNCATE TABLE",
+                Statement::Mutation(..) => "modification",
+                _ => "write",
+            };
+            return Err(read_only_error(tag));
+        }
         let path = self.settings.search_path().to_owned();
         let context = super::EvaluationContext {
             path_text: Some(&path),
@@ -2509,6 +2695,7 @@ impl Session {
                            reads: Option<&mut ReadLocks>,
                            identity: &super::txid::Transaction,
                            cursors: &mut cursors::Cursors| {
+            let objects = super::large_object::Frame::new(&catalog.objects);
             let frame = cursors::Frame::new(catalog, cursors, None);
             let dynamic = engine::dynamic::Frame {
                 catalog,
@@ -2516,6 +2703,7 @@ impl Session {
                 changes: &changes,
             };
             let context = super::EvaluationContext {
+                objects: Some(&objects),
                 dynamic: reads.is_none().then_some(&dynamic),
                 txid: Some(identity),
                 portals: Some(&frame),
@@ -2562,7 +2750,7 @@ impl Session {
             if failure.is_none() {
                 frame.finish(cursors)?;
             }
-            Ok::<_, SqlError>(output)
+            Ok::<_, SqlError>((output, objects.changes()))
         };
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
@@ -2575,7 +2763,7 @@ impl Session {
                     if tx.dirty {
                         tx.identity.assign();
                     }
-                    let output = select_rows(
+                    let (output, objects) = select_rows(
                         select,
                         &tx.working,
                         tx.temporary.as_deref(),
@@ -2584,6 +2772,12 @@ impl Session {
                         &tx.identity,
                         &mut tx.cursors,
                     )?;
+                    if failure.is_none()
+                        && let Some(changed) = objects
+                    {
+                        tx.working.set_objects(changed);
+                        tx.dirty = true;
+                    }
                     let messages = tx.identity.take_notices();
                     if self.settings.allows_notice() {
                         self.notices.extend(messages);
@@ -2646,8 +2840,9 @@ impl Session {
                 }
                 notice = notice_for(&catalog.catalog, &statement);
                 if let Statement::Select(select) = statement {
-                    let mut identity = super::txid::Transaction::for_session(&self.random);
-                    let output = select_rows(
+                    let mut identity =
+                        super::txid::Transaction::for_session(&self.random, &self.file_roots);
+                    let (output, objects) = select_rows(
                         select,
                         &catalog.catalog,
                         self.temporary.as_deref(),
@@ -2657,6 +2852,15 @@ impl Session {
                         &mut self.held_cursors,
                     )?;
                     self.held_cursors.finish(failure.is_none());
+                    if failure.is_none()
+                        && let Some(changed) = objects
+                    {
+                        super::encoding::check_output(&output, self.client_encoding(), context)?;
+                        context.check_timeout()?;
+                        let mut working = catalog.catalog.clone();
+                        working.set_objects(changed);
+                        catalog.publish_transaction(working)?;
+                    }
                     identity.complete(failure.is_none());
                     if failure.is_none() {
                         for command in engine::dynamic::changes(changes) {
@@ -2676,7 +2880,8 @@ impl Session {
                         context.role_oid,
                     )?;
                     let mut working = catalog.catalog.clone();
-                    let mut identity = super::txid::Transaction::for_session(&self.random);
+                    let mut identity =
+                        super::txid::Transaction::for_session(&self.random, &self.file_roots);
                     let result = catalog.execute_working(
                         &mut working,
                         self.temporary.as_deref(),

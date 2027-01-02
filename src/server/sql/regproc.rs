@@ -91,6 +91,7 @@ fn overloaded(name: &str) -> bool {
                 | "lcm"
                 | "char_length"
                 | "octet_length"
+                | "bit_length"
                 | "setweight"
                 | "to_tsvector"
                 | "to_tsquery"
