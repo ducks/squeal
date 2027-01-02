@@ -5388,7 +5388,69 @@ impl Parser<'_> {
         }
         query.limit = limit;
         query.offset = offset;
+        Self::split_window_targets(&mut query);
         Ok(query)
+    }
+
+    // Window functions consume the filtered input before target expansion.
+    // A private derived column carries each window value through ProjectSet.
+    fn split_window_targets(query: &mut Select) {
+        let plain = |e: &Expr| matches!(&e.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"\0lag_plain"|"\0count_plain"));
+        if query.sources.len() != 1
+            || !query.group_by.is_empty()
+            || query.having.is_some()
+            || !query.unions.is_empty()
+            || !query.memberships.is_empty()
+            || !query
+                .items
+                .iter()
+                .all(|item| matches!(item, Item::Expr(..)))
+            || !query
+                .items
+                .iter()
+                .any(|item| matches!(item,Item::Expr(e,_) if plain(e)))
+            || !query
+                .items
+                .iter()
+                .any(|item| matches!(item,Item::Expr(e,_) if set_target(e)))
+        {
+            return;
+        }
+        let mut inner = Self::all_columns(query.sources.pop().unwrap());
+        inner.filter = query.filter.take();
+        for (i, item) in query.items.iter_mut().enumerate() {
+            let Item::Expr(expr, alias) = item else {
+                unreachable!()
+            };
+            if !plain(expr) {
+                continue;
+            }
+            let ExprKind::Call(name, _) = &expr.kind else {
+                unreachable!()
+            };
+            let column = format!("\0window_{i}");
+            alias.get_or_insert_with(|| {
+                if name == "\0lag_plain" {
+                    "lag".into()
+                } else {
+                    "count".into()
+                }
+            });
+            let kind = std::mem::replace(&mut expr.kind, ExprKind::Column(None, column.clone()));
+            inner.items.push(Item::Expr(
+                Expr {
+                    kind,
+                    position: expr.position,
+                },
+                Some(column),
+            ));
+        }
+        query.sources.push(Source::Derived(
+            Box::new(inner),
+            None,
+            DerivedMode::Table,
+            Vec::new(),
+        ));
     }
     fn foreign_key(
         &mut self,
