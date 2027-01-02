@@ -1,48 +1,35 @@
-"""Check temporary foreign key actions."""
+"""Check local sequences and primary key dependencies on PostgreSQL's simple query protocol."""
 from contextlib import closing
 from pathlib import Path
 import tempfile
 
-from copy_cases import error_code, query
-from search_path_reference import NamedClient, rows
+from copy_cases import error_code, frames, query
+from extended_protocol_reference import Client
 from storage import Server
 from transaction_timeout_reference import reference
 
 
-def observe(port, restart=False):
+def observe(port):
     results = []
-    with closing(NamedClient(port)) as client:
+    with closing(Client(port)) as client:
         def check(sql, code=None):
             events = query(client, sql)
             assert error_code(events) == code, (sql, events)
-            details = [(e['fields']['M'], e['fields'].get('D')) for e in events if e['tag'] == 'E']
-            results.append((sql, rows(events), details))
+            if code:
+                results.append((code, events[-1]['status']))
+            else:
+                results.append(frames(events))
 
-        check("BEGIN")
-        check("CREATE TEMP TABLE master(id int PRIMARY KEY)")
-        check("CREATE TEMP TABLE detail(id int REFERENCES master) ON COMMIT DELETE ROWS")
-        check("INSERT INTO master VALUES (10)")
-        check("INSERT INTO detail VALUES (10), (NULL)")
-        check("SELECT * FROM detail ORDER BY id")
-        check("COMMIT")
-        check("SELECT * FROM master")
-        check("SELECT * FROM detail")
-        check("INSERT INTO detail VALUES (15)", "23503")
-        check("BEGIN")
-        check("CREATE TEMP TABLE obsolete(id int PRIMARY KEY) ON COMMIT DELETE ROWS")
-        check("CREATE TEMP TABLE retained(id int REFERENCES obsolete)")
-        check("INSERT INTO master VALUES (20)")
-        check("COMMIT", "0A000")
-        check("SELECT * FROM master")
-        check("SELECT * FROM retained", "42P01")
-        check("BEGIN")
-        check("CREATE TEMP TABLE obsolete(id int PRIMARY KEY) ON COMMIT DELETE ROWS")
-        check("CREATE TEMP TABLE paired(id int REFERENCES pg_temp.obsolete) ON COMMIT DELETE ROWS")
-        check("INSERT INTO obsolete VALUES (4)")
-        check("INSERT INTO paired VALUES (4)")
-        check("COMMIT")
-        check("SELECT * FROM paired")
-        check("SELECT * FROM obsolete")
+        check("CREATE TEMP TABLE items(id serial CONSTRAINT item_pk PRIMARY KEY, name text UNIQUE NOT NULL)")
+        check("INSERT INTO items(name) VALUES ('a'),('b')")
+        check("SELECT id + 0, upper(name) FROM items GROUP BY id ORDER BY id")
+        check("INSERT INTO items(name) VALUES ('b')", "23505")
+        check("INSERT INTO items(name) VALUES ('c')")
+        check("ALTER TABLE items DROP CONSTRAINT item_pk RESTRICT")
+        check("SELECT id, name FROM items GROUP BY id", "42803")
+        check("ALTER TABLE items ADD PRIMARY KEY (id)")
+        check("SELECT id + 0, upper(name) FROM items GROUP BY id ORDER BY id")
+        check("DROP TABLE items")
     return results
 
 
@@ -51,17 +38,14 @@ if __name__ == '__main__':
         root = Path(tmp)
         pg = reference(root)
         try:
-            expected = observe(pg.port) + observe(pg.port, True)
+            expected = observe(pg.port)
         finally:
             pg.kill()
-        for layout, checkpoint in [('append', 1), ('preallocated', 1000)]:
-            actual = []
-            for restart in (False, True):
-                server = Server(root / layout, root, layout=layout, checkpoint=checkpoint)
-                try:
-                    actual.extend(observe(server.port, restart))
-                finally:
-                    server.kill()
-            for left, right in zip(expected, actual, strict=True):
-                assert left == right, (left, right)
-            print(layout, len(actual), 'temporary foreign key observations matched PostgreSQL')
+        server = Server(root / 'store', root)
+        try:
+            actual = observe(server.port)
+        finally:
+            server.kill()
+        for left, right in zip(expected, actual, strict=True):
+            assert left == right, (left, right)
+        print(len(actual), 'temporary key checks matched PostgreSQL')

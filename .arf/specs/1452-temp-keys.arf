@@ -11,5 +11,5 @@ spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/sql/temp.sql"]
 acceptance = ["Verify key violations, matching cleanup and commit failure rollback."]
-validation = ["python3 tests/temp_keys.py","make lint"]
-evidence = ["docs/TEMP-KEYS.md"]
+validation = ["python3 tests/temp_foreign_keys.py","make lint"]
+evidence = ["docs/TEMP-FOREIGN-KEYS.md"]
