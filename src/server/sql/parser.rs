@@ -657,6 +657,7 @@ pub enum Statement {
     LockRows(Box<Select>),
     Select(Select),
     Explain(Select, bool, bool),
+    ExplainInsert(Box<Statement>),
     Create(
         RelationName,
         Vec<ColumnDefinition>,
@@ -6620,6 +6621,15 @@ impl Parser<'_> {
                     .select_tail(q)
                     .map(|q| Statement::Explain(q, verbose, false));
             }
+            if self.is("insert") {
+                let insert = self.statement()?;
+                if matches!(&insert,Statement::Insert(_, _, _, returning, Some(c), queries)
+                    if queries.is_empty() && returning.is_empty() && matches!(c.as_ref(), Conflict::Nothing | Conflict::Ignore(_)))
+                {
+                    return Ok(Statement::ExplainInsert(Box::new(insert)));
+                }
+                return Err(SqlError::new("0A000", "unsupported EXPLAIN INSERT target"));
+            }
             if self.is("create") {
                 match self.statement()? {
                     Statement::CreateAs(_, _, q, ..)
@@ -9814,7 +9824,9 @@ pub(super) fn validate_enum_references(
 ) -> Result<()> {
     match statement {
         Statement::UnresolvedDrop(_) => Ok(()),
-        Statement::ConditionalDrop(inner, _) => validate_enum_references(inner, enums),
+        Statement::ExplainInsert(inner) | Statement::ConditionalDrop(inner, _) => {
+            validate_enum_references(inner, enums)
+        }
         Statement::LockRows(select)
         | Statement::CreateAs(_, _, select, ..)
         | Statement::InsertSelect(_, _, select, _, _) => {

@@ -2922,6 +2922,22 @@ pub(super) fn execute_from(
             .with_conflict(conflict)
             .execute_with_context(catalog, &[], context)
         }
+        Statement::ExplainInsert(inner) => {
+            let Statement::Insert(name, columns, inputs, _, conflict, queries) = *inner else {
+                return Err(SqlError::new("0A000", "unsupported EXPLAIN INSERT source"));
+            };
+            prepare_insert_values(
+                name,
+                columns,
+                inputs,
+                queries,
+                catalog,
+                None,
+                context.into(),
+            )?
+            .with_conflict(conflict)
+            .explain_conflict(catalog)
+        }
         Statement::Explain(select, verbose, costs) => {
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;

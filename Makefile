@@ -96,6 +96,7 @@ test-unique-indexes:
 	python3 tests/unique_indexes.py
 	python3 tests/conflict_batch.py
 	python3 tests/conflict_alias.py
+	python3 tests/conflict_explain.py
 	python3 tests/insert_arity.py
 	python3 tests/insert_subquery.py
 	python3 tests/insert_paths.py

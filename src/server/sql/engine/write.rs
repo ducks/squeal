@@ -786,6 +786,83 @@ pub(in crate::sql) fn validate_assignment(
 }
 
 impl PreparedInsert {
+    fn conflict_key(
+        &self,
+        target: &Table,
+        mut record: impl FnMut(&str),
+    ) -> Result<Option<(Vec<usize>, bool)>> {
+        Ok(match self.conflict.as_deref() {
+            Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
+                let mut key = Vec::new();
+                for name in names {
+                    let i = target
+                        .columns
+                        .iter()
+                        .position(|c| &c.name == name)
+                        .ok_or_else(|| {
+                            SqlError::new("42703", format!("column \"{name}\" does not exist"))
+                        })?;
+                    if !key.contains(&i) {
+                        key.push(i);
+                    }
+                }
+                let mut matched = false;
+                if let Some(pk) = &target.primary_key
+                    && pk.columns.len() == key.len()
+                    && pk.columns.iter().all(|i| key.contains(i))
+                {
+                    record(&pk.name);
+                    matched = true;
+                }
+                let mut nulls_equal = false;
+                for index in &target.unique_indexes {
+                    if index.constraint != Some(table_key::Kind::Exclusion)
+                        && index.matches_key(&key)
+                    {
+                        record(&index.name);
+                        matched = true;
+                        nulls_equal |= index.nulls_not_distinct;
+                    }
+                }
+                if !matched {
+                    return Err(SqlError::new(
+                        "42P10",
+                        "there is no unique or exclusion constraint matching the ON CONFLICT specification",
+                    ));
+                }
+                Some((key, nulls_equal))
+            }
+            _ => None,
+        })
+    }
+
+    pub(super) fn explain_conflict(&self, catalog: &Catalog) -> Result<Output> {
+        use crate::sql::regclass::quote;
+        let target = table(catalog, &self.target)?;
+        let mut names = Vec::new();
+        self.conflict_key(target, |name| names.push(quote(name)))?;
+        let mut lines = Vec::new();
+        explain::node(
+            &mut lines,
+            0,
+            &format!("Insert on {}", quote(&self.target.name)),
+        );
+        explain::detail(&mut lines, 0, "Conflict Resolution", "NOTHING");
+        if !names.is_empty() {
+            explain::detail(&mut lines, 0, "Conflict Arbiter Indexes", &names.join(", "));
+        }
+        explain::node(
+            &mut lines,
+            1,
+            if self.rows.len() == 1 {
+                "Result"
+            } else {
+                "Values Scan on \"*VALUES*\""
+            },
+        );
+        Ok(explain::output(lines))
+    }
+
     pub(in super::super) fn has_subqueries(&self) -> bool {
         self.queries.is_some()
     }
@@ -1302,44 +1379,7 @@ impl PreparedInsert {
                 "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
             ));
         }
-        let arbiter = match self.conflict.as_deref() {
-            Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
-                let mut key = Vec::new();
-                for name in names {
-                    let i = target
-                        .columns
-                        .iter()
-                        .position(|c| &c.name == name)
-                        .ok_or_else(|| {
-                            SqlError::new("42703", format!("column \"{name}\" does not exist"))
-                        })?;
-                    if !key.contains(&i) {
-                        key.push(i);
-                    }
-                }
-                let primary = target.primary_key.as_ref().is_some_and(|pk| {
-                    pk.columns.len() == key.len() && pk.columns.iter().all(|i| key.contains(i))
-                });
-                let mut matched = primary;
-                let mut nulls_equal = false;
-                for index in &target.unique_indexes {
-                    if index.constraint != Some(table_key::Kind::Exclusion)
-                        && index.matches_key(&key)
-                    {
-                        matched = true;
-                        nulls_equal |= index.nulls_not_distinct;
-                    }
-                }
-                if !matched {
-                    return Err(SqlError::new(
-                        "42P10",
-                        "there is no unique or exclusion constraint matching the ON CONFLICT specification",
-                    ));
-                }
-                Some((key, nulls_equal))
-            }
-            _ => None,
-        };
+        let arbiter = self.conflict_key(target, |_| {})?;
         let conflict_update = match self.conflict.as_deref() {
             Some(Conflict::Update(_, assignments, filter, alias)) => {
                 let returning = self
