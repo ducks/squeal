@@ -1,0 +1,15 @@
+what = "Support the SP-GiST kd_point_ops class."
+why = "PostgreSQL exposes distinct point operator classes with different split policies."
+how = "Track the selected class, use alternating point axes starting with Y, and preserve the class in catalog output."
+backup = "Reject incompatible keys."
+[context]
+id = "1020-kd-points"
+status = "complete"
+branch = "feat/kd-points-1020"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
+validation = ["python3 tests/kd_points.py","make lint"]
+evidence = ["docs/KD-POINTS.md"]
