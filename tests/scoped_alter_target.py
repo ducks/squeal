@@ -17,9 +17,16 @@ def check_targets(port):
                 assert rows(events) == expected, (sql, events)
             return rows(events)
 
-        def rejected(name, code='0A000'):
+        def rejected(name, code='0A000', supports_add=False):
             for action in ['ADD COLUMN b int', 'RENAME COLUMN a TO c', 'RENAME TO moved']:
-                check(f'ALTER TABLE {name} {action}', code=code)
+                if supports_add and action.startswith('ADD'):
+                    check('BEGIN')
+                    check(f'ALTER TABLE {name} {action}')
+                    check('SELECT * FROM s.x', [['2', None]])
+                    check('SELECT * FROM public.x', [['1']])
+                    check('ROLLBACK')
+                else:
+                    check(f'ALTER TABLE {name} {action}', code=code)
 
         def identities():
             return check("SELECT oid FROM pg_class WHERE relname = 'x' ORDER BY oid")
@@ -33,8 +40,8 @@ def check_targets(port):
         assert len(original) == 2 and original[0] != original[1], original
         check('SET search_path TO s,public')
         check('SELECT * FROM x', [['2']])
-        rejected('x')
-        rejected('s.x')
+        rejected('x', supports_add=True)
+        rejected('s.x', supports_add=True)
         check('SELECT * FROM public.x', [['1']])
         check('SELECT * FROM s.x', [['2']])
         assert identities() == original

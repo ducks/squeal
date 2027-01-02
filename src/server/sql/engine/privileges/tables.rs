@@ -551,6 +551,7 @@ impl Catalog {
             self.schema_command(
                 crate::sql::parser::SchemaCommand::Drop(schema, false),
                 &user,
+                "public",
                 &mut Vec::new(),
             )?;
         }

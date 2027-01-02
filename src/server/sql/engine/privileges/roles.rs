@@ -381,9 +381,12 @@ impl Catalog {
                 }
             }
             Grant(g) => candidate.object_grant(*g, path)?,
-            Schema(command) => {
-                candidate.schema_command(*command, self.effective_role(role)?.0, notices)?
-            }
+            Schema(command) => candidate.schema_command(
+                *command,
+                self.effective_role(role)?.0,
+                context.path_text.unwrap_or("public"),
+                notices,
+            )?,
             Operator(op) => {
                 if matches!(op.action, crate::sql::operator::Action::Drop) {
                     if let Some(schema) = op.schema.as_deref().filter(|s| {

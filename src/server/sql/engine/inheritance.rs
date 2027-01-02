@@ -552,7 +552,13 @@ impl Catalog {
     ) -> Result<()> {
         if !matches!(
             ty,
-            Type::Text | Type::Character(_) | Type::Int4 | Type::Int8 | Type::Int2 | Type::Bool
+            Type::Text
+                | Type::Character(_)
+                | Type::Int4
+                | Type::Int8
+                | Type::Int2
+                | Type::Bool
+                | Type::Float8
         ) {
             return Err(SqlError::new("0A000", "unsupported ADD COLUMN type"));
         }
