@@ -159,6 +159,10 @@ impl Parser<'_> {
         let name = &registry.definitions[&id].name;
         let message = match registry.base.types.get(&id).and_then(Option::as_ref) {
             None => format!(r#"type modifier cannot be specified for shell type "{name}""#),
+            Some(d) if d.support.varchar_mod_in => {
+                self.character_length(start.unwrap_or(self.tokens[self.cursor].position), false)?;
+                return Ok(ty);
+            }
             Some(d) if d.layout == crate::sql::base::Layout::Widget => {
                 self.expect("(")?;
                 self.numeric_modifier()?;
@@ -535,6 +539,7 @@ impl Parser<'_> {
                         b.as_str(),
                         "boolout"
                             | "textout"
+                            | "lower"
                             | "varcharout"
                             | "varcharsend"
                             | "varcharrecv"

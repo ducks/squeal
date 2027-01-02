@@ -280,6 +280,7 @@ pub(super) enum Internal {
     Send,
     Receive,
     HashInt4,
+    Lower,
 }
 
 pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, Layout, Internal)> {
@@ -322,6 +323,10 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         };
     }
     match (body, sig.types().as_slice(), sig.result) {
+        ("lower", [Type::Text], Type::Base(id)) => Ok((id, Layout::Varchar, Internal::Lower)),
+        ("lower", [Type::Base(id)], Type::Base(result)) if id == &result => {
+            Ok((*id, Layout::Varchar, Internal::Lower))
+        }
         ("varcharsend", [Type::Base(id)], Type::Bytea) => {
             Ok((*id, Layout::Varchar, Internal::Send))
         }
@@ -452,6 +457,17 @@ pub fn invoke(
         return Err(SqlError::new("42804", "wrong I/O layout"));
     }
     match (operation, values) {
+        // A custom, noncollatable argument supplies no input collation.
+        (Internal::Lower, [Value::Text(_)]) if matches!(sig.args[0].1, Type::Base(_)) => {
+            Err(SqlError::new(
+                "42P22",
+                "could not determine which collation to use for lower() function",
+            )
+            .hint("Use the COLLATE clause to set the collation explicitly."))
+        }
+        (Internal::Lower, [Value::Text(s)]) => Ok(Value::Text(
+            super::collation::Locale::C.apply(super::collation::Transform::Lower, s),
+        )),
         (Internal::Send, [Value::Text(s)]) => Ok(Value::Bytes(s.as_bytes().to_vec())),
         (
             Internal::Receive,
