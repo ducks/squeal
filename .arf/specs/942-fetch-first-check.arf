@@ -1,0 +1,15 @@
+what = "Check the supported FETCH FIRST syntax in the pagination unit suite."
+why = "The previous unsupported assertion predates FETCH support."
+how = "Assert the selected row and preserve negative pagination checks."
+backup = "Keep invalid LIMIT clauses rejected."
+[context]
+id = "942-fetch-first-check"
+status = "complete"
+branch = "feat/fetch-first-check-942"
+depends_on = ["903-fetch-ties"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql"]
+acceptance = ["Run pagination unit tests and differential FETCH checks."]
+validation = ["cargo test pagination_preserves","make lint"]
+evidence = ["docs/FETCH-FIRST-CHECK.md"]
