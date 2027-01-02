@@ -18,6 +18,13 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
         i.attributes(t.columns.len()).1
     } else {
         if let Some(index) = t.brin_indexes.iter().find(|i| i.name == name) {
+            if let Some(key) = &index.expression {
+                return Some(vec![Column {
+                    qualifier: None,
+                    name: key.name.clone(),
+                    ty: Type::Int4,
+                }]);
+            }
             return index
                 .columns()
                 .into_iter()
@@ -209,7 +216,10 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
                 .any(|i| i.name == index && i.constant_at(k).is_some())
         {
             Type::Int4
-        } else if *n == 0 && t.ordered_indexes.iter().any(|i| i.name.as_ref() == index) {
+        } else if *n == 0
+            && (t.ordered_indexes.iter().any(|i| i.name.as_ref() == index)
+                || t.brin_indexes.iter().any(|i| i.name == index))
+        {
             expression_columns.as_ref()?.get(k)?.ty
         } else {
             t.columns.get(n.checked_sub(1)?)?.ty

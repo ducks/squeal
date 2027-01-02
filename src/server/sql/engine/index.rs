@@ -199,6 +199,7 @@ fn create_one(
         .iter()
         .enumerate()
         .map(|(position, name)| {
+            if matches!(&kind,IndexKind::Brin(_,_,Some(_))) { return Ok(0); }
             if position == 0 {
                 if let Some((slot, _)) = range_key {
                     return Ok(slot);
@@ -281,7 +282,19 @@ fn create_one(
                 },
             )?)
         }
-        IndexKind::Brin(pages, classes) => owner.brin_indexes.push(brin::Definition::build(
+        IndexKind::Brin(pages, _, Some(sql)) => {
+            owner.brin_indexes.push(brin::Definition::expression(
+                name,
+                target,
+                pages,
+                sql,
+                EvaluationContext {
+                    routines: Some(&catalog.routines),
+                    ..context
+                },
+            )?)
+        }
+        IndexKind::Brin(pages, classes, None) => owner.brin_indexes.push(brin::Definition::build(
             name, &columns, target, pages, classes,
         )?),
         IndexKind::Gin => owner.gin_indexes.push(gin_array::Definition::build(

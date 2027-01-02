@@ -227,12 +227,6 @@ impl Definition {
             self.bloom.iter().map(|k| k.column).collect()
         }
     }
-    pub(in crate::sql::engine) fn classes(&self) -> Vec<BrinClass> {
-        if !self.minmax.is_empty() {
-            return self.minmax.iter().map(|k| k.class()).collect();
-        }
-        self.bloom.iter().map(|k| k.class.clone()).collect()
-    }
     pub(in crate::sql::engine) fn class_oid(&self, pos: usize) -> Option<i64> {
         if let Some(key) = self.minmax.get(pos) {
             return Some(key.oid);
