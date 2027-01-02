@@ -72,9 +72,11 @@ impl Session {
             })?;
             let generation = db.generation;
             drop(db);
-            let (rebuilt, output) = tokio::task::spawn_blocking(move || {
-                let output = engine::execute_with_context(statement, &mut working, context)?;
-                Ok::<_, SqlError>((working, output))
+            let (rebuilt, output, staged_notices) = tokio::task::spawn_blocking(move || {
+                let mut staged = Vec::new();
+                let output =
+                    engine::execute_with_notices(statement, &mut working, context, &mut staged)?;
+                Ok::<_, SqlError>((working, output, staged))
             })
             .await
             .map_err(|_| SqlError::new("XX000", "index rebuild worker failed"))??;
@@ -82,6 +84,7 @@ impl Session {
             context.check_timeout()?;
             if db.generation == generation {
                 db.publish_transaction(rebuilt)?;
+                notices = staged_notices;
                 output
             } else {
                 // The snapshot is stale. Retry once on current rows under the publication lock.
@@ -93,14 +96,17 @@ impl Session {
                 }
                 drop(rebuilt);
                 let mut latest = db.catalog.clone();
-                let output = engine::execute_with_context(retry, &mut latest, context)?;
+                let output =
+                    engine::execute_with_notices(retry, &mut latest, context, &mut notices)?;
                 context.check_timeout()?;
                 db.publish_transaction(latest)?;
                 output
             }
         };
         drop(db);
-        self.notices.extend(notices);
+        if self.settings.allows_notice() {
+            self.notices.extend(notices);
+        }
         if extended {
             // Later commands before Sync are inside a pipeline transaction.
             self.start_extended_command().await?;
