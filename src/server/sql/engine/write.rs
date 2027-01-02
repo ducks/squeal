@@ -2514,6 +2514,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentIndex(..)
+        | Statement::CommentConstraint(..)
         | Statement::CommentView(..)
         | Statement::Administration(..)
         | Statement::LoginEvent(..)

@@ -1551,7 +1551,10 @@ fn lookup_table<'a>(
             .get_or_init(|| Box::new(catalog.routine_table())));
     }
     if name.catalog_visible() && name.name == "pg_description" {
-        if catalog.relation_comments.is_empty() && !catalog.enum_types().has_extension_catalog() {
+        if catalog.relation_comments.is_empty()
+            && catalog.constraint_comments().next().is_none()
+            && !catalog.enum_types().has_extension_catalog()
+        {
             return Ok(system_catalogs::table("pg_description").expect("registered static catalog"));
         }
         return Ok(catalog
@@ -1869,6 +1872,26 @@ pub(super) fn execute_from(
         }
         Statement::CommentRelation(name, column, comment) => {
             catalog.comment_relation(name, column, comment, context.search_path, false)?;
+            Ok(Output::command("COMMENT"))
+        }
+        Statement::CommentConstraint(name, label, text) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            table_with_path(catalog, &name, context.search_path)?;
+            let mut staged = catalog.clone();
+            let id = staged
+                .tables
+                .get_mut(&name.name)
+                .and_then(|t| t.constraint_oids.get_mut(&label))
+                .ok_or_else(|| {
+                    SqlError::new(
+                        "42704",
+                        format!("constraint \"{label}\" for table \"{name}\" does not exist"),
+                    )
+                })?;
+            id.comment = text;
+            staged.description_catalog.take();
+            staged.validate()?;
+            *catalog = staged;
             Ok(Output::command("COMMENT"))
         }
         Statement::CommentIndex(name, comment) => {

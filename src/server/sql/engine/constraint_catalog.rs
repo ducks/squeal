@@ -5,10 +5,12 @@ use crate::sql::{
     regclass::{IndexDefinitions, IndexKey, quote},
 };
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Identity {
     pub(super) oid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) comment: Option<String>,
     pub(super) local: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) deferrable: bool,
@@ -83,6 +85,7 @@ impl Catalog {
             if let std::collections::btree_map::Entry::Vacant(entry) = ids.entry(n) {
                 entry.insert(Identity {
                     oid: self.reserve_relation_oid()?,
+                    comment: None,
                     local: true,
                     deferrable: false,
                     unvalidated: false,
@@ -97,6 +100,7 @@ impl Catalog {
             .constraint_oids = ids;
         self.column_catalogs = Default::default();
         self.class_catalog.take();
+        self.description_catalog.take();
         Ok(())
     }
 
@@ -258,6 +262,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 unenforced,
                 unvalidated,
                 deferrable,
+                ..
             } = t
                 .constraint_oids
                 .get(label)
