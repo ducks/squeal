@@ -4,13 +4,14 @@ use crate::sql::{
     parser::{Expr, ExprKind},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Test {
     Null(bool),
+    Text(bool, String),
     Compare(Comparison, i32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContainerCheck {
     field: Option<usize>,
@@ -46,6 +47,14 @@ impl ContainerCheck {
                 return Self::compile(r, base, registry, out);
             }
             ExprKind::Is(input, None, negate, true) => (input.as_ref(), Test::Null(*negate)),
+            ExprKind::Binary(op, l, r)
+                if base == Type::Text && matches!(op.as_str(), "=" | "<>" | "!=") =>
+            {
+                let ExprKind::Literal(Value::Text(text), Type::Unknown) = &r.kind else {
+                    return Err(unsupported());
+                };
+                (l.as_ref(), Test::Text(op == "=", text.clone()))
+            }
             ExprKind::Binary(op, l, r) => {
                 let operator = match op.as_str() {
                     "<" => Comparison::Less,
@@ -91,6 +100,12 @@ impl ContainerCheck {
     }
 
     pub(in crate::sql) fn valid(&self, base: Type, registry: Option<&Registry>) -> bool {
+        if let Test::Text(_, text) = &self.test {
+            return base == Type::Text
+                && self.field.is_none()
+                && self.index.is_none()
+                && !text.contains('\0');
+        }
         let mut ty = match (base, self.field) {
             (Type::Composite(id), Some(i)) => {
                 let Some((_, ty)) = registry
@@ -113,7 +128,15 @@ impl ContainerCheck {
         matches!(self.test, Test::Null(_)) || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8)
     }
 
-    pub(super) fn accepts(self, mut value: &Value) -> bool {
+    pub(in crate::sql) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + match &self.test {
+                Test::Text(_, text) => text.len(),
+                _ => 0,
+            }
+    }
+
+    pub(super) fn accepts(&self, mut value: &Value) -> bool {
         if let Some(i) = self.field {
             value = match value {
                 Value::Null => &Value::Null,
@@ -136,6 +159,12 @@ impl ContainerCheck {
             };
         }
         match self.test {
+            Test::Text(equal, ref literal) => match value {
+                Value::Null => true,
+                Value::Text(text) => (text == literal) == equal,
+                Value::RawText(text) => (text == literal.as_bytes()) == equal,
+                _ => false,
+            },
             Test::Null(negate) => matches!(value, Value::Null) != negate,
             Test::Compare(op, n) => match value {
                 Value::Null => true,

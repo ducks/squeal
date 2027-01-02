@@ -1,0 +1,15 @@
+what = "Support equality and inequality checks for text domains."
+why = "A domain over text must enforce its predicate for each conversion."
+how = "Persist the operator and literal alongside other domain checks."
+backup = "Reject unsupported expressions."
+[context]
+id = "1461-text-domain-checks"
+status = "complete"
+branch = "feat/text-domain-checks-1461"
+depends_on = ["1350-base-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Verify literals, null behavior and restart."]
+validation = ["python3 tests/text_domain_checks.py","make lint"]
+evidence = ["docs/TEXT-DOMAIN-CHECKS.md"]
