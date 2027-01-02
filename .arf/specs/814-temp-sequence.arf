@@ -1,0 +1,15 @@
+what = "Implement session-local sequences with transactional DDL."
+why = "Session-local sequence values must stay isolated from the shared sequence catalog and survive rollback of nextval."
+how = "Create in the temporary catalog, resolve direct calls locally, and propagate committed private sequence advances to session and savepoint state."
+backup = "Reject unsupported call shapes and leave SQL PREPARE binding to a separate slice."
+[context]
+id = "814-temp-sequence"
+status = "complete"
+branch = "feat/temp-sequence-814"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/temp_sequence.py","make lint"]
+evidence = ["docs/TEMP-SEQUENCE.md"]
