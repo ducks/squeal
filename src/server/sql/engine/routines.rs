@@ -274,6 +274,14 @@ impl Catalog {
     pub(in super::super) fn routine_registry(&self) -> &super::super::routines::Registry {
         &self.routines
     }
+    fn routine_namespace(&self, schema: &str) -> Option<u32> {
+        if schema == "pg_temp" {
+            self.temp_namespace()
+        } else {
+            self.namespaces.oid(schema)
+        }
+    }
+
     pub(in super::super) fn function_schema(
         &self,
         name: &RelationName,
@@ -289,7 +297,7 @@ impl Catalog {
                 ));
             }
         };
-        if self.namespaces.oid(&schema).is_none() {
+        if self.routine_namespace(&schema).is_none() {
             return Err(SqlError::new(
                 "3F000",
                 format!("schema \"{schema}\" does not exist"),
@@ -375,7 +383,7 @@ impl Catalog {
             if !self.available_user_oid(oid)
                 || definition.schema == "pg_catalog"
                 || definition.schema == "public" && conflicts_with_public_function(&definition.name)
-                || self.namespaces.oid(&definition.schema) != Some(definition.namespace)
+                || self.routine_namespace(&definition.schema) != Some(definition.namespace)
             {
                 return Err(limit("invalid stored function identity or namespace"));
             }
@@ -486,7 +494,9 @@ impl Catalog {
         candidate.routines.definitions.insert(
             oid,
             super::super::routines::Definition {
-                namespace: self.namespaces.oid(&schema).expect("validated namespace"),
+                namespace: self
+                    .routine_namespace(&schema)
+                    .expect("validated namespace"),
                 schema,
                 name: name.name,
                 body,
