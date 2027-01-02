@@ -8310,6 +8310,17 @@ impl Parser<'_> {
             }
             let unlogged = self.eat("unlogged");
             let temporary = !unlogged && (self.eat("temp") || self.eat("temporary"));
+            if temporary && self.eat("sequence") {
+                let mut name = self.relation_name()?;
+                if name.schema.as_deref().is_some_and(|s| s != "pg_temp") {
+                    return Err(SqlError::new(
+                        "42P16",
+                        "cannot create temporary relation in non-temporary schema",
+                    ));
+                }
+                name.schema = Some("pg_temp".into());
+                return Ok(Statement::CreateSequence(name, self.sequence_options()?));
+            }
             self.expect("table")?;
             let if_not_exists = self.eat("if");
             if if_not_exists {

@@ -9,6 +9,7 @@ mod login;
 mod maintenance;
 mod restore_stats;
 mod sql_prepare;
+mod temp_sequence;
 mod temporary;
 use super::notify;
 use super::parser::Statement;
@@ -530,6 +531,19 @@ impl Session {
             }
         };
         tx.committed.available()?;
+        let identity = if call.operation == SequenceOperation::Last {
+            self.sequence_last
+        } else {
+            call.identity
+        };
+        if let Some(id) = identity
+            && tx
+                .temporary
+                .as_deref()
+                .is_some_and(|c| c.sequence(id).is_some())
+        {
+            return self.execute_local_sequence(call, id);
+        }
         call.validate(&tx.working)?;
         let value = if call.null {
             super::Value::Null
@@ -2119,16 +2133,29 @@ impl Session {
             if direct {
                 let idle = matches!(self.ownership, Ownership::Idle);
                 self.start_extended_command().await?;
-                let call = match &self.ownership {
-                    Ownership::Implicit(tx) | Ownership::Explicit(tx) => SequenceCall::prepare(
-                        select,
-                        &tx.working,
-                        self.evaluation_context().search_path,
-                    )?
-                    .ok_or_else(|| SqlError::new("XX000", "sequence call disappeared"))?,
-                    _ => unreachable!(),
+                let call = if let Some(call) = self.local_sequence_call(select)? {
+                    call
+                } else {
+                    match &self.ownership {
+                        Ownership::Implicit(tx) | Ownership::Explicit(tx) => SequenceCall::prepare(
+                            select,
+                            &tx.working,
+                            self.evaluation_context().search_path,
+                        )?
+                        .ok_or_else(|| SqlError::new("XX000", "sequence call disappeared"))?,
+                        _ => unreachable!(),
+                    }
                 };
-                let output = self.execute_sequence_call(&call)?;
+                let output = match self.execute_sequence_call(&call) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        *failure = Some(error);
+                        let mut result = Output::command("SELECT 0");
+                        result.is_query = true;
+                        result.columns = call.columns();
+                        return Ok((result, None));
+                    }
+                };
                 if idle {
                     self.sync().await?;
                 }
