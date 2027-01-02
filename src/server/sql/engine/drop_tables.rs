@@ -164,6 +164,7 @@ pub(super) fn execute(
         if let Some(oid) = catalog.relation_oids.remove(&index) {
             catalog.relation_comments.remove(&oid);
             catalog.relation_estimates.remove(&oid);
+            catalog.index_nodes.remove(&oid);
         }
     }
     for name in targets {
@@ -189,6 +190,7 @@ pub(super) fn execute(
             catalog.namespaces.acls.remove(oid);
             catalog.relation_comments.remove(&oid);
             catalog.relation_estimates.remove(&oid);
+            catalog.index_nodes.remove(&oid);
         }
     }
     catalog.description_catalog.take();

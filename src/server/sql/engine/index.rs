@@ -734,6 +734,7 @@ pub(super) fn drop(
     proposed.relation_oids.remove(&name.name);
     proposed.relation_comments.remove(&identity.oid);
     proposed.relation_estimates.remove(&identity.oid);
+    proposed.index_nodes.remove(&identity.oid);
     proposed.description_catalog.take();
     proposed.validate()?;
     *catalog = proposed;

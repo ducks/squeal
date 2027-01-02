@@ -247,6 +247,7 @@ fn rewrite(
                     .ok_or_else(|| limit("missing index identity"))?;
                 staged.relation_comments.remove(&oid);
                 staged.relation_estimates.remove(&oid);
+                staged.index_nodes.remove(&oid);
             }
         }
         t.gist_indexes.retain(|idx| {
@@ -274,6 +275,7 @@ fn rewrite(
                 .ok_or_else(|| limit("missing index identity"))?;
             staged.relation_comments.remove(&oid);
             staged.relation_estimates.remove(&oid);
+            staged.index_nodes.remove(&oid);
         }
         t.unique_indexes.retain(|idx| !removed(idx));
         for idx in &mut t.unique_indexes {

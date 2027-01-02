@@ -110,9 +110,11 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 catalog.namespaces.acls.relation(oid)
             },
-            // No user relation has a PostgreSQL heap file. Zero denotes a
-            // storage-less view or a mapped PostgreSQL bootstrap catalog.
-            if matches!(kind, b'v' | b'f')
+            // Index generations begin with the relation OID. An in-place
+            // rebuild replaces storage while preserving logical identity.
+            if kind == b'i' && namespace != 11 {
+                Value::Integer(catalog.index_nodes.get(&oid).copied().unwrap_or(oid).into())
+            } else if matches!(kind, b'v' | b'f' | b'I' | b'p')
                 || matches!(
                     oid,
                     1213 | 1247 | 1249 | 1255 | 1259 | 1260 | 2697 | 2703 | 2690 | 2662 | 2677

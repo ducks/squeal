@@ -300,6 +300,13 @@ pub(in crate::sql::engine) fn maintain(
         } else {
             continue;
         }
+        if fillfactor.is_none()
+            && !staged.tables.iter().any(|(owner, t)| {
+                staged.partitioned(owner) && t.index_names().any(|idx| idx == name.name)
+            })
+        {
+            staged.rewrite_index_node(&name.name)?;
+        }
         staged.column_catalogs = Default::default();
         staged.validate()?;
         *catalog = staged;
