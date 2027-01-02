@@ -5847,6 +5847,10 @@ fn evaluate_scalar(
             evaluate(datatype, row, parameters, context)?,
         ) {
             (Value::Text(input), Value::Text(datatype)) => {
+                if let Some(result) = super::base::validate_widget_input(&input, &datatype, context)
+                {
+                    return result.map(Value::Bool);
+                }
                 let ty = super::parser::parse_type_name_with_path(
                     &datatype,
                     context

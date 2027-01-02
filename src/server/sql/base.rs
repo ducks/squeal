@@ -279,6 +279,52 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
     }
 }
 
+// The regression module raises errors directly. Array framing remains soft.
+pub(super) fn validate_widget_input(
+    text: &str,
+    name: &str,
+    context: EvaluationContext,
+) -> Option<Result<bool>> {
+    let types = context.enums?;
+    if !types
+        .base
+        .types
+        .values()
+        .flatten()
+        .any(|d| d.layout == Layout::Widget)
+    {
+        return None;
+    }
+    let element = name.trim_end().strip_suffix("[]");
+    let ty = super::parser::parse_type_name_with_path(
+        element.unwrap_or(name),
+        types,
+        context.search_path,
+    )
+    .ok()?;
+    if !matches!(ty, Type::Base(_)) || !matches!(types.base.layout(ty), Ok(Layout::Widget)) {
+        return None;
+    }
+    if element.is_none() {
+        return Some(widget::parse(text).map(|_| true));
+    }
+    let array = match super::array::input(text, super::array::Element::Text, false, context) {
+        Ok(array) => array,
+        Err(error) if error.code == "22P02" => return Some(Ok(false)),
+        Err(error) => return Some(Err(error)),
+    };
+    Some(
+        array
+            .values
+            .iter()
+            .try_for_each(|v| match v {
+                Value::Text(s) => widget::parse(s).map(|_| ()),
+                _ => Ok(()),
+            })
+            .map(|_| true),
+    )
+}
+
 fn input(layout: Layout, text: String) -> Result<Value> {
     Ok(match layout {
         Layout::Int44 => {
