@@ -86,6 +86,84 @@ pub(super) fn expand_integer_target(query: &mut Select, context: BindingContext)
     expr.kind = ExprKind::Column(Some(name.clone()), name.clone());
 }
 
+pub(super) fn formatted<'a>(
+    format: &crate::sql::parser::local_sql::Formatted,
+    sig: &crate::sql::routines::Signature,
+    args: Vec<Expr>,
+    (alias, labels): (String, Vec<String>),
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    context: BindingContext,
+) -> Result<SourcePlan<'a>> {
+    // Binding a derived source requires the relation names at plan time.
+    // Never recursively expand dynamically generated function calls.
+    fn relation(source: &Source) -> bool {
+        match source {
+            Source::Table(..) | Source::Only(..) => true,
+            Source::Join(left, right, ..) | Source::Using(left, right, ..) => {
+                relation(left) && relation(right)
+            }
+            _ => false,
+        }
+    }
+    let unsupported = || SqlError::new("0A000", "unsupported formatted RETURN QUERY");
+    let inputs = args
+        .into_iter()
+        .map(|a| match a.kind {
+            crate::sql::parser::ExprKind::Literal(
+                v @ Value::Text(_),
+                Type::Text | Type::Unknown,
+            ) => Ok(v),
+            _ => Err(unsupported()),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let evaluation = EvaluationContext {
+        enums: Some(catalog.enum_types()),
+        search_path: context.search_path,
+        ..Default::default()
+    };
+    let Statement::Select(query) = format.render(&inputs, evaluation)? else {
+        return Err(unsupported());
+    };
+    if query.sources.is_empty()
+        || !query.sources.iter().all(relation)
+        || !query.unions.is_empty()
+        || !query.memberships.is_empty()
+    {
+        return Err(unsupported());
+    }
+    if labels.len() > sig.outputs.len() {
+        return Err(SqlError::new("42P10", "too many column aliases"));
+    }
+    let names = sig
+        .outputs
+        .iter()
+        .enumerate()
+        .map(|(i, o)| labels.get(i).unwrap_or(&o.name).clone())
+        .collect();
+    let plan = bind_derived(
+        query,
+        Some(alias),
+        crate::sql::parser::DerivedMode::Table,
+        names,
+        catalog,
+        qualifiers,
+        context,
+    )?;
+    if plan
+        .columns
+        .iter()
+        .map(|c| c.ty)
+        .ne(sig.outputs.iter().map(|o| o.ty))
+    {
+        return Err(SqlError::new(
+            "42804",
+            "structure of query does not match function result type",
+        ));
+    }
+    Ok(plan)
+}
+
 pub(super) fn plan<'a>(
     function: TableFunction,
     args: Vec<Expr>,
