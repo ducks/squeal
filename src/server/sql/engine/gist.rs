@@ -50,6 +50,8 @@ pub(super) struct Definition {
     text: OnceLock<Arc<Vec<usize>>>,
     #[serde(skip)]
     network: OnceLock<Arc<network::Network>>,
+    #[serde(skip)]
+    numeric: OnceLock<Arc<range::Numeric>>,
 }
 
 enum Payload {
@@ -258,6 +260,7 @@ impl Definition {
             space: OnceLock::new(),
             text: OnceLock::new(),
             network: OnceLock::new(),
+            numeric: OnceLock::new(),
         };
         index.apply_options(options)?;
         index.validate(table)?;
@@ -279,6 +282,24 @@ impl Definition {
         }
         self.validate_exclusion(table)?;
         self.validate_extra(table)?;
+        if !self.partitioned
+            && table
+                .columns
+                .get(self.column)
+                .is_some_and(|c| c.ty == range::NUMERIC)
+        {
+            if !self.include.is_empty() || self.range_offset.is_some() || self.exclusion {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported numeric GiST definition",
+                ));
+            }
+            if self.numeric.get().is_none() {
+                let keys = range::Numeric::build(table, self.column)?;
+                self.numeric.get_or_init(|| Arc::new(keys));
+            }
+            return Ok(());
+        }
         if let Some(offset) = self.range_offset {
             if !self.partitioned
                 || offset < 0
@@ -358,11 +379,18 @@ impl Definition {
         self.space.take();
         self.text.take();
         self.network.take();
+        self.numeric.take();
     }
 
     pub(super) fn bytes(&self, rows: usize) -> usize {
+        if let Some(keys) = self.numeric.get() {
+            return std::mem::size_of::<Self>() + self.name.len() + keys.bytes;
+        }
         if self.network.get().is_some() {
-            return std::mem::size_of::<Self>() + self.name.len() + rows * 192;
+            return self.extra_bytes(rows)
+                + std::mem::size_of::<Self>()
+                + self.name.len()
+                + rows * 192;
         }
         if self.partitioned {
             return std::mem::size_of::<Self>()

@@ -322,6 +322,14 @@ pub(super) fn typed_expression(
             };
             format!("'{}'::int4range", r.output())
         }
+        Kind::RangeCall(crate::sql::ranges::calls::Op::Construct(gist::range::NUMERIC), _)
+            if gist::range::key(expr) =>
+        {
+            let Value::Range(r) = bind::evaluate(expr, &[], &[], context)? else {
+                return Err(unsupported());
+            };
+            format!("'{}'::numrange", r.output(Default::default()))
+        }
         Kind::Literal(Value::Range(r)) if r.kind == crate::sql::ranges::Kind::Numeric => {
             format!("'{}'::numrange", r.output(Default::default()))
         }

@@ -7500,6 +7500,12 @@ impl Parser<'_> {
                         }
                     }
                     if method == "gist" && self.eat("inet_ops") {
+                        if columns.len() != 1 {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "inet_ops must be the first GiST key",
+                            ));
+                        }
                         inet_ops = true;
                     }
                     if method == "brin"
@@ -7637,7 +7643,13 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
-                if (method == "spgist" || method == "gist" && (inet_ops || self.is("include")))
+                if inet_ops && self.is("include") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "inet_ops with INCLUDE is not supported",
+                    ));
+                }
+                if (method == "spgist" || method == "gist" && self.is("include"))
                     && columns.len() != 1
                 {
                     return Err(SqlError::new("0A000", "GiST requires one key column"));

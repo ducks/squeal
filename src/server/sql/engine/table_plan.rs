@@ -268,6 +268,14 @@ fn simple(expr: &Bound) -> bool {
     }
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
+        Kind::RangeCall(
+            crate::sql::ranges::calls::Op::Lower | crate::sql::ranges::calls::Op::Upper,
+            args,
+        )
+        | Kind::Identifier(crate::sql::functions::Function::Repeat, args, _) => {
+            args.iter().all(simple)
+        }
+        Kind::Cast(input, _) if expr.ty == Type::Numeric && input.ty == Type::Text => simple(input),
         Kind::GeometryProperty(
             crate::sql::geometry::Property::Circle(
                 crate::sql::functions::Function::CircleArea
@@ -544,9 +552,12 @@ impl<'a> Plan<'a> {
         }
         if scans.indexscan || scans.bitmapscan {
             if let [term] = plan.filters.as_slice() {
-                if let Some(scan) =
-                    gist::range::Scan::resolve(table, term, scans.indexscan && scans.indexonlyscan)
-                {
+                if let Some(scan) = gist::range::Scan::resolve(
+                    table,
+                    term,
+                    scans.indexscan && scans.indexonlyscan,
+                    query,
+                ) {
                     plan.range = Some(scan);
                     plan.disabled = false;
                     plan.bitmap = !scans.indexscan;
