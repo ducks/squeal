@@ -1,4 +1,5 @@
 use super::*;
+use crate::sql::parser::StorageStrategy;
 use crate::sql::{
     SearchPath,
     parser::{ColumnDefinition, LikeClause},
@@ -62,16 +63,7 @@ pub(super) fn columns(
                     .and_then(|names| names.get(&index).cloned())
             });
             if clause.storage && toast::compressible(column.ty) {
-                use crate::sql::parser::StorageStrategy;
-                let strategy = if table.main_storage(index) {
-                    StorageStrategy::Main
-                } else if table.external(index) {
-                    StorageStrategy::External
-                } else if table.plain(index) {
-                    StorageStrategy::Plain
-                } else {
-                    StorageStrategy::Extended
-                };
+                let strategy = column_strategy(table, index);
                 policies.storage.push((column.name.clone(), strategy));
             }
             if clause.compression
@@ -199,4 +191,64 @@ pub(super) fn extras(
         }
     }
     Ok(steps)
+}
+
+fn column_strategy(table: &Table, index: usize) -> StorageStrategy {
+    if table.main_storage(index) {
+        StorageStrategy::Main
+    } else if table.external(index) {
+        StorageStrategy::External
+    } else if table.plain(index) {
+        StorageStrategy::Plain
+    } else {
+        StorageStrategy::Extended
+    }
+}
+
+pub(super) fn inherit_storage(
+    catalog: &Catalog,
+    parents: &[String],
+    local: &mut Vec<(String, StorageStrategy)>,
+) -> Result<()> {
+    let label = |s: &StorageStrategy| match s {
+        StorageStrategy::Main => "MAIN",
+        StorageStrategy::External => "EXTERNAL",
+        StorageStrategy::Plain => "PLAIN",
+        StorageStrategy::Extended => "EXTENDED",
+        StorageStrategy::Compression(..) => unreachable!(),
+    };
+    let conflict =
+        |name: &str, source: &StorageStrategy, target: &StorageStrategy, inherited: bool| {
+            let prefix = if inherited { "inherited " } else { "" };
+            SqlError::new(
+                "42804",
+                format!("{prefix}column \"{name}\" has a storage parameter conflict"),
+            )
+            .detail(format!("{} versus {}", label(source), label(target)))
+        };
+    let mut policies = BTreeMap::new();
+    for parent in parents {
+        let table = &catalog.tables[parent];
+        for (index, column) in table.columns.iter().enumerate() {
+            if !toast::compressible(column.ty) {
+                continue;
+            }
+            let policy = column_strategy(table, index);
+            if let Some(previous) = policies.get(&column.name)
+                && label(previous) != label(&policy)
+            {
+                return Err(conflict(&column.name, previous, &policy, true));
+            }
+            policies.insert(column.name.clone(), policy);
+        }
+    }
+    for (name, local_policy) in local.iter() {
+        if let Some(policy) = policies.remove(name)
+            && label(&policy) != label(local_policy)
+        {
+            return Err(conflict(name, &policy, local_policy, false));
+        }
+    }
+    local.extend(policies);
+    Ok(())
 }

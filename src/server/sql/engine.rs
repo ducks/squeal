@@ -2545,6 +2545,7 @@ pub(super) fn execute_from(
                             context.search_path,
                             notices,
                         )?;
+                        table_like::inherit_storage(catalog, &parents, &mut copied_storage)?;
                         (name, definitions, checks, None, parents, tablespace)
                     }
                     Statement::CreateAs(name, aliases, select, options, parameters) => {

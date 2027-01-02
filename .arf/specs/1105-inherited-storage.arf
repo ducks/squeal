@@ -1,0 +1,15 @@
+what = "Preserve inherited storage choices and report conflicts."
+why = "Repeated inherited definitions must agree on the column storage strategy."
+how = "Match storage from each inherited column by name against other parents and LIKE copies."
+backup = "Reject inconsistent strategies before table publication."
+[context]
+id = "1105-inherited-storage"
+status = "complete"
+branch = "feat/inherited-storage-1105"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Preserve inherited storage choices and report conflicts.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/inherited_storage.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INHERITED-STORAGE.md"]
