@@ -1,0 +1,15 @@
+what = "Propagate parent UNIQUE constraints and allow local partition column keys."
+why = "PostgreSQL uses distinct parent and leaf arbiters in insert_conflict.sql."
+how = "Check coverage of partition keys, install local unique indexes and record parent-child index identities."
+backup = "Reject partial keys, inherited tables outside partitioning and unsupported key options."
+[context]
+id = "770-unique-partition"
+status = "complete"
+branch = "feat/unique-partition-770"
+depends_on = ["769-partition-conflict"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare parent and local unique indexes, nested conflicts and restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/unique_partition.py","make lint"]
+evidence = ["docs/UNIQUE-PARTITION.md"]
