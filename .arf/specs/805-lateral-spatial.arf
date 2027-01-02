@@ -1,0 +1,15 @@
+what = "Rescan nearest-neighbor spatial queries for lateral VALUES inputs."
+why = "Each outer shape provides fresh index conditions, distance ordering and a separate row limit."
+how = "Bind outer references as parameters for derived scans and re-evaluate each spatial probe on the current row."
+backup = "Reject unsupported lateral sources rather than widening the scan or losing an outer dependency."
+[context]
+id = "805-lateral-spatial"
+status = "complete"
+branch = "feat/lateral-spatial-805"
+depends_on = ["802-gist-nearest"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql"]
+acceptance = ["Compare changing box scans with independent limits and EXPLAIN.","Rerun unchanged gist."]
+validation = ["python3 tests/lateral_spatial.py","make lint"]
+evidence = ["docs/LATERAL-SPATIAL.md"]

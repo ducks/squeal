@@ -35,6 +35,7 @@ mod heap;
 mod index_attribute;
 mod index_definition;
 mod join_using;
+mod lateral_spatial;
 mod lateral_values;
 mod mutation;
 mod ordered_product;
@@ -4053,6 +4054,12 @@ fn scan_rows<'a>(
                 continue;
             }
         }
+        if let SourceKind::Derived(inner, false) = &plan.kind
+            && !inner.outer_parameters.is_empty()
+        {
+            rows = lateral_spatial::expand(inner, rows, context)?;
+            continue;
+        }
         if let SourceKind::LateralValues(values) = &plan.kind {
             rows = lateral_values::expand(values, rows, parameters, context)?;
             continue;
@@ -4222,6 +4229,33 @@ fn prepare_select_arm<'a>(
                     },
                     catalog,
                 )?;
+                let indices = (0..plan.columns.len()).collect();
+                (plan, indices)
+            }
+            Source::Derived(mut query, alias, super::parser::DerivedMode::Lateral, labels)
+                if parameter_types.is_empty()
+                    && !columns.is_empty()
+                    && matches!(query.sources.as_slice(), [Source::Table(..)]) =>
+            {
+                let probes = correlated::outer_parameters(
+                    &mut query, catalog, &columns, &aliases, binding, 0, true,
+                )?;
+                if probes.is_empty() {
+                    return Err(SqlError::new("0A000", "unsupported LATERAL source"));
+                }
+                let mut plan = bind_derived(
+                    *query,
+                    alias,
+                    super::parser::DerivedMode::Table,
+                    labels,
+                    catalog,
+                    &mut qualifiers,
+                    binding,
+                )?;
+                let SourceKind::Derived(inner, _) = &mut plan.kind else {
+                    unreachable!()
+                };
+                inner.outer_parameters = probes;
                 let indices = (0..plan.columns.len()).collect();
                 (plan, indices)
             }
