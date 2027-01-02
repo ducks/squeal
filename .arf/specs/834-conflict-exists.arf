@@ -1,0 +1,15 @@
+what = "Evaluate correlated equality EXISTS predicates in a single-row conflict update."
+why = "Conflict UPDATE predicates can test an inner key against the proposed or existing row."
+how = "Retain the parsed filter subquery, bind it with the mutation and reuse the typed membership engine."
+backup = "Reject complex or volatile inner plans and multi-row conflict subqueries."
+[context]
+id = "834-conflict-exists"
+status = "complete"
+branch = "feat/conflict-exists-834"
+depends_on = ["833-view-alias"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/parse_expr.c"]
+acceptance = ["Compare matching, absent, null and self-referential equality probes, unused select targets and rollback."]
+validation = ["python3 tests/conflict_exists.py","make lint"]
+evidence = ["docs/CONFLICT-EXISTS.md"]
