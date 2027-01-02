@@ -20,6 +20,11 @@ fn coordinate(n: f64) -> String {
 }
 
 pub(super) fn parse(text: &str) -> Result<String> {
+    let [a, b, c] = coordinates(text)?.map(|v| coordinate(v.get()));
+    Ok(format!("({a},{b},{c})"))
+}
+
+pub(in crate::sql) fn coordinates(text: &str) -> Result<[crate::sql::float8::Float8; 3]> {
     let invalid = || {
         SqlError::new(
             "22P02",
@@ -32,8 +37,8 @@ pub(super) fn parse(text: &str) -> Result<String> {
         parts
             .next()
             .and_then(|v| v.trim().parse::<f64>().ok())
-            .map(coordinate)
+            .map(crate::sql::float8::Float8::new)
             .ok_or_else(invalid)
     };
-    Ok(format!("({},{},{})", next()?, next()?, next()?))
+    Ok([next()?, next()?, next()?])
 }

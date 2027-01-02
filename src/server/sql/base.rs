@@ -1,6 +1,7 @@
 mod binary_casts;
 mod widget;
 pub(super) use binary_casts::BINARY_CASTS;
+pub(super) use widget::coordinates as widget_coordinates;
 
 use super::{
     bind::{self, Bound, Kind},

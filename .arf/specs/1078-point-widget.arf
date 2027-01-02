@@ -1,0 +1,15 @@
+what = "Implement the regression module point containment predicate."
+why = "User-defined operators may consume geometric and custom scalar operands."
+how = "Validate the widget layout and compare point distance to the stored radius."
+backup = "Restrict module calls to the supported strict signature."
+[context]
+id = "1078-point-widget"
+status = "complete"
+branch = "feat/point-widget-1078"
+depends_on = ["1076-base-input-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Verify containment, boundary equality, nulls and persistence."]
+validation = ["python3 tests/point_widget.py","make lint"]
+evidence = ["docs/POINT-WIDGET.md"]
