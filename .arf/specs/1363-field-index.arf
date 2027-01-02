@@ -1,0 +1,15 @@
+what = "Project numeric composite attributes in ordinary B-tree indexes."
+why = "Composite rows may store numeric fields suitable for ordered keys."
+how = "Use the immutable direct field path with numeric output and rebuild it after reopening."
+backup = "Keep unique and nested expression keys outside this slice."
+[context]
+id = "1363-field-index"
+status = "complete"
+branch = "feat/field-index-1363"
+depends_on = ["1355-rowtype-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/field_index.py","make lint"]
+evidence = ["docs/FIELD-INDEX.md"]

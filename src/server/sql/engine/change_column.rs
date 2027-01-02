@@ -175,6 +175,14 @@ fn rewrite(
                 .iter()
                 .find(|c| c.ty == Type::Composite(*id))
             {
+                if target.is_some()
+                    && !relation.rows.is_empty()
+                    && let Some(attr) = table.columns.iter().position(|c| c.name == column)
+                {
+                    for index in &relation.ordered_indexes {
+                        index.check_record_change(relation, catalog.enum_types(), *id, attr + 1)?;
+                    }
+                }
                 return Err(SqlError::new(
                     "0A000",
                     format!(
