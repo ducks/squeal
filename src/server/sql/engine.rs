@@ -647,6 +647,19 @@ impl Catalog {
         }
     }
 
+    pub(super) fn result_columns(&self, registry: &mut super::enums::Registry) {
+        for (name, table) in &self.tables {
+            registry.result_columns.insert(
+                name.clone(),
+                table
+                    .columns
+                    .iter()
+                    .map(|c| (c.name.clone(), c.ty))
+                    .collect(),
+            );
+        }
+    }
+
     pub(super) fn contains_table(&self, name: &str) -> bool {
         self.tables.contains_key(name)
     }

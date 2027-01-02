@@ -1,0 +1,15 @@
+what = "Resolve column references in routine return types."
+why = "A missing column must not create a shell."
+how = "Supply session-visible table columns to the type parser for percent references."
+backup = "Reject unsupported schema qualification explicitly."
+[context]
+id = "1066-result-column-type"
+status = "complete"
+branch = "feat/result-column-type-1066"
+depends_on = ["949-implicit-shell"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare valid, missing and temporary return type references."]
+validation = ["python3 tests/result_column_type.py","make lint"]
+evidence = ["docs/RESULT-COLUMN-TYPE.md"]
