@@ -54,6 +54,9 @@ def extract(client):
     # Prefix operators created after initdb can reference factorial. The
     # bootstrap operator inventory has no remaining operator for this routine.
     links.append("SELECT 'pg_catalog.factorial(bigint)'::regprocedure::oid")
+    # Built-in trigger entry points are installed without user pg_trigger
+    # rows. Include their type input routine and support dependencies.
+    links.append("SELECT oid FROM pg_proc WHERE prorettype = 'trigger'::regtype")
     predicates = {
         'pg_authid': 'WHERE oid <> 10',
         'pg_proc': f"""WHERE oid IN (WITH RECURSIVE dependencies(oid) AS (
