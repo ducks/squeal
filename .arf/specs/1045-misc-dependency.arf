@@ -1,0 +1,15 @@
+what = "Audit misc against its test_setup prerequisite."
+why = "The inherited tables and onek inputs come from test_setup."
+how = "Run both unchanged scripts on fresh PostgreSQL and Squeal, then require test_setup for the misc result."
+backup = "Keep the pass blocked whenever setup fails or an unchanged output differs."
+[context]
+id = "1045-misc-dependency"
+status = "complete"
+branch = "feat/misc-dependency-1045"
+depends_on = ["1044-scalar-filter-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Verify unchanged test_setup and misc in each engine.","Check dependency eligibility with missing setup."]
+validation = ["make lint","cargo test --bin squeal-regress"]
+evidence = ["docs/MISC-DEPENDENCY.md"]
