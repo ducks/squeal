@@ -4892,6 +4892,29 @@ impl Parser<'_> {
                         expr.position,
                         window,
                     ));
+                } else if matches!(&expr.kind,ExprKind::Call(name,args) if name=="sum" &&
+                    matches!(args.as_slice(),[Expr{kind:ExprKind::Call(f,a),..}] if f=="count" && a.is_empty()))
+                    && self.eat("over")
+                {
+                    self.expect("(")?;
+                    self.expect("partition")?;
+                    self.expect("by")?;
+                    let partition = self.expr(0)?;
+                    self.expect("order")?;
+                    self.expect("by")?;
+                    let sort = self.expr(0)?;
+                    self.eat("asc");
+                    self.expect(")")?;
+                    items.push(Item::Expr(
+                        Expr {
+                            kind: ExprKind::Call(
+                                "\0sum_counts".into(),
+                                vec![expr, partition, sort],
+                            ),
+                            position: self.tokens[self.cursor - 1].position,
+                        },
+                        self.optional_relation_alias()?,
+                    ));
                 } else if matches!(&expr.kind,ExprKind::Call(name,_) if name=="lag") {
                     if !self.eat("over") {
                         return Err(SqlError::new(
