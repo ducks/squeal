@@ -11,6 +11,7 @@ pub(super) struct Entry {
     sql: String,
     plan: PreparedStatement,
     raw_select: Option<Box<Select>>,
+    sequence_path: String,
     local: bool,
     time: i64,
     executions: i64,
@@ -149,6 +150,50 @@ impl Session {
     async fn current_plan(&mut self, name: &str) -> Result<(PreparedStatement, bool)> {
         let entry = self.prepared.get(name).ok_or_else(|| missing(name))?;
         let mut plan = entry.plan.clone();
+        if let (Some(raw), Plan::SequenceCall(call)) = (&entry.raw_select, &plan.plan) {
+            // A new relation shadowing a live cached regclass does not
+            // invalidate it. Drop or a path change requires fresh binding.
+            let raw = (**raw).clone();
+            let path = self.settings.search_path().to_owned();
+            if entry.sequence_path == path
+                && (self
+                    .local_catalog()
+                    .is_some_and(|c| call.validate(c).is_ok())
+                    || self
+                        .prepare_extended(|c| Ok(call.validate(c).is_ok()))
+                        .await?)
+            {
+                return Ok((plan, false));
+            }
+            let rebound = if let Some(call) = self.local_sequence_call(&raw)? {
+                PreparedStatement::from_sequence(call)
+            } else {
+                let mut stmt = Statement::Select(raw);
+                let binding = self.evaluation_context().into();
+                self.prepare_extended(|catalog| {
+                    catalog.scope_statement(&mut stmt, &path)?;
+                    PreparedStatement::prepare_with_context(stmt, catalog, &[], binding)
+                })
+                .await
+                .map_err(|mut error| {
+                    error.position = None;
+                    error
+                })?
+            };
+            if !matches!(rebound.plan, Plan::SequenceCall(_)) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "cached plan must not change result type",
+                ));
+            }
+            let entry = self
+                .prepared
+                .get_mut(name)
+                .expect("existing prepared query");
+            entry.plan = rebound.clone();
+            entry.sequence_path = path;
+            return Ok((rebound, false));
+        }
         let (
             Some(raw),
             Plan::Select {
@@ -226,7 +271,20 @@ impl Session {
                 let path = self.settings.search_path().to_owned();
                 let local = self.uses_temporary(&mut stmt)?;
                 let binding = self.evaluation_context().into();
-                let plan = if local {
+                let sequence = if let Some(query) = raw_select.as_deref() {
+                    self.local_sequence_call(query)?
+                } else {
+                    None
+                };
+                let plan = if let Some(call) = sequence {
+                    if !initial.is_empty() {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "sequence function parameters are not supported",
+                        ));
+                    }
+                    PreparedStatement::from_sequence(call)
+                } else if local {
                     if !matches!(*stmt, Statement::Select(..)) {
                         return Err(temporary::unsupported());
                     }
@@ -254,6 +312,7 @@ impl Session {
                         sql: sql.to_owned(),
                         plan,
                         raw_select,
+                        sequence_path: path,
                         local,
                         time: clock::MessageTime::now()?.micros(),
                         executions: 0,
