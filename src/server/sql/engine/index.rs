@@ -326,6 +326,7 @@ fn create_one(
             nulls_not_distinct,
             predicate,
         } => {
+            let mut pattern_keys = Vec::new();
             for class in classes {
                 let position = class.position;
                 let ty = if columns[position] == target.columns.len() {
@@ -337,11 +338,17 @@ fn create_one(
                 } else {
                     target.columns[columns[position]].ty
                 };
-                if btree_class::resolve(catalog, &class, ty)?.is_some() {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "nondefault unique index classes are not supported",
-                    ));
+                match btree_class::resolve(catalog, &class, ty)? {
+                    None => {}
+                    Some(crate::sql::parser::TextOrder::TextPattern) if ty == Type::Text => {
+                        pattern_keys.push(position)
+                    }
+                    Some(_) => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported unique index operator class",
+                        ));
+                    }
                 }
             }
             let mut columns = columns;
@@ -357,6 +364,7 @@ fn create_one(
                 numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
                 date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
+                pattern_keys: (!pattern_keys.is_empty()).then(|| pattern_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
             };
@@ -532,6 +540,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) predicate: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pattern_keys: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lower_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) md5_keys: Option<Box<[usize]>>,
@@ -609,6 +619,7 @@ impl Definition {
             + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
             + 64
             + [
+                self.pattern_keys.as_deref(),
                 self.lower_keys.as_deref(),
                 self.md5_keys.as_deref(),
                 self.date_keys.as_deref(),
@@ -649,6 +660,21 @@ impl Definition {
         }
         let mut keys =
             primary_key::Keys::unique(self.columns.clone(), width + 1, self.nulls_not_distinct)?;
+        // In the supported deterministic text ordering, pattern and
+        // default operators use the same exact string equality.
+        if let Some(positions) = &self.pattern_keys {
+            if positions.is_empty()
+                || positions.windows(2).any(|p| p[0] >= p[1])
+                || positions.iter().any(|p| {
+                    self.columns
+                        .get(*p)
+                        .and_then(|i| table.columns.get(*i))
+                        .is_none_or(|col| col.ty != Type::Text)
+                })
+            {
+                return Err(limit("invalid text pattern key positions"));
+            }
+        }
         if let Some(positions) = &self.lower_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
         }
@@ -691,7 +717,13 @@ impl Definition {
                 return Err(limit("unsupported stored unique index key type"));
             }
         }
-        if self.matches_key(&self.columns) {
+        if self.matches_key(&self.columns)
+            || (self.lower_keys.is_some()
+                && self.numeric_keys.is_none()
+                && self.date_keys.is_none()
+                && self.coalesce_keys.is_none()
+                && self.md5_keys.is_none())
+        {
             keys.describe(&self.name, table);
             keys.exclusion = self.constraint == Some(table_key::Kind::Exclusion);
         }
@@ -894,6 +926,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             name: "indexed_pair".into(),
             columns: vec![0, 1],
             nulls_not_distinct: false,
+            pattern_keys: None,
             lower_keys: None,
             md5_keys: None,
             numeric_keys: None,
@@ -979,6 +1012,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 name,
                 columns: vec![0],
                 nulls_not_distinct: false,
+                pattern_keys: None,
                 lower_keys: None,
                 md5_keys: None,
                 numeric_keys: None,

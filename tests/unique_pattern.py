@@ -1,0 +1,57 @@
+"""Check text pattern uniqueness, inference and restart."""
+from contextlib import closing
+from pathlib import Path
+import tempfile
+
+from copy_cases import error_code, query
+from search_path_reference import NamedClient, rows
+from storage import Server
+from transaction_timeout_reference import reference
+
+
+def observe(port, restart=False):
+    records = []
+    with closing(NamedClient(port)) as client:
+        def check(sql, code=None):
+            events = query(client, sql)
+            assert error_code(events) == code, (sql, events)
+            notices = [(e['fields']['C'], e['fields']['M']) for e in events if e['tag'] == 'N']
+            records.append((sql, rows(events), [(e['fields']['M'],e['fields'].get('D')) for e in events if e['tag'] == 'E' and code == '23505'], notices, [e['command'] for e in events if e['tag'] == 'C']))
+
+        if not restart:
+            check("CREATE TABLE stock(id int, fruit text)")
+            check("CREATE UNIQUE INDEX tag_pattern ON stock(id, fruit text_pattern_ops)")
+            check("CREATE UNIQUE INDEX folded_pattern ON stock(id, lower(fruit) text_pattern_ops)")
+            check("CREATE UNIQUE INDEX broken_pattern ON stock(id text_pattern_ops)", "42804")
+            check("INSERT INTO stock VALUES(1,'Berry'), (2,'Berry'),(1,'Berry '),(1,NULL),(1,NULL)")
+        for index in ('tag_pattern', 'folded_pattern'):
+            check(f"SELECT pg_get_indexdef('{index}'::regclass)")
+            check(f"SELECT pg_get_indexdef('{index}'::regclass,2,false)")
+            check(f"SELECT indclass FROM pg_index WHERE indexrelid='{index}'::regclass")
+        check("INSERT INTO stock VALUES(1,'Berry')", "23505")
+        check("INSERT INTO stock VALUES(1,'berry')", "23505")
+        check("EXPLAIN (COSTS OFF) INSERT INTO stock VALUES(2,'Berry') ON CONFLICT (fruit,id) DO NOTHING")
+        check("INSERT INTO stock VALUES(2,'Berry') ON CONFLICT (fruit,id) DO NOTHING")
+        check("SELECT id,fruit FROM stock ORDER BY id,fruit")
+    return records
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pg = reference(root)
+        try:
+            expected = observe(pg.port) + observe(pg.port, True)
+        finally:
+            pg.kill()
+        for layout, checkpoint in [('append', 1), ('preallocated', 1000)]:
+            actual = []
+            for restart in (False, True):
+                server = Server(root / layout, root, layout=layout, checkpoint=checkpoint)
+                try:
+                    actual.extend(observe(server.port, restart))
+                finally:
+                    server.kill()
+            for left, right in zip(expected, actual, strict=True):
+                assert left == right, (left, right)
+            print(layout, len(actual), 'unique text pattern observations matched PostgreSQL')

@@ -3,7 +3,7 @@ use super::super::regclass::{IndexDefinition, IndexDefinitions, IndexKey, quote}
 use super::*;
 use std::sync::Arc;
 
-fn text_call(function: &str, column: &Column) -> IndexKey {
+pub(super) fn text_call(function: &str, column: &Column) -> IndexKey {
     let name = quote(&column.name);
     if matches!(column.ty, Type::Varchar(_)) {
         IndexKey {
@@ -331,7 +331,19 @@ impl Catalog {
                     &idx.name,
                     "btree",
                     idx.constraint != Some(table_key::Kind::Exclusion),
-                    keys.into_iter().map(|k| k.sql).collect(),
+                    keys.into_iter()
+                        .enumerate()
+                        .map(|(pos, mut k)| {
+                            if idx
+                                .pattern_keys
+                                .as_deref()
+                                .is_some_and(|keys| keys.contains(&pos))
+                            {
+                                k.sql.push_str(" text_pattern_ops");
+                            }
+                            k.sql
+                        })
+                        .collect(),
                     attrs,
                     suffix,
                 );
