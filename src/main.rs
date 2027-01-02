@@ -348,6 +348,28 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
     }
+    if name == "create_index" {
+        return (
+            "requires test_setup: builds indexes on the numeric, road and geometric fixtures",
+            vec!["test_setup".into()],
+        );
+    }
+    if matches!(
+        name,
+        "select"
+            | "select_distinct"
+            | "select_distinct_on"
+            | "btree_index"
+            | "brin"
+            | "brin_multi"
+            | "brin_bloom"
+            | "limit"
+    ) {
+        return (
+            "requires test_setup and create_index: indexed regression fixtures and plan comparisons",
+            vec!["test_setup".into(), "create_index".into()],
+        );
+    }
     if name == "plancache" {
         return (
             "requires test_setup: reads int8_tbl and tenk1 for temporary relations",
@@ -1208,7 +1230,41 @@ mod tests {
         ] {
             assert!(dependencies(name, &prior).1.is_empty());
         }
-        assert_eq!(dependencies("select_distinct_on", &prior).1, prior);
+        assert_eq!(dependencies("amutils", &prior).1, prior);
+    }
+
+    #[test]
+    fn index_fixture_closure_requires_both_files() {
+        let prior = vec![
+            "test_setup".to_owned(),
+            "create_table".to_owned(),
+            "create_index".to_owned(),
+        ];
+        assert_eq!(dependencies("create_index", &prior).1, ["test_setup"]);
+        for name in [
+            "select",
+            "select_distinct",
+            "select_distinct_on",
+            "btree_index",
+            "brin",
+            "brin_multi",
+            "brin_bloom",
+            "limit",
+        ] {
+            let required = dependencies(name, &prior).1;
+            assert_eq!(required, ["test_setup", "create_index"]);
+            for (setup, index, expected) in
+                [("ok", "ok", 3), ("not ok", "ok", 0), ("ok", "not ok", 1)]
+            {
+                let mut report =
+                    test_report(&[("test_setup", &[]), ("create_index", &[]), (name, &[])]);
+                report.tests[1].prerequisite_tests = dependencies("create_index", &prior).1;
+                report.tests[2].prerequisite_tests = required.clone();
+                apply_results(&format!("{setup} 1 - test_setup 1 ms\n{index} 2 - create_index 1 ms\nok 3 - {name} 1 ms"),&mut report).unwrap();
+                qualify_results(&mut report);
+                assert_eq!(report.squeal_upstream_passes, expected);
+            }
+        }
     }
 
     #[test]

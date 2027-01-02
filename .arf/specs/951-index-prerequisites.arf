@@ -1,0 +1,15 @@
+what = "Audit complete upstream index prerequisites."
+why = "Qualify only verified files whose required setup and index scripts pass."
+how = "Replay unmodified PostgreSQL files in fresh databases and test the fail-closed dependency graph."
+backup = "Retain conservative prior-stage dependencies for unverified files."
+[context]
+id = "951-index-prerequisites"
+status = "complete"
+branch = "feat/index-prerequisites-951"
+depends_on = ["857-plancache-dependency"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql"]
+acceptance = ["Verify clean full-file replays and rejected incomplete closures."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/INDEX-PREREQUISITES.md"]
