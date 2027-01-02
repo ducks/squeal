@@ -1704,6 +1704,7 @@ pub(super) fn execute_from(
             | Statement::DropSequence(..)
             | Statement::CreateIndex(..)
             | Statement::DropIndex(..)
+            | Statement::ReindexScope(..)
             | Statement::ReindexTable(..)
             | Statement::ReindexIndex(..)
             | Statement::CreateView(..)
@@ -2027,6 +2028,10 @@ pub(super) fn execute_from(
             catalog.validate()?;
             Ok(Output::command(tag))
         }
+        Statement::ReindexScope(..) => Err(SqlError::new(
+            "0A000",
+            "scope-wide reindex requires a session",
+        )),
         Statement::ReindexIndex(name) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
             catalog.rebuild_single_index(&name, context)?;
