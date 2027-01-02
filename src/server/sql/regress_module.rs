@@ -126,7 +126,21 @@ fn binary_coercible(source: i64, target: i64, context: EvaluationContext) -> Res
                 .enums
                 .is_some_and(|registry| registry.multirange(source as u32).is_some()));
     }
-    if matches!(target, 2277 | 2776 | 3500 | 5078 | 5079 | 2249 | 2287) {
+    if matches!(target, 2277 | 5078 | 2776 | 5079) {
+        let oid = source as u32;
+        let base = context
+            .enums
+            .and_then(|reg| reg.domain(oid))
+            .map_or(oid, |domain| domain.base().oid() as u32);
+        let array = super::type_metadata::array_type(base)
+            || context.enums.is_some_and(|reg| {
+                reg.definitions
+                    .values()
+                    .any(|d| d.array_oid == Some(base) || d.range_array_oid == Some(base))
+            });
+        return Ok(array == matches!(target, 2277 | 5078));
+    }
+    if matches!(target, 3500 | 2249 | 2287) {
         return Err(SqlError::new(
             "0A000",
             "unsupported polymorphic coercion target",
