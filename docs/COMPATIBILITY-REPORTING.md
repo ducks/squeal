@@ -2,6 +2,26 @@
 
 ## In-memory SQL compatibility
 
+At a1cf6cdb, Squeal passed **146 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1070](../evidence/milestones/1070-upstream-compression.json) records
+148 raw matches. The other exact outputs (amutils, collate.icu.utf8)
+have skipped checks or unmet prerequisites. The direct failures were
+create_table, create_type, oidjoins. There were 86 blocked files.
+
+[Compression](COMPRESSION-AUDIT.md), [misc](MISC-DEPENDENCY.md)
+and [tuplesort](TUPLESORT-AUDIT.md) have focused comparisons and
+explicit prerequisite checks. The run gained
+compression, misc, tuplesort over milestone 1062.
+The oidjoins check still reported an unresolved unnest procedure.
+An event_trigger connection timed out. That blocked file remains unverified.
+Both engines passed all 94 standalone files. The separate btree_gin
+comparison held at 28 of 30, with timetz and enum still open.
+
+Lint, 518 server tests with six ignored, 15 runner tests, 26 Python unit
+tests, 57 focused suites and 2,108 SQL comparisons passed.
+
+## Catalog checks (1062)
+
 At f91748f3, Squeal passed **143 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 1062](../evidence/milestones/1062-upstream-catalogs.json) records
 145 raw matches. The other exact outputs (amutils, collate.icu.utf8)
@@ -13,6 +33,7 @@ create_table, create_type, oidjoins. There were 89 blocked files.
 checking operators after index creation. The run gained
 copy, insert, insert_conflict, type_sanity over milestone 1022.
 The oidjoins check still reported an unresolved unnest procedure.
+An event_trigger connection timed out. That blocked file remains unverified.
 An event_trigger connection timed out. Its blocked result provides no evidence about that script.
 Both engines passed all 93 standalone files. The separate btree_gin
 comparison held at 28 of 30, with timetz and enum still open.
