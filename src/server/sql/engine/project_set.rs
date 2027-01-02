@@ -329,6 +329,7 @@ pub(super) fn bind_targets(
         let ExprKind::Call(name, args) = &mut e.kind else {
             return Ok(());
         };
+        let prefix = crate::sql::operator::unnest_prefix(name, binding);
         let (args, ty) = match name.as_str() {
             "generate_series" => {
                 let plan = series::plan(name.clone(), std::mem::take(args), columns, binding)?;
@@ -337,8 +338,11 @@ pub(super) fn bind_targets(
                 };
                 (args, plan.columns[0].ty)
             }
-            "unnest" if args.len() == 1 => {
+            op if (op == "unnest" || prefix) && args.len() == 1 => {
                 let arg = bind::bind_with_aliases(&args[0], columns, aliases, binding)?;
+                if prefix && !matches!(arg.ty.domain_base(), Type::Array(_)) {
+                    return Ok(());
+                }
                 let ty = table_function::element(arg.ty)?;
                 (vec![arg], ty)
             }
@@ -351,7 +355,11 @@ pub(super) fn bind_targets(
                 inputs.push(args);
                 outputs.push(Column {
                     qualifier: Some(qualifier.into()),
-                    name: name.clone(),
+                    name: if prefix {
+                        "?column?".into()
+                    } else {
+                        name.clone()
+                    },
                     ty,
                 });
                 outputs.len() - 1
