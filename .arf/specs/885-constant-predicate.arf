@@ -1,0 +1,15 @@
+what = "Build ordinary partial indexes using zero-argument immutable Boolean routines."
+why = "A constant predicate can still execute transaction-sensitive code during CREATE INDEX."
+how = "Validate a literal Boolean result, capture its immutable function dependency, evaluate during construction and recover membership from the validated constant."
+backup = "Reject variable results and unsupported functions. Never execute dynamic SQL during catalog replay."
+[context]
+id = "885-constant-predicate"
+status = "complete"
+branch = "feat/constant-predicate-885"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare successful concurrent builds and predicate failures with PostgreSQL.","Check dependency validation and restart without replaying discarded expressions."]
+validation = ["python3 tests/constant_predicate.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CONSTANT-PREDICATE.md"]

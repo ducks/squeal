@@ -497,6 +497,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/dynamic_select.py
 	python3 tests/conditional_drop.py
 	python3 tests/index_if_absent.py
+	python3 tests/constant_predicate.py
 	python3 tests/index_comments.py
 	python3 tests/name_predicates.py
 	python3 tests/drop_signatures.py

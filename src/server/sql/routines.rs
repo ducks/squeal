@@ -129,6 +129,41 @@ impl Registry {
         self.portals.take();
     }
 
+    pub(super) fn constant_boolean(&self, oid: u32) -> Result<bool> {
+        let unsupported =
+            || SqlError::new("0A000", "index predicate requires a literal Boolean return");
+        let sig = self
+            .definitions
+            .get(&oid)
+            .and_then(|d| d.sql.as_ref())
+            .ok_or_else(unsupported)?;
+        if sig.volatility != b'i' {
+            return Err(SqlError::new(
+                "42P17",
+                "functions in index predicate must be marked IMMUTABLE",
+            ));
+        }
+        let program = self
+            .programs
+            .get()
+            .and_then(|p| p.get(&oid))
+            .ok_or_else(unsupported)?;
+        if sig.result != Type::Bool
+            || !sig.types().is_empty()
+            || sig.setof
+            || program.fold.is_some()
+            || program.block.is_some()
+            || program.notice.is_some()
+            || program.execute_into
+        {
+            return Err(unsupported());
+        }
+        match &program.value.kind {
+            Kind::Literal(Value::Bool(value)) => Ok(*value),
+            _ => Err(unsupported()),
+        }
+    }
+
     // Partition validation runs during recovery without a session. Permit only
     // immutable scalar expressions that can be evaluated from the key and seed.
     pub(super) fn partition_hash_safe(&self, oid: u32) -> bool {

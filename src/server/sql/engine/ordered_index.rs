@@ -128,6 +128,20 @@ impl Routine {
             null_counts: None,
         })))
     }
+    fn predicate_call(sql: &str, context: EvaluationContext) -> Result<Option<(u32, Bound)>> {
+        use crate::sql::parser::ExprKind;
+        let expr = crate::sql::parser::stored_expression(sql)?;
+        if !matches!(&expr.kind, ExprKind::Call(_, args) | ExprKind::RoutineCall(_, args) if args.is_empty())
+        {
+            return Ok(None);
+        }
+        let bound = bind::bind_with_context(&expr, &[], context.into())?;
+        let Kind::SqlCall(call, _) = &bound.kind else {
+            return Ok(None);
+        };
+        Ok(Some((call.oid, bound)))
+    }
+
     fn registry(&self) -> Result<crate::sql::routines::Registry> {
         let mut registry = crate::sql::routines::Registry::default();
         registry
@@ -319,6 +333,24 @@ impl Definition {
                 }
                 routine = Some(key);
             }
+        }
+        if expressions.is_empty()
+            && let Some(sql) = &predicate
+            && let Some((id, call)) = Routine::predicate_call(sql, context)?
+        {
+            let registry = context
+                .routines
+                .ok_or_else(|| limit("missing predicate registry"))?;
+            let expected = registry.constant_boolean(id)?;
+            // Constant predicates can still raise exceptions during construction.
+            if bind::evaluate(&call, &[], &[], context)? != Value::Bool(expected) {
+                return Err(limit("inconsistent constant predicate"));
+            }
+            routine = Some(Box::new(Routine {
+                id,
+                definition: registry.definitions[&id].clone(),
+                null_counts: None,
+            }));
         }
         let include = (columns.len() > order.len()).then(|| {
             Box::new(Included {
@@ -654,6 +686,25 @@ impl Definition {
         let Some(sql) = &self.predicate else {
             return Ok((offset..offset + rows.len()).collect());
         };
+        if self.expressions.is_none()
+            && let Some(routine) = &self.routine
+        {
+            // Rebind the stored function, but never replay an EXECUTE or other
+            // transaction action merely to validate index membership.
+            let registry = routine.registry()?;
+            let context = EvaluationContext {
+                routines: Some(&registry),
+                ..Default::default()
+            };
+            if Routine::predicate_call(sql, context)?.map(|(id, _)| id) != Some(routine.id) {
+                return Err(limit("invalid predicate routine dependency"));
+            }
+            return if registry.constant_boolean(routine.id)? {
+                Ok((offset..offset + rows.len()).collect())
+            } else {
+                Ok(Vec::new())
+            };
+        }
         let predicate = index_predicate::Predicate::compile(Some(sql), columns)?;
         let mut positions = Vec::new();
         for (i, row) in rows.iter().enumerate() {
