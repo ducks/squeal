@@ -662,6 +662,7 @@ pub enum PartitionBound {
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum PartitionFunction {
     Abs,
+    Substr { start: i32, length: i32 },
 }
 
 // Integer offsets predate function expressions and serialize as plain numbers.

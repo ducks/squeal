@@ -74,6 +74,33 @@ impl Parser<'_> {
                 }
                 key.clone()
             }
+            Call(name, args) if !hash && !options.list_key && name == "substr" => {
+                let [
+                    Expr {
+                        kind: Column(None, key),
+                        ..
+                    },
+                    start,
+                    length,
+                ] = args.as_slice()
+                else {
+                    return Err(unsupported());
+                };
+                let integer = |e: &Expr| match e.kind {
+                    Literal(Value::Integer(n), _) => i32::try_from(n).map_err(|_| unsupported()),
+                    _ => Err(unsupported()),
+                };
+                let start = integer(start)?;
+                let length = integer(length)?;
+                if start < 0 || length < 0 {
+                    return Err(unsupported());
+                }
+                options.range_offsets.insert(
+                    index,
+                    PartitionExpression::Function(PartitionFunction::Substr { start, length }),
+                );
+                key.clone()
+            }
             Binary(op, left, right) if !hash => {
                 let Column(None, key) = &left.kind else {
                     return Err(unsupported());
