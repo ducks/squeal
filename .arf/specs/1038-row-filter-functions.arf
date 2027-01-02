@@ -1,0 +1,15 @@
+what = "Execute filtered SQL functions returning a set of table rows in FROM."
+why = "A one-argument function can scan table rows selected by a parameter or composite field."
+how = "Validate a direct matching row descriptor, compile a single text equality, and scan statement snapshot rows with bounded output."
+backup = "Reject unsupported SQL shapes, relation kinds and ambiguous overloads."
+[context]
+id = "1038-row-filter-functions"
+status = "complete"
+branch = "feat/row-filter-functions-1038"
+depends_on = ["1037-routine-column-types"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/executor/functions.c"]
+acceptance = ["Check positional and named parameters, null and duplicate keys, row fields, visible writes and recovery.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/row_filter_functions.py","make lint"]
+evidence = ["docs/ROW-FILTER-FUNCTIONS.md"]

@@ -137,6 +137,84 @@ impl TableFunction {
 }
 
 impl Expr {
+    fn check_column_default(&self, tokens: &[Token]) -> Result<()> {
+        use ExprKind::*;
+        let invalid = |code, message| {
+            let position = if matches!(&self.kind, Column(..) | Call(..)) {
+                // Parentheses group the expression but the diagnostic points to its name.
+                let start = tokens.partition_point(|t| t.position < self.position);
+                tokens[start..]
+                    .iter()
+                    .find(|t| !matches!(&t.kind,TokenKind::Symbol(s) if s=="("))
+                    .map_or(self.position, |t| t.position)
+            } else {
+                self.position
+            };
+            SqlError::new(code, message).at(position)
+        };
+        match &self.kind {
+            Column(..) | WholeRow(..) | Attribute(..) => Err(invalid(
+                "0A000",
+                "cannot use column reference in DEFAULT expression",
+            )),
+            ScalarSelect(..) | Exists(..) | InSelect(..) | ArrayProbe(..) => Err(invalid(
+                "0A000",
+                "cannot use subquery in DEFAULT expression",
+            )),
+            Cast(e, ..)
+            | Is(e, ..)
+            | UnaryPlus(e)
+            | UnaryMinus(e)
+            | BitNot(e)
+            | Not(e)
+            | Field(e, ..)
+            | ExtractEpoch(e) => e.check_column_default(tokens),
+            Binary(_, a, b) | ScalarArray(_, a, b, ..) => {
+                a.check_column_default(tokens)?;
+                b.check_column_default(tokens)
+            }
+            In(e, args, ..) => {
+                e.check_column_default(tokens)?;
+                args.iter().try_for_each(|e| e.check_column_default(tokens))
+            }
+            Case(arms, otherwise, test) => {
+                if let Some(expr) = test {
+                    expr.check_column_default(tokens)?;
+                }
+                for (a, b) in arms {
+                    a.check_column_default(tokens)?;
+                    b.check_column_default(tokens)?;
+                }
+                otherwise.check_column_default(tokens)
+            }
+            Call(_, args)
+            | RoutineCall(_, args)
+            | Row(args)
+            | Array(args, ..)
+            | Coalesce(args)
+            | AtZone(args)
+            | NullIf(args)
+            | MinMax(_, args) => {
+                // The arguments are transformed before the function is classified.
+                args.iter()
+                    .try_for_each(|e| e.check_column_default(tokens))?;
+                if matches!(&self.kind,Call(name,_) if aggregate::builtin_name(name)) {
+                    return Err(invalid(
+                        "42803",
+                        "aggregate functions are not allowed in DEFAULT expressions",
+                    ));
+                }
+                if self.returns_set() {
+                    return Err(invalid(
+                        "0A000",
+                        "set-returning functions are not allowed in DEFAULT expressions",
+                    ));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
     fn returns_set(&self) -> bool {
         matches!(&self.kind, ExprKind::Call(name, _) if TableFunction::set_name(name))
     }
@@ -574,6 +652,7 @@ pub struct TupleBound {
 
 #[derive(Clone, Debug)]
 pub enum PartitionBound {
+    Hash((i64, i64)),
     Number((i64, i64), bool),
     Text(Vec<Option<String>>),
     Tuple(TupleBound),
@@ -600,6 +679,7 @@ pub enum OnCommit {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub compression: Vec<(String, String)>,
     pub tuple_bound: Option<TupleBound>,
     pub range_offsets: std::collections::BTreeMap<usize, PartitionExpression>,
     pub keys: Vec<TableKey>,
@@ -659,12 +739,13 @@ pub enum CursorCommand {
 
 #[derive(Clone, Debug)]
 pub enum Materialize {
-    Create(Box<Select>, bool),
+    Create(Box<Select>, bool, Vec<String>),
     Refresh { concurrent: bool, data: bool },
     Drop,
 }
 #[derive(Clone, Debug)]
 pub struct Ctas {
+    pub reloptions: Vec<(String, String)>,
     pub data: bool,
     pub if_not_exists: bool,
     pub explain: bool,
@@ -674,6 +755,7 @@ impl Ctas {
         Self {
             data,
             if_not_exists,
+            reloptions: Vec::new(),
             explain: false,
         }
     }
@@ -722,8 +804,9 @@ impl From<&str> for InsertColumn {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum StorageStrategy {
+    Compression(String, bool),
     Plain,
     External,
     Extended,
@@ -861,6 +944,7 @@ pub enum Statement {
         Vec<(Type, Value)>,
     ),
     NullConstraint(RelationName, String, Option<String>),
+    SetPersistence(RelationName, bool),
     ClusterMark(RelationName, Option<String>),
     ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
@@ -1547,7 +1631,7 @@ impl Parser<'_> {
 
     fn cast_datatype(&mut self) -> Result<(Type, String)> {
         let start = self.cursor;
-        let ty = self.datatype()?;
+        let ty = self.argument_type(false, false)?;
         let name_position = if matches!(self.tokens.get(start + 1).map(|token| &token.kind), Some(TokenKind::Symbol(symbol)) if symbol==".")
         {
             start + 2
@@ -2932,6 +3016,15 @@ impl Parser<'_> {
         loop {
             if self.eat("[") {
                 let index = self.expr(0)?;
+                if self.eat(":") {
+                    let end = self.expr(0)?;
+                    self.expect("]")?;
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Call("\0array_slice".into(), vec![left, index, end]),
+                    };
+                    continue;
+                }
                 self.expect("]")?;
                 left = Expr {
                     position,
@@ -3376,6 +3469,13 @@ impl Parser<'_> {
                 ));
             }
             self.function_call(name)
+        } else if self.eat(".") {
+            let position = self.tokens[self.cursor - 1].position;
+            let inner = Expr {
+                kind: ExprKind::Column(Some(schema), name),
+                position,
+            };
+            Ok(ExprKind::Field(Box::new(inner), self.identifier()?))
         } else {
             Ok(ExprKind::Column(Some(schema), name))
         }
@@ -3423,7 +3523,37 @@ impl Parser<'_> {
     }
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
-        let result = self.call_arguments(name)?;
+        let mut result = self.call_arguments(name)?;
+        if let ExprKind::Call(name, args) = &mut result {
+            if matches!(name.as_str(), "rank" | "percentile_disc") && self.eat("within") {
+                self.expect("group")?;
+                self.expect("(")?;
+                self.expect("order")?;
+                self.expect("by")?;
+                let direct = args.len();
+                loop {
+                    args.push(self.expr(0)?);
+                    self.eat("asc");
+                    if self.eat("nulls") {
+                        self.expect("last")?;
+                    }
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                if direct == 0
+                    || direct * 2 != args.len()
+                    || (name == "percentile_disc" && direct != 1)
+                {
+                    return Err(SqlError::new(
+                        "42883",
+                        "incorrect number of arguments for ordered-set aggregate",
+                    ));
+                }
+                name.insert(0, '\0');
+            }
+        }
         if let ExprKind::Call(name, args) = &result {
             if self.is("over") || aggregate::builtin_name(name) {
                 if let Some(pos) = args.iter().find_map(Expr::set_position) {
@@ -5935,6 +6065,27 @@ impl Parser<'_> {
         self.cursor += 1;
         Ok(header)
     }
+    fn copy_binary_prefix(&mut self) -> bool {
+        if !self.eat("binary") {
+            return false;
+        }
+        if self.is("to") || self.is("from") || self.is(".") || self.is("(") {
+            self.cursor -= 1;
+            return false;
+        }
+        true
+    }
+
+    fn copy_binary_format(&mut self) -> bool {
+        let start = self.cursor;
+        self.eat("with");
+        if self.eat("(") && self.eat("format") && self.eat("binary") && self.eat(")") {
+            return true;
+        }
+        self.cursor = start;
+        false
+    }
+
     fn copy_options(&mut self, mut output: Option<&mut ExportOptions>) -> Result<CopyOptions> {
         let mut freeze = None;
         let mut marker = None;
@@ -6116,6 +6267,7 @@ impl Parser<'_> {
             }
         }
         Ok(CopyOptions {
+            binary: false,
             csv,
             encoding,
             header: header.unwrap_or(CopyHeader::None),
@@ -6810,6 +6962,20 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.eat("materialized") {
+                self.expect("view")?;
+                let name = self.relation_name()?;
+                self.expect("alter")?;
+                self.eat("column");
+                let column = self.identifier()?;
+                self.expect("set")?;
+                self.expect("compression")?;
+                return Ok(Statement::ColumnStorage(
+                    name,
+                    column,
+                    StorageStrategy::Compression(self.identifier()?, true),
+                ));
+            }
             if self.is("procedure") || self.is("function") || self.is("routine") {
                 return self.alter_routine();
             }
@@ -7062,8 +7228,16 @@ impl Parser<'_> {
                 return Ok(Statement::ClusterMark(name, Some(self.identifier()?)));
             }
             let before = self.cursor;
-            if self.eat("set") && self.eat("without") && self.eat("cluster") {
-                return Ok(Statement::ClusterMark(name, None));
+            if self.eat("set") {
+                if self.eat("logged") {
+                    return Ok(Statement::SetPersistence(name, false));
+                }
+                if self.eat("unlogged") {
+                    return Ok(Statement::SetPersistence(name, true));
+                }
+                if self.eat("without") && self.eat("cluster") {
+                    return Ok(Statement::ClusterMark(name, None));
+                }
             }
             self.cursor = before;
             if self.eat("replica") {
@@ -7235,6 +7409,13 @@ impl Parser<'_> {
             let set = self.eat("set");
             if !set {
                 self.expect("drop")?;
+            }
+            if set && self.eat("compression") {
+                return Ok(Statement::ColumnStorage(
+                    name,
+                    column,
+                    StorageStrategy::Compression(self.identifier()?, false),
+                ));
             }
             if set && self.eat("storage") {
                 let strategy = match self.identifier()?.as_str() {
@@ -7520,7 +7701,7 @@ impl Parser<'_> {
             if self.is("create") {
                 match self.statement()? {
                     Statement::CreateAs(_, _, q, ..)
-                    | Statement::Materialized(_, Materialize::Create(q, _)) => {
+                    | Statement::Materialized(_, Materialize::Create(q, ..)) => {
                         return Ok(Statement::Explain(*q, false, ExplainMode::Plan));
                     }
                     Statement::Prepared(cmd) => {
@@ -8518,11 +8699,21 @@ impl Parser<'_> {
             if !replace && self.eat("materialized") {
                 self.expect("view")?;
                 let name = self.relation_name()?;
+                let mut aliases = Vec::new();
+                if self.eat("(") {
+                    loop {
+                        aliases.push(self.identifier()?);
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                }
                 self.expect("as")?;
                 self.expect("select")?;
                 return Ok(Statement::Materialized(
                     name,
-                    Materialize::Create(Box::new(self.select()?), self.with_data()?),
+                    Materialize::Create(Box::new(self.select()?), self.with_data()?, aliases),
                 ));
             }
             let temp_view = (self.is("temp") || self.is("temporary"))
@@ -8886,33 +9077,11 @@ impl Parser<'_> {
                 }
                 self.expect("for")?;
                 self.expect("values")?;
-                if self.is("in") || self.is("from") {
-                    let mut create = self.bounded_partition(name, parent)?;
-                    if let Statement::Create(_, _, _, options) = &mut create {
-                        options.keys = keys;
-                    }
-                    return Ok(create);
+                let mut create = self.bounded_partition(name, parent)?;
+                if let Statement::Create(_, _, _, options) = &mut create {
+                    options.keys = keys;
                 }
-                for token in ["with", "(", "modulus"] {
-                    self.expect(token)?
-                }
-                let modulus = self.sequence_integer()?;
-                self.expect(",")?;
-                self.expect("remainder")?;
-                let remainder = self.sequence_integer()?;
-                self.expect(")")?;
-                return Ok(Statement::Create(
-                    name,
-                    Vec::new(),
-                    Vec::new(),
-                    Box::new(CreateOptions {
-                        parents: vec![parent],
-                        hash_bound: Some((modulus, remainder)),
-                        keys,
-                        reloptions: self.partition_storage()?,
-                        ..Default::default()
-                    }),
-                ));
+                return Ok(create);
             }
             // A CTAS column list gives names without data types.
             let mut aliases = Vec::new();
@@ -8929,7 +9098,12 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
-            if !aliases.is_empty() || self.is("as") {
+            if !aliases.is_empty() || self.is("as") || self.is("with") {
+                let reloptions = if self.eat("with") {
+                    self.relation_options(false, true)?
+                } else {
+                    Vec::new()
+                };
                 self.expect("as")?;
                 if self.eat("execute") {
                     let (id, args) = self.execution()?;
@@ -8943,7 +9117,14 @@ impl Parser<'_> {
                     return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
                         id,
                         args,
-                        Some((name, aliases, Ctas::new(data, if_not_exists))),
+                        Some((
+                            name,
+                            aliases,
+                            Ctas {
+                                reloptions,
+                                ..Ctas::new(data, if_not_exists)
+                            },
+                        )),
                     ))));
                 }
                 let wrapped = self.eat("(");
@@ -8965,7 +9146,10 @@ impl Parser<'_> {
                     name,
                     aliases,
                     Box::new(query),
-                    Ctas::new(with_data, if_not_exists),
+                    Ctas {
+                        reloptions,
+                        ..Ctas::new(with_data, if_not_exists)
+                    },
                     Vec::new(),
                 ));
             }
@@ -9132,7 +9316,7 @@ impl Parser<'_> {
                     ));
                     ty
                 } else {
-                    self.datatype()?
+                    self.column_datatype(&column)?
                 };
                 let ty = if ty == Type::Text && self.eat("collate") {
                     let name = self.identifier()?;
@@ -9143,6 +9327,11 @@ impl Parser<'_> {
                 } else {
                     ty
                 };
+                if self.eat("compression") {
+                    options
+                        .compression
+                        .push((column.clone(), self.identifier()?));
+                }
                 let mut nullability = serial.map(|_| true);
                 let mut constraint_name: Option<String> = None;
                 let mut default = None;
@@ -9298,13 +9487,18 @@ impl Parser<'_> {
                                 ),
                             ));
                         }
-                        default = Some(self.expr(0).map_err(|error| {
+                        let outer = self.memberships.replace(Vec::new());
+                        let parsed = self.expr(0);
+                        self.memberships = outer;
+                        let value = parsed.map_err(|error| {
                             if ["+", "-", "*", "/", "."].iter().any(|token| self.is(token)) {
                                 SqlError::new("0A000", "column default expression is not supported")
                             } else {
                                 error
                             }
-                        })?);
+                        })?;
+                        value.check_column_default(&self.tokens)?;
+                        default = Some(value);
                         if !self.is(",")
                             && !self.is(")")
                             && !self.is("not")
@@ -9383,7 +9577,9 @@ impl Parser<'_> {
                 }
             }
             if self.eat("with") {
-                options.reloptions = self.storage_options(false)?;
+                options.reloptions = self.relation_options(false, true)?;
+            } else if self.eat("without") {
+                self.expect("oids")?;
             }
             if self.eat("on") {
                 self.expect("commit")?;
@@ -9477,6 +9673,12 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(")")?;
+                if unlogged {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "partitioned tables cannot be unlogged",
+                    ));
+                }
                 if !options.range_offsets.is_empty()
                     && (options.primary.is_some() || !options.keys.is_empty())
                 {
@@ -9525,6 +9727,7 @@ impl Parser<'_> {
             ));
         }
         if self.eat("copy") {
+            let prefix = self.copy_binary_prefix();
             let name = self.relation_name()?;
             let columns = if self.eat("(") {
                 let columns = self.copy_columns()?;
@@ -9547,7 +9750,15 @@ impl Parser<'_> {
                     "COPY requires STDIN, STDOUT or a file path",
                 ));
             };
+            let binary = prefix || self.copy_binary_format();
+            if binary && (path.is_none() || !(self.is(";") || self.cursor == self.tokens.len())) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "binary COPY requires a table and a file without extra options",
+                ));
+            }
             let mut opts = self.copy_options(None)?;
+            opts.binary = binary;
             opts.filter = self.mutation_filter()?;
             return Ok(Statement::CopyFrom(name, columns, path, Box::new(opts)));
         }
@@ -9556,7 +9767,7 @@ impl Parser<'_> {
         }
         if self.eat("insert") {
             self.expect("into")?;
-            let name = self.relation_name()?;
+            let name = self.query_relation()?;
             let alias = self.eat("as").then(|| self.identifier()).transpose()?;
             let target = name.name.clone();
             let select_source = |parser: &Self| {
@@ -9817,6 +10028,14 @@ impl Parser<'_> {
     }
 
     fn storage_options(&mut self, reset: bool) -> Result<Vec<(String, String)>> {
+        self.relation_options(reset, false)
+    }
+
+    fn relation_options(
+        &mut self,
+        reset: bool,
+        accept_oids_off: bool,
+    ) -> Result<Vec<(String, String)>> {
         self.expect("(")?;
         let mut options = Vec::new();
         loop {
@@ -9859,7 +10078,23 @@ impl Parser<'_> {
             if options.len() >= 64 || val.len() > 1024 {
                 return Err(SqlError::new("54000", "storage options too large"));
             }
-            options.push((key, val));
+            if accept_oids_off && key == "oids" {
+                let integer = matches!(self.tokens[self.cursor - 1].kind, TokenKind::Number(_));
+                let enabled = match val.to_ascii_lowercase().as_str() {
+                    "false" | "off" => false,
+                    "true" | "on" => true,
+                    "0" | "1" if integer => val == "1",
+                    _ => return Err(SqlError::new("42601", "oids requires a Boolean value")),
+                };
+                if enabled {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "tables declared WITH OIDS are not supported",
+                    ));
+                }
+            } else {
+                options.push((key, val));
+            }
             if self.eat(")") {
                 break;
             }
@@ -9885,6 +10120,7 @@ impl Parser<'_> {
                 options.range_bound = Some(bounds);
                 options.list_bound = list;
             }
+            PartitionBound::Hash(bounds) => options.hash_bound = Some(bounds),
             PartitionBound::Text(values) => options.text_bound = Some(values),
             PartitionBound::Tuple(bounds) => options.tuple_bound = Some(bounds),
         }
@@ -9892,6 +10128,16 @@ impl Parser<'_> {
         Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
     }
     fn partition_bound(&mut self) -> Result<PartitionBound> {
+        if self.eat("with") {
+            self.expect("(")?;
+            self.expect("modulus")?;
+            let modulus = self.sequence_integer()?;
+            self.expect(",")?;
+            self.expect("remainder")?;
+            let remainder = self.sequence_integer()?;
+            self.expect(")")?;
+            return Ok(PartitionBound::Hash((modulus, remainder)));
+        }
         if self.eat("in") {
             self.expect("(")?;
             if self.is("null")
@@ -10628,6 +10874,7 @@ pub enum CopyHeader {
 
 #[derive(Clone, Debug)]
 pub struct CopyOptions {
+    pub binary: bool,
     pub csv: bool,
     pub encoding: Option<String>,
     pub header: CopyHeader,
@@ -10700,6 +10947,7 @@ pub(super) struct ExportOptions {
 }
 
 pub(super) struct Export {
+    pub binary: bool,
     pub statement: Statement,
     pub table: Option<RelationName>,
     pub columns: Option<Vec<String>>,
@@ -10729,8 +10977,9 @@ pub(super) fn copy_export(
         return None;
     }
     if parser.eat("(") {
-        return Some(export_query(parser, None));
+        return Some(export_query(parser, None, false));
     }
+    let binary = parser.copy_binary_prefix();
     let table = parser.relation_name().ok()?;
     let columns = if parser.eat("(") {
         let columns = parser.copy_columns().ok()?;
@@ -10742,12 +10991,13 @@ pub(super) fn copy_export(
     if !parser.is("to") {
         return None;
     }
-    Some(export_query(parser, Some((table, columns))))
+    Some(export_query(parser, Some((table, columns)), binary))
 }
 
 fn export_query(
     mut parser: Parser<'_>,
     source: Option<(RelationName, Option<Vec<String>>)>,
+    binary: bool,
 ) -> Result<Export> {
     let (statement, table, columns) = if let Some((name, columns)) = source {
         // Direct COPY of an inheritance parent excludes descendant tables.
@@ -10821,6 +11071,17 @@ fn export_query(
             "COPY export requires STDOUT or a file path",
         ));
     };
+    let binary = binary || parser.copy_binary_format();
+    if binary
+        && (path.is_none()
+            || table.is_none()
+            || !(parser.is(";") || parser.cursor == parser.tokens.len()))
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "binary COPY requires a table and a file without extra options",
+        ));
+    }
     let mut options = ExportOptions::default();
     let CopyOptions {
         csv,
@@ -10837,6 +11098,7 @@ fn export_query(
         return Err(parser.fail("unexpected trailing COPY clause"));
     }
     Ok(Export {
+        binary,
         statement,
         table,
         columns,
@@ -11074,6 +11336,7 @@ pub(super) fn validate_enum_references(
         | Statement::Rollback
         | Statement::Empty
         | Statement::NullConstraint(..)
+        | Statement::SetPersistence(..)
         | Statement::ClusterMark(..)
         | Statement::ReplicaIdentity(..)
         | Statement::AlterNotNull(..)

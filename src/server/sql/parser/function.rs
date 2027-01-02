@@ -81,8 +81,52 @@ impl Parser<'_> {
     // signatures always resolve to the allocated type, including for DROP.
     pub(super) fn argument_type(&mut self, procedure: bool, declaration: bool) -> Result<Type> {
         let start = self.cursor;
+        if declaration
+            && self.at_identifier()
+            && matches!(self.tokens.get(start+3).map(|t|&t.kind), Some(TokenKind::Symbol(s)) if s=="%")
+        {
+            let table = self.identifier()?;
+            self.expect(".")?;
+            let column = self.identifier()?;
+            self.expect("%")?;
+            self.expect("type")?;
+            let fields = self
+                .enums
+                .filter(|_| self.search_path.public_visible(None))
+                .and_then(|r| r.row_columns.get(&table))
+                .ok_or_else(|| {
+                    SqlError::new("42P01", format!("relation \"{table}\" does not exist"))
+                })?;
+            let (_, ty) = fields.iter().find(|(n, _)| n == &column).ok_or_else(|| {
+                SqlError::new(
+                    "42703",
+                    format!("column \"{column}\" of relation \"{table}\" does not exist"),
+                )
+            })?;
+            if !matches!(
+                ty,
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Bool
+                    | Type::Text
+                    | Type::Date
+                    | Type::Float4
+                    | Type::Float8
+            ) {
+                return Err(SqlError::new("0A000", "unsupported column type reference"));
+            }
+            self.warnings.push(SqlError::new(
+                "00000",
+                format!(
+                    "type reference {table}.{column}%TYPE converted to {}",
+                    ty.display_name()
+                ),
+            ));
+            return Ok(*ty);
+        }
         match self.datatype() {
-            Err(err) if err.code == "42704" && (procedure || !declaration) => {
+            Err(err) if err.code == "42704" => {
                 let Some(registry) = self.enums else {
                     return Err(err);
                 };
@@ -92,7 +136,9 @@ impl Parser<'_> {
                     if let Some((_, ty)) = registry.base.row_types.get(&name.name) {
                         return Ok(Type::Composite(*ty));
                     }
-                    if procedure && let Some(relation) = registry.row_candidates.get(&name.name) {
+                    if (procedure || declaration)
+                        && let Some(relation) = registry.row_candidates.get(&name.name)
+                    {
                         return Ok(Type::Composite(*relation));
                     }
                 }
@@ -281,6 +327,7 @@ impl Parser<'_> {
         };
         let setof = table || explicit && self.eat("setof");
         let event = !table && explicit && self.eat("event_trigger");
+        let mut implicit = None;
         let result = if procedure {
             Some(if outputs.is_empty() {
                 Type::Void
@@ -296,7 +343,31 @@ impl Parser<'_> {
         } else if event || self.eat("trigger") {
             None
         } else {
-            Some(self.datatype()?)
+            let start = self.cursor;
+            Some(match self.argument_type(false, true) {
+                Ok(ty) => ty,
+                Err(err)
+                    if err.code == "42704"
+                        && !setof
+                        && matches!(args.as_slice(), [(_, Type::Cstring)]) =>
+                {
+                    self.cursor = start;
+                    let ty = self.relation_name()?;
+                    if self.is("[") {
+                        return Err(SqlError::new(
+                            "42704",
+                            format!(r#"type "{ty}[]" does not exist"#),
+                        ));
+                    }
+                    if self.is("(") || self.is("%") {
+                        return Err(err);
+                    }
+                    implicit = Some((ty, err));
+                    // Resolved on the staged catalog before routine validation.
+                    Type::Base(0)
+                }
+                Err(err) => return Err(err),
+            })
         };
         if !procedure && derived.is_some() && derived != result {
             return Err(SqlError::new(
@@ -457,6 +528,12 @@ impl Parser<'_> {
                 ));
             }
         }
+        let implicit = match implicit {
+            Some((_, err)) if !matches!(language.as_deref(), Some("c" | "internal")) => {
+                return Err(err);
+            }
+            other => other.map(|(ty, _)| ty),
+        };
         let module = if language.as_deref() == Some("c") {
             let path = body
                 .take()
@@ -478,7 +555,7 @@ impl Parser<'_> {
             && !(language.as_deref() == Some("plpgsql") && args.is_empty() && !outputs.is_empty())
             && (!matches!(result, Some(Type::Composite(_)))
                 || language.as_deref() != Some("sql")
-                || !args.is_empty())
+                || args.len() > 1)
         {
             return Err(SqlError::new(
                 "0A000",
@@ -528,8 +605,17 @@ impl Parser<'_> {
             source: body.ok_or_else(|| self.fail("no function body specified"))?,
             sql,
         };
-        if language.as_deref() == Some("internal")
-            && !matches!(body.source.as_str(), "contsel" | "contjoinsel")
+        let native_io = body.sql.as_ref().is_some_and(|sig| {
+            sig.module.is_some()
+                && matches!(
+                    (sig.types().as_slice(), sig.result),
+                    ([Type::Cstring], Type::Base(_)) | ([Type::Base(_)], Type::Cstring)
+                )
+        });
+        if native_io
+            || implicit.is_some()
+            || language.as_deref() == Some("internal")
+                && !matches!(body.source.as_str(), "contsel" | "contjoinsel")
         {
             if replace {
                 return Err(SqlError::new(
@@ -538,7 +624,7 @@ impl Parser<'_> {
                 ));
             }
             return Ok(Statement::CastDdl(Box::new(
-                crate::sql::base::Ddl::Internal(name, body, argpos),
+                crate::sql::base::Ddl::Internal(name, body, argpos, implicit),
             )));
         }
         Ok(Statement::CreateFunction(name, body, replace))

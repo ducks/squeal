@@ -17,6 +17,36 @@ pub(super) fn storage(ty: Type) -> u8 {
     }
 }
 
+pub(super) fn compressible(ty: Type) -> bool {
+    matches!(
+        ty.domain_base(),
+        Type::Text | Type::Varchar(_) | Type::Bytea
+    )
+}
+pub(super) fn pglz(ty: Type, method: &str) -> Result<bool> {
+    if !compressible(ty) {
+        return Err(SqlError::new(
+            "0A000",
+            format!(
+                "column data type {} does not support compression",
+                ty.display_name()
+            ),
+        ));
+    }
+    match method {
+        "pglz" => Ok(true),
+        "default" => Ok(false),
+        "lz4" => Err(
+            SqlError::new("0A000", "compression method lz4 not supported")
+                .detail("This functionality requires the server to be built with lz4 support."),
+        ),
+        _ => Err(SqlError::new(
+            "22023",
+            format!("invalid compression method \"{method}\""),
+        )),
+    }
+}
+
 fn alignment(ty: Type) -> usize {
     match ty {
         Type::Name | Type::Uuid | Type::Bool | Type::Char => 1,

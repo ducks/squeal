@@ -1,0 +1,15 @@
+what = "Inherit explicit compression policies and diagnose conflicts."
+why = "Column merges must preserve parent storage decisions."
+how = "Track policies during inheritance and validate explicit child overrides before storage setup."
+backup = "Reject inconsistent definitions."
+[context]
+id = "991-inherit-compression"
+status = "complete"
+branch = "feat/inherit-compression-991"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Inherit explicit compression policies and diagnose conflicts.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/inherit_compression.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INHERIT-COMPRESSION.md"]

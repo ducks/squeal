@@ -337,7 +337,7 @@ impl Scope<'_> {
             }
             Statement::Materialized(n, cmd) => {
                 self.relation(n, matches!(cmd, Materialize::Create(..)))?;
-                if let Materialize::Create(q, _) = cmd {
+                if let Materialize::Create(q, ..) = cmd {
                     self.select(q)?;
                 }
             }
@@ -357,6 +357,7 @@ impl Scope<'_> {
             | Statement::DropView(n, ..)
             | Statement::ChangeColumn(n, ..)
             | Statement::NullConstraint(n, ..)
+            | Statement::SetPersistence(n, ..)
             | Statement::ClusterMark(n, ..)
             | Statement::ReplicaIdentity(n, ..)
             | Statement::AlterNotNull(n, ..)

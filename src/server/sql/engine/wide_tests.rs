@@ -8,17 +8,17 @@ fn run(sql: &str, catalog: &mut Catalog) -> Result<Output> {
 #[test]
 fn wide_schema_boundary_and_rejected_create_are_atomic() {
     let mut catalog = Catalog::default();
-    for width in [64, 65, 85, 128, 129] {
+    for width in [64, 65, 85, 128, 129, 1600, 1601] {
         let cols = (0..width)
             .map(|i| format!("c{i} int"))
             .collect::<Vec<_>>()
             .join(",");
         let before = serde_json::to_value(&catalog).unwrap();
         let result = run(&format!("CREATE TABLE w{width} ({cols})"), &mut catalog);
-        if width == 129 {
-            assert_eq!(result.err().unwrap().code, "54000");
+        if width == 1601 {
+            assert_eq!(result.err().unwrap().code, "54011");
             assert_eq!(before, serde_json::to_value(&catalog).unwrap());
-            run("CREATE TABLE w129 (n int)", &mut catalog).unwrap();
+            run("CREATE TABLE w1601 (n int)", &mut catalog).unwrap();
         } else {
             assert!(result.is_ok());
         }
@@ -27,8 +27,8 @@ fn wide_schema_boundary_and_rejected_create_are_atomic() {
         serde_json::from_value(serde_json::to_value(&catalog).unwrap()).unwrap();
     restored.validate().unwrap();
     let mut corrupt = serde_json::to_value(&catalog).unwrap();
-    let column = corrupt["tables"]["w128"]["columns"][0].clone();
-    corrupt["tables"]["w128"]["columns"]
+    let column = corrupt["tables"]["w1600"]["columns"][0].clone();
+    corrupt["tables"]["w1600"]["columns"]
         .as_array_mut()
         .unwrap()
         .push(column);

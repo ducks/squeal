@@ -1,0 +1,15 @@
+what = "Reject unlogged partitioned tables and unsupported persistence changes."
+why = "Partitioned roots have no heap to rewrite when changing persistence."
+how = "Parse SET LOGGED and SET UNLOGGED and reject partitioned roots at relation lookup."
+backup = "Leave physical heap persistence rewrites unsupported."
+[context]
+id = "976-partitioned-persistence"
+status = "complete"
+branch = "feat/partitioned-persistence-976"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Reject unlogged partitioned tables and unsupported persistence changes.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/partitioned_persistence.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/PARTITIONED-PERSISTENCE.md"]

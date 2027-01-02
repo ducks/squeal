@@ -1,0 +1,15 @@
+what = "Carry storage compression through public to temporary LIKE copies."
+why = "The public catalog path must pass through compression metadata."
+how = "Forward the collected options before constructing the local relation."
+backup = "Test public to temporary copies."
+[context]
+id = "1067-temp-like-compression"
+status = "complete"
+branch = "feat/temp-like-compression-1067"
+depends_on = ["986-like-compression"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/compression.sql"]
+acceptance = ["Verify inherited compression metadata."]
+validation = ["python3 tests/temporary_like.py","make lint"]
+evidence = ["docs/TEMP-LIKE-COMPRESSION.md"]

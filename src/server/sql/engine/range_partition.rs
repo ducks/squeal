@@ -984,6 +984,15 @@ impl Catalog {
         let parents = vec![parent.name];
         staged.tables.get_mut(&child.name).unwrap().parents = parents.clone();
         match bound {
+            PartitionBound::Hash(bounds) => {
+                if !staged.tables[&child.name].inherited_slots.is_empty() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "hash partitions require matching physical layouts",
+                    ));
+                }
+                staged.add_hash_child(&child.name, &parents, bounds)?;
+            }
             PartitionBound::Number(bounds, list) => {
                 staged.add_range_child(&child.name, &parents, bounds, list)?
             }
@@ -995,9 +1004,19 @@ impl Catalog {
             }
         }
         for name in std::iter::once(child.name.as_str()).chain(staged.descendants(&child.name)) {
-            let path = staged.partition_path(name)?;
+            let router = staged.hash_router(&parents[0])?;
+            let path = if router.is_some() {
+                vec![]
+            } else {
+                staged.partition_path(name)?
+            };
             for row in staged.tables[name].rows.iter() {
-                if !staged.matches_path(&path, row)? {
+                let valid = if let Some(router) = &router {
+                    router.child(row)?.is_some_and(|v| v == name)
+                } else {
+                    staged.matches_path(&path, row)?
+                };
+                if !valid {
                     return Err(SqlError::new(
                         "23514",
                         format!(

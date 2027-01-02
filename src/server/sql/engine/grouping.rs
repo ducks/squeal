@@ -202,10 +202,13 @@ pub(super) fn scan(
     if plan.cube {
         return cube::scan(plan, parameters, context, visit);
     }
+    if let Some(merge) = merge_counts::Plan::build(plan, context.scans.hashjoin) {
+        return merge.scan(plan, parameters, context, visit);
+    }
     if let Some(count) = distinct_count::Plan::build(plan, context.scans.hashagg) {
         return count.scan(context, visit);
     }
-    if let Some(workers) = parallel_group::workers(plan, context.scans) {
+    if let Some(workers) = parallel_group::workers(plan, context.scans.execution()) {
         return parallel_group::scan(plan, workers, parameters, context, visit);
     }
     if let Some(strategy) = sample_group::Plan::build(plan, context.scans.hashagg) {
@@ -240,7 +243,12 @@ pub(super) fn scan(
         }
         _ => None,
     };
-    let max = if streamed.is_some() {
+    // A derived UNION already enforces its own row and byte thresholds.
+    // One aggregate state can consume that stream without building a product.
+    let union = matches!(inputs,[SourcePlan{kind:SourceKind::Derived(inner,false),..}] if inner.union.is_some())
+        && plan.group_by.is_empty()
+        && !plan.aggregates.is_empty();
+    let max = if streamed.is_some() || union {
         MAX_TABLE_ROWS
     } else {
         MAX_ROWS

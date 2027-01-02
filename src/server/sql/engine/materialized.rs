@@ -73,13 +73,13 @@ impl Catalog {
             ));
         }
         let result = match cmd {
-            Materialize::Create(query, data) => {
-                let definition =
+            Materialize::Create(query, data, aliases) => {
+                let mut definition =
                     StoredQuery::capture_materialized((*query).clone(), self, context.into())?;
                 let out = execute_with_context(
                     Statement::CreateAs(
                         name,
-                        vec![],
+                        aliases.clone(),
                         query,
                         crate::sql::parser::Ctas::new(data, false),
                         Vec::new(),
@@ -87,6 +87,7 @@ impl Catalog {
                     &mut candidate,
                     context,
                 )?;
+                definition.set_column_names(&aliases)?;
                 if !data {
                     candidate.unpopulated.insert(candidate.relation_oids[&key]);
                 }

@@ -1,0 +1,15 @@
+what = "Allow SQL functions to construct one table row from a multi-column scalar SELECT."
+why = "Returning table rows requires matching fields in descriptor order, independent of SELECT labels."
+how = "Resolve a declared relation return type during staged creation and coerce bound row fields with the descriptor."
+backup = "Retain existing body shape checks and refuse incorrect arity or incompatible results."
+[context]
+id = "1036-row-returning-sql"
+status = "complete"
+branch = "feat/row-returning-sql-1036"
+depends_on = ["1035-overpaid-record"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/executor/functions.c"]
+acceptance = ["Check named arguments and positional parameters, row field projection, invalid returns and recovery.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/row_returning_sql.py","make lint"]
+evidence = ["docs/ROW-RETURNING-SQL.md"]

@@ -15,6 +15,7 @@ pub(super) fn columns(
     catalog: &Catalog,
     local: Vec<ColumnDefinition>,
     parents: Vec<RelationName>,
+    compression: &mut Vec<(String, String)>,
     path: crate::sql::SearchPath,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<(Vec<ColumnDefinition>, Vec<String>)> {
@@ -24,6 +25,7 @@ pub(super) fn columns(
     if parents.len() > MAX_PARENTS {
         return Err(limit("too many inheritance parents"));
     }
+    let mut inherited_pglz = BTreeSet::new();
     let mut names = Vec::new();
     let mut result: Vec<ColumnDefinition> = Vec::new();
     for parent in parents {
@@ -56,6 +58,13 @@ pub(super) fn columns(
         }
         names.push(parent.name);
         for (i, column) in table.columns.iter().enumerate() {
+            if table
+                .options
+                .as_ref()
+                .is_some_and(|opts| opts.pglz.contains(&i))
+            {
+                inherited_pglz.insert(column.name.clone());
+            }
             let required = table.inherited_requirement(i).then(|| {
                 table
                     .not_null_names
@@ -102,12 +111,29 @@ pub(super) fn columns(
             if existing.1 != ty {
                 return Err(conflicting(&name));
             }
+            if inherited_pglz.contains(&name)
+                && let Some((_, method)) = compression.iter().find(|(column, _)| column == &name)
+            {
+                if method != "pglz" {
+                    return Err(SqlError::new(
+                        "42804",
+                        format!("column \"{name}\" has a compression method conflict"),
+                    )
+                    .detail(format!("pglz versus {method}")));
+                }
+                inherited_pglz.remove(&name);
+            }
             existing.2 = required.or(existing.2.take());
             existing.3 = default;
         } else {
             result.push((name, ty, required, default));
         }
     }
+    compression.extend(
+        inherited_pglz
+            .into_iter()
+            .map(|column| (column, "pglz".into())),
+    );
     Ok((result, names))
 }
 

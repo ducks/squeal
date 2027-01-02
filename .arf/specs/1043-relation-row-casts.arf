@@ -1,0 +1,15 @@
+what = "Resolve allocated relation row descriptors for explicit composite casts."
+why = "A table row cast should accept its own named row type in function arguments."
+how = "Look up allocated public row descriptors after built-in and declared type resolution."
+backup = "Unallocated row types remain unsupported."
+[context]
+id = "1043-relation-row-casts"
+status = "complete"
+branch = "feat/relation-row-casts-1043"
+depends_on = ["1042-nested-row-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/parser/parse_type.c"]
+acceptance = ["Check an explicit cast of a whole-row alias into a row function and verify ordinary casts.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/relation_row_casts.py","make lint"]
+evidence = ["docs/RELATION-ROW-CASTS.md"]

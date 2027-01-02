@@ -12,6 +12,21 @@ pub(in crate::sql) struct Typed {
     pub unique: Vec<String>,
 }
 impl Parser<'_> {
+    pub(super) fn column_datatype(&mut self, column: &str) -> Result<Type> {
+        // Keep the pseudo-type out of ordinary expression type resolution.
+        let start = self.cursor;
+        let first = self.identifier()?;
+        if (first == "unknown" && !self.is("."))
+            || (first == "pg_catalog" && self.eat(".") && self.identifier()? == "unknown")
+        {
+            return Err(SqlError::new(
+                "42P16",
+                format!("column \"{column}\" has pseudo-type unknown"),
+            ));
+        }
+        self.cursor = start;
+        self.datatype()
+    }
     pub(super) fn composite(&mut self, name: RelationName) -> Result<Statement> {
         self.expect("(")?;
         let mut fields = Vec::new();
@@ -26,7 +41,7 @@ impl Parser<'_> {
                     format!("column \"{col}\" specified more than once"),
                 ));
             }
-            let ty = self.datatype()?;
+            let ty = self.column_datatype(&col)?;
             if !crate::sql::record::composite_field(ty) {
                 return Err(SqlError::new("0A000", "unsupported composite field type"));
             }

@@ -1,0 +1,15 @@
+what = "Resolve the overpaid export on table row arguments using their live composite descriptors."
+why = "Whole-row calls can include inherited columns, nulls and non-leading salary fields."
+how = "Bind table descriptors in the staged catalog and dispatch only verified strict signatures from the configured module."
+backup = "Reject incompatible signatures or absent fields explicitly."
+[context]
+id = "1035-overpaid-record"
+status = "complete"
+branch = "feat/overpaid-record-1035"
+depends_on = ["1034-copy-binary-import"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/test/regress/regress.c"]
+acceptance = ["Check the threshold, null salary, inherited columns, reordered attributes, recovery and drop.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/overpaid_record.py","make lint"]
+evidence = ["docs/OVERPAID-RECORD.md"]

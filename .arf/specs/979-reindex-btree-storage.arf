@@ -1,0 +1,15 @@
+what = "Rebuild individual ordinary and unique B-tree indexes without changing persistence."
+why = "Temporary and unlogged heaps need ordinary REINDEX INDEX support."
+how = "Rebuild validated keys in a staged catalog and assign a fresh filenode."
+backup = "Retain existing specialized paths for other index methods."
+[context]
+id = "979-reindex-btree-storage"
+status = "complete"
+branch = "feat/reindex-btree-storage-979"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Rebuild individual ordinary and unique B-tree indexes without changing persistence.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/reindex_btree_storage.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/REINDEX-BTREE-STORAGE.md"]

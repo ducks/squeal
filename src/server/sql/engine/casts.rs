@@ -112,13 +112,21 @@ impl Catalog {
                 return Err(invalid());
             }
             if let Some(def) = def {
+                if def
+                    .preference
+                    .is_some_and(|p| !p.category.is_ascii_graphic())
+                {
+                    return Err(invalid());
+                }
                 for (oid, input) in [
                     (def.input, base::Internal::Input),
                     (def.output, base::Internal::Output),
                 ] {
                     let f = self.routines.definitions.get(&oid).ok_or_else(invalid)?;
                     let sig = f.sql.as_ref().ok_or_else(invalid)?;
-                    if !sig.internal || base::internal(&f.body, sig)? != (id, def.layout, input) {
+                    if (!sig.internal && sig.module.is_none())
+                        || base::internal(&f.body, sig)? != (id, def.layout, input)
+                    {
                         return Err(invalid());
                     }
                 }
@@ -185,18 +193,47 @@ impl Catalog {
                     .insert(oid, None);
                 "CREATE TYPE"
             }
-            Ddl::Internal(name, body, pos) => {
+            Ddl::Internal(name, mut body, pos, implicit) => {
                 name.require_public_write()?;
-                let (id, _, input) =
-                    base::internal(&body.source, body.sql.as_ref().ok_or_else(invalid)?)?;
-                let ty = base::name(Type::Base(id), self.enum_types());
-                if self
-                    .enum_types()
-                    .base
-                    .types
-                    .get(&id)
-                    .ok_or_else(invalid)?
-                    .is_none()
+                let sig = body.sql.as_mut().ok_or_else(invalid)?;
+                let mut created = false;
+                if let Some(ty) = &implicit {
+                    ty.require_public_write()?;
+                    if let Some(id) = staged.enum_types().resolve(None, &ty.name) {
+                        sig.result = Type::Base(id);
+                    } else {
+                        created = true;
+                        staged.cast_ddl(Ddl::Shell(ty.clone()), context, notices)?;
+                        let id = staged
+                            .enum_types()
+                            .resolve(None, &ty.name)
+                            .ok_or_else(invalid)?;
+                        sig.result = Type::Base(id);
+                        notices.push(
+                            SqlError::new("42704", format!(r#"type "{ty}" is not yet defined"#))
+                                .detail("Creating a shell type definition."),
+                        );
+                    }
+                }
+                let (id, input) = if sig.module.is_some() {
+                    match (sig.types().as_slice(), sig.result) {
+                        ([Type::Cstring], Type::Base(id)) => (id, base::Internal::Input),
+                        ([Type::Base(id)], Type::Cstring) => (*id, base::Internal::Output),
+                        _ => return Err(invalid()),
+                    }
+                } else {
+                    let (id, _, op) = base::internal(&body.source, sig)?;
+                    (id, op)
+                };
+                let ty = base::name(Type::Base(id), staged.enum_types());
+                if !created
+                    && staged
+                        .enum_types()
+                        .base
+                        .types
+                        .get(&id)
+                        .ok_or_else(invalid)?
+                        .is_none()
                 {
                     notices.push(if input == base::Internal::Input {
                         SqlError::new("42809", format!("return type {ty} is only a shell"))
@@ -208,7 +245,40 @@ impl Catalog {
                 staged.create_function(name, body, false, context)?;
                 "CREATE FUNCTION"
             }
-            Ddl::Complete(name, input, output, layout, default) => {
+            Ddl::Incomplete(name, input, has_output) => {
+                name.require_public_write()?;
+                if self.enum_types().resolve(None, &name.name).is_none() {
+                    return Err(SqlError::new("42710",format!(r#"type "{name}" does not exist"#))
+                        .hint("Create the type as a shell type, then create its I/O functions, then do a full CREATE TYPE."));
+                }
+                let Some(input) = input else {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "type input function must be specified",
+                    ));
+                };
+                if !has_output {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "type output function must be specified",
+                    ));
+                }
+                if input
+                    .schema
+                    .as_deref()
+                    .is_none_or(|schema| schema == "pg_catalog")
+                    && crate::sql::functions::named(&input.name).is_some_and(|f| {
+                        crate::sql::functions::input_functions().any(|(_, i)| i == f)
+                    })
+                {
+                    return Err(SqlError::new(
+                        "42P17",
+                        format!("type input function {input} must return type {name}"),
+                    ));
+                }
+                return Err(SqlError::new("0A000", "unsupported base type layout"));
+            }
+            Ddl::Complete(name, input, output, layout, default, preference) => {
                 name.require_public_write()?;
                 let id = self
                     .enum_types()
@@ -225,6 +295,7 @@ impl Catalog {
                     input,
                     output: self.cast_function(&output, Type::Base(id))?,
                     layout,
+                    preference,
                     default,
                 };
                 let entry = staged

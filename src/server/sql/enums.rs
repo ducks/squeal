@@ -14,6 +14,8 @@ pub struct Registry {
     #[serde(skip)]
     pub(super) row_candidates: BTreeMap<String, u32>,
     #[serde(skip)]
+    pub(super) row_columns: BTreeMap<String, Vec<(String, Type)>>,
+    #[serde(skip)]
     pub(super) denied_schemas: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) collations: BTreeMap<String, super::collation::Locale>,

@@ -1,0 +1,15 @@
+what = "Map storage-bearing relation OIDs to filenodes and back."
+why = "Temporary relations have storage but do not participate in reverse lookup."
+how = "Retain tablespace and identity beside relation sizes and resolve lookups in the statement snapshot."
+backup = "Leave bootstrap relation mapping unsupported."
+[context]
+id = "977-filenode-lookups"
+status = "complete"
+branch = "feat/filenode-lookups-977"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/dbsize.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Map storage-bearing relation OIDs to filenodes and back.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/filenode_lookups.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/FILENODE-LOOKUPS.md"]

@@ -1,0 +1,15 @@
+what = "Preserve the target relation location in INSERT errors."
+why = "Missing destinations must identify the relation token in the original statement."
+how = "Reuse the query relation parser and its existing ephemeral cursor field."
+backup = "Catalog identities continue to ignore positions."
+[context]
+id = "989-insert-target-location"
+status = "complete"
+branch = "feat/insert-target-location-989"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/analyze.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Preserve the target relation location in INSERT errors.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/insert_target_location.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INSERT-TARGET-LOCATION.md"]

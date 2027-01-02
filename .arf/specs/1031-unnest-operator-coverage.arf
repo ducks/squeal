@@ -1,0 +1,15 @@
+what = "Check unary set operator DDL and execution directly."
+why = "The original differential script inadvertently repeated group key tests."
+how = "Compare two custom operator names before and after restarting the database."
+backup = "Keep unchanged tsrf as a separate replay."
+[context]
+id = "1031-unnest-operator-coverage"
+status = "complete"
+branch = "feat/unnest-operator-coverage-1031"
+depends_on = ["928-unnest-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/parser/parse_oper.c"]
+acceptance = ["Verify result rows, alias handling, persistence and drops.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/unnest_operators.py","make lint"]
+evidence = ["docs/UNNEST-OPERATOR-COVERAGE.md"]

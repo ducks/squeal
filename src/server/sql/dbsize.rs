@@ -22,6 +22,24 @@ pub(super) fn bind(
             .hint("No function matches the given name and argument types. You might need to add explicit type casts.")
             .at(position)
     };
+    if function == Function::FilenodeRelation {
+        if inputs.len() != 2
+            || inputs
+                .iter()
+                .any(|i| !matches!(i.ty, Type::Oid | Type::Int4 | Type::Unknown))
+        {
+            return Err(invalid(&inputs));
+        }
+        let args = inputs
+            .into_iter()
+            .map(|arg| coerce_with_context(arg, Type::Oid, context))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(Bound {
+            kind: Kind::Size(function, args),
+            ty: Type::Regclass,
+            label: name.into(),
+        });
+    }
     let fork = if function == Function::RelationSize && inputs.len() == 2 {
         if !matches!(
             inputs[0].ty.domain_base().string_cast_type(),
@@ -44,6 +62,10 @@ pub(super) fn bind(
         .try_into()
         .map_err(|args: Vec<Bound>| invalid(&args))?;
     let (input, ty) = match (function, input.ty.domain_base().string_cast_type()) {
+        (Function::RelationFilenode, Type::Oid | Type::Regclass | Type::Unknown) => (
+            coerce_with_context(input, Type::Regclass, context)?,
+            Type::Oid,
+        ),
         (Function::RelationSize, Type::Oid | Type::Regclass | Type::Unknown) => (
             coerce_with_context(input, Type::Regclass, context)?,
             Type::Int8,
@@ -79,7 +101,24 @@ pub(super) fn evaluate(
     if value == Value::Null || fork == Some(Value::Null) {
         return Ok(Value::Null);
     }
-    if let Some(Value::Text(name)) = fork {
+    if function == Function::ColumnCompression {
+        let input = match value {
+            Value::Text(ref text) => text.as_bytes(),
+            Value::Bytes(ref bytes) => bytes.as_slice(),
+            _ => return Ok(Value::Null),
+        };
+        return Ok(
+            if fork == Some(Value::Bool(true))
+                && input.len() > 2000
+                && super::pglz::compressed_size(input).is_some()
+            {
+                Value::Text("pglz".into())
+            } else {
+                Value::Null
+            },
+        );
+    }
+    if let Some(Value::Text(ref name)) = fork {
         match name.as_str() {
             "main" => (),
             "fsm" | "vm" | "init" => {
@@ -95,11 +134,47 @@ pub(super) fn evaluate(
         }
     }
     match (function, value) {
+        (Function::RelationFilenode, Value::Relation(oid)) => {
+            let relations = context
+                .relations
+                .ok_or_else(|| SqlError::new("0A000", "filenodes require a catalog snapshot"))?;
+            if super::regclass::catalog_name(oid).is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "bootstrap filenodes are not supported",
+                ));
+            }
+            Ok(relations
+                .sizes
+                .get(&oid)
+                .filter(|file| file.node != 0)
+                .map_or(Value::Null, |file| Value::Integer(file.node.into())))
+        }
+        (Function::FilenodeRelation, Value::Integer(space)) => {
+            let Some(Value::Integer(node)) = fork else {
+                return Err(SqlError::new("XX000", "invalid filenode"));
+            };
+            let relations = context
+                .relations
+                .ok_or_else(|| SqlError::new("0A000", "filenodes require a catalog snapshot"))?;
+            let space = if space == 1663 { 0 } else { space };
+            Ok(relations
+                .sizes
+                .iter()
+                .find_map(|(&oid, file)| {
+                    (node != 0
+                        && i64::from(file.node) == node
+                        && i64::from(file.space) == space
+                        && !relations.temporary.values().any(|&v| v == oid))
+                    .then_some(Value::Relation(oid))
+                })
+                .unwrap_or(Value::Null))
+        }
         (Function::RelationSize, Value::Relation(oid)) => {
             let relations = context.relations.ok_or_else(|| {
                 SqlError::new("0A000", "relation sizes require a catalog snapshot")
             })?;
-            if let Some(&bytes) = relations.sizes.get(&oid) {
+            if let Some(bytes) = relations.sizes.get(&oid).and_then(|s| s.bytes) {
                 return Ok(Value::Integer(bytes as i64));
             }
             if super::regclass::catalog_name(oid).is_some()

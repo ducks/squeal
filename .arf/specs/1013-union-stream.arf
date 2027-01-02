@@ -1,0 +1,15 @@
+what = "Stream identity projections through UNION ALL to aggregate groups."
+why = "Large source arms of an unordered union fit the heap scan budget."
+how = "Pass through identical typed rows from single tables into the existing union visitor and bound a single aggregate group by union input limits."
+backup = "Keep grouped and distinct set operation limits unchanged."
+[context]
+id = "1013-union-stream"
+status = "complete"
+branch = "feat/union-stream-1013"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to tuplesort.out."]
+validation = ["python3 tests/union_stream.py","make lint"]
+evidence = ["docs/UNION-STREAM.md"]

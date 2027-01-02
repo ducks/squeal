@@ -1,4 +1,5 @@
 mod binary_casts;
+mod widget;
 pub(super) use binary_casts::BINARY_CASTS;
 
 use super::{
@@ -15,14 +16,16 @@ pub enum Ddl {
     Composite(RelationName, Vec<(String, Type)>),
     Typed(Box<super::parser::typed::Typed>),
     Shell(RelationName),
+    Incomplete(RelationName, Option<RelationName>, bool),
     Complete(
         RelationName,
         RelationName,
         RelationName,
         Layout,
         Option<String>,
+        Option<Preference>,
     ),
-    Internal(RelationName, routines::Body, usize),
+    Internal(RelationName, routines::Body, usize, Option<RelationName>),
     Create(Type, Type, MethodSpec, bool),
     Drop(Type, Type),
     DropFunction(RelationName, Option<Vec<Type>>),
@@ -38,6 +41,8 @@ pub enum MethodSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
+    Widget,
+    Int44,
     VariableBool,
     Text,
     Int4,
@@ -52,6 +57,15 @@ pub struct Definition {
     pub layout: Layout,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preference: Option<Preference>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preference {
+    pub category: u8,
+    pub preferred: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -99,6 +113,8 @@ impl Layout {
             Self::Text | Self::VariableBool => -1,
             Self::Int4 => 4,
             Self::Int8 => 8,
+            Self::Widget => 24,
+            Self::Int44 => 16,
         }
     }
 }
@@ -221,12 +237,28 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         || sig.setof
         || !sig.outputs.is_empty()
         || sig.volatility != b'i'
-        || sig.module.is_some()
         || sig.plpgsql
         || sig.return_body
         || sig.leakproof
     {
         return Err(invalid());
+    }
+    if sig.module.is_some() {
+        return match (body, sig.types().as_slice(), sig.result) {
+            ("int44in", [Type::Cstring], Type::Base(id)) => {
+                Ok((id, Layout::Int44, Internal::Input))
+            }
+            ("int44out", [Type::Base(id)], Type::Cstring) => {
+                Ok((*id, Layout::Int44, Internal::Output))
+            }
+            ("widget_in", [Type::Cstring], Type::Base(oid)) => {
+                Ok((oid, Layout::Widget, Internal::Input))
+            }
+            ("widget_out", [Type::Base(oid)], Type::Cstring) => {
+                Ok((*oid, Layout::Widget, Internal::Output))
+            }
+            _ => Err(invalid()),
+        };
     }
     match (body, sig.types().as_slice(), sig.result) {
         ("boolin", [Type::Cstring], Type::Base(oid)) => {
@@ -248,6 +280,26 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
 
 fn input(layout: Layout, text: String) -> Result<Value> {
     Ok(match layout {
+        Layout::Int44 => {
+            // The input routine stops at the first unparsed word and zero-fills.
+            let mut words = [0i32; 4];
+            let mut rest = text.as_str();
+            for word in &mut words {
+                rest = rest.trim_start();
+                let sign = usize::from(rest.starts_with(['+', '-']));
+                let len = sign + rest[sign..].bytes().take_while(u8::is_ascii_digit).count();
+                if len == sign {
+                    break;
+                }
+                *word = super::integer::input(&rest[..len], Type::Int4)? as i32;
+                let Some(next) = rest[len..].strip_prefix(',') else {
+                    break;
+                };
+                rest = next;
+            }
+            Value::Text(words.map(|n| n.to_string()).join(","))
+        }
+        Layout::Widget => Value::Text(widget::parse(&text)?),
         Layout::VariableBool => Value::Bool(boolean(&text)?),
         Layout::Text => Value::Text(text),
         Layout::Int8 => Value::Integer(super::integer::input(&text, Type::Int8)?),

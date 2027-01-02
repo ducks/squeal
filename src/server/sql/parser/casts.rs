@@ -9,12 +9,58 @@ impl Parser<'_> {
         let mut input = None;
         let mut output = None;
         let mut layout = None;
+        let mut category = None;
+        let mut preferred = None;
+        let mut element = false;
+        let mut double = false;
+        let mut typmod_in = false;
+        let mut typmod_out = false;
         let mut alignment = false;
         let mut default = None;
         let mut fixed = false;
         let mut by_value = false;
+        let mut unsupported_length = false;
         loop {
+            let pos = self.tokens.get(self.cursor).map_or(1, |t| t.position);
             let option = self.identifier()?;
+            if !matches!(
+                option.as_str(),
+                "input"
+                    | "output"
+                    | "internallength"
+                    | "alignment"
+                    | "typmod_in"
+                    | "typmod_out"
+                    | "element"
+                    | "category"
+                    | "preferred"
+                    | "default"
+                    | "passedbyvalue"
+                    | "like"
+                    | "storage"
+                    | "collatable"
+                    | "delimiter"
+                    | "receive"
+                    | "send"
+                    | "analyze"
+                    | "subscript"
+            ) {
+                let mut warning = SqlError::new(
+                    "42601",
+                    format!(r#"type attribute "{option}" not recognized"#),
+                )
+                .at(pos);
+                warning.warning = true;
+                self.warnings.push(warning);
+                if self.eat("=") {
+                    self.setting_value(false)?;
+                }
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+                continue;
+            }
             if option != "passedbyvalue" {
                 self.expect("=")?;
             }
@@ -31,6 +77,52 @@ impl Parser<'_> {
                     self.cursor += 1;
                     fixed = true;
                     layout = Some(Layout::Int4);
+                }
+                "internallength"
+                    if layout.is_none()
+                        && matches!(self.tokens.get(self.cursor).map(|t| &t.kind),Some(TokenKind::Number(n)) if n=="24") =>
+                {
+                    self.cursor += 1;
+                    layout = Some(Layout::Widget);
+                }
+                "alignment" if !alignment && self.eat("double") => {
+                    alignment = true;
+                    double = true;
+                }
+                "typmod_in" if !typmod_in && self.eat("numerictypmodin") => typmod_in = true,
+                "typmod_out" if !typmod_out && self.eat("numerictypmodout") => typmod_out = true,
+                "internallength"
+                    if layout.is_none()
+                        && matches!(self.tokens.get(self.cursor).map(|t| &t.kind),Some(TokenKind::Number(n)) if n=="16") =>
+                {
+                    self.cursor += 1;
+                    layout = Some(Layout::Int44);
+                }
+                "internallength"
+                    if layout.is_none()
+                        && !unsupported_length
+                        && matches!(
+                            self.tokens.get(self.cursor).map(|t| &t.kind),
+                            Some(TokenKind::Number(_))
+                        ) =>
+                {
+                    self.cursor += 1;
+                    unsupported_length = true;
+                }
+                "element"
+                    if !element && (self.eat("int4") || self.eat("int") || self.eat("integer")) =>
+                {
+                    element = true
+                }
+                "category" if category.is_none() => {
+                    let value = self.setting_value(false)?;
+                    if value.len() != 1 || !value.as_bytes()[0].is_ascii_graphic() {
+                        return Err(SqlError::new("22023", "invalid type category"));
+                    }
+                    category = Some(value.as_bytes()[0]);
+                }
+                "preferred" if preferred.is_none() => {
+                    preferred = Some(crate::sql::types::boolean(&self.setting_value(false)?)?)
                 }
                 "default" if default.is_none() => {
                     let Some(TokenKind::String(text) | TokenKind::Number(text)) =
@@ -69,6 +161,32 @@ impl Parser<'_> {
             }
             self.expect(",")?;
         }
+        if unsupported_length || input.is_none() || output.is_none() {
+            return Ok(Statement::CastDdl(Box::new(Ddl::Incomplete(
+                name,
+                input,
+                output.is_some(),
+            ))));
+        }
+        if element != (layout == Some(Layout::Int44)) {
+            return Err(SqlError::new("0A000", "unsupported element layout"));
+        }
+        let preference =
+            (category.is_some() || preferred.is_some()).then_some(crate::sql::base::Preference {
+                category: category.unwrap_or(b'U'),
+                preferred: preferred.unwrap_or(false),
+            });
+        let widget = layout == Some(Layout::Widget);
+        if double != widget
+            || typmod_in != widget
+            || typmod_out != widget
+            || widget && default.is_some()
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported base type layout or type modifiers",
+            ));
+        }
         if fixed != by_value {
             return Err(SqlError::new(
                 "0A000",
@@ -83,7 +201,7 @@ impl Parser<'_> {
             ));
         };
         Ok(Statement::CastDdl(Box::new(Ddl::Complete(
-            name, input, output, layout, default,
+            name, input, output, layout, default, preference,
         ))))
     }
     pub(super) fn cast_ddl(&mut self, drop: bool) -> Result<Statement> {

@@ -20,15 +20,16 @@ def observe(port, restart=False):
             results.append((sql, rows(events), details, [e['command'] for e in events if e['tag'] == 'C']))
 
         if not restart:
-            check("CREATE TABLE steps(k int)")
-            check("INSERT INTO steps VALUES (1),(2),(3)")
-        check("SELECT generate_series(1,2) g,count(*) FROM steps GROUP BY g ORDER BY 1")
-        check("SELECT k,unnest(ARRAY[1,1,2]),count(*) FROM steps GROUP BY k,2 ORDER BY 1,2")
-        check("SELECT k,unnest(ARRAY[1,1,2]),count(*) FROM steps GROUP BY k,unnest(ARRAY[1,1,2]) ORDER BY 1,2")
-        check("SELECT count(*) FROM steps GROUP BY unnest(ARRAY[1,1,2]) ORDER BY 1")
-        check("SELECT k,generate_series(1,2),count(*) FROM steps WHERE k=2 GROUP BY 1,2 HAVING count(*)>0 ORDER BY 2")
+            check("CREATE OPERATOR |@| (PROCEDURE=unnest,RIGHTARG=anyarray)")
+            check("CREATE OPERATOR #@# (FUNCTION=unnest,RIGHTARG=anyarray)")
+        check("SELECT |@| ARRAY[2,5,8]")
+        check("SELECT #@# ARRAY['a','b'] AS item")
+        check("SELECT |@| ARRAY[1,NULL],generate_series(1,3)")
+        check("SELECT (|@| ARRAY[4,3]) + 1")
         if restart:
-            check("DROP TABLE steps")
+            check("DROP OPERATOR |@| (NONE,anyarray)")
+            check("DROP OPERATOR #@# (NONE,anyarray)")
+            check("SELECT |@| ARRAY[1,2]", "42883")
     return results
 
 

@@ -1,0 +1,15 @@
+what = "Add bounded binary COPY file exports."
+why = "SQL data exchange must retain null fields and scalar binary representation."
+how = "Frame typed values in network order with field widths, an explicit header and end marker."
+backup = "Keep streaming and unsupported types explicit failures."
+[context]
+id = "1033-copy-binary-export"
+status = "complete"
+branch = "feat/copy-binary-export-1033"
+depends_on = ["1032-temporary-set-queries"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/commands/copyto.c"]
+acceptance = ["Compare PostgreSQL files for empty relations, column lists and scalar values, including points.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/copy_binary_export.py","make lint"]
+evidence = ["docs/COPY-BINARY-EXPORT.md"]

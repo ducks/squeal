@@ -197,6 +197,7 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "xid" => "standalone: builds its own xid8 and snapshot tables",
         "portals_inflight" => "standalone: creates its range partitions and opens its own cursors",
         "gin" => "standalone: creates its own array tables, GIN indexes and PL/pgSQL functions",
+        "tuplesort" => "standalone: generates its own UUID and integer tables and indexes",
         "gist" => "standalone: generates all spatial and range data and creates every GiST index",
         "index_including_gist" => "standalone: builds and probes GiST indexes on its own box table",
         "alter_operator" => {
@@ -348,6 +349,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
     }
+    if name == "compression" {
+        return (
+            "requires test_setup: defines fipshash(text) for generated compression inputs",
+            vec!["test_setup".into()],
+        );
+    }
     if name == "create_index" {
         return (
             "requires test_setup: builds indexes on the numeric, road and geometric fixtures",
@@ -457,6 +464,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if name == "errors" {
         return (
             "requires test_setup: checks emp, student and stud_emp inheritance and name collisions",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "misc" {
+        return (
+            "requires test_setup for onek, onek2, person, emp and stud_emp",
             vec!["test_setup".into()],
         );
     }
@@ -1206,6 +1219,27 @@ mod tests {
     }
 
     #[test]
+    fn misc_requires_setup_but_no_later_fixture() {
+        let prior = vec![
+            "test_setup".to_owned(),
+            "insert".to_owned(),
+            "create_index".to_owned(),
+        ];
+        let required = dependencies("misc", &prior).1;
+        assert_eq!(required, ["test_setup"]);
+        let mut report = test_report(&[("misc", &[])]);
+        report.tests[0].prerequisite_tests = required;
+        apply_results("ok 1 - misc 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.tests[0].unmet_prerequisites, ["test_setup"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+        let mut report = test_report(&[("test_setup", &[]), ("misc", &["test_setup"])]);
+        apply_results("ok 1 - test_setup 1 ms\nok 2 - misc 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.squeal_upstream_passes, 2);
+    }
+
+    #[test]
     fn set_targets_require_setup_but_no_later_fixture() {
         let prior = vec![
             "test_setup".to_owned(),
@@ -1233,6 +1267,7 @@ mod tests {
         assert!(standalone_audit("random").is_some());
         assert!(standalone_audit("truncate").is_some());
         assert!(standalone_audit("create_aggregate").is_some());
+        assert_eq!(dependencies("compression", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("tablesample", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);
@@ -1253,6 +1288,7 @@ mod tests {
             "oidjoins",
             "drop_if_exists",
             "gin",
+            "tuplesort",
             "gist",
         ] {
             assert!(dependencies(name, &prior).1.is_empty());

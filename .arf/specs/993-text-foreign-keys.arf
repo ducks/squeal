@@ -1,0 +1,15 @@
+what = "Resolve same-type text foreign keys against unique text columns."
+why = "Self-referential LIKE primary keys need ordinary text referential integrity."
+how = "Validate and compare text keys using existing indexed uniqueness checks."
+backup = "Reject unsupported casts and collations."
+[context]
+id = "993-text-foreign-keys"
+status = "complete"
+branch = "feat/text-foreign-keys-993"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Resolve same-type text foreign keys against unique text columns.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/text_foreign_keys.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/TEXT-FOREIGN-KEYS.md"]

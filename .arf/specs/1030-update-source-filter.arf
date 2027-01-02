@@ -1,0 +1,15 @@
+what = "Filter UPDATE FROM sources before bounding the product."
+why = "A selective source predicate can make a large Cartesian pair bound unnecessary."
+how = "Evaluate leading source-only equalities against the source rows before the pair limit, retaining the full predicate recheck."
+backup = "Retain the limit for broad and unsupported predicates."
+[context]
+id = "1030-update-source-filter"
+status = "complete"
+branch = "feat/update-source-filter-1030"
+depends_on = ["1029-copy-data-scratch"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/optimizer/plan/initsplan.c"]
+acceptance = ["Compare updates, nulls, source aliases and capacity guards.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/update_source_filter.py","make lint"]
+evidence = ["docs/UPDATE-SOURCE-FILTER.md"]

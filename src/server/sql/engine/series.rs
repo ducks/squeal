@@ -280,3 +280,72 @@ pub(super) fn visit_until(
     }
     Ok(())
 }
+
+#[derive(Clone, Debug)]
+pub(in crate::sql) struct Collect {
+    bounds: Vec<Bound>,
+    projection: Bound,
+    element: crate::sql::array::Element,
+}
+
+impl Collect {
+    pub(in crate::sql) fn bind(
+        alias: String,
+        bounds: Vec<Expr>,
+        value: &Expr,
+        columns: &[Column],
+        context: BindingContext,
+    ) -> Result<(Self, Type)> {
+        let source = plan(alias, bounds, columns, context)?;
+        let (SourceKind::Series(bounds) | SourceKind::LateralSeries(bounds)) = source.kind else {
+            unreachable!()
+        };
+        let mut scope = columns.to_vec();
+        scope.extend(source.columns);
+        let projection = bind::bind_with_context(value, &scope, context)?;
+        let element = crate::sql::array::Element::from_type(projection.ty)
+            .ok_or_else(|| SqlError::new("0A000", "unsupported series aggregate type"))?;
+        Ok((
+            Self {
+                bounds,
+                projection,
+                element,
+            },
+            Type::Array(element),
+        ))
+    }
+
+    pub(in crate::sql) fn evaluate(
+        &self,
+        args: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        use crate::sql::array::{Array, Dimension};
+        let mut values = Vec::new();
+        let mut bytes = 0;
+        let mut scope = args.to_vec();
+        visit(&self.bounds, args, args, context, MAX_ROWS, |value| {
+            scope.push(value);
+            let output = bind::evaluate(&self.projection, &scope, args, context)?;
+            scope.pop();
+            bytes = write::budget(bytes, output.bytes() + std::mem::size_of::<Value>())?;
+            values.push(output);
+            Ok(())
+        })?;
+        if values.is_empty() {
+            return Ok(Value::Null);
+        }
+        let array = Array {
+            element: self.element,
+            dimensions: vec![Dimension {
+                lower: 1,
+                length: values.len(),
+            }],
+            values,
+        };
+        if !crate::sql::array::valid(&array, self.element) {
+            return Err(limit("invalid series result array"));
+        }
+        Ok(Value::Array(Box::new(array)))
+    }
+}

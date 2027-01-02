@@ -97,6 +97,7 @@ pub enum Kind {
     Cash(super::functions::Function, Vec<Bound>),
     NumericInput(Vec<Bound>),
     VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
+    ArraySlice(Vec<Bound>),
     ArrayInput(Vec<Bound>),
     ArrayRows(super::array::Element, Vec<Bound>),
     ArrayConstructor(super::array::Element, Vec<Bound>, bool),
@@ -281,6 +282,7 @@ pub(super) fn validate_enum_references(
         | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
+        | Kind::ArraySlice(args)
         | Kind::ArrayInput(args)
         | Kind::MultiRange(_, args)
         | Kind::NumericCall(_, args)
@@ -425,6 +427,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
+        | Kind::ArraySlice(args)
         | Kind::ArrayInput(args)
         | Kind::MultiRange(_, args)
         | Kind::NumericCall(_, args)
@@ -459,6 +462,34 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Literal(_)
         | Kind::Column(_) => false,
     }
+}
+
+pub(super) fn text_concat_types(a: Type, b: Type) -> bool {
+    let text = |ty| {
+        matches!(
+            ty,
+            Type::Unknown
+                | Type::Text
+                | Type::Name
+                | Type::Varchar(_)
+                | Type::Character(_)
+                | Type::Scalar(super::discovery::Kind::Bpchar)
+        )
+    };
+    let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+    (text(a) && (text(b) || integer(b))) || (integer(a) && text(b))
+}
+
+pub(super) fn text_concat(a: Bound, b: Bound) -> Result<Bound> {
+    Ok(Bound {
+        kind: Kind::Binary(
+            "||".into(),
+            Box::new(coerce(a, Type::Text)?),
+            Box::new(coerce(b, Type::Text)?),
+        ),
+        ty: Type::Text,
+        label: "?column?".into(),
+    })
 }
 
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
@@ -2173,18 +2204,6 @@ fn bind_scalar(
                 {
                     return super::geometry::spatial::bind_op(op, a, b, expr.position);
                 }
-                let text = |ty| {
-                    matches!(
-                        ty,
-                        Type::Unknown
-                            | Type::Text
-                            | Type::Name
-                            | Type::Varchar(_)
-                            | Type::Character(_)
-                            | Type::Scalar(super::discovery::Kind::Bpchar)
-                    )
-                };
-                let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
                 if op == "||" && (a.ty.is_bits() || b.ty.is_bits()) {
                     return super::bits::bind(op, vec![a, b], expr.position, context);
                 }
@@ -2230,19 +2249,8 @@ fn bind_scalar(
                         label: "?column?".into(),
                     });
                 }
-                if op == "||"
-                    && ((text(a.ty) && (text(b.ty) || integer(b.ty)))
-                        || (integer(a.ty) && text(b.ty)))
-                {
-                    return Ok(Bound {
-                        kind: Kind::Binary(
-                            op.clone(),
-                            Box::new(coerce(a, Type::Text)?),
-                            Box::new(coerce(b, Type::Text)?),
-                        ),
-                        ty: Type::Text,
-                        label: "?column?".into(),
-                    });
+                if op == "||" && text_concat_types(a.ty, b.ty) {
+                    return text_concat(a, b);
                 }
                 if op == "||"
                     && matches!(
@@ -2812,6 +2820,14 @@ fn bind_scalar(
                         context,
                     )
                     .map_err(|e| e.at(expr.position));
+            }
+            if let ("\0array_slice", [input, start, end]) = (name.as_str(), args.as_slice()) {
+                let array = child(input)?;
+                return array_slice(
+                    array,
+                    [(child(start)?, start), (child(end)?, end)],
+                    expr.position,
+                );
             }
             if let ("array_append", [array, item]) = (name.as_str(), args.as_slice()) {
                 let array = child(array)?;
@@ -3981,12 +3997,25 @@ fn bind_scalar(
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::money::bind_function(function, name, inputs, expr.position, context);
             }
+            if named(name) == Some(Function::ColumnCompression)
+                && let [arg] = args.as_slice()
+            {
+                return Ok(Bound {
+                    kind: Kind::Size(Function::ColumnCompression, vec![child(arg)?]),
+                    ty: Type::Text,
+                    label: name.clone(),
+                });
+            }
             if matches!(named(name), Some(Function::Gcd | Function::Lcm)) {
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
             }
             if let Some(
-                function @ (Function::SizePretty | Function::SizeBytes | Function::RelationSize),
+                function @ (Function::SizePretty
+                | Function::SizeBytes
+                | Function::RelationSize
+                | Function::RelationFilenode
+                | Function::FilenodeRelation),
             ) = named(name)
             {
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
@@ -5201,6 +5230,41 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid range input arguments"));
             }
         }
+        Kind::ArraySlice(args) => {
+            let mut array = evaluate(&args[0], row, parameters, context)?;
+            let start = evaluate(&args[1], row, parameters, context)?;
+            let end = evaluate(&args[2], row, parameters, context)?;
+            if array == Value::Null || start == Value::Null || end == Value::Null {
+                return Ok(Value::Null);
+            }
+            let (Value::Array(a), Value::Integer(lo), Value::Integer(hi)) =
+                (&mut array, start, end)
+            else {
+                return Err(SqlError::new("XX000", "invalid array slice"));
+            };
+            match a.dimensions.as_mut_slice() {
+                [] => (),
+                [dim] => {
+                    let lower = i64::from(dim.lower);
+                    let start = (lo - lower).clamp(0, dim.length as i64) as usize;
+                    let end = (hi - lower + 1).clamp(start as i64, dim.length as i64) as usize;
+                    a.values.truncate(end);
+                    a.values.drain(..start);
+                    dim.lower = 1;
+                    dim.length = end - start;
+                    if start == end {
+                        a.dimensions.clear()
+                    }
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "multidimensional array slices are unsupported",
+                    ));
+                }
+            }
+            array
+        }
         Kind::ArrayInput(args) => {
             let values = args
                 .iter()
@@ -5790,5 +5854,30 @@ pub(super) fn int4_operator(name: &str) -> Option<&'static str> {
         "int4div" => "/",
         "int4mod" => "%",
         _ => return None,
+    })
+}
+
+pub(super) fn array_slice(
+    array: Bound,
+    indices: [(Bound, &Expr); 2],
+    position: usize,
+) -> Result<Bound> {
+    let ty = array.ty.domain_base();
+    if !matches!(ty, Type::Array(_)) {
+        return Err(SqlError::new("42804", "cannot slice a non-array type").at(position));
+    }
+    let mut values = vec![array];
+    for (arg, idx) in indices {
+        if !matches!(arg.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown) {
+            return Err(
+                SqlError::new("42804", "array subscript must have type integer").at(idx.position),
+            );
+        }
+        values.push(coerce(arg, Type::Int4)?);
+    }
+    Ok(Bound {
+        ty,
+        label: values[0].label.clone(),
+        kind: Kind::ArraySlice(values),
     })
 }

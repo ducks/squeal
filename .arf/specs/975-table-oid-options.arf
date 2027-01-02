@@ -1,0 +1,15 @@
+what = "Accept explicit requests for tables without row OIDs."
+why = "PostgreSQL removes the legacy false option and rejects requests for row OIDs."
+how = "Parse table-only WITHOUT OIDS and filter Boolean oids options before catalog storage."
+backup = "Continue rejecting true and malformed values."
+[context]
+id = "975-table-oid-options"
+status = "complete"
+branch = "feat/table-oid-options-975"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/common/reloptions.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Accept explicit requests for tables without row OIDs.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/table_oid_options.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/TABLE-OID-OPTIONS.md"]

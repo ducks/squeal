@@ -37,6 +37,7 @@ mod heap;
 mod index_attribute;
 mod index_definition;
 mod join_using;
+mod large_order;
 mod lateral_spatial;
 mod lateral_values;
 mod mutation;
@@ -46,10 +47,11 @@ mod parameter_or;
 mod predicate;
 mod project_set;
 pub(super) mod replica;
+mod row_target;
 mod sample;
 mod sample_group;
 mod search_config;
-mod series;
+pub(super) mod series;
 mod series_plan;
 mod server_views;
 pub(super) mod subscripts;
@@ -90,6 +92,7 @@ mod inheritance;
 mod materialized;
 mod materialized_select;
 pub(super) mod membership;
+mod merge_counts;
 #[cfg(test)]
 mod namespace_tests;
 mod operator;
@@ -176,6 +179,8 @@ pub(super) fn builtin_type_cache_bytes() -> usize {
 }
 
 const MAX_COLUMNS: usize = 128;
+// Independent ordinary heaps use PostgreSQL's physical attribute limit.
+const MAX_HEAP_COLUMNS: usize = 1600;
 const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
@@ -643,6 +648,19 @@ impl Catalog {
         }
     }
 
+    pub(super) fn result_columns(&self, registry: &mut super::enums::Registry) {
+        for (name, table) in &self.tables {
+            registry.row_columns.insert(
+                name.clone(),
+                table
+                    .columns
+                    .iter()
+                    .map(|c| (c.name.clone(), c.ty))
+                    .collect(),
+            );
+        }
+    }
+
     pub(super) fn contains_table(&self, name: &str) -> bool {
         self.tables.contains_key(name)
     }
@@ -1054,7 +1072,9 @@ impl Catalog {
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
-                || table.columns.len() > MAX_COLUMNS
+                || table.columns.len() > MAX_HEAP_COLUMNS
+                || (table.columns.len() > MAX_COLUMNS
+                    && (!table.parents.is_empty() || self.partitioned(name)))
                 || table.rows.len() > MAX_TABLE_ROWS
                 || table
                     .estimated_rows
@@ -1078,6 +1098,16 @@ impl Catalog {
                 return Err(limit("invalid stored table shape"));
             }
             if let Some(opts) = &table.options {
+                if opts.pglz.iter().copied().collect::<BTreeSet<_>>().len() != opts.pglz.len()
+                    || opts.pglz.iter().any(|&slot| {
+                        table
+                            .columns
+                            .get(slot)
+                            .is_none_or(|c| !toast::compressible(c.ty))
+                    })
+                {
+                    return Err(limit("invalid stored compression target"));
+                }
                 if (!opts.external.is_empty() || !opts.plain.is_empty())
                     && (opts.toast_oid.is_none()
                         || opts.external.len() + opts.plain.len() > table.columns.len()
@@ -1091,7 +1121,7 @@ impl Catalog {
                         || opts.external.iter().chain(&opts.plain).any(|&i| {
                             !matches!(
                                 table.columns.get(i).map(|c| c.ty),
-                                Some(Type::Text | Type::Bytea)
+                                Some(Type::Text | Type::Varchar(_) | Type::Bytea)
                             )
                         }))
                 {
@@ -1283,7 +1313,9 @@ impl Catalog {
                             (value, ty @ Type::Base(_)) => {
                                 let physical = match self.enum_types().base.layout(ty)? {
                                     super::base::Layout::VariableBool => Type::Bool,
-                                    super::base::Layout::Text => Type::Text,
+                                    super::base::Layout::Text
+                                    | super::base::Layout::Widget
+                                    | super::base::Layout::Int44 => Type::Text,
                                     super::base::Layout::Int4 => Type::Int4,
                                     super::base::Layout::Int8 => Type::Int8,
                                 };
@@ -1699,12 +1731,35 @@ pub(super) fn execute_from(
     {
         return catalog.create_scoped_as(statement, context, notices);
     }
+    let mut statement = statement;
+    if let (Some(public), Statement::Create(_, definitions, checks, options)) =
+        (source_catalog, &mut statement)
+    {
+        let external = |c: &super::parser::LikeClause| c.source.schema.as_deref() == Some("public");
+        if options.like.iter().any(external) {
+            if !options.like.iter().all(external) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "mixed temporary and public LIKE sources are unsupported",
+                ));
+            }
+            // Resolve the public definition before executing any local DDL.
+            *definitions = table_like::columns(
+                public,
+                std::mem::take(definitions),
+                std::mem::take(&mut options.like),
+                checks,
+                &mut BTreeMap::new(),
+                &mut options.compression,
+                context.search_path,
+            )?;
+        }
+    }
     if serial::needs_expansion(&statement) {
         return serial::expand(statement, catalog, context.search_path, |step, staged| {
             execute_with_notices(step, staged, context, notices)
         });
     }
-    let mut statement = statement;
     if let Statement::Create(table, _, _, options) = &mut statement {
         if !options.keys.is_empty() {
             let specs = std::mem::take(&mut options.keys);
@@ -1747,6 +1802,7 @@ pub(super) fn execute_from(
             | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
             | Statement::NullConstraint(..)
+            | Statement::SetPersistence(..)
             | Statement::ClusterMark(..)
             | Statement::ReplicaIdentity(..)
             | Statement::ColumnStorage(..)
@@ -2042,7 +2098,8 @@ pub(super) fn execute_from(
                 if order.predicate.is_some() {
                     return Err(SqlError::new("0A000", "cannot cluster on partial index"));
                 }
-                order.rebuild_with_context(&table, context)?;
+                order.cluster_positions(&table, context)?;
+                table.options.get_or_insert_with(Default::default).clustered = Some(index.into());
                 table.rows = rows::Rows::from(
                     order
                         .positions
@@ -2062,6 +2119,7 @@ pub(super) fn execute_from(
                 .relation_estimates
                 .remove(&catalog.relation_oids[&name.name]);
             catalog.tables.insert(name.name, table);
+            catalog.column_catalogs = Default::default();
             catalog.class_catalog.take();
             catalog.validate()?;
             Ok(Output::command(tag))
@@ -2207,10 +2265,20 @@ pub(super) fn execute_from(
             require_writable_with_path(&name, context.search_path, "table")?;
             let table = table_with_path(catalog, &name, context.search_path)?;
             let key = &name.name;
-            if catalog.has_children(key)
-                || catalog.partitioned(key)
-                || catalog.materialized(key)
-                || !table.parents.is_empty()
+            let compression = matches!(strategy, StorageStrategy::Compression(..));
+            if let StorageStrategy::Compression(_, materialized) = &strategy
+                && catalog.materialized(key) != *materialized
+            {
+                return Err(SqlError::new(
+                    "42809",
+                    "relation kind does not match ALTER command",
+                ));
+            }
+            if !compression
+                && (catalog.has_children(key)
+                    || catalog.partitioned(key)
+                    || catalog.materialized(key)
+                    || !table.parents.is_empty())
             {
                 return Err(SqlError::new(
                     "0A000",
@@ -2227,7 +2295,12 @@ pub(super) fn execute_from(
                         format!("column \"{column}\" of relation \"{key}\" does not exist"),
                     )
                 })?;
-            if !matches!(table.columns[slot].ty, Type::Text | Type::Bytea) {
+            if !compression
+                && !matches!(
+                    table.columns[slot].ty,
+                    Type::Text | Type::Varchar(_) | Type::Bytea
+                )
+            {
                 return Err(SqlError::new(
                     "0A000",
                     "column storage requires text or bytea",
@@ -2239,6 +2312,25 @@ pub(super) fn execute_from(
             if !t.rows.is_empty() && t.heap.is_none() {
                 t.heap = Some(Box::new(t.layout().into_owned()));
             }
+            if let StorageStrategy::Compression(method, _) = strategy {
+                let explicit = toast::pglz(t.columns[slot].ty, &method)?;
+                if staged.has_children(key) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "recursive compression changes are unsupported",
+                    ));
+                }
+                let t = staged.tables.get_mut(key).unwrap();
+                let opts = t.options.get_or_insert_with(Default::default);
+                opts.pglz.retain(|&i| i != slot);
+                if explicit {
+                    opts.pglz.push(slot);
+                }
+                staged.column_catalogs = Default::default();
+                staged.validate()?;
+                *catalog = staged;
+                return Ok(Output::command("ALTER TABLE"));
+            }
             let opts = t
                 .options
                 .as_mut()
@@ -2249,6 +2341,7 @@ pub(super) fn execute_from(
                 StorageStrategy::External => opts.external.push(slot),
                 StorageStrategy::Plain => opts.plain.push(slot),
                 StorageStrategy::Extended => (),
+                StorageStrategy::Compression(..) => unreachable!(),
             }
             staged.validate()?;
             *catalog = staged;
@@ -2322,6 +2415,29 @@ pub(super) fn execute_from(
         Statement::NullConstraint(name, label, column) => {
             alter_not_null::validate(catalog, name, label, column, context.search_path)
         }
+        Statement::SetPersistence(name, unlogged) => {
+            require_writable_with_path(&name, context.search_path, "table")?;
+            table_with_path(catalog, &name, context.search_path)?;
+            if catalog.partitioned(&name.name) {
+                let action = if unlogged {
+                    "SET UNLOGGED"
+                } else {
+                    "SET LOGGED"
+                };
+                return Err(SqlError::new(
+                    "42809",
+                    format!(
+                        "ALTER action {action} cannot be performed on relation \"{}\"",
+                        name.name
+                    ),
+                )
+                .detail("This operation is not supported for partitioned tables."));
+            }
+            Err(SqlError::new(
+                "0A000",
+                "changing heap persistence is not supported",
+            ))
+        }
         Statement::ClusterMark(name, index) => cluster::alter(catalog, name, index),
         Statement::ReplicaIdentity(name, identity) => replica::alter(catalog, name, identity),
         Statement::AlterNotNull(name, column, set, only) => {
@@ -2348,7 +2464,8 @@ pub(super) fn execute_from(
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut unlogged = false;
-            let mut storage = Vec::new();
+            let storage;
+            let mut compression = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut local_columns = BTreeSet::new();
@@ -2382,6 +2499,7 @@ pub(super) fn execute_from(
                         range_keys = options.range_keys;
                         unlogged = options.unlogged;
                         storage = options.reloptions;
+                        compression = options.compression;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -2390,6 +2508,7 @@ pub(super) fn execute_from(
                             options.like,
                             &mut checks,
                             &mut copied_defaults,
+                            &mut compression,
                             context.search_path,
                         )?;
                         if !options.parents.is_empty() {
@@ -2406,6 +2525,7 @@ pub(super) fn execute_from(
                             catalog,
                             definitions,
                             options.parents,
+                            &mut compression,
                             context.search_path,
                             notices,
                         )?;
@@ -2413,6 +2533,7 @@ pub(super) fn execute_from(
                     }
                     Statement::CreateAs(name, aliases, select, options, parameters) => {
                         let data = options.data;
+                        storage = options.reloptions;
                         if name.schema.is_none() && catalog.relation_oids.contains_key(&name.name) {
                             if options.if_not_exists {
                                 notices.push(SqlError::new(
@@ -2530,7 +2651,13 @@ pub(super) fn execute_from(
                     format!("relation \"{name}\" already exists"),
                 ));
             }
-            if definitions.len() > MAX_COLUMNS
+            if definitions.len() > MAX_HEAP_COLUMNS {
+                return Err(SqlError::new(
+                    "54011",
+                    "tables can have at most 1600 columns",
+                ));
+            }
+            if definitions.len() > MAX_COLUMNS && (!parents.is_empty() || !range_keys.is_empty())
                 || catalog.tables.len() + catalog.sequences.len() + catalog.views.len()
                     >= MAX_RELATIONS
             {
@@ -2712,7 +2839,7 @@ pub(super) fn execute_from(
                 if data {
                     let context = context.with_relations(&plan.relations);
                     plan.validate_execution(&args, context)?;
-                    plan.visit_rows(&args, context, &mut |row| {
+                    let mut store_row = |row: &[Value]| {
                         if values.len() == MAX_TABLE_ROWS {
                             return Err(limit("CREATE TABLE AS row limit exceeded"));
                         }
@@ -2733,7 +2860,17 @@ pub(super) fn execute_from(
                         }
                         values.push(row.to_vec());
                         Ok(true)
-                    })?;
+                    };
+                    if plan.union.is_none()
+                        && let Some(table) = union::identity_table(&plan)
+                    {
+                        for row in table.rows.iter() {
+                            context.check_timeout()?;
+                            store_row(row)?;
+                        }
+                    } else {
+                        plan.visit_rows(&args, context, &mut store_row)?;
+                    }
                 }
                 let tag = if data {
                     format!("SELECT {}", values.len())
@@ -2828,7 +2965,16 @@ pub(super) fn execute_from(
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
-            let (oid, options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
+            let (oid, mut options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
+            for (column, method) in compression {
+                let slot = columns
+                    .iter()
+                    .position(|c| c.name == column)
+                    .ok_or_else(|| limit("unknown compression column"))?;
+                if toast::pglz(columns[slot].ty, &method)? {
+                    options.get_or_insert_with(Default::default).pglz.push(slot);
+                }
+            }
             catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
                 name.clone(),
@@ -3493,7 +3639,7 @@ fn bind_source_columns<'a>(
         }
         Source::TableFunction(function, args, alias, labels) => {
             add_qualifier(qualifiers, &alias)?;
-            table_function::plan(function, args, alias, labels, &[], context)
+            table_function::plan(function, args, alias, labels, &[], context, catalog)
         }
         Source::Function(name, _) => Err(SqlError::new(
             "42883",
@@ -4336,6 +4482,10 @@ fn prepare_select_arm<'a>(
         [Source::Table(..) | Source::Only(..)]
     ) && heap::needed(&mut select, &["tableoid"])?;
     let mut system = BTreeSet::new();
+    let single_heap = matches!(
+        select.sources.as_slice(),
+        [Source::Table(..) | Source::Only(..)]
+    );
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = match source {
             Source::TableFunction(
@@ -4367,7 +4517,9 @@ fn prepare_select_arm<'a>(
             }
             Source::TableFunction(function, args, alias, labels) => {
                 add_qualifier(&mut qualifiers, &alias)?;
-                let plan = table_function::plan(function, args, alias, labels, &columns, binding)?;
+                let plan = table_function::plan(
+                    function, args, alias, labels, &columns, binding, catalog,
+                )?;
                 let indices = (0..plan.columns.len()).collect();
                 (plan, indices)
             }
@@ -4501,7 +4653,11 @@ fn prepare_select_arm<'a>(
                 }
             }
         }
-        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
+        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS
+            && !(single_heap
+                && matches!(plan.kind, SourceKind::Table(..) | SourceKind::Heap(..))
+                && plan.columns.len() <= MAX_HEAP_COLUMNS + 3)
+        {
             return Err(limit("cross join column limit exceeded"));
         }
         visible.extend(indices.into_iter().map(|i| i + columns.len()));
@@ -4534,7 +4690,10 @@ fn prepare_select_arm<'a>(
             Ok(())
         })?;
     }
-    for (slot, mut query) in select.memberships.into_iter().enumerate() {
+    for (slot, mut query) in std::mem::take(&mut select.memberships)
+        .into_iter()
+        .enumerate()
+    {
         let array = select
             .items
             .iter()
@@ -4620,6 +4779,14 @@ fn prepare_select_arm<'a>(
         membership_types: &types,
         ..binding
     };
+    row_target::expand(
+        &mut select,
+        &mut columns,
+        &mut plans,
+        catalog,
+        binding,
+        &aliases,
+    )?;
     let binding = BindingContext {
         scalar_sources: &table_function::scalar_sources(&plans),
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
@@ -4888,6 +5055,52 @@ fn prepare_select_arm<'a>(
                         .label
                         .clone_from(&memberships[slot].projections[0].label);
                 }
+                if let Kind::Size(super::functions::Function::ColumnCompression, args) =
+                    &mut bound.kind
+                    && let Kind::Column(slot) = args[0].kind
+                {
+                    let [plan] = plans.as_slice() else {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "column compression requires a single heap",
+                        ));
+                    };
+                    let allowed = |table: &Table, index| {
+                        toast::compressible(args[0].ty)
+                            && !table.external(index)
+                            && !table.plain(index)
+                    };
+                    let eligible = match &plan.kind {
+                        SourceKind::Table(t, _) | SourceKind::Heap(t, ..) => allowed(t, slot),
+                        SourceKind::Inherited(parts) => {
+                            let mut common = None;
+                            for part in parts {
+                                let policy = part
+                                    .indexes
+                                    .get(slot)
+                                    .is_some_and(|&index| allowed(part.table, index));
+                                if common.replace(policy).is_some_and(|p| p != policy) {
+                                    return Err(SqlError::new(
+                                        "0A000",
+                                        "mixed inherited column compression policies are unsupported",
+                                    ));
+                                }
+                            }
+                            common.unwrap_or(false)
+                        }
+                        _ => {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "column compression requires a direct heap attribute",
+                            ));
+                        }
+                    };
+                    args.push(Bound {
+                        kind: Kind::Literal(Value::Bool(eligible)),
+                        ty: Type::Bool,
+                        label: String::new(),
+                    });
+                }
                 projections.push(bound);
             }
         }
@@ -4901,7 +5114,13 @@ fn prepare_select_arm<'a>(
             "row number arithmetic with ordering windows, set expansion or grouping is unsupported",
         ));
     }
-    if projections.len() > MAX_SOURCE_COLUMNS {
+    if projections.len()
+        > if single_heap {
+            MAX_HEAP_COLUMNS
+        } else {
+            MAX_SOURCE_COLUMNS
+        }
+    {
         return Err(limit("projection column limit exceeded"));
     }
     if inference.is_some() {
@@ -5543,9 +5762,9 @@ impl PreparedSelect<'_> {
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
         let post_group = grouping::post_group(plans).is_some();
         let routine = distinct_routines::Plan::build(self, context);
-        let parallel = parallel_distinct::Plan::build(self, context.scans);
+        let parallel = parallel_distinct::Plan::build(self, context.scans.execution());
         let plain = distinct_on::plain_order(self, context.scans);
-        let unique = distinct_on::Plan::choose(self, context.scans, &plain);
+        let unique = distinct_on::Plan::choose(self, context.scans.execution(), &plain);
         let order = unique.as_ref().map_or(order.as_slice(), |p| p.order);
         let table = if window.as_ref().is_none_or(|w| w.rank) && unique.is_none() {
             table_plan::Plan::build(self, context.scans)

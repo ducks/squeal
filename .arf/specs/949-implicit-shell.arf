@@ -1,0 +1,15 @@
+what = "Create implicit shell types for eligible I/O function results."
+why = "PostgreSQL permits forward declarations by native I/O routines."
+how = "Stage type creation with function installation and emit shell diagnostics."
+backup = "Reject type modifiers and arrays on unknown types."
+[context]
+id = "949-implicit-shell"
+status = "complete"
+branch = "feat/implicit-shell-949"
+depends_on = ["932-base-dependencies"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Check implicit creation, notices, errors and rollback."]
+validation = ["python3 tests/implicit_shell.py","make lint"]
+evidence = ["docs/IMPLICIT-SHELL.md"]

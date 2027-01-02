@@ -2,6 +2,7 @@ pub(super) use super::parser::function::{DdlAction, DdlBlock};
 mod describe;
 mod outputs;
 mod polymorphic;
+pub(super) mod row_filter;
 mod subscript_fold;
 mod variadic;
 use super::{
@@ -470,6 +471,10 @@ impl Registry {
                 }
                 if sql.integer_values() {
                     parser::function::integer_values(&definition.body)?;
+                } else if definition.scalar_lookup()?.is_some() {
+                    continue;
+                } else if row_filter::eligible(sql) {
+                    row_filter::compile(definition, sql, enums)?;
                 } else if sql.setof && sql.outputs.is_empty() {
                     sql.set_source(&definition.body, enums)?;
                 } else if sql.internal {
@@ -904,7 +909,24 @@ impl Signature {
         else {
             return Err(unsupported());
         };
-        if select.items.len() != self.outputs.len().max(1)
+        let row_result = if let Type::Composite(id) = self.result
+            && self.outputs.is_empty()
+            && !self.setof
+        {
+            enums.and_then(|e| e.base.composites.get(&id))
+        } else {
+            None
+        };
+        if let Some(fields) = row_result
+            && select.items.len() != 1
+            && fields.len() != select.items.len()
+        {
+            return Err(SqlError::new(
+                "42P13",
+                "return type mismatch in SQL function",
+            ));
+        }
+        if row_result.is_none() && select.items.len() != self.outputs.len().max(1)
             || !select
                 .items
                 .iter()
@@ -937,7 +959,7 @@ impl Signature {
                 Some(fold),
             ));
         }
-        if self.outputs.len() > 1 || self.setof {
+        if self.outputs.len() > 1 || self.setof || row_result.is_some() && select.items.len() > 1 {
             let fields = select
                 .items
                 .into_iter()
@@ -1112,6 +1134,35 @@ impl Signature {
         if self.outputs.len() > 1 || self.setof {
             return self.compile_outputs(bound);
         }
+        let bound = if let Type::Composite(id) = self.result
+            && bound.ty != self.result
+        {
+            let fields = enums
+                .and_then(|e| e.base.composites.get(&id))
+                .ok_or_else(unsupported)?;
+            let mismatch = || SqlError::new("42P13", "return type mismatch in SQL function");
+            let Kind::Row(items) = &bound.kind else {
+                return Err(mismatch());
+            };
+            if items.len() != fields.len()
+                || !items
+                    .iter()
+                    .zip(fields)
+                    .all(|(v, (_, ty))| v.ty == Type::Unknown || implicit(v.ty, *ty))
+            {
+                return Err(mismatch());
+            }
+            bind::coerce_with_context(
+                bound,
+                self.result,
+                BindingContext {
+                    enums,
+                    ..Default::default()
+                },
+            )?
+        } else {
+            bound
+        };
         if !scalar(&bound) {
             return Err(unsupported());
         }
@@ -1135,7 +1186,14 @@ impl Signature {
                 .discard
                 .map(|expr| bind::bind(&expr, &[]).map(Box::new))
                 .transpose()?,
-            value: bind::coerce(bound, self.result)?,
+            value: bind::coerce_with_context(
+                bound,
+                self.result,
+                BindingContext {
+                    enums,
+                    ..Default::default()
+                },
+            )?,
             notice,
         })
     }
@@ -1319,7 +1377,11 @@ fn bind_resolved<'a>(
             return false;
         };
         context.enums.is_some_and(|r| {
-            r.base.tables.get(&arg.label) == Some(&id)
+            (r.base.tables.get(&arg.label) == Some(&id)
+                || r.base
+                    .row_types
+                    .get(&arg.label)
+                    .is_some_and(|&(_, ty)| ty == id))
                 && r.base.composites.get(&id).is_some_and(|descriptor| {
                     fields
                         .iter()
@@ -1605,11 +1667,17 @@ impl Call {
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);
         }
-        if sql.internal {
+        if sql.internal
+            || (sql.module.is_some()
+                && matches!(
+                    definition.body.as_str(),
+                    "widget_in" | "widget_out" | "int44in" | "int44out"
+                ))
+        {
             return super::base::invoke(&definition.body, sql, values, context);
         }
         if sql.module.is_some() {
-            return super::regress_module::invoke(&definition.body, values, context);
+            return super::regress_module::invoke(&definition.body, sql, values, context);
         }
         let registry = context.routines.ok_or_else(missing)?;
         if let Some(program) = registry.portals.get().and_then(|p| p.get(&self.oid)) {
@@ -1629,7 +1697,8 @@ impl Call {
             .and_then(|programs| programs.get(&self.oid))
         {
             program
-        } else if parser::local_sql::compile(definition)?.is_some()
+        } else if definition.scalar_lookup()?.is_some()
+            || parser::local_sql::compile(definition)?.is_some()
             || parser::local_sql::notice_loop(definition)?.is_some()
             || parser::local_sql::Formatted::parse(definition)?.is_some()
             || definition.return_from()?.is_some()

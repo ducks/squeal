@@ -1,0 +1,15 @@
+what = "Permit COPY scratch data files."
+why = "Text and binary round trips use both .data and .csv scratch names."
+how = "Extend the suffix allowlist while preserving pinned directory, exclusive creation and inode verification."
+backup = "Reject hidden names, nested paths and existing unowned files."
+[context]
+id = "1029-copy-data-scratch"
+status = "complete"
+branch = "feat/copy-data-scratch-1029"
+depends_on = ["1028-temporary-like"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/commands/copyto.c"]
+acceptance = ["Compare scratch text round trips and reject unsafe paths.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/copy_data_scratch.py","make lint"]
+evidence = ["docs/COPY-DATA-SCRATCH.md"]

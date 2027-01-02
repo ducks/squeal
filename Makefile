@@ -425,6 +425,9 @@ test-numeric-ranges:
 	python3 tests/explain_floating_casts.py
 	python3 tests/ordered_sum.py
 	python3 tests/explain_ordered_sum.py
+	python3 tests/temporary_set_queries.py
+	python3 tests/update_source_filter.py
+	python3 tests/temporary_like.py
 	python3 tests/partitioned_window_sum.py
 	python3 tests/cube_groups.py
 	python3 tests/window_set_output.py
@@ -484,7 +487,18 @@ test-numeric-ranges:
 
 test-upstream-sql: test-numeric-ranges
 	python3 tests/regress_module.py
+	python3 tests/reverse_name.py
 	python3 tests/array_coercion.py
+	python3 tests/overpaid_record.py
+	python3 tests/row_returning_sql.py
+	python3 tests/routine_column_types.py
+	python3 tests/row_filter_functions.py
+	python3 tests/row_target_projection.py
+	python3 tests/row_filter_names.py
+	python3 tests/whole_row_functions.py
+	python3 tests/nested_row_functions.py
+	python3 tests/relation_row_casts.py
+	python3 tests/scalar_filter_functions.py
 	python3 tests/raw_text.py
 	python3 tests/wide_characters.py
 	python3 tests/scalar_blocks.py
@@ -507,6 +521,17 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/array_prefix.py
+	python3 tests/cluster_ties.py
+	python3 tests/heap_copy.py
+	python3 tests/union_stream.py
+	python3 tests/merge_counts.py
+	python3 tests/worker_cap.py
+	python3 tests/uuid_series.py
+	python3 tests/temp_cluster.py
+	python3 tests/array_slice.py
+	python3 tests/ordered_set.py
+	python3 tests/large_order.py
 	python3 tests/trigger_description.py
 	python3 tests/index_ddl.py
 	python3 tests/index_effects.py
@@ -643,11 +668,16 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/create_cast.py
 	python3 tests/base_int_storage.py
 	python3 tests/base_dependencies.py
+	python3 tests/implicit_shell.py
+	python3 tests/type_options.py
+	python3 tests/result_column_type.py
+	python3 tests/fixed_io.py
 	python3 tests/boolean_io.py
 	python3 tests/enum_lifecycle.py
 	python3 tests/schema_roles.py
 	python3 tests/schema_elements.py
 	python3 tests/inline_foreign_keys.py
+	python3 tests/text_foreign_keys.py
 	python3 tests/enum_functions.py
 	python3 tests/enum_domains.py
 	python3 tests/range_domains.py
@@ -779,11 +809,31 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/index_expression_types.py
 	python3 tests/btree_dedup.py
 	python3 tests/concat_unique.py
+	python3 tests/partitioned_persistence.py
+	python3 tests/filenode_lookups.py
+	python3 tests/reindex_btree_storage.py
+	python3 tests/format_array_aggregates.py
+	python3 tests/column_compression_query.py
+	python3 tests/inherited_compression_query.py
+	python3 tests/like_compression.py
+	python3 tests/inherit_compression.py
+	python3 tests/column_compression.py
+	python3 tests/wide_heap_columns.py
+	python3 tests/alter_compression.py
+	python3 tests/materialized_column_aliases.py
+	python3 tests/attach_hash_bound.py
+	python3 tests/insert_target_location.py
 	python3 tests/insert_set_targets.py
+	python3 tests/table_oid_options.py
+	python3 tests/ctas_storage_options.py
+	python3 tests/empty_integer_varchar.py
 	python3 tests/unique_statistics.py
 	python3 tests/unique_analyze.py
 	python3 tests/division_index.py
+	python3 tests/default_clause_errors.py
+	python3 tests/series_array_routine.py
 	python3 tests/collated_index.py
+	python3 tests/unknown_column_types.py
 	python3 tests/unique_order.py
 	python3 tests/boolean_prefix.py
 	python3 tests/timetz.py
@@ -952,6 +1002,9 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/copy_match.py
 	python3 tests/copy_temp.py
 	python3 tests/copy_temp_roundtrip.py
+	python3 tests/copy_data_scratch.py
+	python3 tests/copy_binary_export.py
+	python3 tests/copy_binary_import.py
 	python3 tests/copy_progress.py
 	python3 tests/client_legacy_encoding.py
 	python3 tests/sum.py

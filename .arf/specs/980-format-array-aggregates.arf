@@ -1,0 +1,15 @@
+what = "Format aggregate arrays within concatenated text projections."
+why = "A single projection can reduce a set into text and concatenate surrounding values."
+how = "Reuse the array formatter binder on aggregate slots and bind text concatenation outside aggregation."
+backup = "Keep other unsupported binary operand types rejected."
+[context]
+id = "980-format-array-aggregates"
+status = "complete"
+branch = "feat/format-array-aggregates-980"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Format aggregate arrays within concatenated text projections.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/format_array_aggregates.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/FORMAT-ARRAY-AGGREGATES.md"]

@@ -1,0 +1,15 @@
+what = "Complete fixed-length native input and output types."
+why = "The configured regression module declares fixed-length by-reference types."
+how = "Validate matching symbol pairs and preserve layout, metadata and text I/O on restart."
+backup = "Reject unsupported native functions and layout combinations."
+[context]
+id = "1061-fixed-io"
+status = "complete"
+branch = "feat/fixed-io-1061"
+depends_on = ["949-implicit-shell"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare type catalogs and text round trips to PostgreSQL."]
+validation = ["python3 tests/fixed_io.py","make lint"]
+evidence = ["docs/FIXED-IO.md"]

@@ -1,0 +1,15 @@
+what = "Reject the unknown pseudo-type in relation and composite attributes."
+why = "Column types are persistent descriptors and cannot be unknown literals."
+how = "Recognize built-in unknown in field type position and report a named column diagnostic."
+backup = "Leave unrelated missing types and expression casts unchanged."
+[context]
+id = "973-unknown-column-types"
+status = "complete"
+branch = "feat/unknown-column-types-973"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/heap.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Reject the unknown pseudo-type in relation and composite attributes.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/unknown_column_types.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/UNKNOWN-COLUMN-TYPES.md"]

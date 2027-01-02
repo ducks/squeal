@@ -9,6 +9,8 @@ use crate::sql::ranges::multirange;
 enum Operation {
     Count,
     DistinctCount,
+    Percentile(Type, Option<f64>, usize),
+    Rank(Vec<(Bound, Value)>),
     Collect(Element, Option<Box<Bound>>, bool, bool),
     BoolOr,
     BoolAnd,
@@ -27,18 +29,20 @@ enum Operation {
 pub(super) struct Plan {
     pub(super) argument: Option<Bound>,
     operation: Operation,
+    prefix: Option<usize>,
     filter: Option<Bound>,
 }
 
 impl Plan {
     pub(super) fn arguments(&mut self) -> impl Iterator<Item = &mut Bound> {
-        let key = if let Operation::Collect(_, key, ..) = &mut self.operation {
-            key.as_deref_mut()
-        } else {
-            None
+        let (key, keys) = match &mut self.operation {
+            Operation::Collect(_, key, ..) => (key.as_deref_mut(), &mut [][..]),
+            Operation::Rank(keys) => (None, keys.as_mut_slice()),
+            _ => (None, &mut [][..]),
         };
         self.argument
             .iter_mut()
+            .chain(keys.iter_mut().map(|(key, _)| key))
             .chain(key)
             .chain(self.filter.iter_mut())
     }
@@ -56,6 +60,13 @@ impl Plan {
             self.operation,
             Operation::Decimal(_) | Operation::Min(Type::Numeric) | Operation::Max(Type::Numeric)
         )
+    }
+
+    pub(super) fn distinct_column(&self) -> Option<usize> {
+        let Kind::Column(i) = self.argument.as_ref()?.kind else {
+            return None;
+        };
+        (self.operation == Operation::DistinctCount && self.filter.is_none()).then_some(i)
     }
 
     pub(super) fn counts_rows(&self) -> bool {
@@ -99,7 +110,7 @@ pub(super) fn bind_aggregate(
     if let ExprKind::Binary(op, left, right) = &expr.kind {
         if !matches!(
             op.as_str(),
-            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or" | "+" | "-" | "*"
+            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or" | "+" | "-" | "*" | "||"
         ) {
             return Ok(None);
         }
@@ -114,6 +125,15 @@ pub(super) fn bind_aggregate(
         };
         let a = operand(a, left)?;
         let b = operand(b, right)?;
+        if op == "||" {
+            if !bind::text_concat_types(a.ty, b.ty) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported concatenated aggregate types",
+                ));
+            }
+            return bind::text_concat(a, b).map(Some);
+        }
         if matches!(op.as_str(), "and" | "or") {
             return Ok(boolean(Kind::Binary(
                 op.clone(),
@@ -194,6 +214,29 @@ pub(super) fn bind_aggregate(
             }
         })
     };
+    if let ("\0array_slice", [input, start, end]) = (name.as_str(), args.as_slice()) {
+        let previous = plans.len();
+        let Some(array) = bind_aggregate(input, columns, aliases, context, plans)? else {
+            return Ok(None);
+        };
+        // Limit only a private array aggregate. A later unsliced reference
+        // must not reuse the state of an earlier slice.
+        if let Kind::Column(i) = array.kind
+            && i >= columns.len() + previous
+            && let Some(plan) = plans.get_mut(i - columns.len())
+            && matches!(plan.operation, Operation::Collect(_, Some(_), ..))
+            && let ExprKind::Literal(Value::Integer(upper), _) = end.kind
+            && (1..=5000).contains(&upper)
+        {
+            plan.prefix = Some(upper as usize);
+        }
+        return bind::array_slice(
+            array,
+            [(bind_arg(start)?, start), (bind_arg(end)?, end)],
+            expr.position,
+        )
+        .map(Some);
+    }
     let (name, args, filter) = if let Some(aggregate) = name.strip_prefix("\0filtered.") {
         let Some((predicate, args)) = args.split_last() else {
             return Err(SqlError::new("42601", "missing FILTER predicate"));
@@ -214,7 +257,7 @@ pub(super) fn bind_aggregate(
         (name.as_str(), args.as_slice(), None)
     };
     let (operation, argument) = match (name, args) {
-        ("format" | "\0variadic.format", args) => {
+        ("format" | "\0variadic.format" | "array_to_string", args) => {
             let mut totals = Vec::new();
             for arg in args {
                 totals.push(bind_aggregate(arg, columns, aliases, context, plans)?);
@@ -228,7 +271,11 @@ pub(super) fn bind_aggregate(
                 .map(|(total, arg)| total.map_or_else(|| bind_arg(arg), Ok))
                 .collect::<Result<_>>()?;
             return crate::sql::identifiers::bind(
-                crate::sql::functions::Function::Format,
+                if name == "array_to_string" {
+                    crate::sql::functions::Function::ArrayToString
+                } else {
+                    crate::sql::functions::Function::Format
+                },
                 name,
                 inputs,
                 expr.position,
@@ -350,6 +397,61 @@ pub(super) fn bind_aggregate(
                 ordered_scalar(input.ty)?;
             }
             (Operation::DistinctCount, Some(input))
+        }
+        ("\0percentile_disc", [direct, key]) => {
+            let key = bind_arg(key)?;
+            ordered_scalar(key.ty)?;
+            let direct = bind_arg(direct)?;
+            let Kind::Literal(value) = direct.kind else {
+                return Err(SqlError::new(
+                    "0A000",
+                    "percentile fraction must be constant",
+                ));
+            };
+            if !matches!(
+                value,
+                Value::Null | Value::Integer(_) | Value::Numeric(_) | Value::Float8(_)
+            ) && direct.ty != Type::Unknown
+            {
+                return Err(SqlError::new("42883", "invalid percentile fraction type"));
+            }
+            let fraction = value
+                .wire_with_context(EvaluationContext::default())
+                .map(|v| crate::sql::float8::input(&v).map(|x| x.get()))
+                .transpose()?;
+            // Reuse the sorted values across fractions with identical, stable inputs.
+            let owner = plans
+                .iter()
+                .position(|plan| {
+                    matches!(plan.operation, Operation::Percentile(..))
+                        && plan.argument.as_ref() == Some(&key)
+                        && plan.filter == filter
+                        && !bind::volatile(&key)
+                        && !filter.as_ref().is_some_and(bind::volatile)
+                })
+                .unwrap_or(plans.len());
+            (Operation::Percentile(key.ty, fraction, owner), Some(key))
+        }
+        ("\0rank", args) => {
+            let (direct, keys) = args.split_at(args.len() / 2);
+            let mut pairs = Vec::new();
+            for (direct, key) in direct.iter().zip(keys) {
+                let key = bind_arg(key)?;
+                ordered_scalar(key.ty)?;
+                let arg = bind_arg(direct)?;
+                if !matches!(arg.kind, Kind::Literal(_))
+                    || !matches!(arg.ty, Type::Unknown) && arg.ty != key.ty
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "rank arguments must be constants matching sort key types",
+                    ));
+                }
+                let arg = bind::coerce_with_context(arg, key.ty, context)?;
+                let value = bind::evaluate(&arg, &[], &[], EvaluationContext::default())?;
+                pairs.push((key, value));
+            }
+            (Operation::Rank(pairs), None)
         }
         ("array_agg", [arg])
         | (
@@ -498,6 +600,8 @@ pub(super) fn bind_aggregate(
     let output = match operation {
         Operation::Count | Operation::DistinctCount => Type::Int8,
         Operation::Collect(elem, ..) => Type::Array(elem),
+        Operation::Percentile(ty, ..) => ty,
+        Operation::Rank(_) => Type::Int8,
         Operation::BoolOr | Operation::BoolAnd => Type::Bool,
         Operation::JsonAgg => Type::Json,
         Operation::StringAgg(_) => Type::Text,
@@ -509,10 +613,13 @@ pub(super) fn bind_aggregate(
     let label = match operation {
         Operation::Collect(..) => "array_agg".into(),
         Operation::DistinctCount => "count".into(),
+        Operation::Percentile(..) => "percentile_disc".into(),
+        Operation::Rank(_) => "rank".into(),
         _ => name.to_owned(),
     };
     let index = if let Some(index) = plans.iter().position(|p| {
-        p.operation == operation
+        p.prefix.is_none() && p.operation == operation
+            && !matches!(&operation,Operation::Rank(keys) if keys.iter().any(|(k,_)| bind::volatile(k)))
             && !matches!(&operation,Operation::Collect(_,Some(k),..) if bind::volatile(k))
             && p.filter == filter
             && !filter.as_ref().is_some_and(bind::volatile)
@@ -525,6 +632,7 @@ pub(super) fn bind_aggregate(
             return Err(limit("aggregate column limit exceeded"));
         }
         plans.push(Plan {
+            prefix:None,
             filter,
             argument,
             operation,
@@ -562,6 +670,7 @@ pub(super) struct State {
     totals: Vec<Option<i128>>,
     retained: usize,
     distinct: BTreeMap<usize, BTreeSet<Value>>,
+    percentiles: BTreeMap<usize, Vec<Value>>,
     arrays: BTreeMap<usize, Vec<(Value, Value)>>,
     extrema: BTreeMap<usize, Value>,
     strings: BTreeMap<usize, String>,
@@ -601,6 +710,9 @@ impl State {
     ) -> Result<()> {
         self.totals.resize(plans.len(), None);
         for (index, (total, plan)) in self.totals.iter_mut().zip(plans).enumerate() {
+            if matches!(plan.operation,Operation::Percentile(_,_,owner) if owner!=index) {
+                continue;
+            }
             if let Some(filter) = &plan.filter {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     continue;
@@ -617,7 +729,7 @@ impl State {
                     output.push_str(if output.is_empty() { "[" } else { ", " });
                     super::super::json::append(output, value)?;
                 }
-                (Operation::Collect(_, key, ..), Some(value)) => {
+                (Operation::Collect(_, key, desc, first), Some(value)) => {
                     let values = self.arrays.entry(index).or_default();
                     if values.len() >= 10000 {
                         return Err(limit("array aggregate element limit exceeded"));
@@ -632,8 +744,39 @@ impl State {
                         key.bytes() + value.bytes() + 2 * std::mem::size_of::<(Value, Value)>(),
                     )?;
                     values.push((key, value));
+                    // Compact stable runs. A row outside the first K positions of
+                    // a prefix cannot enter them when later rows are added.
+                    if let Some(k) = plan.prefix
+                        && values.len() >= (2 * k).max(256)
+                    {
+                        sort_array(values, *desc, *first);
+                        for (key, value) in values.drain(k..) {
+                            self.retained -= key.bytes()
+                                + value.bytes()
+                                + 2 * std::mem::size_of::<(Value, Value)>();
+                        }
+                    }
+                }
+                (Operation::Rank(keys), None) => {
+                    let mut order = std::cmp::Ordering::Equal;
+                    for (key, direct) in keys {
+                        let value = bind::evaluate(key, row, parameters, context)?;
+                        if order.is_eq() {
+                            order = (value == Value::Null)
+                                .cmp(&(direct == &Value::Null))
+                                .then_with(|| crate::sql::order::compare(&value, direct));
+                        }
+                    }
+                    *total = Some(total.unwrap_or(1) + i128::from(order.is_lt()));
                 }
                 (_, Some(Value::Null)) => {}
+                (Operation::Percentile(..), Some(value)) => {
+                    self.retained = write::budget(
+                        self.retained,
+                        value.bytes() + 2 * std::mem::size_of::<Value>(),
+                    )?;
+                    self.percentiles.entry(index).or_default().push(value);
+                }
                 (Operation::RangeUnion(_), Some(value)) => {
                     // An empty multirange creates an entry even though it has no
                     // components. Only a group without non-null inputs yields NULL.
@@ -785,16 +928,10 @@ impl State {
                     };
                     if let Some(mut items) = self.arrays.remove(&i) {
                         if key.is_some() {
-                            items.sort_by(|(a, _), (b, _)| {
-                                let nulls = (*a == Value::Null).cmp(&(*b == Value::Null));
-                                if !nulls.is_eq() {
-                                    if first { nulls.reverse() } else { nulls }
-                                } else if desc {
-                                    b.cmp(a)
-                                } else {
-                                    a.cmp(b)
-                                }
-                            });
+                            sort_array(&mut items, desc, first);
+                        }
+                        if let Some(k) = plan.prefix {
+                            items.truncate(k);
                         }
                         Value::Array(Box::new(Array {
                             element,
@@ -818,6 +955,30 @@ impl State {
                         .unwrap_or_default()
                         .finish(plan.operation == Operation::IntervalAverage)?,
 
+                    Operation::Rank(_) => Value::Integer(1),
+                    Operation::Percentile(_, fraction, owner) => {
+                        if let Some(p) = fraction
+                            && !(0.0..=1.0).contains(&p)
+                        {
+                            return Err(SqlError::new(
+                                "22003",
+                                format!("percentile value {p} is not between 0 and 1"),
+                            ));
+                        }
+
+                        let values = self.percentiles.entry(owner).or_default();
+                        if i == owner {
+                            values.sort_unstable_by(crate::sql::order::compare);
+                        }
+                        fraction
+                            .and_then(|p| {
+                                values.get(
+                                    ((p * values.len() as f64).ceil() as usize).saturating_sub(1),
+                                )
+                            })
+                            .cloned()
+                            .unwrap_or(Value::Null)
+                    }
                     Operation::Decimal(op) => {
                         self.decimals.remove(&i).unwrap_or_default().finish(op)?
                     }
@@ -854,4 +1015,17 @@ impl State {
         }
         Ok(())
     }
+}
+
+fn sort_array(items: &mut [(Value, Value)], desc: bool, first: bool) {
+    items.sort_by(|(a, _), (b, _)| {
+        let nulls = (*a == Value::Null).cmp(&(*b == Value::Null));
+        if !nulls.is_eq() {
+            if first { nulls.reverse() } else { nulls }
+        } else if desc {
+            b.cmp(a)
+        } else {
+            a.cmp(b)
+        }
+    });
 }

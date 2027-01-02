@@ -473,7 +473,7 @@ impl Catalog {
         }
         let mut candidate = self.clone();
         let mut sql = sql;
-        if let Some(signature) = sql.as_mut().filter(|s| s.procedure) {
+        if let Some(signature) = sql.as_mut() {
             candidate.bind_row_types(signature)?;
         }
         let oid = match old {
@@ -492,6 +492,20 @@ impl Catalog {
                 sql,
             },
         );
+        if let Some(q) = candidate.routines.definitions[&oid].scalar_lookup()? {
+            let plan = super::prepare_select_with_parameters_with_context(
+                q,
+                &candidate,
+                &[Type::Text],
+                context.into(),
+            )?;
+            if !matches!(plan.describe().as_slice(),[c] if c.ty==Type::Text) {
+                return Err(SqlError::new(
+                    "42P13",
+                    "return type mismatch in SQL function",
+                ));
+            }
+        }
         if let Some(actor) = context.role_oid.filter(|_| old.is_none()) {
             candidate.namespaces.acls.own(oid, actor);
         }

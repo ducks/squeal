@@ -876,6 +876,31 @@ impl Definition {
         Ok(rows)
     }
 
+    // A sequential CLUSTER feeds heap tuples into the key sort in
+    // physical order. There is no index TID tie breaker in that sort.
+    pub(super) fn cluster_positions(
+        &mut self,
+        table: &Table,
+        context: EvaluationContext,
+    ) -> Result<()> {
+        if context.scans.indexscan {
+            return self.rebuild_with_context(table, context);
+        }
+        let mut positions: Vec<_> = (0..table.rows.len()).collect();
+        let rows = self.keys(table, &[], &positions, context)?;
+        crate::sql::order::partition_sort(&mut positions, |&a, &b| {
+            compare_keys(
+                &self.columns,
+                self.order.as_deref().unwrap_or_default(),
+                &rows,
+                a,
+                b,
+            )
+        });
+        self.positions = positions;
+        Ok(())
+    }
+
     fn sort(
         &self,
         table: &Table,
@@ -1100,6 +1125,16 @@ fn compare(
     a: usize,
     b: usize,
 ) -> Ordering {
+    compare_keys(columns, ordering, rows, a, b).then_with(|| a.cmp(&b))
+}
+
+fn compare_keys(
+    columns: &[usize],
+    ordering: &[IndexOrder],
+    rows: &KeyRows<'_>,
+    a: usize,
+    b: usize,
+) -> Ordering {
     for (key, &column) in columns.iter().enumerate() {
         let options = ordering.get(key).copied().unwrap_or_default();
         let (left, right) = (rows.value(a, column), rows.value(b, column));
@@ -1134,7 +1169,7 @@ fn compare(
             return order;
         }
     }
-    a.cmp(&b)
+    Ordering::Equal
 }
 
 #[test]

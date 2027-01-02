@@ -205,22 +205,21 @@ impl Database {
             )),
             _ => None,
         };
-        // A procedure may allocate table row types before its own OID.
+        // A routine may allocate table row types before its own OID.
         // Reserve that complete range together, including OUT-only types.
-        let composite_procedure = match &statement {
+        let composite_routine = match &statement {
             Statement::CreateFunction(_, body, _) => body.sql.as_ref().is_some_and(|sig| {
-                sig.procedure
-                    && sig
-                        .args
-                        .iter()
-                        .map(|arg| arg.1)
-                        .chain(sig.outputs.iter().map(|out| out.ty))
-                        .any(|ty| matches!(ty, super::types::Type::Composite(_)))
+                sig.args
+                    .iter()
+                    .map(|arg| arg.1)
+                    .chain(sig.outputs.iter().map(|out| out.ty))
+                    .chain(std::iter::once(sig.result))
+                    .any(|ty| matches!(ty, super::types::Type::Composite(_)))
             }),
             _ => false,
         };
         let new_function =
-            if !composite_procedure && let Statement::CreateFunction(name, body, _) = &statement {
+            if !composite_routine && let Statement::CreateFunction(name, body, _) = &statement {
                 let schema = working.function_schema(name, context.search_path)?;
                 working
                     .function_oid(&schema, &name.name, &body.types())
@@ -236,7 +235,7 @@ impl Database {
             _ => None,
         };
         // Reserve all identities for a multi-object DDL statement together across rollback.
-        let reserve_ids = composite_procedure
+        let reserve_ids = composite_routine
             || partition_index
             || matches!(&statement,Statement::CreateExtension(n,_,_) if n=="btree_gin")
             || matches!(
@@ -258,6 +257,7 @@ impl Database {
                     | Statement::Materialized(..)
                     | Statement::CreateAs(..)
                     | Statement::NullConstraint(..)
+                    | Statement::SetPersistence(..)
                     | Statement::ClusterMark(..)
                     | Statement::ReplicaIdentity(..)
                     | Statement::AlterNotNull(..)
@@ -629,11 +629,13 @@ impl Session {
 
     async fn parse_statement(&mut self, sql: &str, legacy: bool) -> Result<Statement, SqlError> {
         let (mut statement, warnings) = self.parse_unscoped(sql, legacy).await?;
-        self.notices.extend(
-            warnings
-                .into_iter()
-                .filter_map(|w| self.settings.warning(w)),
-        );
+        self.notices.extend(warnings.into_iter().filter_map(|w| {
+            if w.code == "00000" {
+                self.settings.allows_notice().then_some(w)
+            } else {
+                self.settings.warning(w)
+            }
+        }));
         let path = self.settings.search_path();
         if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
             if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
@@ -681,7 +683,7 @@ impl Session {
     ) -> Result<(Statement, Vec<SqlError>), SqlError> {
         let path = self.evaluation_context().search_path;
         if self.evaluation_context().role_oid.is_some() && sql.contains('.') {
-            let registry = self.enum_registry().await?;
+            let registry = self.parser_registry(sql.contains('%')).await?;
             return parser::parse_with_warnings(sql, Some(&registry), path, legacy);
         }
         if let Ok(statement) = parser::parse_with_warnings(sql, None, path, legacy) {
@@ -695,19 +697,30 @@ impl Session {
                 return Ok(statement);
             }
         }
-        let registry = self.enum_registry().await?;
+        let registry = self.parser_registry(sql.contains('%')).await?;
+
         parser::parse_with_warnings(sql, Some(&registry), path, legacy)
     }
     pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {
+        self.parser_registry(false).await
+    }
+    async fn parser_registry(&mut self, columns: bool) -> Result<super::enums::Registry, SqlError> {
         let role = self.evaluation_context().role_oid;
-        match &self.ownership {
+        let mut registry = match &self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                tx.working.parser_types(role)
+                tx.working.parser_types(role, columns)?
             }
-            Ownership::FailedExplicit => Ok(Default::default()),
-            Ownership::Idle => self.lock().await?.catalog.parser_types(role),
+            Ownership::FailedExplicit => return Ok(Default::default()),
+            Ownership::Idle => self.lock().await?.catalog.parser_types(role, columns)?,
+        };
+        if columns
+            && role.is_none_or(|id| id == 10)
+            && let Some(local) = self.local_catalog()
+        {
+            local.result_columns(&mut registry);
         }
+        Ok(registry)
     }
     pub async fn relation_names(&mut self) -> Result<super::regclass::RelationNames, SqlError> {
         match &self.ownership {
@@ -1674,6 +1687,7 @@ impl Session {
             options.header,
             options.dialect,
         );
+        input.binary = options.binary;
         input.temporary = temporary;
         Ok(Some(input))
     }
@@ -2441,6 +2455,7 @@ impl Session {
                 | Statement::CreateEnum(..)
                 | Statement::CreateRange(..)
                 | Statement::NullConstraint(..)
+                | Statement::SetPersistence(..)
                 | Statement::ClusterMark(..)
                 | Statement::ReplicaIdentity(..)
                 | Statement::AlterNotNull(..)
@@ -2483,6 +2498,9 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
+        // Notices already emitted during a statement survive a subsequent
+        // execution error even though the candidate catalog is discarded.
+        let allow_notice = self.settings.allows_notice();
         let changes = std::sync::Mutex::new([None; 2]);
         let select_rows = |select: parser::Select,
                            catalog: &Catalog,
@@ -2503,7 +2521,11 @@ impl Session {
                 portals: Some(&frame),
                 ..context
             };
-            let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
+            let mut combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
+            if let (Some(view),Some(temporary))=(&mut combined,local)
+                && select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_attribute" && n.catalog_visible())){
+                view.include_temporary_attributes(temporary)?;
+            }
             let catalog = combined.as_ref().unwrap_or(catalog);
             let zones=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_timezone_names"|"pg_timezone_abbrevs") && n.catalog_visible())){
                 Some(catalog.with_zone_views(context,context.abbreviation_set.name())?)
@@ -2594,7 +2616,11 @@ impl Session {
                     },
                 );
                 notices.extend(tx.identity.take_notices());
-                let output = result?;
+                let output = result.inspect_err(|_| {
+                    if allow_notice {
+                        self.notices.append(&mut notices);
+                    }
+                })?;
                 context.check_timeout()?;
                 if let Some(target) = analyzed {
                     // pg_class estimates survive rollback. Column samples do not.
@@ -2651,7 +2677,7 @@ impl Session {
                     )?;
                     let mut working = catalog.catalog.clone();
                     let mut identity = super::txid::Transaction::for_session(&self.random);
-                    let output = catalog.execute_working(
+                    let result = catalog.execute_working(
                         &mut working,
                         self.temporary.as_deref(),
                         statement,
@@ -2660,8 +2686,13 @@ impl Session {
                             txid: Some(&identity),
                             ..context
                         },
-                    )?;
+                    );
                     notices.extend(identity.take_notices());
+                    let output = result.inspect_err(|_| {
+                        if allow_notice {
+                            self.notices.append(&mut notices);
+                        }
+                    })?;
                     super::encoding::check_output(&output, self.client_encoding(), context)?;
                     context.check_timeout()?;
                     catalog.publish_transaction(working)?;
@@ -2738,7 +2769,8 @@ fn table_call(
             .sql
             .as_ref()
             .is_some_and(|sig| sig.args.len() == args.len())
-            && (routine.ddl_block()?.is_some()
+            && (routine.scalar_lookup()?.is_some()
+                || routine.ddl_block()?.is_some()
                 || parser::function::index_ddl(routine)?.is_some()
                 || parser::local_sql::compile(routine)?.is_some()
                 || parser::local_sql::Formatted::parse(routine)?.is_some())
@@ -2759,6 +2791,33 @@ fn table_call(
             return Ok(None);
         };
         let definition = &registry.definitions[&call.oid];
+        if let Some(mut query) = definition.scalar_lookup()? {
+            let [arg] = values.as_slice() else {
+                unreachable!()
+            };
+            if !super::routines::scalar(arg) {
+                return Err(SqlError::new("0A000", "unsupported SQL lookup argument"));
+            }
+            let input = bind::evaluate(arg, &[], &[], context)?;
+            let Some(parser::ExprKind::Binary(_, _, right)) =
+                query.filter.as_mut().map(|e| &mut e.kind)
+            else {
+                unreachable!()
+            };
+            right.kind = parser::ExprKind::Literal(input, super::Type::Text);
+            query.limit = Some(parser::Expr {
+                position: 1,
+                kind: parser::ExprKind::Literal(super::Value::Integer(1), super::Type::Int4),
+            });
+            return Ok(Some(TableCall {
+                commands: vec![Statement::Select(query)],
+                label: alias.clone().unwrap_or(bound.label),
+                ty: bound.ty,
+                value: super::Value::Null,
+                ddl: None,
+                notice_loop: None,
+            }));
+        }
         if let Some(format) = parser::local_sql::Formatted::parse(definition)? {
             let mut inputs = Vec::new();
             for value in values {

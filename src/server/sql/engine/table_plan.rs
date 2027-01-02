@@ -1227,7 +1227,7 @@ impl<'a> Plan<'a> {
         Ok(Some(condition))
     }
 
-    fn scan_input(
+    pub(super) fn scan_input(
         &self,
         parameters: &[Value],
         context: EvaluationContext,

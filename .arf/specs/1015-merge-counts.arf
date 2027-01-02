@@ -1,0 +1,15 @@
+what = "Execute sorted integer equality joins feeding grouped distinct counts."
+why = "Duplicate join keys require restoring the inner position for each matching outer tuple."
+how = "Sort non-null row positions, merge equal runs, incrementally order by the first distinct key, and aggregate the joined pairs."
+backup = "Keep joins bounded, restrict the plan to grouped counts over one integer equality without a WHERE predicate and report only executed operators."
+[context]
+id = "1015-merge-counts"
+status = "complete"
+branch = "feat/merge-counts-1015"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Compare row multiplicity, NULL behavior and plans against PostgreSQL."]
+validation = ["python3 tests/merge_counts.py","make lint"]
+evidence = ["docs/MERGE-COUNTS.md"]

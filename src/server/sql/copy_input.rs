@@ -40,6 +40,7 @@ pub struct CopyInput {
     pub(super) plan: engine::PreparedInsert,
     pub path: Option<String>,
     pub(super) temporary: bool,
+    pub(super) binary: bool,
     csv: Option<CsvOptions>,
     header: CopyHeader,
     encoding: String,
@@ -62,6 +63,7 @@ impl CopyInput {
             header,
             encoding,
             temporary: false,
+            binary: false,
             data: Vec::new(),
         }
     }
@@ -79,6 +81,11 @@ impl CopyInput {
     }
 
     pub(super) fn finish(mut self) -> Result<(engine::PreparedInsert, Rows), SqlError> {
+        if self.binary {
+            let rows = decode_binary(&self.data, &self.plan.copy_types())?;
+            self.plan.copy_marked(Vec::new(), self.data.len());
+            return Ok((self.plan, rows));
+        }
         let text = super::encoding::convert(&self.data, &self.encoding).map_err(|mut error| {
             let line = failed_record(&self.data, &self.encoding, self.csv);
             error.context = Some(format!("COPY {}, line {line}", self.plan.copy_target()).into());
@@ -132,6 +139,91 @@ impl CopyInput {
         self.plan.copy_marked(defaults.positions, self.data.len());
         Ok((self.plan, rows))
     }
+}
+
+fn decode_binary(mut data: &[u8], types: &[super::Type]) -> Result<Rows, SqlError> {
+    fn take<'a>(data: &mut &'a [u8], n: usize) -> Result<&'a [u8], SqlError> {
+        let (field, rest) = data
+            .split_at_checked(n)
+            .ok_or_else(|| bad("unexpected EOF in COPY data"))?;
+        *data = rest;
+        Ok(field)
+    }
+    fn read_i32(data: &mut &[u8]) -> Result<i32, SqlError> {
+        Ok(i32::from_be_bytes(take(data, 4)?.try_into().unwrap()))
+    }
+    if take(&mut data, 11)? != b"PGCOPY\n\xff\r\n\0" {
+        return Err(bad("COPY file signature not recognized"));
+    }
+    if read_i32(&mut data)? & !0xffff != 0 {
+        return Err(bad("unrecognized critical flags in COPY file header"));
+    }
+    let ext = usize::try_from(read_i32(&mut data)?)
+        .map_err(|_| bad("invalid COPY header extension length"))?;
+    take(&mut data, ext)?;
+    let mut rows = Vec::new();
+    loop {
+        let width = i16::from_be_bytes(take(&mut data, 2)?.try_into().unwrap());
+        if width == -1 {
+            return if data.is_empty() {
+                Ok(rows)
+            } else {
+                Err(bad("received copy data after EOF marker"))
+            };
+        }
+        if usize::try_from(width).ok() != Some(types.len()) {
+            return Err(bad("wrong number of fields in COPY data"));
+        }
+        let mut row = Vec::with_capacity(types.len());
+        for &ty in types {
+            let len = read_i32(&mut data)?;
+            row.push(if len == -1 {
+                None
+            } else {
+                let len = usize::try_from(len).map_err(|_| bad("invalid COPY field size"))?;
+                Some(binary_value(ty, take(&mut data, len)?)?)
+            });
+        }
+        append(&mut rows, row, types.len(), &[])?;
+    }
+}
+
+fn binary_value(ty: super::Type, bytes: &[u8]) -> Result<String, SqlError> {
+    use super::{Type, discovery::Kind};
+    let size = || SqlError::new("22P03", "invalid binary field length");
+    macro_rules! number {
+        ($t:ty) => {
+            <$t>::from_be_bytes(bytes.try_into().map_err(|_| size())?).to_string()
+        };
+    }
+    Ok(match ty {
+        Type::Int2 => number!(i16),
+        Type::Int4 => number!(i32),
+        Type::Int8 => number!(i64),
+        Type::Float4 => number!(f32),
+        Type::Float8 => number!(f64),
+        Type::Bool => match bytes {
+            [v] => (*v != 0).to_string(),
+            _ => return Err(size()),
+        },
+        Type::Text | Type::Varchar(_) | Type::Name => {
+            if bytes.contains(&0) {
+                return Err(SqlError::new("22021", "invalid zero byte in COPY field"));
+            }
+            std::str::from_utf8(bytes)
+                .map_err(|_| SqlError::new("22021", "invalid UTF8 in COPY field"))?
+                .to_owned()
+        }
+        Type::Scalar(Kind::Point) => {
+            if bytes.len() != 16 {
+                return Err(size());
+            }
+            let x = f64::from_be_bytes(bytes[..8].try_into().unwrap());
+            let y = f64::from_be_bytes(bytes[8..].try_into().unwrap());
+            format!("({x},{y})")
+        }
+        _ => return Err(SqlError::new("0A000", "unsupported binary COPY type")),
+    })
 }
 
 // Scan one logical record. Count fields here so even an oversized header
@@ -478,6 +570,28 @@ fn append(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_copy_bounds_and_truncation() {
+        let mut file =
+            b"PGCOPY\n\xff\r\n\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x04\0\0\0\x07\xff\xff".to_vec();
+        let types = [crate::sql::Type::Int4];
+        for n in 0..file.len() {
+            assert!(decode_binary(&file[..n], &types).is_err());
+        }
+        assert_eq!(
+            decode_binary(&file, &types).unwrap(),
+            vec![vec![Some("7".into())]]
+        );
+        for i in [0, 11, 15, 19, 21] {
+            let old = file[i];
+            file[i] = 0x7f;
+            assert!(decode_binary(&file, &types).is_err());
+            file[i] = old;
+        }
+        file.push(0);
+        assert!(decode_binary(&file, &types).is_err());
+    }
 
     #[test]
     fn csv_custom_quote_and_escape_respect_embedded_newlines() {

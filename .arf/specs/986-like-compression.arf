@@ -1,0 +1,15 @@
+what = "Copy explicit compression methods through CREATE TABLE LIKE."
+why = "Compression policy is independent of the source column position."
+how = "Apply INCLUDING, EXCLUDING and ALL flags while expanding inherited names."
+backup = "Do not copy source heap storage or rows."
+[context]
+id = "986-like-compression"
+status = "complete"
+branch = "feat/like-compression-986"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Copy explicit compression methods through CREATE TABLE LIKE.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/like_compression.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/LIKE-COMPRESSION.md"]
