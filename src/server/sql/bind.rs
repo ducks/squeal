@@ -3440,7 +3440,9 @@ fn bind_scalar(
                 visible @ (Function::TableIsVisible
                 | Function::TypeIsVisible
                 | Function::RoutineIsVisible
-                | Function::RoutineArguments),
+                | Function::RoutineArguments
+                | Function::RoutineResult
+                | Function::RoutineDefinition),
             ) = named(name)
             {
                 let invalid = || {
@@ -3466,11 +3468,14 @@ fn bind_scalar(
                 }
                 if matches!(
                     visible,
-                    Function::RoutineIsVisible | Function::RoutineArguments
+                    Function::RoutineIsVisible
+                        | Function::RoutineArguments
+                        | Function::RoutineResult
+                        | Function::RoutineDefinition
                 ) {
                     return Ok(Bound {
                         kind: Kind::ColumnFunction(visible, vec![coerce(input, Type::Oid)?]),
-                        ty: if visible == Function::RoutineArguments {
+                        ty: if visible != Function::RoutineIsVisible {
                             Type::Text
                         } else {
                             Type::Bool
@@ -5512,15 +5517,13 @@ fn evaluate_scalar(
         )?,
         Kind::ColumnFunction(
             f @ (super::functions::Function::RoutineIsVisible
-            | super::functions::Function::RoutineArguments),
+            | super::functions::Function::RoutineArguments
+            | super::functions::Function::RoutineResult
+            | super::functions::Function::RoutineDefinition),
             args,
         ) => match evaluate(&args[0], row, parameters, context)? {
             Value::Null => Value::Null,
-            Value::Integer(id) => super::aggregate_catalog::describe(
-                id as u32,
-                *f == super::functions::Function::RoutineArguments,
-                context,
-            )?,
+            Value::Integer(id) => super::aggregate_catalog::describe(id as u32, *f, context)?,
             _ => return Err(SqlError::new("XX000", "expected function OID")),
         },
         Kind::ColumnFunction(super::functions::Function::StatisticsColumns, args) => {

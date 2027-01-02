@@ -1,4 +1,5 @@
 pub(super) use super::parser::function::{DdlAction, DdlBlock};
+mod describe;
 mod outputs;
 mod polymorphic;
 mod subscript_fold;
@@ -625,6 +626,42 @@ pub(super) fn implicit(from: Type, to: Type) -> bool {
 }
 
 impl Signature {
+    pub(in crate::sql) fn declared_args(&self) -> Vec<(&str, Type, u8)> {
+        let mut args: Vec<_> = self
+            .args
+            .iter()
+            .map(|(name, ty)| (name.as_deref().unwrap_or_default(), *ty, b'i'))
+            .collect();
+        if self.variadic {
+            if let Some(last) = args.last_mut() {
+                last.2 = b'v';
+            }
+        }
+        for output in &self.outputs {
+            if let Some(i) = output.input {
+                args[i].2 = b'b';
+            }
+        }
+
+        for (added, output) in self
+            .outputs
+            .iter()
+            .filter(|o| o.input.is_none())
+            .enumerate()
+        {
+            let i = output.before_input.unwrap_or(self.args.len()) + added;
+            args.insert(
+                i,
+                (
+                    output.name.as_str(),
+                    output.ty,
+                    if self.setof { b't' } else { b'o' },
+                ),
+            );
+        }
+        args
+    }
+
     pub(super) fn set_source(
         &self,
         body: &str,

@@ -348,35 +348,57 @@ pub(super) fn support_oid(name: &str, args: &[Type]) -> Option<u32> {
 
 pub(super) fn describe(
     oid: u32,
-    arguments: bool,
+    function: super::functions::Function,
     context: super::EvaluationContext,
 ) -> super::types::Result<Value> {
+    use super::functions::Function::*;
+    let arguments = function == RoutineArguments;
     if let Some(r) = context.routines {
-        if let Some(a) = r.aggregates.get(&oid) {
-            return Ok(if arguments {
-                Value::Text(a.arguments())
-            } else {
-                Value::Bool(a.schema == "public" && context.search_path.public_visible(None))
-            });
-        }
         if let Some(d) = r.definitions.get(&oid) {
-            if !arguments {
-                return Ok(Value::Bool(
-                    d.schema == "public" && context.search_path.public_visible(None),
-                ));
-            }
-            let mut names = Vec::new();
-            if let Some(s) = &d.sql {
-                for (name, t) in &s.args {
-                    let ty = super::column_functions::format_type(t.oid() as u32, None, context)?;
-                    names.push(match name {
-                        Some(n) => format!("{} {ty}", super::regclass::quote(n)),
-                        None => ty,
-                    });
-                }
-            }
-            return Ok(Value::Text(names.join(", ")));
+            return d.describe(function, context);
         }
+        if let Some(a) = r.aggregates.get(&oid) {
+            return match function {
+                RoutineArguments => Ok(Value::Text(a.arguments())),
+                RoutineResult => {
+                    super::column_functions::format_type(a.result.oid() as u32, None, context)
+                        .map(Value::Text)
+                }
+                RoutineDefinition => Err(super::types::SqlError::new(
+                    "42809",
+                    format!("\"{}\" is an aggregate function", a.name),
+                )),
+                _ => Ok(Value::Bool(
+                    a.schema == "public" && context.search_path.public_visible(None),
+                )),
+            };
+        }
+    }
+    if function == RoutineResult {
+        let result = data::PROCEDURES
+            .iter()
+            .chain(SUPPORT)
+            .find(|p| p.0 == oid)
+            .map(|p| p.2)
+            .or_else(|| {
+                super::engine::builtin_signatures()
+                    .iter()
+                    .find(|p| p.0 == oid)
+                    .map(|p| p.2.oid() as u32)
+            });
+        return match result {
+            Some(ty) => super::column_functions::format_type(ty, None, context).map(Value::Text),
+            None => Ok(Value::Null),
+        };
+    }
+    if function == RoutineDefinition {
+        if super::functions::name_for_oid(oid).is_some() {
+            return Err(super::types::SqlError::new(
+                "0A000",
+                "built-in definitions are not supported",
+            ));
+        }
+        return Ok(Value::Null);
     }
     let ids = if let Some(p) = data::PROCEDURES.iter().chain(SUPPORT).find(|p| p.0 == oid) {
         p.9.split_ascii_whitespace()

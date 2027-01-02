@@ -84,6 +84,8 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
         (2080, "pg_type_is_visible", Bool, &[Oid], b's'),
         (2081, "pg_function_is_visible", Bool, &[Oid], b's'),
         (2162, "pg_get_function_arguments", Text, &[Oid], b's'),
+        (2165, "pg_get_function_result", Text, &[Oid], b's'),
+        (2098, "pg_get_functiondef", Text, &[Oid], b's'),
         (3423, "pg_partition_tree", Record, &[Regclass], b'v'),
         (3352, "pg_get_partkeydef", Text, &[Oid], b's'),
         (3424, "pg_partition_root", Regclass, &[Regclass], b's'),
