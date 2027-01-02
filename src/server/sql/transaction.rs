@@ -370,6 +370,7 @@ impl Database {
 struct Savepoint {
     held: advisory::Held,
     relations: std::collections::BTreeSet<(u32, &'static str)>,
+    large_mark: u64,
     cursor_mark: u64,
     notification_count: usize,
     temporary: Option<Box<Catalog>>,
@@ -1945,6 +1946,7 @@ impl Session {
                 tx.points.push(Savepoint {
                     held: tx.held.clone(),
                     relations: tx.relations.clone(),
+                    large_mark: tx.identity.large.lock().unwrap().mark(),
                     cursor_mark: tx.cursors.mark(),
                     notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
@@ -1971,6 +1973,7 @@ impl Session {
             tx.notifications.truncate(point.notification_count);
             tx.held.clone_from(&point.held);
             tx.relations.clone_from(&point.relations);
+            tx.identity.large.lock().unwrap().rollback(point.large_mark);
             tx.cursors.rollback(point.cursor_mark);
             let aborted = std::mem::replace(&mut tx.temporary, point.temporary.clone());
             if let (Some(base), Some(aborted)) = (&mut tx.temporary, aborted) {

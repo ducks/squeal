@@ -165,6 +165,13 @@ pub(crate) enum Operation {
     Get,
     Put,
     Unlink,
+    Open,
+    Close,
+    Read,
+    Write,
+    Seek(bool),
+    Tell(bool),
+    Truncate(bool),
 }
 impl Operation {
     pub(super) fn named(name: &str) -> Option<Self> {
@@ -175,6 +182,16 @@ impl Operation {
             "lo_get" => Self::Get,
             "lo_put" => Self::Put,
             "lo_unlink" => Self::Unlink,
+            "lo_open" => Self::Open,
+            "lo_close" => Self::Close,
+            "loread" => Self::Read,
+            "lowrite" => Self::Write,
+            "lo_lseek" => Self::Seek(false),
+            "lo_lseek64" => Self::Seek(true),
+            "lo_tell" => Self::Tell(false),
+            "lo_tell64" => Self::Tell(true),
+            "lo_truncate" => Self::Truncate(false),
+            "lo_truncate64" => Self::Truncate(true),
             _ => return None,
         })
     }
@@ -193,6 +210,15 @@ impl Operation {
             Self::Get => (&[Oid], Bytea),
             Self::Put => (&[Oid, Type::Int8, Bytea], Type::Void),
             Self::Unlink => (&[Oid], Int4),
+            Self::Open => (&[Oid, Int4], Int4),
+            Self::Close | Self::Tell(false) => (&[Int4], Int4),
+            Self::Read => (&[Int4, Int4], Bytea),
+            Self::Write => (&[Int4, Bytea], Int4),
+            Self::Seek(false) => (&[Int4, Int4, Int4], Int4),
+            Self::Seek(true) => (&[Int4, Type::Int8, Int4], Type::Int8),
+            Self::Tell(true) => (&[Int4], Type::Int8),
+            Self::Truncate(false) => (&[Int4, Int4], Int4),
+            Self::Truncate(true) => (&[Int4, Type::Int8], Int4),
         };
         let invalid = || {
             SqlError::new(
@@ -282,7 +308,30 @@ impl Operation {
             Self::Unlink => {
                 objects.get(id, actor)?;
                 Arc::make_mut(&mut objects.objects).remove(&id);
+                if let Some(tx) = context.txid {
+                    tx.large
+                        .lock()
+                        .unwrap()
+                        .open
+                        .retain(|_, handle| handle.id != id);
+                }
                 Value::Integer(1)
+            }
+            op => {
+                let tx = context.txid.ok_or_else(|| {
+                    SqlError::new(
+                        "0A000",
+                        "large object descriptors require transaction context",
+                    )
+                })?;
+                let value = tx.large.lock().unwrap().call(op, args, objects, actor)?;
+                if !matches!(op, Self::Write | Self::Truncate(_)) {
+                    return Ok(value);
+                }
+                if objects.size() > MAX_BYTES {
+                    return Err(limit());
+                }
+                value
             }
         };
         *dirty = true;
@@ -301,4 +350,146 @@ fn seek(offset: i64) -> Result<u64> {
         ));
     }
     Ok(offset as u64)
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Handles {
+    counter: u64,
+    open: BTreeMap<i64, Handle>,
+}
+#[derive(Debug)]
+struct Handle {
+    mark: u64,
+    id: u32,
+    offset: u64,
+    snapshot: Option<Object>,
+}
+impl Handles {
+    pub(super) fn mark(&self) -> u64 {
+        self.counter
+    }
+    pub(super) fn rollback(&mut self, mark: u64) {
+        self.open.retain(|_, h| h.mark <= mark);
+    }
+    fn call(
+        &mut self,
+        op: Operation,
+        args: &[Value],
+        registry: &mut Registry,
+        actor: u32,
+    ) -> Result<Value> {
+        use Operation::*;
+        let int = |i: usize| match args.get(i) {
+            Some(Value::Integer(v)) => Ok(*v),
+            _ => Err(SqlError::new("XX000", "invalid descriptor arguments")),
+        };
+        let fd = int(0)?;
+        if op == Open {
+            let id = fd as u32;
+            let mode = int(1)?;
+            if mode & 0x60000 == 0 {
+                return Err(SqlError::new(
+                    "22023",
+                    format!("invalid flags for opening a large object: {mode}"),
+                ));
+            }
+            let object = registry.get(id, actor)?;
+            let fd = (0..256)
+                .find(|i| !self.open.contains_key(i))
+                .ok_or_else(limit)?;
+            self.counter += 1;
+            let snapshot = (mode & 0x20000 == 0).then(|| object.clone());
+            if let Some(obj) = snapshot.as_ref() {
+                let pages = self
+                    .open
+                    .values()
+                    .filter_map(|h| h.snapshot.as_ref())
+                    .map(|s| s.pages.len())
+                    .sum::<usize>();
+                if (pages + obj.pages.len()) * PAGE > MAX_BYTES * 2 {
+                    return Err(limit());
+                }
+            }
+            self.open.insert(
+                fd,
+                Handle {
+                    mark: self.counter,
+                    id,
+                    offset: 0,
+                    snapshot,
+                },
+            );
+            return Ok(Value::Integer(fd));
+        }
+        let handle = self.open.get_mut(&fd).ok_or_else(|| {
+            SqlError::new("42704", format!("invalid large-object descriptor: {fd}"))
+        })?;
+        if op == Close {
+            self.open.remove(&fd);
+            return Ok(Value::Integer(0));
+        }
+        let object = match &handle.snapshot {
+            Some(s) => s,
+            None => registry.get(handle.id, actor)?,
+        };
+        match op {
+            Read => {
+                let n = int(1)?.max(0) as u64;
+                let data = object.read(handle.offset, n)?;
+                handle.offset += data.len() as u64;
+                Ok(Value::Bytes(data))
+            }
+            Seek(wide) | Tell(wide) => {
+                if matches!(op, Seek(_)) {
+                    let base = match int(2)? {
+                        0 => 0,
+                        1 => handle.offset,
+                        2 => object.len,
+                        _ => return Err(SqlError::new("22023", "invalid whence setting")),
+                    };
+                    handle.offset = seek((base as i64).saturating_add(int(1)?))?;
+                }
+                if !wide && handle.offset > i32::MAX as u64 {
+                    let name = if matches!(op, Seek(_)) {
+                        "lo_lseek"
+                    } else {
+                        "lo_tell"
+                    };
+                    return Err(SqlError::new(
+                        "22003",
+                        format!("{name} result out of range for large-object descriptor {fd}"),
+                    ));
+                }
+                Ok(Value::Integer(handle.offset as i64))
+            }
+            Write | Truncate(_) => {
+                if handle.snapshot.is_some() {
+                    return Err(SqlError::new(
+                        "55000",
+                        format!("large object descriptor {fd} was not opened for writing"),
+                    ));
+                }
+                let obj = Arc::make_mut(&mut registry.objects)
+                    .get_mut(&handle.id)
+                    .unwrap();
+                if op == Write {
+                    let Value::Bytes(data) = &args[1] else {
+                        return Err(SqlError::new("XX000", "invalid descriptor write"));
+                    };
+                    obj.write(handle.offset, data)?;
+                    handle.offset += data.len() as u64;
+                    Ok(Value::Integer(data.len() as i64))
+                } else {
+                    let size = seek(int(1)?)?;
+                    let last = (size / PAGE as u64) as u32;
+                    let rem = (size % PAGE as u64) as usize;
+                    obj.pages.retain(|&n, _| n <= last);
+                    Arc::make_mut(obj.pages.entry(last).or_default()).resize(rem, 0);
+                    obj.len = size;
+                    Ok(Value::Integer(0))
+                }
+            }
+            _ => Err(SqlError::new("XX000", "invalid descriptor operation")),
+        }
+    }
 }

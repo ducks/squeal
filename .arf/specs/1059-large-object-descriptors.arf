@@ -1,0 +1,15 @@
+what = "Manage transaction-scoped open large object descriptors and byte offsets."
+why = "PostgreSQL clients use descriptor-based reads, writes, seeks, truncations and closes across statements."
+how = "Keep handles on transaction identity and release at transaction boundaries. Snapshot read-only handles and preserve sparse backing pages."
+backup = "Reject invalid descriptors and writes through read-only descriptors."
+[context]
+id = "1059-large-object-descriptors"
+status = "complete"
+branch = "feat/large-object-descriptors-1059"
+depends_on = ["1058-large-object-fragments"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/backend/libpq/be-fsstubs.c"]
+acceptance = ["Compare sequential and random I/O, page boundary writes, 64-bit seek and truncate, invalid descriptors, rollback and restart.","Rerun unchanged upstream largeobject."]
+validation = ["python3 tests/large_object_descriptors.py","make lint"]
+evidence = ["docs/LARGE-OBJECT-DESCRIPTORS.md"]
