@@ -438,7 +438,13 @@ pub(super) fn typed_expression(
         {
             format!("poly_center({})", render(arg)?)
         }
-        Kind::Binary(op, a, b) if op == "[]" && a.ty == crate::sql::geometry::spatial::POINT => {
+        Kind::Binary(op, a, b)
+            if op == "[]"
+                && matches!(
+                    a.ty,
+                    crate::sql::geometry::spatial::POINT | crate::sql::geometry::spatial::BOX
+                ) =>
+        {
             let base = render(a)?;
             if matches!(a.kind, Kind::Column(_)) {
                 format!("{base}[{}]", render(b)?)

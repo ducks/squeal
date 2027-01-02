@@ -269,7 +269,13 @@ fn simple(expr: &Bound) -> bool {
             | crate::sql::geometry::Property::Center,
             arg,
         ) => simple(arg),
-        Kind::Binary(op, a, b) if op == "[]" && a.ty == crate::sql::geometry::spatial::POINT => {
+        Kind::Binary(op, a, b)
+            if op == "[]"
+                && matches!(
+                    a.ty,
+                    crate::sql::geometry::spatial::POINT | crate::sql::geometry::spatial::BOX
+                ) =>
+        {
             simple(a) && simple(b)
         }
         Kind::Is(arg, None, _) => simple(arg),
