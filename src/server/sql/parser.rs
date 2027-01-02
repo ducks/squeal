@@ -766,7 +766,7 @@ pub enum Statement {
     StorageOptions(RelationName, Vec<(String, String)>, bool),
     ChangeColumn(
         RelationName,
-        String,
+        Vec<String>,
         Option<(Type, Option<Box<Expr>>)>,
         bool,
         Option<Box<(String, Type)>>,
@@ -6479,16 +6479,24 @@ impl Parser<'_> {
             }
             if self.eat("drop") {
                 if self.eat("column") || !self.is("constraint") {
-                    let column = self.identifier()?;
+                    let mut columns = vec![self.identifier()?];
                     self.eat("restrict");
-                    let addition = if self.eat(",") {
-                        self.expect("add")?;
+                    let mut addition = None;
+                    while self.eat(",") {
+                        if self.eat("add") {
+                            self.eat("column");
+                            addition = Some(Box::new((self.identifier()?, self.datatype()?)));
+                            break;
+                        }
+                        self.expect("drop")?;
                         self.eat("column");
-                        Some(Box::new((self.identifier()?, self.datatype()?)))
-                    } else {
-                        None
-                    };
-                    return Ok(Statement::ChangeColumn(name, column, None, only, addition));
+                        if columns.len() >= 128 {
+                            return Err(SqlError::new("54000", "too many column drops"));
+                        }
+                        columns.push(self.identifier()?);
+                        self.eat("restrict");
+                    }
+                    return Ok(Statement::ChangeColumn(name, columns, None, only, addition));
                 }
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
@@ -6581,7 +6589,7 @@ impl Parser<'_> {
                 };
                 return Ok(Statement::ChangeColumn(
                     name,
-                    column,
+                    vec![column],
                     Some((ty, using)),
                     only,
                     None,
