@@ -1114,6 +1114,22 @@ pub fn cast_context(
         };
     }
     let source = source.domain_base();
+    if let Type::Composite(id) = target
+        && (source == Type::Unknown || explicit && source == Type::Text)
+    {
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Text(s) => super::record::input(&s, id, context),
+            _ => Err(SqlError::new("42846", "expected text for composite input")),
+        };
+    }
+    if matches!(source, Type::Composite(_)) && target == Type::Text && explicit {
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Record(r) => Ok(Value::Text(r.output(context))),
+            _ => Err(SqlError::new("42846", "expected a composite value")),
+        };
+    }
     if source == target && matches!(target, Type::Composite(_)) {
         return Ok(value);
     }

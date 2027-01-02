@@ -1,0 +1,15 @@
+what = "Read and render textual composite values."
+why = "A routine taking or returning a table row type may cast its input from text or expose fields through text output."
+how = "Split bounded record fields with PostgreSQL quoting and escaping, convert each through its declared type and use ordinary record output."
+backup = "Require supported registered attributes and an exact field count."
+[context]
+id = "1357-composite-text"
+status = "complete"
+branch = "feat/composite-text-1357"
+depends_on = ["1355-rowtype-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/composite_text.py","make lint"]
+evidence = ["docs/COMPOSITE-TEXT.md"]
