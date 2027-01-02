@@ -84,6 +84,7 @@ pub(super) mod hash_partition;
 #[cfg(test)]
 mod hstore_tests;
 mod index;
+mod index_effects;
 mod index_predicate;
 mod inheritance;
 mod materialized;
@@ -2020,7 +2021,9 @@ pub(super) fn execute_from(
             }
         }
         Statement::GinOptions(name, options) => catalog.alter_gin(name, options, context),
-        Statement::HashMaintenance(name, None) => catalog.reindex_index(name, false, context),
+        Statement::HashMaintenance(name, None) => {
+            catalog.reindex_index(name, false, context, notices)
+        }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
@@ -2067,7 +2070,7 @@ pub(super) fn execute_from(
             "0A000",
             "scope-wide reindex requires a session",
         )),
-        Statement::ReindexIndex(name) => catalog.reindex_index(name, true, context),
+        Statement::ReindexIndex(name) => catalog.reindex_index(name, true, context, notices),
         Statement::ReindexTable(name, concurrent, verbose) => {
             catalog.reindex_table(name, concurrent, verbose, context, notices)
         }
@@ -2284,6 +2287,16 @@ pub(super) fn execute_from(
                 && !catalog.partitioned(&table.name)
             {
                 index::create_one(catalog, name, table, columns, kind, context, true)
+            } else if matches!(&kind, crate::sql::parser::IndexKind::Ordinary{expressions,..} if !expressions.is_empty())
+            {
+                let key = catalog.index_name(&table, name.as_deref(), &columns, &kind)?;
+                let mut staged = catalog.clone();
+                let result = index::create(&mut staged, name, table, columns, kind, context);
+                if result.is_ok() {
+                    index_effects::run(&mut staged, &key, false, context, notices)?;
+                    *catalog = staged;
+                }
+                result
             } else {
                 index::create(catalog, name, table, columns, kind, context)
             };

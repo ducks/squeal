@@ -37,6 +37,7 @@ impl Catalog {
         name: RelationName,
         concurrent: bool,
         context: EvaluationContext,
+        notices: &mut Vec<SqlError>,
     ) -> Result<Output> {
         require_writable_with_path(&name, context.search_path, "relation")?;
         let targets = if self.partitioned_index(&name.name) {
@@ -46,10 +47,11 @@ impl Catalog {
         };
         for target in targets {
             context.check_timeout()?;
+            index_effects::run(self, &target.name, false, context, notices)?;
             if concurrent {
                 self.rebuild_single_index(&target, context)?
             } else {
-                gin_array::maintain(self, target, None, context)?;
+                gin_array::maintain(self, target, None, context.maintenance())?;
             }
         }
         Ok(Output::command("REINDEX"))
@@ -102,6 +104,7 @@ impl Catalog {
                     notices.push(info);
                 }
             }
+            index_effects::run(self, &target.name, true, context, notices)?;
             self.reindex_heap(target, concurrent, context, notices)?;
             if empty {
                 let reason = if concurrent {

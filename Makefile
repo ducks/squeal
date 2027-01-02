@@ -508,6 +508,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/sql_prepare.py
 	python3 tests/trigger_description.py
 	python3 tests/index_ddl.py
+	python3 tests/index_effects.py
 	python3 tests/joint_bitmap.py
 	python3 tests/bitmap_cost.py
 	python3 tests/partition_ordinality.py
