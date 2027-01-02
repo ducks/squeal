@@ -154,10 +154,15 @@ fn rewrite(
                 ));
             }
         }
-        return Err(SqlError::new(
-            "0A000",
-            "cannot modify registered table row type",
-        ));
+        if target
+            .as_ref()
+            .is_none_or(|(ty, _)| !crate::sql::record::composite_field(*ty))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported change to registered table row type",
+            ));
+        }
     }
     let i = table
         .columns
@@ -270,6 +275,7 @@ fn rewrite(
             // on which to evaluate the conversion or its domain constraints.
             let registry = catalog.enum_types();
             match (ty, using) {
+                (Type::Text, None) if source == Type::Bytea => {}
                 (Type::Varchar(_), None)
                     if matches!(source, Type::Int2 | Type::Int4 | Type::Int8) => {}
                 (Type::Int4, Some(expr)) if matches!(source, Type::Varchar(_)) => {
@@ -304,6 +310,23 @@ fn rewrite(
             }
         }
         t.columns[i].ty = ty;
+        if let Some((_, id)) = catalog.enum_types().base.row_types.get(key) {
+            // A routine signature keeps its row type OID. Rebind SQL bodies
+            // against the same new descriptor as the table on the next call.
+            staged
+                .enums
+                .as_mut()
+                .unwrap()
+                .base
+                .composites
+                .get_mut(id)
+                .ok_or_else(|| limit("missing table row descriptor"))?[i]
+                .1 = ty;
+            staged.routines.invalidate();
+            staged.column_catalogs = Default::default();
+            staged.class_catalog.take();
+            staged.enum_type_catalog.take();
+        }
     } else {
         if t.columns.len() == 1 {
             return Err(SqlError::new("0A000", "zero-column tables are unsupported"));

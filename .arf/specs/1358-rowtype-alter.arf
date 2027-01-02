@@ -1,0 +1,15 @@
+what = "Change table row descriptors atomically with column types."
+why = "Function signatures may track table row types across type changes."
+how = "Keep descriptor identity and invalidate routines in the staged catalog."
+backup = "Refuse stored dependent columns and unsupported rewrites."
+[context]
+id = "1358-rowtype-alter"
+status = "complete"
+branch = "feat/rowtype-alter-1358"
+depends_on = ["1357-composite-text"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/rowtype_alter.py","make lint"]
+evidence = ["docs/ROWTYPE-ALTER.md"]
