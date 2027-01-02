@@ -1,0 +1,15 @@
+what = "Check varchar keys and range overlap in bound order."
+why = "Multiple intersecting ranges must identify the earliest conflicting child. Text LIST keys must honor varchar length constraints."
+how = "Coerce varchar inputs at installation and validate on recovery. Check ranges in sorted order and identify the conflicting bound position."
+backup = "Restrict keys to supported comparison types."
+[context]
+id = "1415-partition-overlap"
+status = "complete"
+branch = "feat/partition-overlap-1415"
+depends_on = ["1414-temporary-partitions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/partitioning/partbounds.c"]
+acceptance = ["Compare overlap details, empty ranges, default constraints, varchar routing and restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_overlap.py"]
+evidence = ["docs/PARTITION-OVERLAP.md"]

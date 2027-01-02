@@ -736,6 +736,7 @@ pub struct CreateOptions {
     pub boolean_bound: bool,
     pub bound_position: Option<usize>,
     pub bound_value_position: Option<usize>,
+    pub bound_positions: Vec<usize>,
     pub key_positions: Vec<usize>,
     pub key_collations: std::collections::BTreeMap<usize, String>,
     pub key_classes: std::collections::BTreeMap<usize, IndexClass>,
@@ -10497,6 +10498,11 @@ impl Parser<'_> {
             {
                 let mut values = Vec::new();
                 loop {
+                    if let Some(o) = options.as_deref_mut()
+                        && let Some(token) = self.tokens.get(self.cursor)
+                    {
+                        o.bound_positions.push(token.position);
+                    }
                     values.push(if self.eat("null") {
                         None
                     } else {
@@ -10544,8 +10550,18 @@ impl Parser<'_> {
             }
         } else {
             self.expect("from")?;
+            if let Some(o) = options.as_deref_mut()
+                && let Some(t) = self.tokens.get(self.cursor + 1)
+            {
+                o.bound_positions.push(t.position);
+            }
             let lower = self.range_endpoint()?;
             self.expect("to")?;
+            if let Some(o) = options
+                && let Some(t) = self.tokens.get(self.cursor + 1)
+            {
+                o.bound_positions.push(t.position);
+            }
             let upper = self.range_endpoint()?;
             if lower.len() == 1
                 && upper.len() == 1

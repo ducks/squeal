@@ -3166,7 +3166,8 @@ pub(super) fn execute_from(
                                     || !list_lower
                                         && matches!(
                                             c.ty,
-                                            Type::Character(_)
+                                            Type::Varchar(_)
+                                                | Type::Character(_)
                                                 | Type::Bool
                                                 | Type::Scalar(crate::sql::discovery::Kind::Money)
                                         ))
