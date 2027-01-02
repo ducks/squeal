@@ -763,7 +763,12 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Integer(len),
                     Value::Integer(number.into()),
                     Value::Integer(i64::from(matches!(ty, Type::Array(_)))),
-                    Value::Integer(ty.typmod().into()),
+                    Value::Integer(
+                        table
+                            .and_then(|t| t.options.as_ref()?.base_modifiers.get(&i).copied())
+                            .unwrap_or_else(|| ty.typmod())
+                            .into(),
+                    ),
                     Value::Bool(required),
                     Value::Bool(default),
                     Value::Byte(identity),

@@ -1095,6 +1095,19 @@ impl Catalog {
                 return Err(limit("invalid stored table shape"));
             }
             if let Some(opts) = &table.options {
+                for (&slot, &modifier) in &opts.base_modifiers {
+                    if modifier < 4
+                        || super::numeric::packed_modifier(modifier)?.typmod() != modifier
+                        || table.columns.get(slot).is_none_or(|c| {
+                            !matches!(
+                                self.enum_types().base.layout(c.ty),
+                                Ok(super::base::Layout::Widget)
+                            )
+                        })
+                    {
+                        return Err(limit("invalid base column modifier"));
+                    }
+                }
                 if opts.pglz.iter().copied().collect::<BTreeSet<_>>().len() != opts.pglz.len()
                     || opts.pglz.iter().any(|&slot| {
                         table
@@ -2461,6 +2474,7 @@ pub(super) fn execute_from(
             let mut range_keys = Vec::new();
             let mut unlogged = false;
             let storage;
+            let mut base_modifiers = Vec::new();
             let mut compression = Vec::new();
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
@@ -2495,6 +2509,7 @@ pub(super) fn execute_from(
                         range_keys = options.range_keys;
                         unlogged = options.unlogged;
                         storage = options.reloptions;
+                        base_modifiers = options.base_modifiers;
                         compression = options.compression;
                         generation = options.generated;
                         sequences = options.sequences;
@@ -2950,6 +2965,16 @@ pub(super) fn execute_from(
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
             let (oid, mut options) = catalog.reserve_heap(&name, &columns, &defaults, bytes)?;
+            for (column, modifier) in base_modifiers {
+                let slot = columns
+                    .iter()
+                    .position(|c| c.name == column)
+                    .ok_or_else(|| limit("unknown base modifier column"))?;
+                options
+                    .get_or_insert_with(Default::default)
+                    .base_modifiers
+                    .insert(slot, modifier);
+            }
             for (column, method) in compression {
                 let slot = columns
                     .iter()

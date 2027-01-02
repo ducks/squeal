@@ -1,0 +1,15 @@
+what = "Store numeric modifiers for base columns with numeric typmod handlers."
+why = "Catalog formatting must preserve declared precision and scale."
+how = "Validate numeric modifiers and retain the encoded value in column metadata."
+backup = "Reject unsupported modifiers."
+[context]
+id = "1072-base-typmods"
+status = "complete"
+branch = "feat/base-typmods-1072"
+depends_on = ["1069-base-composite"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare table input, format_type and restart."]
+validation = ["python3 tests/base_typmods.py","make lint"]
+evidence = ["docs/BASE-TYPMODS.md"]

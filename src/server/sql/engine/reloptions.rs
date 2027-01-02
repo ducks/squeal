@@ -10,6 +10,8 @@ pub(super) struct Storage {
     pub(super) plain: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) pglz: Vec<usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) base_modifiers: BTreeMap<usize, i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) clustered: Option<Box<str>>,
     pub(super) toast_oid: Option<u32>,
