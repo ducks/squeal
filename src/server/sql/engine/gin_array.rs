@@ -455,15 +455,20 @@ fn gin_posting_budget_is_shared_and_atomic() {
     }
     let table = catalog.tables.get_mut("lists").unwrap();
     let rows = vec![vec![Value::Null]];
-    let bytes = std::mem::size_of::<Posting>() * 2;
+    let bytes = (std::mem::size_of::<Posting>() + std::mem::size_of::<u32>()) * 2;
     assert_eq!(append(table, &rows, bytes - 1).unwrap_err().code, "54000");
-    assert!(table.gin_indexes.iter().all(|i| i.postings.is_empty()));
+    assert!(
+        table
+            .gin_indexes
+            .iter()
+            .all(|i| i.postings.is_empty() && i.pending.is_empty())
+    );
     append(table, &rows, bytes).unwrap();
     assert!(
         table
             .gin_indexes
             .iter()
-            .all(|i| *i.postings == [(Key::NullItem, 0)])
+            .all(|i| *i.postings == [(Key::NullItem, 0)] && i.pending == [0])
     );
 }
 
