@@ -141,6 +141,22 @@ pub(super) fn execute(
     for name in &targets {
         if let Some((_, id)) = catalog.enum_types().base.row_types.get(*name) {
             for (key, table) in &catalog.tables {
+                if !targets.contains(key.as_str()) {
+                    for (constraint, sql) in &table.checks {
+                        if checks::row_casts(sql, catalog.enum_types())?.contains(id) {
+                            return Err(SqlError::new(
+                                "2BP01",
+                                format!(
+                                    "cannot drop table {name} because other objects depend on it"
+                                ),
+                            )
+                            .detail(format!(
+                                "constraint {constraint} on table {key} depends on type {name}"
+                            ))
+                            .hint("Use DROP ... CASCADE to drop the dependent objects too."));
+                        }
+                    }
+                }
                 if !targets.contains(key.as_str())
                     && let Some((&index, _)) = table.defaults.iter().find(|(_, d)| d.uses_row(*id))
                 {

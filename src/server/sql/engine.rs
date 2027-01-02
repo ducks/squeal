@@ -1762,6 +1762,26 @@ pub(super) fn execute_using(
     notices: &mut Vec<crate::sql::Notice>,
     source: Option<&Catalog>,
 ) -> Result<Output> {
+    if let Statement::Create(name, _, checks, options) = &statement
+        && !checks.is_empty()
+        && !(options.if_not_exists && catalog.relation_oids.contains_key(&name.name))
+    {
+        let types = catalog.parser_types(context.role_oid, false)?;
+        let mut ids = BTreeSet::new();
+        for check in checks {
+            ids.extend(checks::row_casts(&check.sql, &types)?);
+        }
+        ids.retain(|id| !types.base.composites.contains_key(id));
+        if !ids.is_empty() {
+            let mut staged = catalog.clone();
+            for id in ids {
+                staged.bind_row_type(&mut Type::Composite(id))?;
+            }
+            let output = execute_using(statement, &mut staged, context, notices, source)?;
+            *catalog = staged;
+            return Ok(output);
+        }
+    }
     // An unresolved table type carries its relation identity until DDL binds it.
     if let Statement::Create(name, definitions, _, options) = &mut statement
         && !(options.if_not_exists && catalog.relation_oids.contains_key(&name.name))
@@ -3027,7 +3047,7 @@ pub(super) fn execute_from(
                 no_inherit,
             } in check_definitions
             {
-                let constraint = checks::choose(&name, constraint, &sql, &used_names)?;
+                let constraint = checks::choose(&name, constraint, &sql, &used_names, catalog)?;
                 if not_null_names.values().any(|name| name == &constraint) {
                     return Err(SqlError::new(
                         "23505",

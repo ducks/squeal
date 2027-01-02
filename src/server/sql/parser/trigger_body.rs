@@ -19,6 +19,7 @@ pub(in crate::sql) fn parse(body: &str) -> Result<Program> {
         depth: 0,
         subquery_count: 0,
         subquery_depth: 0,
+        allow_row_cast: false,
         warnings: Vec::new(),
         memberships: None,
     };
