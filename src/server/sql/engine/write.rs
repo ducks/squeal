@@ -2454,7 +2454,7 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Drop(names, _)
+    if let Statement::Drop(names, ..)
     | Statement::Truncate(names, _)
     | Statement::DropIndex(names, _) = &statement
     {

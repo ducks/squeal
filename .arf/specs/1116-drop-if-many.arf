@@ -1,0 +1,15 @@
+what = "Drop multiple tables conditionally as one command."
+why = "Missing LIKE sources should emit notices while remaining targets drop atomically."
+how = "Filter missing table names after acquiring the write catalog, preserving dependency and relation-kind checks."
+backup = "Reject mixed temporary and permanent drops."
+[context]
+id = "1116-drop-if-many"
+status = "complete"
+branch = "feat/drop-if-many-1116"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Drop multiple tables conditionally as one command.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/drop_if_many.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DROP-IF-MANY.md"]

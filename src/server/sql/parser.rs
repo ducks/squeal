@@ -1023,7 +1023,7 @@ pub enum Statement {
     ),
     UnresolvedDrop(Box<SqlError>),
     ConditionalDrop(Box<Statement>, &'static str),
-    Drop(Vec<RelationName>, bool),
+    Drop(Vec<RelationName>, bool, bool),
     DropSequence(RelationName),
     CopyFrom(
         RelationName,

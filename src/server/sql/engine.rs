@@ -3213,7 +3213,28 @@ pub(super) fn execute_from(
             truncate::execute(catalog, &names, context, &options, notices)?;
             Ok(Output::command("TRUNCATE TABLE"))
         }
-        Statement::Drop(mut names, cascade) => {
+        Statement::Drop(mut names, cascade, if_exists) => {
+            if if_exists {
+                let mut resolved = Vec::new();
+                for name in names {
+                    require_writable_with_path(&name, context.search_path, "table")?;
+                    if !catalog.relation_oids.contains_key(&name.name)
+                        && !catalog.is_foreign_table(&name.name)
+                        && !catalog.tables.contains_key(&name.name)
+                    {
+                        notices.push(SqlError::new(
+                            "00000",
+                            format!("table \"{name}\" does not exist, skipping"),
+                        ));
+                    } else {
+                        resolved.push(name)
+                    }
+                }
+                if resolved.is_empty() {
+                    return Ok(Output::command("DROP TABLE"));
+                }
+                names = resolved;
+            }
             if cascade {
                 drop_tables::expand_inheritance(catalog, &mut names, notices);
             }

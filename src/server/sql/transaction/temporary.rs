@@ -143,7 +143,7 @@ impl Session {
                     && opts.parents.iter().all(owned)
                     && opts.like.iter().all(|item| owned(&item.source))
             }
-            Drop(names, _) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
+            Drop(names, ..) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
             WriteRule(_, n, _) => !self.is_temporary(n),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
             DropIndex(..) | DropView(..) | LockTable(..) => true,
@@ -243,7 +243,7 @@ impl Session {
     }
 
     pub(super) fn mixed_drop(&self, statement: &Statement) -> bool {
-        matches!(statement,Statement::Drop(names,_) if names.len()>1 && names.iter().any(|n|self.is_temporary(n)) && names.iter().any(|n|!self.is_temporary(n)))
+        matches!(statement,Statement::Drop(names,..) if names.len()>1 && names.iter().any(|n|self.is_temporary(n)) && names.iter().any(|n|!self.is_temporary(n)))
     }
 
     pub(super) fn is_temporary(&self, name: &RelationName) -> bool {
@@ -329,7 +329,7 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
-            Drop(names, _) | Truncate(names, _) => {
+            Drop(names, ..) | Truncate(names, _) => {
                 for name in names {
                     sources.table(self, name);
                 }
