@@ -792,7 +792,7 @@ pub enum Statement {
         bool,
         bool,
     ),
-    DropIndex(Vec<RelationName>),
+    DropIndex(Vec<RelationName>, bool),
     DropConstraint(RelationName, String),
     CatalogOptions(Box<(Expr, Expr)>),
     DatabaseAcl(Box<(Expr, Expr)>),

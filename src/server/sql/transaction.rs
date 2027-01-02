@@ -1797,6 +1797,7 @@ impl Session {
                 | Statement::Rewrite(_, None)
                 | Statement::ReindexTable(_, true)
                 | Statement::ReindexIndex(_)
+                | Statement::DropIndex(_, true)
                 | Statement::CreateIndex(_, _, _, _, true, _)
         ) {
             return self

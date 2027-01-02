@@ -1,0 +1,15 @@
+what = "Allow concurrent removal of one index outside a transaction block."
+why = "The upstream index workload removes ordinary, unique and temporary indexes concurrently."
+how = "Preserve the concurrent marker through parsing and route the drop through transaction maintenance validation and catalog replacement."
+backup = "Reject multi-object drops and explicit transaction blocks before publication. Keep unsupported dependency behavior explicit."
+[context]
+id = "879-drop-index-concurrently"
+status = "complete"
+branch = "feat/drop-index-concurrently-879"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare SQLSTATE and removal with PostgreSQL including temporary indexes.","Verify transaction rejection leaves the index active."]
+validation = ["python3 tests/drop_indexes.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/DROP-INDEX-CONCURRENTLY.md"]

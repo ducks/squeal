@@ -183,7 +183,7 @@ impl Catalog {
             CommentIndex(..) | DropIndex(..) => {
                 let names = match statement {
                     CommentIndex(index, _) => std::slice::from_ref(index),
-                    DropIndex(names) => names.as_slice(),
+                    DropIndex(names, _) => names.as_slice(),
                     _ => unreachable!(),
                 };
                 for index in names {
