@@ -955,6 +955,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/copy_temp.py
 	python3 tests/copy_temp_roundtrip.py
 	python3 tests/copy_data_scratch.py
+	python3 tests/copy_binary_export.py
 	python3 tests/copy_progress.py
 	python3 tests/client_legacy_encoding.py
 	python3 tests/sum.py

@@ -5935,6 +5935,27 @@ impl Parser<'_> {
         self.cursor += 1;
         Ok(header)
     }
+    fn copy_binary_prefix(&mut self) -> bool {
+        if !self.eat("binary") {
+            return false;
+        }
+        if self.is("to") || self.is("from") || self.is(".") || self.is("(") {
+            self.cursor -= 1;
+            return false;
+        }
+        true
+    }
+
+    fn copy_binary_format(&mut self) -> bool {
+        let start = self.cursor;
+        self.eat("with");
+        if self.eat("(") && self.eat("format") && self.eat("binary") && self.eat(")") {
+            return true;
+        }
+        self.cursor = start;
+        false
+    }
+
     fn copy_options(&mut self, mut output: Option<&mut ExportOptions>) -> Result<CopyOptions> {
         let mut freeze = None;
         let mut marker = None;
@@ -10700,6 +10721,7 @@ pub(super) struct ExportOptions {
 }
 
 pub(super) struct Export {
+    pub binary: bool,
     pub statement: Statement,
     pub table: Option<RelationName>,
     pub columns: Option<Vec<String>>,
@@ -10729,8 +10751,9 @@ pub(super) fn copy_export(
         return None;
     }
     if parser.eat("(") {
-        return Some(export_query(parser, None));
+        return Some(export_query(parser, None, false));
     }
+    let binary = parser.copy_binary_prefix();
     let table = parser.relation_name().ok()?;
     let columns = if parser.eat("(") {
         let columns = parser.copy_columns().ok()?;
@@ -10742,12 +10765,13 @@ pub(super) fn copy_export(
     if !parser.is("to") {
         return None;
     }
-    Some(export_query(parser, Some((table, columns))))
+    Some(export_query(parser, Some((table, columns)), binary))
 }
 
 fn export_query(
     mut parser: Parser<'_>,
     source: Option<(RelationName, Option<Vec<String>>)>,
+    binary: bool,
 ) -> Result<Export> {
     let (statement, table, columns) = if let Some((name, columns)) = source {
         // Direct COPY of an inheritance parent excludes descendant tables.
@@ -10821,6 +10845,17 @@ fn export_query(
             "COPY export requires STDOUT or a file path",
         ));
     };
+    let binary = binary || parser.copy_binary_format();
+    if binary
+        && (path.is_none()
+            || table.is_none()
+            || !(parser.is(";") || parser.cursor == parser.tokens.len()))
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "binary COPY requires a table and a file without extra options",
+        ));
+    }
     let mut options = ExportOptions::default();
     let CopyOptions {
         csv,
@@ -10837,6 +10872,7 @@ fn export_query(
         return Err(parser.fail("unexpected trailing COPY clause"));
     }
     Ok(Export {
+        binary,
         statement,
         table,
         columns,

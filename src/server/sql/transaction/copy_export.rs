@@ -6,6 +6,7 @@ pub struct Export {
     output: Output,
     context: EvaluationContext<'static>,
     encoding: &'static str,
+    binary: bool,
     csv: bool,
     csv_options: parser::CsvOptions,
     header: bool,
@@ -188,6 +189,7 @@ impl Session {
             output,
             context: self.command_context(),
             encoding,
+            binary: export.binary,
             csv: export.csv,
             csv_options: export.options.csv,
             header: export.options.header.unwrap_or(false),
@@ -224,6 +226,24 @@ impl Export {
 
     pub fn file_data(&mut self) -> Result<Vec<u8>, SqlError> {
         let mut data = Vec::new();
+        if self.binary {
+            append(&mut data, b"PGCOPY\n\xff\r\n\0\0\0\0\0\0\0\0\0")?;
+            let width = i16::try_from(self.width())
+                .map_err(|_| SqlError::new("54000", "too many COPY columns"))?;
+            for row in &self.output.rows {
+                self.context.check_timeout()?;
+                append(&mut data, &width.to_be_bytes())?;
+                for &i in &self.columns {
+                    binary_field(&mut data, self.output.columns[i].ty, &row[i])?;
+                }
+                self.next += 1;
+            }
+            if let Some(error) = self.failure.take() {
+                return Err(error);
+            }
+            append(&mut data, &(-1i16).to_be_bytes())?;
+            return Ok(data);
+        }
         while let Some(frame) = self.next_frame()? {
             append(&mut data, &frame)?;
         }
@@ -275,6 +295,37 @@ impl Export {
             }
         }
         Ok(Some(data))
+    }
+}
+
+fn binary_field(
+    data: &mut Vec<u8>,
+    ty: crate::sql::Type,
+    value: &crate::sql::Value,
+) -> Result<(), SqlError> {
+    use crate::sql::{Type, Value, discovery::Kind, geometry};
+    let field = |data: &mut Vec<u8>, bytes: &[u8]| {
+        let len = i32::try_from(bytes.len())
+            .map_err(|_| SqlError::new("54000", "COPY field too long"))?;
+        append(data, &len.to_be_bytes())?;
+        append(data, bytes)
+    };
+    match (ty, value) {
+        (_, Value::Null) => append(data, &(-1i32).to_be_bytes()),
+        (Type::Bool, Value::Bool(v)) => field(data, &[u8::from(*v)]),
+        (Type::Int2, Value::Integer(v)) => field(data, &(*v as i16).to_be_bytes()),
+        (Type::Int4, Value::Integer(v)) => field(data, &(*v as i32).to_be_bytes()),
+        (Type::Int8, Value::Integer(v)) => field(data, &v.to_be_bytes()),
+        (Type::Float4, Value::Float4(v)) => field(data, &v.bits().to_be_bytes()),
+        (Type::Float8, Value::Float8(v)) => field(data, &v.bits().to_be_bytes()),
+        (Type::Text | Type::Varchar(_) | Type::Name, Value::Text(v)) => field(data, v.as_bytes()),
+        (_, Value::Scalar(Kind::Point, text)) => {
+            let [x, y] = geometry::point_coordinates(text)?;
+            append(data, &16i32.to_be_bytes())?;
+            append(data, &x.bits().to_be_bytes())?;
+            append(data, &y.bits().to_be_bytes())
+        }
+        _ => Err(SqlError::new("0A000", "unsupported binary COPY type")),
     }
 }
 
