@@ -349,6 +349,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
     }
+    if name == "compression" {
+        return (
+            "requires test_setup: defines fipshash(text) for generated compression inputs",
+            vec!["test_setup".into()],
+        );
+    }
     if name == "create_index" {
         return (
             "requires test_setup: builds indexes on the numeric, road and geometric fixtures",
@@ -1261,6 +1267,7 @@ mod tests {
         assert!(standalone_audit("random").is_some());
         assert!(standalone_audit("truncate").is_some());
         assert!(standalone_audit("create_aggregate").is_some());
+        assert_eq!(dependencies("compression", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("tablesample", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("point", &prior).1, ["test_setup"]);
         assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);

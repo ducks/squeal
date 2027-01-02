@@ -1,0 +1,15 @@
+what = "Audit upstream compression dependencies."
+why = "The compression fixture uses fipshash(text) from test_setup."
+how = "Replay only test_setup and compression and verify exact no-LZ4 output."
+backup = "Keep incomplete and reference-only runs outside qualified counts."
+[context]
+id = "994-compression-audit"
+status = "complete"
+branch = "feat/compression-audit-994"
+depends_on = ["992-inherited-compression-query"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/compression.sql","src/test/regress/sql/test_setup.sql","src/test/regress/expected/compression_1.out"]
+acceptance = ["Verify the audited dependency and replay with a fresh server."]
+validation = ["cargo test --bin squeal-regress","make lint"]
+evidence = ["docs/COMPRESSION-AUDIT.md"]
