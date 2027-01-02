@@ -669,6 +669,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/btree_like.py
 	python3 tests/index_opclasses.py
 	python3 tests/btree_dedup.py
+	python3 tests/concat_unique.py
 	python3 tests/unique_order.py
 	python3 tests/timetz.py
 	python3 tests/time_now.py

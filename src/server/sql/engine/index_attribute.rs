@@ -65,6 +65,24 @@ pub(super) fn index_columns(catalog: &Catalog, t: &Table, name: &str) -> Option<
         .enumerate()
         .map(|(k, n)| {
             let mut col = if *n == 0
+                && let Some((_, _, form)) = t
+                    .unique_indexes
+                    .iter()
+                    .find(|i| i.name == name)
+                    .and_then(|i| i.concat_keys.as_deref())
+                    .and_then(|keys| keys.iter().find(|(pos, _, _)| *pos == k))
+            {
+                Column {
+                    qualifier: None,
+                    name: if *form == crate::sql::parser::ConcatForm::Function {
+                        "textcat"
+                    } else {
+                        "expr"
+                    }
+                    .into(),
+                    ty: Type::Text,
+                }
+            } else if *n == 0
                 && t.unique_indexes
                     .iter()
                     .any(|i| i.name == name && i.constant_at(k).is_some())

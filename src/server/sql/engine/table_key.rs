@@ -229,6 +229,7 @@ pub(super) fn unique_index(include: usize) -> IndexKind {
         md5_keys: vec![],
         numeric_keys: vec![],
         date_keys: vec![],
+        concat_keys: vec![],
         coalesce_keys: vec![],
         predicate: None,
         nulls_not_distinct: false,

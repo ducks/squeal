@@ -1073,6 +1073,7 @@ impl PreparedInsert {
                         && index.md5_keys.is_none()
                         && index.date_keys.is_none()
                         && index.numeric_keys.is_none()
+                        && index.concat_keys.is_none()
                         && index.columns.len() == key.len()
                         && key.iter().all(|&(column, expr)| {
                             index
