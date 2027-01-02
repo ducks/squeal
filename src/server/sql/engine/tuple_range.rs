@@ -121,9 +121,10 @@ impl TupleKey {
 
 impl Catalog {
     pub(super) fn tuple_range(&self, parent: &str) -> bool {
-        // Expressions always use typed bounds, even for a single key.
+        // Text and expression keys retain typed bounds, even for a single key.
         self.range_keys.get(parent).is_some_and(|keys| {
-            keys.len() > 1 || self.partitions.range_offsets.contains_key(parent)
+            keys.len() > 1 || self.partitions.range_offsets.contains_key(parent) ||
+            matches!(keys.as_slice(),[key] if self.tables.get(parent).is_some_and(|t| t.columns.iter().any(|c| c.name==*key && c.ty==Type::Text)))
         }) && !self.partitions.roots.contains_key(parent)
             && !self.partitions.lists.contains(parent)
     }
