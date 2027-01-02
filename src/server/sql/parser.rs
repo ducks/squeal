@@ -912,7 +912,7 @@ pub enum Statement {
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
-    Statistics(RelationName, Option<Box<(RelationName, Vec<String>)>>),
+    Statistics(RelationName, Option<Box<(RelationName, Vec<String>, bool)>>),
     CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
@@ -7853,9 +7853,11 @@ impl Parser<'_> {
         if self.eat("create") {
             if self.eat("statistics") {
                 let name = self.relation_name()?;
-                self.expect("(")?;
-                self.expect("mcv")?;
-                self.expect(")")?;
+                let defaults = !self.eat("(");
+                if !defaults {
+                    self.expect("mcv")?;
+                    self.expect(")")?;
+                }
                 self.expect("on")?;
                 let mut keys = vec![self.identifier()?];
                 while self.eat(",") {
@@ -7864,7 +7866,7 @@ impl Parser<'_> {
                 self.expect("from")?;
                 return Ok(Statement::Statistics(
                     name,
-                    Some(Box::new((self.relation_name()?, keys))),
+                    Some(Box::new((self.relation_name()?, keys, defaults))),
                 ));
             }
             if self.is("conversion") || self.is("default") {
