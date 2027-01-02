@@ -776,6 +776,7 @@ pub enum Statement {
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
+    Statistics(RelationName, Option<Box<(RelationName, Vec<String>)>>),
     CreateHashClass(RelationName, Type, RelationName, Option<String>),
     CreateFunction(RelationName, super::routines::Body, bool),
     AggregateDdl(Box<aggregate::Ddl>),
@@ -7402,6 +7403,22 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("statistics") {
+                let name = self.relation_name()?;
+                self.expect("(")?;
+                self.expect("mcv")?;
+                self.expect(")")?;
+                self.expect("on")?;
+                let mut keys = vec![self.identifier()?];
+                while self.eat(",") {
+                    keys.push(self.identifier()?)
+                }
+                self.expect("from")?;
+                return Ok(Statement::Statistics(
+                    name,
+                    Some(Box::new((self.relation_name()?, keys))),
+                ));
+            }
             if self.is("conversion") || self.is("default") {
                 let default = self.eat("default");
                 self.expect("conversion")?;
@@ -9413,6 +9430,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("statistics") {
+                return Ok(Statement::Statistics(self.relation_name()?, None));
+            }
             return self.drop_statement();
         }
         // Some valid SQL commands have no statement parser yet. Keep those
@@ -10766,6 +10786,7 @@ pub(super) fn validate_enum_references(
         | Statement::AlterSequenceOwner(_, _)
         | Statement::Administration(..)
         | Statement::CreateSchema(_)
+        | Statement::Statistics(..)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
         | Statement::AggregateDdl(..)

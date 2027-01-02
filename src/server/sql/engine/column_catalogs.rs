@@ -126,7 +126,7 @@ impl ColumnCatalogs {
                         ("stxkind", Type::Array(crate::sql::array::Element::Char)),
                         ("stxexprs", Type::PgNodeTree),
                     ],
-                    vec![],
+                    catalog.statistics_rows(),
                 )))
             }),
             "pg_cast" => self

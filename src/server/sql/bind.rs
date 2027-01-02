@@ -5665,10 +5665,13 @@ fn evaluate_scalar(
             _ => return Err(SqlError::new("XX000", "expected function OID")),
         },
         Kind::ColumnFunction(super::functions::Function::StatisticsColumns, args) => {
-            // Missing statistics objects return SQL NULL. There is no CREATE
-            // STATISTICS yet, so every OID misses the pg_statistic_ext catalog.
             match evaluate(&args[0], row, parameters, context)? {
-                Value::Null | Value::Integer(_) => Value::Null,
+                Value::Null => Value::Null,
+                Value::Integer(id) => context
+                    .relations
+                    .and_then(|r| r.statistics_columns.get(&(id as u32)))
+                    .cloned()
+                    .map_or(Value::Null, Value::Text),
                 _ => return Err(SqlError::new("XX000", "expected a statistics object OID")),
             }
         }

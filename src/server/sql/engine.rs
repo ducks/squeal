@@ -115,6 +115,7 @@ pub(crate) use delta::CatalogDelta;
 mod aggregate;
 #[cfg(test)]
 mod join_tests;
+mod multivariate;
 mod namespaces;
 mod not_null;
 mod privileges;
@@ -206,6 +207,8 @@ pub struct Catalog {
     relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     index_nodes: BTreeMap<u32, u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    statistics: BTreeMap<u32, multivariate::Entry>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -273,6 +276,7 @@ impl Default for Catalog {
             unpopulated: BTreeSet::new(),
             relation_estimates: Default::default(),
             index_nodes: Default::default(),
+            statistics: Default::default(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
@@ -335,6 +339,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             relation_estimates: BTreeMap<u32, relation_estimates::Estimates>,
             #[serde(default)]
             index_nodes: BTreeMap<u32, u32>,
+            #[serde(default)]
+            statistics: BTreeMap<u32, multivariate::Entry>,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -400,6 +406,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             unpopulated: stored.unpopulated,
             relation_estimates: stored.relation_estimates,
             index_nodes: stored.index_nodes,
+            statistics: stored.statistics,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
@@ -1301,6 +1308,7 @@ impl Catalog {
         self.validate_relation_state()?;
         self.validate_estimates()?;
         self.validate_index_nodes()?;
+        self.validate_statistics()?;
         let _ = self.default_ids()?;
         if bytes > MAX_CATALOG_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -1828,6 +1836,7 @@ pub(super) fn execute_from(
             triggers::drop_trigger(catalog, name, relation, context.search_path)?;
             Ok(Output::command("DROP TRIGGER"))
         }
+        Statement::Statistics(name, def) => catalog.statistics_ddl(name, def.map(|d| *d), context),
         Statement::CreateHashClass(name, input, function, strategy) => {
             catalog.create_hash_class(name, input, function, strategy, context.search_path)?;
             Ok(Output::command("CREATE OPERATOR CLASS"))
@@ -2085,6 +2094,11 @@ pub(super) fn execute_from(
                         .remove(&catalog.relation_oids[index]);
                 }
                 table.estimated_rows = Some(table.rows.len());
+                if analyze {
+                    for stats in catalog.statistics.values_mut().filter(|s| s.table == oid) {
+                        stats.analyze(table, context)?;
+                    }
+                }
                 if analyze && !table.rows.is_empty() {
                     let mut counts = vec![0; table.columns.len()];
                     for row in table.rows.iter() {

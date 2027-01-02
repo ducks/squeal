@@ -2493,6 +2493,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Administration(..)
         | Statement::LoginEvent(..)
         | Statement::CreateSchema(..)
+        | Statement::Statistics(..)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
         | Statement::AggregateDdl(..)
