@@ -1,0 +1,15 @@
+what = "Keep dynamic catalog caches out of unrelated portal snapshots."
+why = "The expanded fixed array of empty caches pushes a 10 KB row snapshot above its tested 20 KB budget."
+how = "Allocate the cache on first use, account for it on retention and preserve referenced catalog projections and search registrations."
+backup = "Keep the existing budget and one-byte-short failure tests intact."
+[context]
+id = "715-portal-catalog-cache"
+status = "complete"
+branch = "feat/portal-catalog-cache-715"
+depends_on = ["661-catalog-links","686-search-dictionary"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/pquery.c"]
+acceptance = ["Verify existing portal snapshot limits, dynamic catalog visibility and lookup through a bound portal."]
+validation = ["RUST_MIN_STACK=8388608 make test","make lint"]
+evidence = ["docs/PORTAL-CATALOG-CACHE.md"]

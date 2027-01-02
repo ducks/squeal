@@ -697,7 +697,10 @@ impl Catalog {
             "pg_amproc",
             "pg_amop",
             "pg_tablespace",
-        ] {
+        ]
+        .into_iter()
+        .chain(catalog_links::DYNAMIC.iter().copied())
+        {
             if let Some(name) = names
                 .iter()
                 .find(|n| n.catalog_visible() && n.name == relation)
@@ -809,7 +812,15 @@ impl Catalog {
         charge(&mut bytes, self.namespaces.bytes() * 2, budget)?;
         charge(&mut bytes, self.routines.bytes() * 2, budget)?;
         charge(&mut bytes, self.comment_bytes() * 2, budget)?;
+        charge(&mut bytes, self.search.size(), budget)?;
+        if columns
+            .iter()
+            .any(|(name, _)| catalog_links::DYNAMIC.contains(name))
+        {
+            charge(&mut bytes, column_catalogs::LINK_CACHE_BYTES, budget)?;
+        }
         let mut catalog = Catalog {
+            search: self.search.clone(),
             relation_comments: self.relation_comments.clone(),
             routines: self.routines.clone(),
             namespaces: self.namespaces.clone(),

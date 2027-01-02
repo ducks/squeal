@@ -22,7 +22,7 @@ pub(super) struct ColumnCatalogs {
     available: OnceLock<Box<[Table; 2]>>,
     spaces: CachedTable,
     conversions: CachedTable,
-    links: [CachedTable; catalog_links::DYNAMIC.len()],
+    links: OnceLock<Box<[CachedTable; catalog_links::DYNAMIC.len()]>>,
     initial: CachedTable,
     roles: CachedTable,
     policy: CachedTable,
@@ -63,6 +63,8 @@ pub(super) struct ColumnCatalogs {
     defaults: CachedTable,
 }
 
+pub(super) const LINK_CACHE_BYTES: usize =
+    std::mem::size_of::<[CachedTable; catalog_links::DYNAMIC.len()]>();
 impl ColumnCatalogs {
     pub(super) fn get<'a>(&'a self, name: &str, catalog: &Catalog) -> Option<Result<&'a Table>> {
         if let Some(i) = server_views::NAMES[..2].iter().position(|v| *v == name) {
@@ -71,8 +73,8 @@ impl ColumnCatalogs {
                 .get_or_init(|| Box::new(server_views::extensions(catalog)))[i]));
         }
         if let Some(i) = catalog_links::DYNAMIC.iter().position(|n| *n == name) {
-            let entry =
-                self.links[i].get_or_init(|| catalog_links::table(catalog, name).map(Box::new));
+            let entry = self.links.get_or_init(Default::default)[i]
+                .get_or_init(|| catalog_links::table(catalog, name).map(Box::new));
             return Some(entry.as_deref().map_err(|e| (**e).clone()));
         }
         let entry = match name {
@@ -285,7 +287,8 @@ impl ColumnCatalogs {
 
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         if let Some(i) = catalog_links::DYNAMIC.iter().position(|n| *n == name) {
-            self.links[i] = CachedTable::from(table.clone());
+            self.links.get_or_init(Default::default);
+            self.links.get_mut().unwrap()[i] = CachedTable::from(table.clone());
             return;
         }
         if catalog_links::fixed(name).is_some() {
@@ -1359,5 +1362,43 @@ impl Catalog {
             rows,
         )));
         catalog
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dynamic_snapshot_charges_cache_only_when_referenced() {
+    let mut catalog = Catalog::default();
+    execute(
+        crate::sql::parser::parse("CREATE SEQUENCE bound_seq").unwrap(),
+        &mut catalog,
+    )
+    .unwrap();
+    for (sql, uses_cache) in [
+        ("SELECT 1", false),
+        ("SELECT seqrelid FROM pg_sequence", true),
+    ] {
+        let Statement::Select(select) = crate::sql::parser::parse(sql).unwrap() else {
+            panic!()
+        };
+        let snapshot = catalog.snapshot_for_select(&select, MAX_BYTES).unwrap();
+        assert_eq!(
+            snapshot.catalog().column_catalogs.links.get().is_some(),
+            uses_cache
+        );
+        if uses_cache {
+            let table = snapshot
+                .catalog()
+                .column_catalogs
+                .get("pg_sequence", snapshot.catalog())
+                .unwrap()
+                .unwrap();
+            assert_eq!(table.rows.len(), 1);
+        }
+        assert!(
+            catalog
+                .snapshot_for_select(&select, snapshot.payload_bytes() - 1)
+                .is_err()
+        );
     }
 }
