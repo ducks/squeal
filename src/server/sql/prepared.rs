@@ -24,6 +24,13 @@ pub(super) enum Plan {
 }
 
 impl PreparedStatement {
+    pub(super) fn from_sequence(call: super::sequence::call::Call) -> Self {
+        Self {
+            parameter_types: vec![],
+            columns: call.columns(),
+            plan: Plan::SequenceCall(call),
+        }
+    }
     pub(super) fn bind_snapshot(
         &self,
         catalog: &Catalog,
@@ -116,11 +123,7 @@ impl PreparedStatement {
                             "sequence function parameters are not supported",
                         ));
                     }
-                    return Ok(Self {
-                        parameter_types: vec![],
-                        columns: call.columns(),
-                        plan: Plan::SequenceCall(call),
-                    });
+                    return Ok(Self::from_sequence(call));
                 }
                 let bound = engine::prepare_select_with_inferred_parameters_with_context(
                     syntax.clone(),
