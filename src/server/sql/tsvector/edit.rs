@@ -111,7 +111,7 @@ pub(in crate::sql) fn bind(name: &str, args: Vec<Bound>, position: usize) -> Res
     })
 }
 
-fn array(element: Element, values: Vec<Value>) -> Value {
+pub(super) fn array(element: Element, values: Vec<Value>) -> Value {
     let dimensions = if values.is_empty() {
         Vec::new()
     } else {

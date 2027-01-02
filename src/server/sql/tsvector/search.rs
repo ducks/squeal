@@ -19,7 +19,7 @@ pub(in crate::sql) fn bind(
 ) -> Result<Bound> {
     let name = crate::sql::functions::name_for_oid(function as u32).unwrap();
     let (a, b) = match function {
-        Function::ToTsVector | Function::ToTsQuery => {
+        Function::TsLexize | Function::ToTsVector | Function::ToTsQuery => {
             if matches!(left.kind, Kind::Parameter(..) | Kind::InferredParameter(..)) {
                 return Err(SqlError::new(
                     "0A000",
@@ -58,7 +58,9 @@ pub(in crate::sql) fn bind(
             Box::new(coerce(left, a)?),
             Box::new(coerce(right, b)?),
         ),
-        ty: if function == Function::ToTsQuery {
+        ty: if function == Function::TsLexize {
+            Type::Array(crate::sql::array::Element::Text)
+        } else if function == Function::ToTsQuery {
             Type::TsQuery
         } else {
             Type::TsVector
@@ -73,6 +75,24 @@ pub(in crate::sql) fn evaluate(
     left: Value,
     right: Value,
 ) -> Result<Value> {
+    if function == Function::TsLexize {
+        let (Value::Text(name), Value::Text(word)) = (left, right) else {
+            return Ok(Value::Null);
+        };
+        if word.len() > MAX_INPUT {
+            return Err(capacity());
+        }
+        let resolver = context
+            .resolver
+            .ok_or_else(|| SqlError::new("0A000", "dictionary lookup requires a catalog"))?;
+        return Ok(match resolver.lexize(&name, &word, context.search_path)? {
+            Some(words) => super::edit::array(
+                crate::sql::array::Element::Text,
+                words.into_iter().map(Value::Text).collect(),
+            ),
+            None => Value::Null,
+        });
+    }
     let left = match (left, context.resolver) {
         (Value::Text(config), Some(resolver)) => {
             Value::Text(resolver.configuration(config, context.search_path))
@@ -206,4 +226,16 @@ pub(in crate::sql) fn concat(left: Value, right: Value) -> Result<Value> {
         }
     }
     finish(entries).map(Value::TsVector)
+}
+
+pub(in crate::sql) fn simple_lexemes(word: &str, stop: bool, stem: bool) -> Vec<String> {
+    let text = word.to_ascii_lowercase();
+    if text.is_empty() || stop && ENGLISH_STOPS.contains(text.as_str()) {
+        return vec![];
+    }
+    vec![if stem {
+        ENGLISH.stem(&text).into_owned()
+    } else {
+        text
+    }]
 }

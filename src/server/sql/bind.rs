@@ -4310,7 +4310,10 @@ fn bind_scalar(
                     return super::geometry::bind(function, a, b, name, expr.position);
                 }
                 Some(
-                    function @ (Function::ToTsQuery | Function::ToTsVector | Function::SetWeight),
+                    function @ (Function::TsLexize
+                    | Function::ToTsQuery
+                    | Function::ToTsVector
+                    | Function::SetWeight),
                 ) => {
                     return super::tsvector::search::bind(function, a, b, expr.position);
                 }
