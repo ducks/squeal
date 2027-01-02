@@ -1,0 +1,15 @@
+what = "Resolve pg_my_temp_schema and temporary schema OIDs in regnamespace."
+why = "Schema-level operations need the session's actual temporary namespace name."
+how = "Read the namespace from the temporary catalog and expose it to scalar function evaluation and regnamespace conversion."
+backup = "Other sessions do not expose private objects."
+[context]
+id = "866-temp-namespace"
+status = "complete"
+branch = "feat/temp-namespace-866"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/temp_namespace.py","make lint"]
+evidence = ["docs/TEMP-NAMESPACE.md"]

@@ -20,6 +20,7 @@ pub struct Bound {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     BackendPid,
+    TempNamespace,
     RowNumber,
     Lag(Box<Bound>),
     TransactionTimestamp(Option<u8>),
@@ -452,6 +453,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::InferredParameter(_)
         | Kind::Parameter(_)
         | Kind::BackendPid
+        | Kind::TempNamespace
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
@@ -2863,6 +2865,13 @@ fn bind_scalar(
                     label: "satisfies_hash_partition".into(),
                 });
             }
+            if name == "pg_my_temp_schema" && args.is_empty() {
+                return Ok(Bound {
+                    kind: Kind::TempNamespace,
+                    ty: Type::Oid,
+                    label: name.clone(),
+                });
+            }
             if name == "pg_backend_pid" && args.is_empty() {
                 return Ok(Bound {
                     kind: Kind::BackendPid,
@@ -4421,6 +4430,7 @@ fn evaluate_scalar(
         }
         Kind::Literal(value) => value.clone(),
         Kind::Lag(input) => evaluate(input, row, parameters, context)?,
+        Kind::TempNamespace => Value::Integer(context.temp_namespace.into()),
         Kind::BackendPid => Value::Integer(context.backend_pid.into()),
         Kind::RowNumber => Value::Integer(
             context

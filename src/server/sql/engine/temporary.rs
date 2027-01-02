@@ -170,6 +170,9 @@ impl Catalog {
             .unwrap_or_else(|| self.namespaces.acls.owner_id(oid))
     }
 
+    pub(in crate::sql) fn temp_namespace(&self) -> Option<u32> {
+        self.temporary.as_ref().map(|t| t.namespace)
+    }
     pub(in crate::sql) fn has_temp_relation(&self, name: &str) -> bool {
         self.relation_oids.contains_key(name)
     }
@@ -277,6 +280,17 @@ impl Catalog {
         class.rows = rows.into();
         view.class_catalog = std::sync::OnceLock::from(Box::new(class));
         view.temporary = local.temporary.clone();
+        if let Some(id) = local.temp_namespace() {
+            let mut namespaces = self.namespaces.table();
+            let mut rows = namespaces.rows.to_vec();
+            rows.push(vec![
+                Value::Integer(id.into()),
+                Value::Text(format!("pg_temp_{id}")),
+                Value::Integer(10),
+            ]);
+            namespaces.rows = rows.into();
+            view.namespace_catalog = std::sync::OnceLock::from(Box::new(namespaces));
+        }
         view.column_catalogs.temporary_indexes = Some(local.index_definitions());
         let mut sizes = self.sizes();
         std::sync::Arc::make_mut(&mut sizes).extend(local.sizes().iter().map(|(&id, &n)| (id, n)));

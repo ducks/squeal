@@ -202,6 +202,11 @@ pub(crate) fn namespace_input(value: &str, context: EvaluationContext) -> Result
     match name.as_str() {
         "public" => Ok(2200),
         "pg_catalog" => Ok(11),
+        name if context.temp_namespace != 0
+            && name == format!("pg_temp_{}", context.temp_namespace) =>
+        {
+            Ok(context.temp_namespace)
+        }
         _ => context
             .relations
             .and_then(|r| r.schema_oids.get(name).copied())
@@ -214,6 +219,7 @@ pub(super) fn namespace_output(oid: u32, context: EvaluationContext) -> String {
         0 => "-".into(),
         11 => "pg_catalog".into(),
         2200 => "public".into(),
+        id if id == context.temp_namespace => format!("pg_temp_{id}"),
         _ => context
             .relations
             .and_then(|r| r.schema_oids.iter().find(|(_, value)| **value == oid))

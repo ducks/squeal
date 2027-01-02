@@ -715,6 +715,10 @@ impl Session {
             context.isolation = tx.isolation;
         }
         context.backend_pid = self.endpoint.id;
+        context.temp_namespace = self
+            .local_catalog()
+            .and_then(Catalog::temp_namespace)
+            .unwrap_or_default();
         context.statement_deadline = self.statement_deadline;
         context.statement_timestamp = self.message_time.map(super::clock::MessageTime::micros);
         context.transaction_timestamp = match &self.ownership {

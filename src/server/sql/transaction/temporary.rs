@@ -235,7 +235,7 @@ impl Session {
     }
 
     pub fn has_temporary_tables(&self) -> bool {
-        self.local_catalog().is_some()
+        self.local_catalog().is_some_and(|c| !c.tables_empty())
     }
 
     pub(super) fn is_temporary(&self, name: &RelationName) -> bool {
@@ -652,7 +652,8 @@ impl Session {
             reserved.merge_relation_allocator(&working);
             db.publish(reserved)?;
         }
-        *slot = (!working.tables_empty()).then_some(working);
+        // The namespace outlives its last table until the session ends.
+        *slot = Some(working);
         if self.settings.allows_notice() {
             self.notices.extend(messages)
         }

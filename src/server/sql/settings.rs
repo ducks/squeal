@@ -221,6 +221,7 @@ impl Settings {
         super::types::EvaluationContext {
             isolation: Default::default(),
             backend_pid: 0,
+            temp_namespace: 0,
             resolver: None,
             role_oid: self
                 .role
