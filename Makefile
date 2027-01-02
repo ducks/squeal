@@ -524,6 +524,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/sql_prepare.py
 	python3 tests/starts_with.py
 	python3 tests/point_window.py
+	python3 tests/point_include.py
 	python3 tests/point_spgist_scans.py
 	python3 tests/point_rescan.py
 	python3 tests/radix_range.py
