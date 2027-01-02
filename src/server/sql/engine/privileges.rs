@@ -80,6 +80,17 @@ fn role(name: &str) -> String {
     }
 }
 
+pub(super) fn large_object_acl(owner: &str, public: Option<bool>) -> Value {
+    let Some(read) = public else {
+        return Value::Null;
+    };
+    let name = role(owner);
+    let mut items = vec![format!("{name}=rw/{name}")];
+    if read {
+        items.push(format!("=r/{name}"));
+    }
+    acl(items)
+}
 fn relation_acl(owner: &str, name: Option<&str>, select: bool) -> Value {
     let owner = role(owner);
     let rights = if select { "arwdDxtm" } else { "awdDxtm" };

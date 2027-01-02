@@ -1018,6 +1018,13 @@ impl Catalog {
         self.validate_events()?;
         self.validate_hash_classes()?;
         self.objects.validate()?;
+        if self
+            .objects
+            .owners()
+            .any(|owner| !self.database_owner_exists(owner))
+        {
+            return Err(SqlError::new("XX001", "missing large object owner"));
+        }
         self.search.validate()?;
         self.validate_comments()?;
         inheritance::validate(self)?;
@@ -6087,5 +6094,17 @@ impl PreparedSelect<'_> {
             bytes,
             failure: None,
         })
+    }
+}
+
+impl Catalog {
+    pub(super) fn set_objects(&mut self, objects: super::large_object::Registry) {
+        self.objects = objects;
+        self.column_catalogs = Default::default();
+    }
+}
+impl currtid::Resolver<'_> {
+    pub(super) fn object_description(self, id: u32) -> Option<String> {
+        self.0.objects.description(id)
     }
 }

@@ -162,7 +162,12 @@ pub(super) fn evaluate(
             }
         }
         (Function::ObjDescription, Value::Integer(oid), Value::Text(class)) => {
-            if class == "pg_proc" {
+            if class == "pg_largeobject" {
+                context
+                    .resolver
+                    .and_then(|r| r.object_description(oid as u32))
+                    .map_or(Value::Null, Value::Text)
+            } else if class == "pg_proc" {
                 context
                     .routines
                     .and_then(|r| r.aggregates.get(&(oid as u32)))
