@@ -51,7 +51,7 @@ def boundaries(db, data):
                      f'{data}/link', f'{data}/pipe', f'{data}2/ids']:
             check(c, f"COPY probe FROM '{path}'", '42501')
         check(c, "COPY probe FROM PROGRAM 'echo 1'", '0A000')
-        check(c, f"COPY probe FROM '{data}/ids' WITH (FORMAT binary)", '0A000')
+        check(c, f"COPY probe FROM '{data}/ids' WITH (FORMAT binary)", '22P04')
         check(c, 'BEGIN')
         check(c, f"COPY probe FROM '{data}/link'", '42501')
         check(c, 'SELECT * FROM probe', '25P02')

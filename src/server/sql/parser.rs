@@ -6137,6 +6137,7 @@ impl Parser<'_> {
             }
         }
         Ok(CopyOptions {
+            binary: false,
             csv,
             encoding,
             header: header.unwrap_or(CopyHeader::None),
@@ -9546,6 +9547,7 @@ impl Parser<'_> {
             ));
         }
         if self.eat("copy") {
+            let prefix = self.copy_binary_prefix();
             let name = self.relation_name()?;
             let columns = if self.eat("(") {
                 let columns = self.copy_columns()?;
@@ -9568,7 +9570,15 @@ impl Parser<'_> {
                     "COPY requires STDIN, STDOUT or a file path",
                 ));
             };
+            let binary = prefix || self.copy_binary_format();
+            if binary && (path.is_none() || !(self.is(";") || self.cursor == self.tokens.len())) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "binary COPY requires a table and a file without extra options",
+                ));
+            }
             let mut opts = self.copy_options(None)?;
+            opts.binary = binary;
             opts.filter = self.mutation_filter()?;
             return Ok(Statement::CopyFrom(name, columns, path, Box::new(opts)));
         }
@@ -10649,6 +10659,7 @@ pub enum CopyHeader {
 
 #[derive(Clone, Debug)]
 pub struct CopyOptions {
+    pub binary: bool,
     pub csv: bool,
     pub encoding: Option<String>,
     pub header: CopyHeader,
