@@ -1698,12 +1698,34 @@ pub(super) fn execute_from(
     {
         return catalog.create_scoped_as(statement, context, notices);
     }
+    let mut statement = statement;
+    if let (Some(public), Statement::Create(_, definitions, checks, options)) =
+        (source_catalog, &mut statement)
+    {
+        let external = |c: &super::parser::LikeClause| c.source.schema.as_deref() == Some("public");
+        if options.like.iter().any(external) {
+            if !options.like.iter().all(external) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "mixed temporary and public LIKE sources are unsupported",
+                ));
+            }
+            // Resolve the public definition before executing any local DDL.
+            *definitions = table_like::columns(
+                public,
+                std::mem::take(definitions),
+                std::mem::take(&mut options.like),
+                checks,
+                &mut BTreeMap::new(),
+                context.search_path,
+            )?;
+        }
+    }
     if serial::needs_expansion(&statement) {
         return serial::expand(statement, catalog, context.search_path, |step, staged| {
             execute_with_notices(step, staged, context, notices)
         });
     }
-    let mut statement = statement;
     if let Statement::Create(table, _, _, options) = &mut statement {
         if !options.keys.is_empty() {
             let specs = std::mem::take(&mut options.keys);
