@@ -183,6 +183,9 @@ pub(super) fn plan(
     if let Some(plan) = bitmap_count_join::Plan::build(query, scans) {
         return plan.explain(query);
     }
+    if let Some(plan) = parameter_or::Plan::build(query, scans.indexscan) {
+        return Ok(plan.explain());
+    }
     if let Some(plan) = tid_join::Plan::build(query, scans.hashjoin) {
         return plan.explain(query);
     }
