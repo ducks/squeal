@@ -831,6 +831,29 @@ pub(in crate::sql) fn validate_assignment(
 }
 
 impl PreparedInsert {
+    fn conflict_target<'a>(
+        &self,
+        catalog: &Catalog,
+        target: &'a Table,
+    ) -> std::borrow::Cow<'a, Table> {
+        let owner = &self.target.name;
+        if self.conflict.is_some()
+            && catalog.partitioned(owner)
+            && target
+                .unique_indexes
+                .iter()
+                .any(|idx| !catalog.partition_index_valid(owner, &idx.name))
+        {
+            let mut valid = target.clone();
+            valid
+                .unique_indexes
+                .retain(|idx| catalog.partition_index_valid(owner, &idx.name));
+            std::borrow::Cow::Owned(valid)
+        } else {
+            std::borrow::Cow::Borrowed(target)
+        }
+    }
+
     fn conflict_key(
         &self,
         target: &Table,
@@ -885,7 +908,9 @@ impl PreparedInsert {
         use crate::sql::regclass::quote;
         let target = table(catalog, &self.target)?;
         let mut names = Vec::new();
-        self.conflict_key(target, |name| names.push(quote(name)))?;
+        self.conflict_key(&self.conflict_target(catalog, target), |name| {
+            names.push(quote(name))
+        })?;
         let mut lines = Vec::new();
         explain::node(
             &mut lines,
@@ -1437,7 +1462,7 @@ impl PreparedInsert {
                 "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
             ));
         }
-        let arbiter = self.conflict_key(target, |_| {})?;
+        let arbiter = self.conflict_key(&self.conflict_target(catalog, target), |_| {})?;
         let conflict_update = match self.conflict.as_deref() {
             Some(Conflict::Update(_, assignments, filter, alias)) => {
                 let returning = self

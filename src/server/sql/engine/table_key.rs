@@ -205,6 +205,7 @@ pub(super) fn include(table: &Table, columns: &[usize]) -> String {
 
 pub(super) fn unique_index(include: usize) -> IndexKind {
     IndexKind::Unique {
+        only: false,
         classes: vec![],
         include,
         c_collation: vec![],

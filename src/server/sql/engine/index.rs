@@ -84,6 +84,28 @@ pub(super) fn create(
     kind: IndexKind,
     context: EvaluationContext,
 ) -> Result<Output> {
+    if let IndexKind::Unique { only, include, .. } = &kind {
+        if catalog.partitioned(&relation.name) {
+            let name = &relation.name;
+            let keys = &columns[..columns.len() - include];
+            if catalog.partitions.range_offsets.contains_key(name)
+                || catalog.partitions.divisors.contains_key(name)
+                || catalog.partitions.text_keys.get(name) == Some(&true)
+                || catalog.range_keys[name].iter().any(|k| !keys.contains(k))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unique constraint on partitioned table must include all partitioning columns",
+                ));
+            }
+            if !only && catalog.has_children(name) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "recursive unique index creation is unsupported",
+                ));
+            }
+        }
+    }
     if let IndexKind::Ordinary {
         only: false,
         predicate,
@@ -322,6 +344,7 @@ fn create_one(
             )?);
         }
         IndexKind::Unique {
+            only: _,
             include,
             classes,
             c_collation,
