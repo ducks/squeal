@@ -709,6 +709,7 @@ pub struct CreateOptions {
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
     pub key_positions: Vec<usize>,
+    pub key_collations: std::collections::BTreeMap<usize, String>,
     pub key_classes: std::collections::BTreeMap<usize, IndexClass>,
     pub key_calls: Vec<Expr>,
     pub references: Vec<Reference>,
@@ -9847,7 +9848,12 @@ impl Parser<'_> {
                         .key_positions
                         .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
                     self.partition_key(&mut options, hash)?;
-                    if !hash && self.at_identifier() && !self.is("collate") {
+                    if !hash && self.eat("collate") {
+                        options
+                            .key_collations
+                            .insert(options.key_positions.len() - 1, self.identifier()?);
+                    }
+                    if !hash && self.at_identifier() {
                         let position = self.tokens[self.cursor].position;
                         let name = self.relation_name()?;
                         options.key_classes.insert(

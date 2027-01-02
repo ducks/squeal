@@ -15,6 +15,7 @@ pub(crate) struct Definitions {
 struct Key {
     expr: String,
     ty: Type,
+    order: Option<partition_order::Order>,
 }
 
 impl Catalog {
@@ -47,7 +48,11 @@ impl Catalog {
                         } else {
                             quote(key)
                         };
-                        Some(Key { expr, ty })
+                        Some(Key {
+                            expr,
+                            ty,
+                            order: self.partitions.order(name, i),
+                        })
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some((name.clone(), (*self.relation_oids.get(name)?, columns)))
@@ -226,6 +231,17 @@ impl Definitions {
     }
 }
 
+impl Key {
+    fn comparison(&self, op: &str, value: &Datum) -> String {
+        let v = literal(value, self.ty);
+        let k = &self.expr;
+        match self.order {
+            None => format!("({k} {op} {v})"),
+            Some(partition_order::Order::Oid) => format!("(({k})::oid {op} {v})"),
+            Some(order) => format!("(({k})::text {op} {v}{})", order.suffix()),
+        }
+    }
+}
 fn range_terms(keys: &[Key], range: &TupleBound) -> Vec<String> {
     let common = range
         .lower
@@ -235,7 +251,7 @@ fn range_terms(keys: &[Key], range: &TupleBound) -> Vec<String> {
         .count();
     let mut terms = Vec::new();
     for (key, value) in keys.iter().zip(&range.lower).take(common) {
-        terms.push(format!("({} = {})", key.expr, literal(value, key.ty)));
+        terms.push(key.comparison("=", value));
     }
     // At the first unequal field, the comparison is settled. An infinite
     // suffix determines whether equality at the last finite field qualifies.
@@ -252,11 +268,10 @@ fn range_terms(keys: &[Key], range: &TupleBound) -> Vec<String> {
                 (false, Some(Datum::Max)) => "<=",
                 (false, _) => "<",
             };
-            let value = literal(value, key.ty);
-            prefix.push(format!("({} {op} {value})", key.expr));
+            prefix.push(key.comparison(op, value));
             alternatives.push(combine(&prefix, " AND "));
             prefix.pop();
-            prefix.push(format!("({} = {value})", key.expr));
+            prefix.push(key.comparison("=", value));
         }
         if !alternatives.is_empty() {
             terms.push(combine(&alternatives, " OR "));
