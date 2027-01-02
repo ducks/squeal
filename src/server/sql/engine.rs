@@ -4451,7 +4451,9 @@ fn prepare_select_arm<'a>(
                     "volatile EXISTS predicates are not supported",
                 ));
             }
-        } else if inner.projections.len() != width {
+        } else if inner.projections.len() != width
+            && (array || scalar || probe || inner.projections.is_empty())
+        {
             return Err(SqlError::new("42601", "subquery has too many columns"));
         }
         types.push(inner.projections.iter().map(|p| p.ty).collect());

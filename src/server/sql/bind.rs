@@ -2409,12 +2409,34 @@ fn bind_scalar(
                 .membership_types
                 .get(*slot)
                 .ok_or_else(|| SqlError::new("0A000", "subquery outside its SELECT"))?;
-            let &[ty] = types.as_slice() else {
-                return Err(
-                    SqlError::new("42601", "subquery has too many columns").at(expr.position)
-                );
+            let needle = if let Kind::Row(fields) = needle.kind {
+                if fields.len() != types.len() {
+                    let message = if fields.len() > types.len() {
+                        "subquery has too few columns"
+                    } else {
+                        "subquery has too many columns"
+                    };
+                    return Err(SqlError::new("42601", message).at(expr.position));
+                }
+                let fields = fields
+                    .into_iter()
+                    .zip(types)
+                    .map(|(field, &ty)| {
+                        super::engine::membership::bind(field, ty, context, expr.position)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Bound {
+                    kind: Kind::Row(fields),
+                    ..needle
+                }
+            } else {
+                let &[ty] = types.as_slice() else {
+                    return Err(
+                        SqlError::new("42601", "subquery has too many columns").at(expr.position)
+                    );
+                };
+                super::engine::membership::bind(needle, ty, context, expr.position)?
             };
-            let needle = super::engine::membership::bind(needle, ty, context, expr.position)?;
             (
                 Kind::InSelect(Box::new(needle), *slot, *negate),
                 Type::Bool,
