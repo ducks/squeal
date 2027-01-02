@@ -239,6 +239,9 @@ impl PreparedSelect<'_> {
             return join.execute(self, parameters, context, visit);
         }
         let table = table_plan::Plan::build(self, context.scans);
+        if let Some(scan) = large_order::Scan::build(self, table.as_ref()) {
+            return scan.execute(self, parameters, context, visit);
+        }
         if self.distinct
             || self.window.is_some()
             || self.having.is_some()

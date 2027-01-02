@@ -1,0 +1,15 @@
+what = "Order bounded projections from large single heaps."
+why = "An ordered LIMIT or OFFSET can return a small page while inspecting a larger relation."
+how = "Keep row-position sort inputs and apply paging before output, preserving byte budgets and timeout checks."
+backup = "Do not relax join or result limits."
+[context]
+id = "1010-large-order"
+status = "complete"
+branch = "feat/large-order-1010"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tuplesort.sql","src/test/regress/expected/tuplesort.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to tuplesort.out."]
+validation = ["python3 tests/large_order.py","make lint"]
+evidence = ["docs/LARGE-ORDER.md"]
