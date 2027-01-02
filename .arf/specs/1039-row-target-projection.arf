@@ -1,0 +1,15 @@
+what = "Project fields from SQL functions returning table rows."
+why = "Row-producing calls in the target list expand once per selected input and keep source columns visible."
+how = "Bind direct composite calls as hidden lateral table functions and resolve field projections against their descriptor."
+backup = "Reject combinations that would require lockstep expansion of independent calls."
+[context]
+id = "1039-row-target-projection"
+status = "complete"
+branch = "feat/row-target-projection-1039"
+depends_on = ["1038-row-filter-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/executor/nodeProjectSet.c"]
+acceptance = ["Check attribute and function syntax on direct calls, duplicate outputs, nulls and source stars.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/row_target_projection.py","make lint"]
+evidence = ["docs/ROW-TARGET-PROJECTION.md"]
