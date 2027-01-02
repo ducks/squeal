@@ -172,7 +172,7 @@ impl Catalog {
         // Text and expression keys retain typed bounds, even for a single key.
         self.range_keys.get(parent).is_some_and(|keys| {
             keys.len() > 1 || self.partitions.orders.contains_key(parent) || self.partitions.range_offsets.contains_key(parent) ||
-            matches!(keys.as_slice(),[key] if self.tables.get(parent).is_some_and(|t| t.columns.iter().any(|c| c.name==*key && c.ty==Type::Text)))
+            matches!(keys.as_slice(),[key] if self.tables.get(parent).is_some_and(|t| t.columns.iter().any(|c| c.name==*key && matches!(c.ty,Type::Text|Type::Collated(crate::sql::collation::Locale::C)))))
         }) && !self.partitions.roots.contains_key(parent)
             && !self.partitions.lists.contains(parent)
     }
@@ -203,7 +203,10 @@ impl Catalog {
                     .find(|(_, c)| c.name == *key)
                     .ok_or_else(invalid)?;
                 let offset = offsets.and_then(|m| m.get(&i)).copied();
-                let ty = col.ty.domain_base();
+                let ty = match col.ty.domain_base() {
+                    Type::Collated(crate::sql::collation::Locale::C) => Type::Text,
+                    ty => ty,
+                };
                 if !matches!(ty, Type::Text | Type::Int2 | Type::Int4 | Type::Int8)
                     || match offset {
                         Some(PartitionExpression::Function(PartitionFunction::Substr {

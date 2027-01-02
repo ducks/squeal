@@ -712,6 +712,7 @@ pub struct CheckDefinition {
 
 #[derive(Clone, Debug, Default)]
 pub struct PartitionColumn {
+    pub collation: Option<super::collation::Locale>,
     pub required: Option<Option<String>>,
     pub default: Option<Expr>,
 }
@@ -10517,7 +10518,15 @@ impl Parser<'_> {
             } else {
                 None
             };
-            if self.eat("unique") {
+            if label.is_none() && self.eat("collate") {
+                let locale = self.partition_collation()?;
+                if column.collation.replace(locale).is_some() {
+                    return Err(SqlError::new(
+                        "42601",
+                        "multiple COLLATE clauses not allowed",
+                    ));
+                }
+            } else if self.eat("unique") {
                 options.keys.push(TableKey {
                     columns: vec![name.clone()],
                     name: label,
@@ -10703,6 +10712,22 @@ impl Parser<'_> {
         }
     }
 
+    fn partition_collation(&mut self) -> Result<super::collation::Locale> {
+        let position = self.tokens[self.cursor - 1].position;
+        let name = self.identifier()?;
+        let locale = super::collation::Locale::builtin(&name).ok_or_else(|| {
+            SqlError::new(
+                "42704",
+                format!(r#"collation "{name}" for encoding "UTF8" does not exist"#),
+            )
+            .at(position)
+        })?;
+        if locale != super::collation::Locale::C {
+            return Err(SqlError::new("0A000", "unsupported range bound collation"));
+        }
+        Ok(locale)
+    }
+
     fn range_endpoint(
         &mut self,
         mut options: Option<&mut CreateOptions>,
@@ -10736,11 +10761,26 @@ impl Parser<'_> {
                 RangeDatum::Min
             } else if self.eat("maxvalue") {
                 RangeDatum::Max
-            } else if matches!(
-                self.tokens.get(self.cursor).map(|t| &t.kind),
-                Some(TokenKind::String(_))
-            ) {
-                RangeDatum::Text(self.string_literal()?)
+            } else if self.is("name")
+                || matches!(
+                    self.tokens.get(self.cursor).map(|t| &t.kind),
+                    Some(TokenKind::String(_))
+                )
+            {
+                let named = self.eat("name");
+                let mut text = self.string_literal()?;
+                if named {
+                    let Value::Text(value) =
+                        super::types::cast(Value::Text(text), Type::Unknown, Type::Name)?
+                    else {
+                        unreachable!()
+                    };
+                    text = value;
+                }
+                if self.eat("collate") {
+                    self.partition_collation()?;
+                }
+                RangeDatum::Text(text)
             } else if self.eat("null") {
                 return Err(SqlError::new("42P17", "cannot specify NULL in range bound"));
             } else {

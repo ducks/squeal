@@ -1,0 +1,15 @@
+what = "Resolve C and POSIX collation on partition children and range bounds."
+why = "Compatible collations must route through the inherited partition comparator."
+how = "Validate matching child collations and normalize name and text constants before comparison."
+backup = "Reject unsupported collations or incompatible inherited columns."
+[context]
+id = "1421-partition-collations"
+status = "complete"
+branch = "feat/partition-collations-1421"
+depends_on = ["1420-partition-leaf-requirements"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare typed text endpoints and routed rows in both WAL modes.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_collations.py"]
+evidence = ["docs/PARTITION-COLLATIONS.md"]
