@@ -267,7 +267,7 @@ pub(in crate::sql) fn execute(
 }
 
 // Dynamic statements without an INTO target discard their plan result. Keep
-// this path limited to literal CTAS commands and analyzed CTAS commands.
+// query strings separate from their execution so each expression sees prior DDL.
 pub(in crate::sql) fn table_commands(
     body: &str,
     ctx: EvaluationContext,
@@ -281,25 +281,30 @@ pub(in crate::sql) fn table_commands(
     }
     let mut commands = vec![];
     while p.eat("execute") {
-        let sql = string(&mut p)?;
+        let command = if p.is("format") {
+            let query = p.select()?;
+            if !matches!(query.items.as_slice(), [Item::Expr(Expr {kind: ExprKind::Call(name, _), ..}, None)] if name == "format")
+                || !query.sources.is_empty()
+                || !query.unions.is_empty()
+                || !query.group_by.is_empty()
+                || !query.order.is_empty()
+                || query.limit.is_some()
+                || query.offset.is_some()
+                || query.filter.is_some()
+                || query.having.is_some()
+            {
+                return Err(p.fail("expected a single format expression"));
+            }
+            Statement::Select(query)
+        } else {
+            table_command(&string(&mut p)?, ctx)?
+        };
         if p.is("into") {
             return Ok(None);
         }
         p.expect(";")?;
         if commands.len() >= MAX_STATEMENTS {
             return Err(SqlError::new("54000", "too many block statements"));
-        }
-        let mut inner = statement_parser(&sql, ctx.enums, ctx.search_path)?;
-        if inner.eat("explain") {
-            inner.expect("analyze")?;
-        }
-        let command = inner.statement()?;
-        inner.eat(";");
-        if !matches!(command, Statement::CreateAs(..)) || inner.cursor != inner.tokens.len() {
-            return Err(SqlError::new(
-                "0A000",
-                "expected a single dynamic table command",
-            ));
         }
         commands.push(command);
     }
@@ -309,4 +314,25 @@ pub(in crate::sql) fn table_commands(
         return Err(p.fail("trailing anonymous block clauses"));
     }
     Ok(Some(commands))
+}
+
+pub(in crate::sql) fn table_command(sql: &str, ctx: EvaluationContext) -> Result<Statement> {
+    if sql.len() > MAX_BODY_BYTES {
+        return Err(SqlError::new("54000", "dynamic command exceeds byte limit"));
+    }
+    let mut inner = statement_parser(sql, ctx.enums, ctx.search_path)?;
+    let explain = inner.eat("explain");
+    if explain {
+        inner.expect("analyze")?;
+    }
+    let command = inner.statement()?;
+    inner.eat(";");
+    let temp = matches!(&command, Statement::Create(name, ..) if !explain && name.schema.as_deref() == Some("pg_temp"));
+    if !(temp || matches!(command, Statement::CreateAs(..))) || inner.cursor != inner.tokens.len() {
+        return Err(SqlError::new(
+            "0A000",
+            "expected a single dynamic table command",
+        ));
+    }
+    Ok(command)
 }
