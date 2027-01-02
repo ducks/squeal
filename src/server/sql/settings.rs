@@ -229,6 +229,7 @@ impl Settings {
             restricted: false,
             path_text: None,
             portals: None,
+            dynamic: None,
             sql_calls: None,
             row_number: None,
             memberships: None,

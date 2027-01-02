@@ -24,6 +24,7 @@ mod delete;
 mod dictionaries;
 mod distinct_on;
 mod drop_tables;
+pub(super) mod dynamic;
 mod explain;
 mod folding;
 mod foreign;

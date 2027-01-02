@@ -2289,6 +2289,7 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
+        let changes = std::sync::Mutex::new([None; 2]);
         let select_rows = |select: parser::Select,
                            catalog: &Catalog,
                            local: Option<&Catalog>,
@@ -2297,7 +2298,13 @@ impl Session {
                            identity: &super::txid::Transaction,
                            cursors: &mut cursors::Cursors| {
             let frame = cursors::Frame::new(catalog, cursors, None);
+            let dynamic = engine::dynamic::Frame {
+                catalog,
+                local,
+                changes: &changes,
+            };
             let context = super::EvaluationContext {
+                dynamic: reads.is_none().then_some(&dynamic),
                 txid: Some(identity),
                 portals: Some(&frame),
                 ..context
@@ -2366,6 +2373,11 @@ impl Session {
                         self.notices.extend(messages);
                     }
                     tx.executed = true;
+                    if failure.is_none() {
+                        for command in engine::dynamic::changes(changes) {
+                            self.settings.execute(command, in_block)?;
+                        }
+                    }
                     return Ok((output, notice));
                 }
                 let analyzed = match &statement {
@@ -2425,6 +2437,11 @@ impl Session {
                     )?;
                     self.held_cursors.finish(failure.is_none());
                     identity.complete(failure.is_none());
+                    if failure.is_none() {
+                        for command in engine::dynamic::changes(changes) {
+                            self.settings.execute(command, in_block)?;
+                        }
+                    }
                     drop(catalog);
                     if self.settings.allows_notice() {
                         self.notices.extend(identity.take_notices());

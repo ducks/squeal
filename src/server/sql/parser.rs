@@ -3837,8 +3837,16 @@ impl Parser<'_> {
                     ));
                 }
             }
-            if lateral && name.name != "generate_series" {
-                return Err(SqlError::new("0A000", "unsupported lateral function"));
+            if lateral && name.name != "generate_series" && name.schema.is_none() {
+                let args = self.arguments()?;
+                let alias = self.optional_relation_alias()?;
+                let labels = self.column_aliases(alias.is_some())?;
+                return Ok(Source::TableFunction(
+                    TableFunction::Routine(name.name.clone()),
+                    args,
+                    alias.unwrap_or(name.name),
+                    labels,
+                ));
             }
             if name.catalog_visible()
                 && super::functions::named(&name.name)

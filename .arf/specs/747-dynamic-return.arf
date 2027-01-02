@@ -1,0 +1,15 @@
+what = "Execute bounded PL/pgSQL RETURN QUERY EXECUTE read-only text queries from lateral sources."
+why = "A lateral function may read a separate query for each preceding row and control the planner with SET."
+how = "Validate dynamic blocks when registering routines, bind a text parameter and parse and execute generated SELECTs against the local catalog at call time."
+backup = "Reject writes, multi-command strings, unsupported statements, recursive sources and incompatible output descriptors."
+[context]
+id = "747-dynamic-return"
+status = "complete"
+branch = "feat/dynamic-return-747"
+depends_on = ["724-gin-array-bitmap"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql","src/pl/plpgsql/src/pl_exec.c"]
+acceptance = ["Differentially test lateral dynamic text SELECTs, rejected input and restart.","Rerun gin unmodified."]
+validation = ["python3 tests/dynamic_return.py","make lint"]
+evidence = ["docs/DYNAMIC-RETURN.md"]
