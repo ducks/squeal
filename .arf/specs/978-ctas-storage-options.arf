@@ -1,0 +1,15 @@
+what = "Carry CREATE TABLE AS relation options into the new table."
+why = "Quoted option names must be validated with their original case."
+how = "Use the table option parser and existing heap storage policy for CTAS."
+backup = "Keep unlogged CTAS and unsupported storage settings explicit."
+[context]
+id = "978-ctas-storage-options"
+status = "complete"
+branch = "feat/ctas-storage-options-978"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/createas.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Carry CREATE TABLE AS relation options into the new table.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/ctas_storage_options.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/CTAS-STORAGE-OPTIONS.md"]

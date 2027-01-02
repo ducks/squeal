@@ -743,6 +743,7 @@ pub enum Materialize {
 }
 #[derive(Clone, Debug)]
 pub struct Ctas {
+    pub reloptions: Vec<(String, String)>,
     pub data: bool,
     pub if_not_exists: bool,
     pub explain: bool,
@@ -752,6 +753,7 @@ impl Ctas {
         Self {
             data,
             if_not_exists,
+            reloptions: Vec::new(),
             explain: false,
         }
     }
@@ -9016,7 +9018,12 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
-            if !aliases.is_empty() || self.is("as") {
+            if !aliases.is_empty() || self.is("as") || self.is("with") {
+                let reloptions = if self.eat("with") {
+                    self.relation_options(false, true)?
+                } else {
+                    Vec::new()
+                };
                 self.expect("as")?;
                 if self.eat("execute") {
                     let (id, args) = self.execution()?;
@@ -9030,7 +9037,14 @@ impl Parser<'_> {
                     return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
                         id,
                         args,
-                        Some((name, aliases, Ctas::new(data, if_not_exists))),
+                        Some((
+                            name,
+                            aliases,
+                            Ctas {
+                                reloptions,
+                                ..Ctas::new(data, if_not_exists)
+                            },
+                        )),
                     ))));
                 }
                 let wrapped = self.eat("(");
@@ -9052,7 +9066,10 @@ impl Parser<'_> {
                     name,
                     aliases,
                     Box::new(query),
-                    Ctas::new(with_data, if_not_exists),
+                    Ctas {
+                        reloptions,
+                        ..Ctas::new(with_data, if_not_exists)
+                    },
                     Vec::new(),
                 ));
             }

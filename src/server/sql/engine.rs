@@ -2372,7 +2372,7 @@ pub(super) fn execute_from(
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut unlogged = false;
-            let mut storage = Vec::new();
+            let storage;
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut local_columns = BTreeSet::new();
@@ -2437,6 +2437,7 @@ pub(super) fn execute_from(
                     }
                     Statement::CreateAs(name, aliases, select, options, parameters) => {
                         let data = options.data;
+                        storage = options.reloptions;
                         if name.schema.is_none() && catalog.relation_oids.contains_key(&name.name) {
                             if options.if_not_exists {
                                 notices.push(SqlError::new(
