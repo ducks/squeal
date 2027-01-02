@@ -5824,7 +5824,8 @@ impl PreparedSelect<'_> {
         context: EvaluationContext,
     ) -> (Output, Option<SqlError>) {
         let mut rows = Vec::new();
-        let relations = context.relations.unwrap_or(&self.relations).clone();
+        let mut relations = context.relations.unwrap_or(&self.relations).clone();
+        relations.output_path = context.path_text.map(str::to_owned);
         let context = context.with_relations(&relations);
         let result = self.validate_execution(parameters, context).and_then(|()| {
             self.visit_rows(parameters, context, &mut |row| {

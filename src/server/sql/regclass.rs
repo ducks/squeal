@@ -210,6 +210,7 @@ pub(crate) type StorageMap = std::sync::Arc<BTreeMap<u32, Storage>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) output_path: Option<String>,
     pub(crate) statistics_columns: BTreeMap<u32, String>,
     pub(crate) constraint_owners: std::sync::Arc<BTreeMap<u32, (String, u32)>>,
     pub(crate) materialized_views: std::sync::Arc<std::collections::BTreeSet<u32>>,
@@ -466,16 +467,67 @@ pub(super) fn publishable(oid: u32, context: EvaluationContext) -> Value {
     }
 }
 
+// Resolve an existing name in the active path, including a scoped relation
+// that masks a public relation with the same unqualified identifier.
+fn visible_id(name: &str, context: EvaluationContext) -> Option<u32> {
+    let relations = context.relations?;
+    if let Some(oid) = relations.temporary.get(name) {
+        return Some(*oid);
+    }
+    if let Some(oid) = catalog_oid(name) {
+        return Some(oid);
+    }
+    let context = EvaluationContext {
+        path_text: context.path_text.or(relations.output_path.as_deref()),
+        ..context
+    };
+    super::functions::explicit_schemas(context)
+        .into_iter()
+        .find_map(|schema| {
+            if schema == "public"
+                && let Some(oid) = relations.names.get(name)
+            {
+                return Some(*oid);
+            }
+            let id = relations.schema_oids.get(schema)?;
+            relations
+                .names
+                .get(&format!("\u{1f}{id:x}:{name}"))
+                .copied()
+        })
+}
+
 pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
     if catalog_name(oid).is_some() {
         return Value::Bool(true);
     }
     context
         .relations
-        .and_then(|r| r.names.iter().find(|(_, id)| **id == oid))
-        .map_or(Value::Null, |(name, _)| {
-            Value::Bool(context.search_path.public_visible(None) && catalog_oid(name).is_none())
+        .and_then(|r| {
+            r.names
+                .iter()
+                .chain(&r.temporary)
+                .find(|(_, id)| **id == oid)
         })
+        .map_or(Value::Null, |(key, _)| {
+            Value::Bool(visible_id(super::relation::unqualified(key), context) == Some(oid))
+        })
+}
+
+pub(super) fn output_with_context(oid: u32, context: EvaluationContext) -> String {
+    if let Some((key, _)) = context
+        .relations
+        .and_then(|r| r.names.iter().find(|(_, id)| **id == oid))
+    {
+        let name = super::relation::unqualified(key);
+        if visible_id(name, context) == Some(oid) {
+            return quote(name);
+        }
+        if name == key {
+            return format!("public.{}", quote(name));
+        }
+    }
+    output_with_path(oid, context.relations, context.search_path)
 }
 
 pub fn output_with_path(
@@ -581,11 +633,7 @@ pub fn cast(
         (Value::Relation(value), Type::Int4) => Ok(Value::Integer(value as i32 as i64)),
         (Value::Relation(value), Type::Oid | Type::Int8) => Ok(Value::Integer(i64::from(value))),
         (Value::Relation(value), Type::Text | Type::Name) => {
-            let text = Value::Text(output_with_path(
-                value,
-                context.relations,
-                context.search_path,
-            ));
+            let text = Value::Text(output_with_context(value, context));
             super::types::cast_context(text, Type::Text, target, explicit, context)
         }
         _ => Err(SqlError::new("XX000", "invalid regclass cast value")),
