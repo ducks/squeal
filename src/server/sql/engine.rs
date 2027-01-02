@@ -47,6 +47,7 @@ mod parameter_or;
 mod predicate;
 mod project_set;
 pub(super) mod replica;
+mod row_target;
 mod sample;
 mod sample_group;
 mod search_config;
@@ -4679,7 +4680,10 @@ fn prepare_select_arm<'a>(
             Ok(())
         })?;
     }
-    for (slot, mut query) in select.memberships.into_iter().enumerate() {
+    for (slot, mut query) in std::mem::take(&mut select.memberships)
+        .into_iter()
+        .enumerate()
+    {
         let array = select
             .items
             .iter()
@@ -4765,6 +4769,7 @@ fn prepare_select_arm<'a>(
         membership_types: &types,
         ..binding
     };
+    row_target::expand(&mut select, &mut columns, &mut plans, catalog, binding)?;
     let binding = BindingContext {
         scalar_sources: &table_function::scalar_sources(&plans),
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
