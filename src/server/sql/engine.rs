@@ -2823,7 +2823,7 @@ pub(super) fn execute_from(
                 if data {
                     let context = context.with_relations(&plan.relations);
                     plan.validate_execution(&args, context)?;
-                    plan.visit_rows(&args, context, &mut |row| {
+                    let mut store_row = |row: &[Value]| {
                         if values.len() == MAX_TABLE_ROWS {
                             return Err(limit("CREATE TABLE AS row limit exceeded"));
                         }
@@ -2844,7 +2844,17 @@ pub(super) fn execute_from(
                         }
                         values.push(row.to_vec());
                         Ok(true)
-                    })?;
+                    };
+                    if plan.union.is_none()
+                        && let Some(table) = union::identity_table(&plan)
+                    {
+                        for row in table.rows.iter() {
+                            context.check_timeout()?;
+                            store_row(row)?;
+                        }
+                    } else {
+                        plan.visit_rows(&args, context, &mut store_row)?;
+                    }
                 }
                 let tag = if data {
                     format!("SELECT {}", values.len())

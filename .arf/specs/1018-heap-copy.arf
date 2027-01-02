@@ -1,0 +1,15 @@
+what = "Stream large heap identity projections into CREATE TABLE AS."
+why = "The kd-tree fixture duplicates more than ten thousand point rows."
+how = "Use the identity visitor and enforce CTAS value and row budgets."
+backup = "Keep the ordinary projection path for joins, filters, reorderings and sets."
+[context]
+id = "1018-heap-copy"
+status = "complete"
+branch = "feat/heap-copy-1018"
+depends_on = ["1013-union-stream"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
+validation = ["python3 tests/heap_copy.py","make lint"]
+evidence = ["docs/HEAP-COPY.md"]
