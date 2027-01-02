@@ -655,6 +655,9 @@ impl Session {
                 | Statement::StorageOptions(..)
         );
         let on_commit = match &statement {
+            Statement::CreateAs(name, _, _, options, _) if !options.explain => {
+                options.on_commit.map(|action| (name.name.clone(), action))
+            }
             Statement::Create(name, _, _, options) => {
                 options.on_commit.map(|action| (name.name.clone(), action))
             }

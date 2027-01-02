@@ -756,6 +756,7 @@ pub enum Materialize {
 }
 #[derive(Clone, Debug)]
 pub struct Ctas {
+    pub on_commit: Option<OnCommit>,
     pub reloptions: Vec<(String, String)>,
     pub data: bool,
     pub if_not_exists: bool,
@@ -765,6 +766,7 @@ impl Ctas {
     pub fn new(data: bool, if_not_exists: bool) -> Self {
         Self {
             data,
+            on_commit: None,
             if_not_exists,
             reloptions: Vec::new(),
             explain: false,
@@ -6459,6 +6461,31 @@ impl Parser<'_> {
         ))
     }
 
+    fn on_commit(&mut self, name: &RelationName) -> Result<Option<OnCommit>> {
+        if self.eat("on") {
+            self.expect("commit")?;
+            if name.schema.as_deref() != Some("pg_temp") {
+                return Err(SqlError::new(
+                    "42P16",
+                    "ON COMMIT can only be used on temporary tables",
+                ));
+            }
+            return Ok(if self.eat("drop") {
+                Some(OnCommit::Drop)
+            } else {
+                let action = if self.eat("delete") {
+                    Some(OnCommit::DeleteRows)
+                } else {
+                    self.expect("preserve")?;
+                    None
+                };
+                self.expect("rows")?;
+                action
+            });
+        }
+        Ok(None)
+    }
+
     fn with_data(&mut self) -> Result<bool> {
         if !self.eat("with") {
             return Ok(true);
@@ -9291,12 +9318,13 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
-            if !aliases.is_empty() || self.is("as") || self.is("with") {
+            if !aliases.is_empty() || self.is("as") || self.is("with") || self.is("on") {
                 let reloptions = if self.eat("with") {
                     self.relation_options(false, true)?
                 } else {
                     Vec::new()
                 };
+                let on_commit = self.on_commit(&name)?;
                 self.expect("as")?;
                 if self.eat("execute") {
                     let (id, args) = self.execution()?;
@@ -9315,6 +9343,7 @@ impl Parser<'_> {
                             aliases,
                             Ctas {
                                 reloptions,
+                                on_commit,
                                 ..Ctas::new(data, if_not_exists)
                             },
                         )),
@@ -9341,6 +9370,7 @@ impl Parser<'_> {
                     Box::new(query),
                     Ctas {
                         reloptions,
+                        on_commit,
                         ..Ctas::new(with_data, if_not_exists)
                     },
                     Vec::new(),
@@ -9794,27 +9824,7 @@ impl Parser<'_> {
             } else if self.eat("without") {
                 self.expect("oids")?;
             }
-            if self.eat("on") {
-                self.expect("commit")?;
-                if name.schema.as_deref() != Some("pg_temp") {
-                    return Err(SqlError::new(
-                        "42P16",
-                        "ON COMMIT can only be used on temporary tables",
-                    ));
-                }
-                options.on_commit = if self.eat("drop") {
-                    Some(OnCommit::Drop)
-                } else {
-                    let action = if self.eat("delete") {
-                        Some(OnCommit::DeleteRows)
-                    } else {
-                        self.expect("preserve")?;
-                        None
-                    };
-                    self.expect("rows")?;
-                    action
-                };
-            }
+            options.on_commit = self.on_commit(&name)?;
             if self.eat("partition") {
                 self.expect("by")?;
                 let hash = self.eat("hash");
