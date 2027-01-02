@@ -4,7 +4,7 @@ use super::*;
 impl Parser<'_> {
     pub(super) fn drop_statement(&mut self) -> Result<Statement> {
         let mut conditional = None;
-        let target = match self.drop_target(&mut conditional) {
+        let mut target = match self.drop_target(&mut conditional) {
             Err(error)
                 if self.enums.is_some()
                     && matches!(error.code, "42704" | "3F000")
@@ -30,9 +30,12 @@ impl Parser<'_> {
         let Some(tag) = conditional else {
             return Ok(target);
         };
-        if matches!(&target, Statement::Drop(names,_) if names.len()!=1)
-            || matches!(&target,Statement::DropRoutine(_, names) if names.len()!=1)
+        if let Statement::Drop(names, _, if_exists) = &mut target
+            && names.len() > 1
         {
+            *if_exists = true;
+        }
+        if matches!(&target,Statement::DropRoutine(_, names) if names.len()!=1) {
             return Err(SqlError::new(
                 "0A000",
                 "multiple conditional drop targets are unsupported",
@@ -418,7 +421,7 @@ impl Parser<'_> {
         if !cascade {
             self.eat("restrict");
         }
-        Ok(Statement::Drop(names, cascade))
+        Ok(Statement::Drop(names, cascade, false))
     }
 }
 

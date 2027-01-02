@@ -2031,7 +2031,7 @@ impl Session {
             return Ok((Output::command(tag), None));
         }
         if self.mixed_drop(&statement) {
-            let Statement::Drop(names, false) = statement else {
+            let Statement::Drop(names, false, false) = statement else {
                 return Err(temporary::unsupported());
             };
             let (local, public) = names.into_iter().partition(|n| self.is_temporary(n));
@@ -2039,8 +2039,9 @@ impl Session {
             self.start_extended_command().await?;
             // One implicit transaction spans both catalogs. Each group still
             // checks dependencies against all other targets in its namespace.
-            Box::pin(self.execute_statement(Statement::Drop(local, false))).await?;
-            let result = Box::pin(self.execute_statement(Statement::Drop(public, false))).await?;
+            Box::pin(self.execute_statement(Statement::Drop(local, false, false))).await?;
+            let result =
+                Box::pin(self.execute_statement(Statement::Drop(public, false, false))).await?;
             if idle {
                 self.sync().await?;
             }
@@ -2067,7 +2068,7 @@ impl Session {
                 .await
                 .map(|out| (out, None));
         }
-        if let Statement::Drop(names, _) = &statement
+        if let Statement::Drop(names, ..) = &statement
             && let Some(local) = self.local_catalog()
         {
             match &self.ownership {
@@ -2304,7 +2305,7 @@ impl Session {
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command(tag), None));
         }
-        if let Statement::Drop(names, _) | Statement::Truncate(names, _) = &statement {
+        if let Statement::Drop(names, ..) | Statement::Truncate(names, _) = &statement {
             let command = if matches!(statement, Statement::Drop(..)) {
                 "DROP TABLE"
             } else {

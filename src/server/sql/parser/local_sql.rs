@@ -85,7 +85,8 @@ pub(in crate::sql) fn compile(def: &Definition) -> Result<Option<Block>> {
     steps.push(Statement::Select(query));
     p.expect(";")?;
     let drop = p.statement()?;
-    if !matches!(&drop,Statement::Drop(names,false) if matches!(names.as_slice(),[n] if same(n))) {
+    if !matches!(&drop,Statement::Drop(names,false,false) if matches!(names.as_slice(),[n] if same(n)))
+    {
         return Err(unsupported());
     }
     steps.push(drop);
@@ -169,7 +170,7 @@ pub(in crate::sql) fn notice_loop(def: &Definition) -> Result<Option<NoticeLoop>
     };
     if name.schema.as_deref() != Some("pg_temp")
         || v.schema.as_deref() != Some("pg_temp")
-        || !matches!(target.as_ref(),Statement::Drop(names,true) if matches!(names.as_slice(),[n] if same(n,name)))
+        || !matches!(target.as_ref(),Statement::Drop(names,true,false) if matches!(names.as_slice(),[n] if same(n,name)))
         || !matches!(query.sources.as_slice(),[Source::Series(_,args)] if args.iter().all(|e|matches!(e.kind,ExprKind::Literal(Value::Integer(_),Type::Int4))))
         || !matches!(body.sources.as_slice(),[Source::Table(n,_)] if same(n,name))
         || !star(query)
