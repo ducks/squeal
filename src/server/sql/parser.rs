@@ -709,6 +709,8 @@ pub struct CreateOptions {
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
+    pub row_key: Option<bool>,
+    pub row_bound: bool,
     pub key_positions: Vec<usize>,
     pub key_collations: std::collections::BTreeMap<usize, String>,
     pub key_classes: std::collections::BTreeMap<usize, IndexClass>,
@@ -7370,7 +7372,7 @@ impl Parser<'_> {
                 return Ok(Statement::AttachPartition(
                     name,
                     child,
-                    self.partition_bound()?,
+                    self.partition_bound(None)?,
                 ));
             }
             if self.eat("cluster") {
@@ -9848,6 +9850,12 @@ impl Parser<'_> {
                     options
                         .key_positions
                         .push(self.tokens.get(self.cursor).map_or(1, |t| t.position));
+                    if options.list_key
+                        && options.range_keys.is_empty()
+                        && self.row_partition_key(&name.name, &mut options, &columns)?
+                    {
+                        break;
+                    }
                     self.partition_key(&mut options, hash)?;
                     if !hash && self.eat("collate") {
                         options
@@ -9898,7 +9906,7 @@ impl Parser<'_> {
                         "cannot create partitioned table as inheritance child",
                     ));
                 }
-                if options.list_key && options.range_keys.len() > 1 {
+                if options.list_key && options.row_key.is_none() && options.range_keys.len() > 1 {
                     return Err(SqlError::new(
                         "42P17",
                         r#"cannot use "list" partition strategy with more than one column"#,
@@ -10330,7 +10338,7 @@ impl Parser<'_> {
             parents: vec![parent],
             ..Default::default()
         };
-        match self.partition_bound()? {
+        match self.partition_bound(Some(&mut options))? {
             PartitionBound::Number(bounds, list) => {
                 options.range_bound = Some(bounds);
                 options.list_bound = list;
@@ -10342,7 +10350,10 @@ impl Parser<'_> {
         self.partition_tail(&mut options)?;
         Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
     }
-    fn partition_bound(&mut self) -> Result<PartitionBound> {
+    fn partition_bound(
+        &mut self,
+        mut options: Option<&mut CreateOptions>,
+    ) -> Result<PartitionBound> {
         if self.eat("with") {
             self.expect("(")?;
             self.expect("modulus")?;
@@ -10368,6 +10379,18 @@ impl Parser<'_> {
                     } else {
                         Some(self.string_literal()?)
                     });
+                    if self.eat("::") {
+                        let cast = self.relation_name()?;
+                        let opt = options.as_deref_mut().ok_or_else(|| {
+                            SqlError::new("0A000", "typed ATTACH bounds unsupported")
+                        })?;
+                        if !cast.schema.as_deref().is_none_or(|s| s == "public")
+                            || opt.parents.first().is_none_or(|p| p.name != cast.name)
+                        {
+                            return Err(SqlError::new("0A000", "unsupported partition bound cast"));
+                        }
+                        opt.row_bound = true;
+                    }
                     if !self.eat(",") {
                         break;
                     }

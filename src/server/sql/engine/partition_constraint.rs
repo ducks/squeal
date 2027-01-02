@@ -130,7 +130,32 @@ impl Definitions {
                 if siblings.is_empty() {
                     Vec::new()
                 } else {
-                    let parts = if self.bounds.lists.contains(parent) {
+                    let parts = if let Some(whole) = self.bounds.row_keys.get(parent) {
+                        let expr = partition_row::expression(
+                            parent,
+                            Some(child),
+                            *whole,
+                            keys.iter().map(|k| k.expr.clone()),
+                        );
+                        let mut values = Vec::new();
+                        for (name, ..) in siblings {
+                            values.extend(
+                                self.bounds
+                                    .text_bounds
+                                    .get(name)?
+                                    .iter()
+                                    .flatten()
+                                    .map(|v| format!("'{v}'::{}", quote(parent))),
+                            );
+                        }
+                        let test = format!("({expr} IS DISTINCT FROM NULL)");
+                        let eq = match values.as_slice() {
+                            [] => format!("({expr} IS NOT DISTINCT FROM NULL)"),
+                            [value] => format!("({expr} = {value})"),
+                            _ => format!("({expr} = ANY (ARRAY[{}]))", values.join(", ")),
+                        };
+                        vec![test, eq]
+                    } else if self.bounds.lists.contains(parent) {
                         self.list(&keys[0], siblings, default)
                     } else {
                         self.ranges(keys, siblings, default)

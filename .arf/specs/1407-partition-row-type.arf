@@ -1,0 +1,15 @@
+what = "Support LIST keys made from the integer columns of a table row."
+why = "PostgreSQL permits partition expressions with a reference to the row type being declared."
+how = "Resolve an explicit ROW cast and whole-row variable against local columns. Normalize integer record bounds and route by the composite value for parent and direct leaf inserts."
+backup = "Reject unsupported row layouts, types, casts or bounds."
+[context]
+id = "1407-partition-row-type"
+status = "complete"
+branch = "feat/partition-row-type-1407"
+depends_on = ["1406-partition-sql-key"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare composite routing, overlap, null fields, default handling and restart.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_row_type.py"]
+evidence = ["docs/PARTITION-ROW-TYPE.md"]

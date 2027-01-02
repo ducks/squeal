@@ -5,6 +5,8 @@ type Key = (Type, Option<u32>);
 #[serde(deny_unknown_fields)]
 pub(super) struct Partitions {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) row_keys: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) orders: BTreeMap<String, BTreeMap<usize, partition_order::Order>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) range_offsets:
@@ -33,6 +35,7 @@ pub(super) struct Partitions {
 impl Partitions {
     pub(super) fn empty(&self) -> bool {
         self.indexes.is_empty()
+            && self.row_keys.is_empty()
             && self.orders.is_empty()
             && self.range_offsets.is_empty()
             && self.tuple_bounds.is_empty()
@@ -141,6 +144,9 @@ impl Catalog {
     }
     pub(super) fn validate_hash_partitions(&self) -> Result<()> {
         self.validate_tuple_metadata()?;
+        for parent in self.partitions.row_keys.keys() {
+            self.row_slots(parent, parent)?;
+        }
         for n in &self.partitions.defaults {
             if !matches!(self.partitions.children.get(n), Some((p,0,0)) if !self.partitions.roots.contains_key(p))
             {
@@ -168,7 +174,8 @@ impl Catalog {
         }
         for n in &self.partitions.lists {
             if self.partitions.roots.contains_key(n)
-                || self.range_keys.get(n).is_none_or(|k| k.len() != 1)
+                || !self.partitions.row_keys.contains_key(n)
+                    && self.range_keys.get(n).is_none_or(|k| k.len() != 1)
             {
                 return Err(limit("invalid list partition key"));
             }

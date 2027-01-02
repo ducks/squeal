@@ -194,6 +194,12 @@ fn partitions(c: &Catalog) -> Result<Table> {
         let mut classes = vec![];
         let mut collations = vec![];
         for (i, key) in keys.iter().enumerate() {
+            if c.partitions.row_keys.contains_key(name) {
+                attrs.push(0);
+                classes.push(10034);
+                collations.push(0);
+                break;
+            }
             let (j, col) = table
                 .columns
                 .iter()
@@ -239,7 +245,7 @@ fn partitions(c: &Catalog) -> Result<Table> {
         rows.push(vec![
             Value::Integer(c.relation_oids[name].into()),
             Value::Byte(strategy),
-            Value::Integer(keys.len() as i64),
+            Value::Integer(attrs.len() as i64),
             Value::Integer(default.into()),
             vector(Kind::Int2Vector, &attrs),
             vector(Kind::OidVector, &classes),
