@@ -1,0 +1,15 @@
+what = "Inherit CHECK constraints and stored generated columns."
+why = "Combining LIKE with INHERITS changes attribute positions."
+how = "Copy inherited definitions by name and compile against the final row shape."
+backup = "Reject conflicting generation and constraint declarations."
+[context]
+id = "1100-inherited-definitions"
+status = "complete"
+branch = "feat/inherited-definitions-1100"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Inherit CHECK constraints and stored generated columns.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/inherited_definitions.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/INHERITED-DEFINITIONS.md"]
