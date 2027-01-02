@@ -1,0 +1,15 @@
+what = "Accept both stream aliases when importing COPY data."
+why = "PostgreSQL accepts COPY FROM STDOUT for frontend input."
+how = "Recognize both stream tokens in the FROM parser and use existing COPY protocol and routing."
+backup = "Keep file access checks and COPY options unchanged."
+[context]
+id = "740-copy-stream"
+status = "complete"
+branch = "feat/copy-stream-740"
+depends_on = ["739-returning-whole"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/commands/copy.c"]
+acceptance = ["Compare COPY FROM STDIN and STDOUT across partitioned tables and skipping row triggers.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/copy_stream.py","make lint"]
+evidence = ["docs/COPY-STREAM.md"]

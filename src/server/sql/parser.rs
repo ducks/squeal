@@ -8422,7 +8422,7 @@ impl Parser<'_> {
                 None
             };
             self.expect("from")?;
-            let path = if self.eat("stdin") {
+            let path = if self.eat("stdin") || self.eat("stdout") {
                 None
             } else if let Some(TokenKind::String(path)) =
                 self.tokens.get(self.cursor).map(|t| &t.kind)
@@ -8430,7 +8430,10 @@ impl Parser<'_> {
                 self.cursor += 1;
                 Some(path.clone())
             } else {
-                return Err(SqlError::new("0A000", "COPY requires STDIN or a file path"));
+                return Err(SqlError::new(
+                    "0A000",
+                    "COPY requires STDIN, STDOUT or a file path",
+                ));
             };
             let mut opts = self.copy_options(None)?;
             opts.filter = self.mutation_filter()?;
