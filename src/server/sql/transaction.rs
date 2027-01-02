@@ -1618,6 +1618,21 @@ impl Session {
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
             for stmt in commands {
+                let stmt = if matches!(stmt, Statement::Select(_)) {
+                    let (output, _) = self.execute_statement(stmt).await?;
+                    let [row] = output.rows.as_slice() else {
+                        return Err(SqlError::new("21000", "expected a single command row"));
+                    };
+                    let [super::Value::Text(sql)] = row.as_slice() else {
+                        return Err(SqlError::new(
+                            "22004",
+                            "query string argument of EXECUTE is null",
+                        ));
+                    };
+                    parser::table_command(sql, self.command_context())?
+                } else {
+                    stmt
+                };
                 self.execute_statement(stmt).await?;
             }
             if idle {

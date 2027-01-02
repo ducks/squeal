@@ -1,0 +1,15 @@
+what = "Execute formatted temporary table definitions in anonymous blocks."
+why = "A generated CHECK expression must be parsed and enforced like direct DDL."
+how = "Evaluate a bounded format query and parse one table command in the active transaction."
+backup = "Reject additional statements and unsupported dynamic targets."
+[context]
+id = "1453-dynamic-temp"
+status = "complete"
+branch = "feat/dynamic-temp-1453"
+depends_on = ["1450-temp-ctas","682-dynamic-select"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Verify quoted literals, rollback, commit and rejected extra statements."]
+validation = ["python3 tests/dynamic_temp.py","make lint"]
+evidence = ["docs/DYNAMIC-TEMP.md"]

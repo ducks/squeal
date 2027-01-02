@@ -23,7 +23,7 @@ pub(super) mod login;
 mod table_like;
 mod trigger_body;
 pub(super) mod typed;
-pub(super) use anonymous::{execute as execute_anonymous, table_commands};
+pub(super) use anonymous::{execute as execute_anonymous, table_command, table_commands};
 pub(super) use table_like::{Generation, LikeClause};
 
 pub(super) use trigger_body::parse as parse_trigger_body;
