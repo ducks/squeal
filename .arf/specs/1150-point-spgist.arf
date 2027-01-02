@@ -1,0 +1,15 @@
+what = "Scan partitioned point indexes for box, point and NULL tests."
+why = "Dedicated SP-GiST point leaves retain exact positions and coordinates."
+how = "Visit spatial partitions using safe envelopes and recheck exact predicates. Emit keys directly for covering counts."
+backup = "Avoid applying point-only rules to polygon, range or network indexes."
+[context]
+id = "1150-point-spgist"
+status = "complete"
+branch = "feat/point-spgist-1150"
+depends_on = ["1020-kd-points"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
+validation = ["python3 tests/point_spgist_scans.py","make lint"]
+evidence = ["docs/POINT-SPGIST.md"]

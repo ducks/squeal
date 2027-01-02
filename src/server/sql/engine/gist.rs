@@ -508,6 +508,19 @@ pub(super) struct Probe<'a> {
 }
 
 impl<'a> Probe<'a> {
+    pub(super) fn all_points(table: &'a Table) -> Option<Self> {
+        let index = table
+            .gist_indexes
+            .iter()
+            .find(|i| i.partitioned && table.columns[i.column].ty == POINT)?;
+        Some(Self {
+            index,
+            op: "all",
+            key: &Value::Null,
+            distance: None,
+        })
+    }
+
     pub(super) fn resolve(table: &'a Table, condition: &'a Bound) -> Option<Self> {
         if let Kind::Is(arg, None, negate) = &condition.kind
             && matches!(arg.ty, POINT | spatial::BOX)
@@ -516,7 +529,7 @@ impl<'a> Probe<'a> {
             let index = table
                 .gist_indexes
                 .iter()
-                .find(|i| !i.partitioned && i.column == column)?;
+                .find(|i| (!i.partitioned || arg.ty == POINT) && i.column == column)?;
             return Some(Self {
                 index,
                 key: &Value::Null,
@@ -539,10 +552,7 @@ impl<'a> Probe<'a> {
             && let (Kind::Literal(key @ Value::Scalar(BoxType, _)), Kind::Column(column)) =
                 (&left.kind, &right.kind)
         {
-            let index = table
-                .gist_indexes
-                .iter()
-                .find(|i| !i.partitioned && i.column == *column)?;
+            let index = table.gist_indexes.iter().find(|i| i.column == *column)?;
             return Some(Self {
                 index,
                 key,
@@ -557,10 +567,7 @@ impl<'a> Probe<'a> {
             && matches!(key, Value::Scalar(Point, _))
             && matches!(op.as_str(), "<<" | ">>" | "<<|" | "|>>")
         {
-            let index = table
-                .gist_indexes
-                .iter()
-                .find(|i| !i.partitioned && i.column == *column)?;
+            let index = table.gist_indexes.iter().find(|i| i.column == *column)?;
             return Some(Self {
                 index,
                 key,

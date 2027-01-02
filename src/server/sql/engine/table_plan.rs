@@ -761,6 +761,18 @@ impl<'a> Plan<'a> {
                 }
             }
         }
+        if count_rows
+            && !scans.seqscan
+            && (scans.indexscan || scans.bitmapscan)
+            && plan.filters.is_empty()
+            && let Some(probe) = gist::Probe::all_points(table)
+        {
+            plan.bitmap = !scans.indexscan;
+            plan.covering = !plan.bitmap && scans.indexonlyscan;
+            plan.spatial = Some(probe);
+            plan.disabled = false;
+            return Some(plan);
+        }
         if scans.indexscan && plan.filters.len() <= 1 {
             if !query.outer_parameters.is_empty()
                 && let Some(path) = lateral_spatial::path(query)
@@ -1377,6 +1389,9 @@ impl<'a> Plan<'a> {
             if self.covering && probe.is_text() {
                 return probe.text_only(self.table, &mut emit);
             }
+            if probe.partitioned_point(self.table) {
+                return probe.point_scan(self.table, self.bitmap, self.covering, &mut emit);
+            }
             if probe.network_column().is_some() {
                 return probe.network_scan(self.table, self.covering, &mut emit);
             }
@@ -1764,12 +1779,18 @@ impl<'a> Plan<'a> {
             .or_else(|| self.spatial.as_ref().map(|s| s.name()))
             .filter(|_| self.bitmap)
         {
+            let recheck_conditions = if self.spatial.as_ref().is_some_and(gist::Probe::partitioned)
+            {
+                self.conditions.as_slice()
+            } else {
+                conditions
+            };
             explain::node(&mut lines, depth, &format!("Bitmap Heap Scan on {target}"));
             explain::clauses_with_context(
                 &mut lines,
                 depth,
                 "Recheck Cond",
-                &conditions
+                &recheck_conditions
                     .iter()
                     .chain(&self.rechecks)
                     .copied()
