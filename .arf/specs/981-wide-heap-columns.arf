@@ -1,0 +1,15 @@
+what = "Support up to 1600 stored columns on ordinary heaps."
+why = "Wide tables need direct projection and sparse assignment by high column number."
+how = "Separate the heap attribute limit from the narrower inheritance and join bounds."
+backup = "Keep inherited layouts and cross-source operations under existing bounds."
+[context]
+id = "981-wide-heap-columns"
+status = "complete"
+branch = "feat/wide-heap-columns-981"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_table.sql"]
+acceptance = ["Support up to 1600 stored columns on ordinary heaps.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/wide_heap_columns.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/WIDE-HEAP-COLUMNS.md"]

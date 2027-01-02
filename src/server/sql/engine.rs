@@ -176,6 +176,8 @@ pub(super) fn builtin_type_cache_bytes() -> usize {
 }
 
 const MAX_COLUMNS: usize = 128;
+// Independent ordinary heaps use PostgreSQL's physical attribute limit.
+const MAX_HEAP_COLUMNS: usize = 1600;
 const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
@@ -1054,7 +1056,9 @@ impl Catalog {
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
-                || table.columns.len() > MAX_COLUMNS
+                || table.columns.len() > MAX_HEAP_COLUMNS
+                || (table.columns.len() > MAX_COLUMNS
+                    && (!table.parents.is_empty() || self.partitioned(name)))
                 || table.rows.len() > MAX_TABLE_ROWS
                 || table
                     .estimated_rows
@@ -2593,7 +2597,13 @@ pub(super) fn execute_from(
                     format!("relation \"{name}\" already exists"),
                 ));
             }
-            if definitions.len() > MAX_COLUMNS
+            if definitions.len() > MAX_HEAP_COLUMNS {
+                return Err(SqlError::new(
+                    "54011",
+                    "tables can have at most 1600 columns",
+                ));
+            }
+            if definitions.len() > MAX_COLUMNS && (!parents.is_empty() || !range_keys.is_empty())
                 || catalog.tables.len() + catalog.sequences.len() + catalog.views.len()
                     >= MAX_RELATIONS
             {
@@ -4408,6 +4418,10 @@ fn prepare_select_arm<'a>(
         [Source::Table(..) | Source::Only(..)]
     ) && heap::needed(&mut select, &["tableoid"])?;
     let mut system = BTreeSet::new();
+    let single_heap = matches!(
+        select.sources.as_slice(),
+        [Source::Table(..) | Source::Only(..)]
+    );
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = match source {
             Source::TableFunction(
@@ -4573,7 +4587,11 @@ fn prepare_select_arm<'a>(
                 }
             }
         }
-        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
+        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS
+            && !(single_heap
+                && matches!(plan.kind, SourceKind::Table(..) | SourceKind::Heap(..))
+                && plan.columns.len() <= MAX_HEAP_COLUMNS + 3)
+        {
             return Err(limit("cross join column limit exceeded"));
         }
         visible.extend(indices.into_iter().map(|i| i + columns.len()));
@@ -4973,7 +4991,13 @@ fn prepare_select_arm<'a>(
             "row number arithmetic with ordering windows, set expansion or grouping is unsupported",
         ));
     }
-    if projections.len() > MAX_SOURCE_COLUMNS {
+    if projections.len()
+        > if single_heap {
+            MAX_HEAP_COLUMNS
+        } else {
+            MAX_SOURCE_COLUMNS
+        }
+    {
         return Err(limit("projection column limit exceeded"));
     }
     if inference.is_some() {
