@@ -429,6 +429,7 @@ test-numeric-ranges:
 	python3 tests/update_source_filter.py
 	python3 tests/temporary_like.py
 	python3 tests/create_table_options.py
+	python3 tests/partition_sql_key.py
 	python3 tests/partition_ordering.py
 	python3 tests/range_substring.py
 	python3 tests/partition_btree_classes.py

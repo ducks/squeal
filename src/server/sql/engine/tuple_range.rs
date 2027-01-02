@@ -49,14 +49,17 @@ impl PartitionExpression {
         i32::try_from(value)
             .ok()
             .and_then(|n| match self {
-                Self::Offset(delta) => n.checked_add(delta),
+                Self::Offset(delta)
+                | Self::Function(PartitionFunction::SqlOffset { delta, .. }) => {
+                    n.checked_add(delta)
+                }
                 Self::Function(PartitionFunction::Abs) => n.checked_abs(),
                 Self::Function(PartitionFunction::Substr { .. }) => None,
             })
             .map(i64::from)
             .ok_or_else(|| SqlError::new("22003", "integer out of range"))
     }
-    pub(super) fn sql(self, key: &str, definition: bool) -> String {
+    pub(super) fn sql(self, key: &str, definition: bool, catalog: &Catalog) -> String {
         let key = quote(key);
         match self {
             Self::Offset(delta) => {
@@ -67,6 +70,9 @@ impl PartitionExpression {
                 } else {
                     expr
                 }
+            }
+            Self::Function(PartitionFunction::SqlOffset { oid, .. }) => {
+                format!("{}({key})", quote(&catalog.routines.definitions[&oid].name))
             }
             Self::Function(PartitionFunction::Abs) => format!("abs({key})"),
             Self::Function(PartitionFunction::Substr { start, length }) => {
@@ -197,19 +203,20 @@ impl Catalog {
                     .find(|(_, c)| c.name == *key)
                     .ok_or_else(invalid)?;
                 let offset = offsets.and_then(|m| m.get(&i)).copied();
-                if !matches!(col.ty, Type::Text | Type::Int2 | Type::Int4 | Type::Int8)
+                let ty = col.ty.domain_base();
+                if !matches!(ty, Type::Text | Type::Int2 | Type::Int4 | Type::Int8)
                     || match offset {
                         Some(PartitionExpression::Function(PartitionFunction::Substr {
                             start,
                             length,
                         })) => col.ty != Type::Text || start < 0 || length < 0,
-                        Some(_) => col.ty != Type::Int4,
+                        Some(_) => ty != Type::Int4,
                         None => false,
                     }
                 {
                     return Err(invalid());
                 }
-                Ok((slot, col.ty, offset))
+                Ok((slot, ty, offset))
             })
             .collect::<Result<_>>()?;
         Ok(TupleKey { columns })
@@ -241,7 +248,7 @@ impl Catalog {
             .map(|(i, name)| {
                 let mut key = offsets
                     .and_then(|m| m.get(&i))
-                    .map_or_else(|| quote(name), |expr| expr.sql(name, definition));
+                    .map_or_else(|| quote(name), |expr| expr.sql(name, definition, self));
                 if definition && let Some(order) = self.partitions.order(parent, i) {
                     key.push_str(order.suffix());
                 }
@@ -429,6 +436,31 @@ impl Catalog {
                 self.partitions.tuple_bounds.get(name).ok_or_else(invalid)?,
                 &key,
             )?;
+        }
+        Ok(())
+    }
+}
+
+impl Catalog {
+    pub(super) fn partition_function_user(&self, oid: u32) -> Option<&str> {
+        self.partitions.range_offsets.iter().find_map(|(name,map)|map.values().any(|expr|matches!(expr,PartitionExpression::Function(PartitionFunction::SqlOffset{oid:id,..}) if *id==oid)).then_some(name.as_str()))
+    }
+
+    pub(super) fn validate_partition_functions(&self) -> Result<()> {
+        for expr in self
+            .partitions
+            .range_offsets
+            .values()
+            .flat_map(|m| m.values())
+        {
+            if let PartitionExpression::Function(PartitionFunction::SqlOffset { oid, delta }) = expr
+                && self.routines.partition_offset(*oid) != Some(*delta)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "partition function no longer matches the stored expression",
+                ));
+            }
         }
         Ok(())
     }

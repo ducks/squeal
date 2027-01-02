@@ -339,6 +339,7 @@ impl Catalog {
 
     pub(super) fn validate_routines(&self) -> Result<()> {
         self.routines.validate(self)?;
+        self.validate_partition_functions()?;
         self.validate_aggregates()?;
         for table in self.tables.values() {
             for index in &table.brin_indexes {
@@ -773,6 +774,15 @@ impl Catalog {
                 "42809",
                 format!("{} is not a {kind}", signature()),
             ));
+        }
+        if let Some(table) = self.partition_function_user(oid) {
+            let signature = format!("{name}(integer)");
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop function {signature} because other objects depend on it"),
+            )
+            .detail(format!("table {table} depends on function {signature}"))
+            .hint("Use DROP ... CASCADE to drop the dependent objects too."));
         }
         if let Some(agg) = self.routines.aggregates.get(&oid) {
             if target == RoutineKind::Function {
