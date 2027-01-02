@@ -360,7 +360,10 @@ impl Keys {
         let columns = self
             .columns
             .iter()
-            .map(|(i, _)| table.columns[*i].name.as_str())
+            .map(|(i, expression)| match expression {
+                Expression::Lower => index_definition::text_call("lower", &table.columns[*i]).sql,
+                _ => table.columns[*i].name.clone(),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         self.constraint = Some((name.to_owned(), columns));

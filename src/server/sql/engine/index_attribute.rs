@@ -196,6 +196,17 @@ pub(super) fn classes(catalog: &Catalog, t: &Table, index: &str, attrs: &[usize]
         .then(|| index_columns(catalog, t, index))
         .flatten();
     vector(attrs.iter().enumerate().map(|(k, n)| {
+        if t.unique_indexes
+            .iter()
+            .find(|i| i.name == index)
+            .is_some_and(|i| {
+                i.pattern_keys
+                    .as_deref()
+                    .is_some_and(|positions| positions.contains(&k))
+            })
+        {
+            return btree_class::class_oid(25, Some(crate::sql::parser::TextOrder::TextPattern));
+        }
         if *n == 0
             && t.gist_indexes
                 .iter()

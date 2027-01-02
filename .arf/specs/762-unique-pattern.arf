@@ -1,0 +1,15 @@
+what = "Support text_pattern_ops on unique text indexes."
+why = "Unique index inference needs real indexes with different text ordering classes."
+how = "Store the positions using pattern equality, validate them during index rebuild and expose class identity in catalog and deparser."
+backup = "Reject unsupported classes, invalid positions and incompatible types."
+[context]
+id = "762-unique-pattern"
+status = "complete"
+branch = "feat/unique-pattern-762"
+depends_on = ["760-conflict-explain"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/include/catalog/pg_opclass.dat"]
+acceptance = ["Verify uniqueness, inference, catalog OIDs, deparsing and restart with pattern keys."]
+validation = ["python3 tests/unique_pattern.py","make lint"]
+evidence = ["docs/UNIQUE-PATTERN.md"]
