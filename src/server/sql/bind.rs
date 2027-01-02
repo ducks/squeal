@@ -4361,6 +4361,7 @@ fn bind_scalar(
                 Some(
                     function @ (Function::TsLexize
                     | Function::ToTsQuery
+                    | Function::PhraseToTsQuery
                     | Function::ToTsVector
                     | Function::SetWeight),
                 ) => {

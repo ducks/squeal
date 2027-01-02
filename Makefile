@@ -634,6 +634,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/configuration_mappings.py
 	python3 tests/mapped_vectors.py
 	python3 tests/mapped_queries.py
+	python3 tests/phrase_conversion.py
 	python3 tests/scalar_range_expression.py
 	python3 tests/redundant_update.py
 	python3 tests/attach_range.py
