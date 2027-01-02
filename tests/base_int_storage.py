@@ -10,7 +10,7 @@ from storage import ROOT, Server, StorageTest
 from transaction_timeout_reference import reference
 
 
-def observe(port, restart):
+def observe(port, restart, declaration):
     observed = []
     with closing(NamedClient(port)) as client:
         def check(sql, code=None):
@@ -27,7 +27,9 @@ def observe(port, restart):
             check("BEGIN")
             check("\n".join(lines[142:144]))
             check("\n".join(lines[144:146]))
-            for n in [150, 152, 153, 198, 199]:
+            check(lines[149] if declaration == "like" else
+                  f"CREATE TYPE myint (input=myintin, output=myintout, {declaration})")
+            for n in [152, 153, 198, 199]:
                 check(lines[n - 1])
             check("COMMIT")
             check("INSERT INTO inttest VALUES ('-2147483648'), ('2147483647')")
@@ -83,12 +85,12 @@ def check_corruption(root):
         storage.fails_startup(damaged, 'stored value does not match column type')
 
 
-if __name__ == '__main__':
+def compare(declaration):
     with tempfile.TemporaryDirectory(prefix='squeal-base-int-') as temp:
         root = Path(temp)
         pg = reference(root)
         try:
-            expected = observe(pg.port, False) + observe(pg.port, True)
+            expected = observe(pg.port, False, declaration) + observe(pg.port, True, declaration)
         finally:
             pg.kill()
         for layout, checkpoint in [('append', 1), ('preallocated', 1000)]:
@@ -96,7 +98,7 @@ if __name__ == '__main__':
             for restart in (False, True):
                 server = Server(root / layout, root, layout=layout, checkpoint=checkpoint)
                 try:
-                    actual.extend(observe(server.port, restart))
+                    actual.extend(observe(server.port, restart, declaration))
                     if not restart:
                         with closing(NamedClient(server.port)) as client:
                             events = query(client, "DROP TYPE myint CASCADE")
@@ -108,3 +110,9 @@ if __name__ == '__main__':
             for left, right in zip(expected, actual, strict=True):
                 assert left == right, (left, right)
             print(layout, len(actual), 'base storage observations matched PostgreSQL')
+
+
+if __name__ == '__main__':
+    compare("like")
+    compare("internallength=4, alignment=int4, passedbyvalue")
+    compare("passedbyvalue, internallength=4")
