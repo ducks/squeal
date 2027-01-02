@@ -188,3 +188,51 @@ impl Registry {
         t
     }
 }
+
+impl currtid::Resolver<'_> {
+    pub(in crate::sql) fn lexize(
+        self,
+        identifier: &str,
+        word: &str,
+        path: SearchPath,
+    ) -> Result<Option<Vec<String>>> {
+        use crate::sql::tsvector::search::simple_lexemes;
+        let parts = crate::sql::regproc::identifiers(identifier)?;
+        let missing = || {
+            SqlError::new(
+                "42704",
+                format!("text search dictionary \"{identifier}\" does not exist"),
+            )
+        };
+        let (schema, name) = match parts.as_slice() {
+            [n] => (None, n),
+            [s, n] => (Some(s.as_str()), n),
+            _ => return Err(missing()),
+        };
+        if matches!(schema, None | Some("pg_catalog")) {
+            match name.as_str() {
+                "simple" => return Ok(Some(simple_lexemes(word, false, false))),
+                "english_stem" => return Ok(Some(simple_lexemes(word, true, true))),
+                _ => (),
+            }
+        }
+        if !path.public_visible(schema) {
+            return Err(missing());
+        }
+        let entry = self
+            .0
+            .search
+            .dictionaries
+            .entries
+            .get(name)
+            .ok_or_else(missing)?;
+        match entry.template {
+            3727 => Ok(Some(simple_lexemes(
+                word,
+                entry.options.iter().any(|(k, _)| k == "stopwords"),
+                false,
+            ))),
+            _ => Err(SqlError::new("0A000", "unsupported dictionary template")),
+        }
+    }
+}

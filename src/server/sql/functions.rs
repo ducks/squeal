@@ -133,6 +133,7 @@ pub enum Function {
     SetWeight = 3624,
     TsRankCd = 3709,
     ToTsQuery = 3746,
+    TsLexize = 3723,
     ToTsVector = 3745,
     TsVectorIn = 3610,
     TsQueryIn = 3612,
@@ -401,6 +402,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("setweight", Function::SetWeight),
     ("to_tsquery", Function::ToTsQuery),
     ("ts_rank_cd", Function::TsRankCd),
+    ("ts_lexize", Function::TsLexize),
     ("to_tsvector", Function::ToTsVector),
     ("tsvectorin", Function::TsVectorIn),
     ("tsqueryin", Function::TsQueryIn),
@@ -948,6 +950,7 @@ mod tests {
                 | Function::Lseg
                 | Function::LineEq
                 | Function::ToTsQuery
+                | Function::TsLexize
                 | Function::ToTsVector
                 | Function::SetWeight
                 | Function::ArrayPosition
