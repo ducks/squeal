@@ -1,0 +1,15 @@
+what = "Report prohibited set arguments in scalar contexts."
+why = "Unsupported conditional and aggregate expansions need PostgreSQL diagnostics."
+how = "Check expression trees at parser boundaries and preserve function positions and hints."
+backup = "Stop scanning at subquery boundaries."
+[context]
+id = "919-series-contexts"
+status = "complete"
+branch = "feat/series-contexts-919"
+depends_on = ["918-explain-nested-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/parser/parse_func.c"]
+acceptance = ["Compare SQLSTATE, message, position and hint with PostgreSQL.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/series_contexts.py","make lint"]
+evidence = ["docs/SERIES-CONTEXTS.md"]

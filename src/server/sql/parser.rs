@@ -141,13 +141,47 @@ impl Expr {
         matches!(&self.kind, ExprKind::Call(name, _) if TableFunction::set_name(name))
     }
 
-    fn require_scalar(&self, clause: &str) -> Result<()> {
+    fn set_position(&self) -> Option<usize> {
+        use ExprKind::*;
         if self.returns_set() {
+            return Some(self.position);
+        }
+        match &self.kind {
+            Cast(e, ..)
+            | Is(e, ..)
+            | UnaryPlus(e)
+            | UnaryMinus(e)
+            | BitNot(e)
+            | Not(e)
+            | Field(e, ..)
+            | ExtractEpoch(e) => e.set_position(),
+            Binary(_, a, b) | ScalarArray(_, a, b, ..) => {
+                a.set_position().or_else(|| b.set_position())
+            }
+            Call(_, args)
+            | Row(args)
+            | Array(args, ..)
+            | RoutineCall(_, args)
+            | AtZone(args)
+            | NullIf(args)
+            | MinMax(_, args) => args.iter().find_map(Self::set_position),
+            _ => None,
+        }
+    }
+
+    fn set_error(message: &str, position: usize) -> SqlError {
+        SqlError::new("0A000", message)
+            .at(position)
+            .hint("You might be able to move the set-returning function into a LATERAL FROM item.")
+    }
+
+    fn require_scalar(&self, clause: &str) -> Result<()> {
+        if let Some(position) = self.set_position() {
             return Err(SqlError::new(
                 "0A000",
                 format!("set-returning functions are not allowed in {clause}"),
             )
-            .at(self.position));
+            .at(position));
         }
         Ok(())
     }
@@ -1484,6 +1518,19 @@ impl Parser<'_> {
             }
         };
         self.expect("end")?;
+        if let Some(pos) = test
+            .as_deref()
+            .into_iter()
+            .chain(branches.iter().flat_map(|(c, v)| [c, v]))
+            .chain([&fallback])
+            .rev()
+            .find_map(Expr::set_position)
+        {
+            return Err(Expr::set_error(
+                "set-returning functions are not allowed in CASE",
+                pos,
+            ));
+        }
         Ok(ExprKind::Case(branches, Box::new(fallback), test))
     }
 
@@ -2416,7 +2463,14 @@ impl Parser<'_> {
                 if self.is(")") {
                     return Err(self.fail("syntax error at or near \")\""));
                 }
-                ExprKind::Coalesce(self.arguments()?)
+                let args = self.arguments()?;
+                if let Some(pos) = args.iter().rev().find_map(Expr::set_position) {
+                    return Err(Expr::set_error(
+                        "set-returning functions are not allowed in COALESCE",
+                        pos,
+                    ));
+                }
+                ExprKind::Coalesce(args)
             }
             TokenKind::Word(s)
                 if ["nullif", "greatest", "least"].contains(&s.as_str()) && self.is("(") =>
@@ -3350,6 +3404,18 @@ impl Parser<'_> {
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
         let result = self.call_arguments(name)?;
+        if let ExprKind::Call(name, args) = &result {
+            if self.is("over") || aggregate::builtin_name(name) {
+                if let Some(pos) = args.iter().find_map(Expr::set_position) {
+                    let message = if self.is("over") {
+                        "window function calls cannot contain set-returning function calls"
+                    } else {
+                        "aggregate function calls cannot contain set-returning function calls"
+                    };
+                    return Err(Expr::set_error(message, pos));
+                }
+            }
+        }
         // An empty window needs no ordering plan. Parse it before the
         // infix tail so it can itself be an arithmetic operand.
         if matches!(&result,ExprKind::Call(name,args) if name=="row_number" && args.is_empty())
@@ -3848,6 +3914,17 @@ impl Parser<'_> {
         ))
     }
 
+    fn table_arguments(&mut self) -> Result<Vec<Expr>> {
+        let args = self.arguments()?;
+        if let Some(pos) = args.iter().find_map(Expr::set_position) {
+            return Err(SqlError::new(
+                "0A000",
+                "set-returning functions must appear at top level of FROM",
+            )
+            .at(pos));
+        }
+        Ok(args)
+    }
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
             if self.is("values") || self.is("table") || self.is("select") {
@@ -3960,7 +4037,7 @@ impl Parser<'_> {
                     other => TableFunction::single_column(other),
                 };
                 if let Some(mut function) = function {
-                    let args = self.arguments()?;
+                    let args = self.table_arguments()?;
                     if matches!(function, TableFunction::Unnest) && self.eat("with") {
                         self.expect("ordinality")?;
                         function = TableFunction::UnnestOrdinality;
@@ -3976,7 +4053,7 @@ impl Parser<'_> {
                 }
             }
             if lateral && name.name != "generate_series" && name.schema.is_none() {
-                let args = self.arguments()?;
+                let args = self.table_arguments()?;
                 let alias = self.optional_relation_alias()?;
                 let labels = self.column_aliases(alias.is_some())?;
                 return Ok(Source::TableFunction(
@@ -3990,7 +4067,7 @@ impl Parser<'_> {
                 && super::functions::named(&name.name)
                     == Some(super::functions::Function::ShmemAllocationsNuma)
             {
-                if !self.arguments()?.is_empty() {
+                if !self.table_arguments()?.is_empty() {
                     return Err(SqlError::new(
                         "42883",
                         format!("{} requires no arguments", name.name),
@@ -4008,14 +4085,14 @@ impl Parser<'_> {
                     "pg_partition_ancestors" | "pg_partition_tree"
                 )
             {
-                let source = Source::Function(name.name, self.arguments()?);
+                let source = Source::Function(name.name, self.table_arguments()?);
                 if let Some(alias) = self.optional_relation_alias()? {
                     return self.derived_source(Self::all_columns(source), Some(alias));
                 }
                 return Ok(source);
             }
             if name.catalog_visible() && name.name == "generate_series" {
-                let args = self.arguments()?;
+                let args = self.table_arguments()?;
                 let alias = self.optional_relation_alias()?;
                 let source = Source::Series(alias.clone().unwrap_or(name.name), args);
                 if alias.is_some() && self.is("(") {
@@ -4060,7 +4137,7 @@ impl Parser<'_> {
                     Vec::new(),
                 ));
             }
-            let args = self.arguments()?;
+            let args = self.table_arguments()?;
             if name.name == "generate_subscripts" {
                 let alias = self.optional_relation_alias()?;
                 let labels = self.column_aliases(alias.is_some())?;
@@ -5281,6 +5358,12 @@ impl Parser<'_> {
         }
         query.memberships = std::mem::replace(&mut self.memberships, outer).unwrap();
         query.order = order;
+        if let Some(n) = &limit {
+            n.require_scalar("LIMIT")?;
+        }
+        if let Some(n) = &offset {
+            n.require_scalar("OFFSET")?;
+        }
         query.limit = limit;
         query.offset = offset;
         Ok(query)
