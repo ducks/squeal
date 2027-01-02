@@ -1004,20 +1004,16 @@ impl PreparedInsert {
                         .iter()
                         .position(|c| &c.name == name)
                         .ok_or_else(|| {
-                            let update = match self.conflict.as_deref() {
+                            let (alias, excluded) = match self.conflict.as_deref() {
                                 Some(Conflict::Update(.., alias)) => {
-                                    Some(alias.as_deref().unwrap_or(&self.target.name))
+                                    (alias.as_deref(), Some("excluded"))
                                 }
-                                _ => None,
+                                Some(Conflict::Ignore(_, alias)) => (alias.as_deref(), None),
+                                _ => (None, None),
                             };
                             let mut scope = Vec::new();
-                            for q in [
-                                Some(update.unwrap_or(&self.target.name)),
-                                update.map(|_| "excluded"),
-                            ]
-                            .into_iter()
-                            .flatten()
-                            {
+                            let target_name = alias.unwrap_or(&self.target.name);
+                            for q in std::iter::once(target_name).chain(excluded) {
                                 scope.extend(target.columns.iter().cloned().map(|mut c| {
                                     c.qualifier = Some(q.to_owned());
                                     c
