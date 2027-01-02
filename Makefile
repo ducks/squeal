@@ -747,6 +747,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/covering_scan.py
 	python3 tests/index_attribute.py
 	python3 tests/index_statistics.py
+	python3 tests/index_column_options.py
 	python3 tests/rewrite_unique.py
 	python3 tests/spatial_payloads.py
 	python3 tests/builtin_collations.py

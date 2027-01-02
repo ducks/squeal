@@ -156,9 +156,10 @@ impl Catalog {
                     return;
                 };
                 let prefix = format!(
-                    "CREATE {}INDEX {} ON ",
+                    "CREATE {}INDEX {} ON {}",
                     if unique { "UNIQUE " } else { "" },
-                    quote(index)
+                    quote(index),
+                    if self.partitioned(name) { "ONLY " } else { "" }
                 );
                 let predicate = suffix.split_once(" WHERE ").and_then(|(head, sql)| {
                     let mut expr = stored_expression(sql).ok()?;

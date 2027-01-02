@@ -1955,8 +1955,16 @@ pub(super) fn execute_from(
             catalog.attach_partition(parent, child, value, context)
         }
         Statement::AttachIndex(parent, child) => catalog.attach_index(parent, child, context),
-        Statement::IndexStatistics(name, pos, target) => {
-            index_attribute::statistics(catalog, name, pos, target, context)
+        Statement::IndexColumn(name, action) => {
+            use crate::sql::parser::IndexColumnAction;
+            match action {
+                IndexColumnAction::Statistics { position, target } => {
+                    index_attribute::statistics(catalog, name, position, target, context)
+                }
+                IndexColumnAction::SetOptions => {
+                    index_attribute::reject_set_options(catalog, name, context)
+                }
+            }
         }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)

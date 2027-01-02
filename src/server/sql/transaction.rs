@@ -2198,7 +2198,7 @@ impl Session {
                 | Statement::SchemaGrant(..)
                 | Statement::AttachPartition(..)
                 | Statement::AttachIndex(..)
-                | Statement::IndexStatistics(..)
+                | Statement::IndexColumn(..)
                 | Statement::HashMaintenance(..)
                 | Statement::Rewrite(..)
                 | Statement::ReindexTable(..)

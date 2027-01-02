@@ -617,6 +617,11 @@ pub enum ExplainMode {
 }
 
 #[derive(Clone, Debug)]
+pub enum IndexColumnAction {
+    Statistics { position: i64, target: i64 },
+    SetOptions,
+}
+#[derive(Clone, Debug)]
 pub enum Statement {
     InsertCte(Box<Statement>, Vec<String>, Box<Select>),
     Prepared(Box<SqlPrepared>),
@@ -634,7 +639,7 @@ pub enum Statement {
     HashMaintenance(RelationName, Option<u8>),
     AttachPartition(RelationName, RelationName, PartitionBound),
     AttachIndex(RelationName, RelationName),
-    IndexStatistics(RelationName, i64, i64),
+    IndexColumn(RelationName, IndexColumnAction),
     LockTable(RelationName, &'static str, bool),
     Truncate(Vec<RelationName>, Box<TruncateOptions>),
     Checkpoint,
@@ -6159,6 +6164,12 @@ impl Parser<'_> {
                 }
                 if self.eat("alter") {
                     self.eat("column");
+                    if self.at_identifier() {
+                        self.identifier()?;
+                        self.expect("set")?;
+                        self.storage_options(false)?;
+                        return Ok(Statement::IndexColumn(name, IndexColumnAction::SetOptions));
+                    }
                     let pos = self.sequence_integer()?;
                     self.expect("set")?;
                     self.expect("statistics")?;
@@ -6167,7 +6178,13 @@ impl Parser<'_> {
                     } else {
                         self.sequence_integer()?
                     };
-                    return Ok(Statement::IndexStatistics(name, pos, target));
+                    return Ok(Statement::IndexColumn(
+                        name,
+                        IndexColumnAction::Statistics {
+                            position: pos,
+                            target,
+                        },
+                    ));
                 }
                 self.expect("set")?;
                 return Ok(Statement::HashMaintenance(
@@ -10033,7 +10050,7 @@ pub(super) fn validate_enum_references(
         | Statement::SchemaGrant(..)
         | Statement::AttachPartition(..)
         | Statement::AttachIndex(..)
-        | Statement::IndexStatistics(..)
+        | Statement::IndexColumn(..)
         | Statement::HashMaintenance(..)
         | Statement::Rewrite(..)
         | Statement::ReindexTable(..)
