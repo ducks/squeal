@@ -2,6 +2,27 @@
 
 ## In-memory SQL compatibility
 
+At d67f13c5, Squeal passed **150 of 235** unchanged PostgreSQL 18.7
+files in memory. [Milestone 1075](../evidence/milestones/1075-upstream-index-methods.json) records
+151 raw matches. All 150 credited outputs were byte-identical to the
+pinned expected files and all their prerequisites passed. The extra
+match, `collate.icu.utf8`, had unmet prerequisites. The two direct
+failures were `create_table` and `create_type`. There were 83 blocked files.
+
+[SP-GiST](SPGIST-AUDIT.md) supplies two indexes used by
+[amutils](AMUTILS-AUDIT.md). The [text search dictionaries](TSDICTS-AUDIT.md)
+script is self-contained. An [array procedure entry](UNNEST-CATALOG.md)
+resolves the operator reference checked by oidjoins. The run gained
+amutils, create_index_spgist, oidjoins, tsdicts over milestone 1070.
+
+Both engines passed all 95 standalone files. The separate btree_gin
+comparison held at 28 of 30, with timetz and enum still open.
+
+Lint, 518 server tests with six ignored, 18 runner tests, 26 Python unit
+tests, 34 focused suites and 2,108 SQL comparisons passed.
+
+## Compression and tuple sorting (1070)
+
 At a1cf6cdb, Squeal passed **146 of 235** unchanged PostgreSQL 18.7
 files in memory. [Milestone 1070](../evidence/milestones/1070-upstream-compression.json) records
 148 raw matches. The other exact outputs (amutils, collate.icu.utf8)
