@@ -399,9 +399,22 @@ impl Catalog {
     pub(in crate::sql) fn parser_types(
         &self,
         role: Option<u32>,
+        columns: bool,
     ) -> Result<crate::sql::enums::Registry> {
         let mut types = self.enum_types().clone();
         if role.is_none_or(|id| id == 10) {
+            if columns {
+                types.row_columns = self
+                    .tables
+                    .iter()
+                    .map(|(k, t)| {
+                        (
+                            k.clone(),
+                            t.columns.iter().map(|c| (c.name.clone(), c.ty)).collect(),
+                        )
+                    })
+                    .collect();
+            }
             types.row_candidates = self
                 .tables
                 .keys()

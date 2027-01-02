@@ -81,6 +81,50 @@ impl Parser<'_> {
     // signatures always resolve to the allocated type, including for DROP.
     pub(super) fn argument_type(&mut self, procedure: bool, declaration: bool) -> Result<Type> {
         let start = self.cursor;
+        if declaration
+            && self.at_identifier()
+            && matches!(self.tokens.get(start+3).map(|t|&t.kind), Some(TokenKind::Symbol(s)) if s=="%")
+        {
+            let table = self.identifier()?;
+            self.expect(".")?;
+            let column = self.identifier()?;
+            self.expect("%")?;
+            self.expect("type")?;
+            let fields = self
+                .enums
+                .filter(|_| self.search_path.public_visible(None))
+                .and_then(|r| r.row_columns.get(&table))
+                .ok_or_else(|| {
+                    SqlError::new("42P01", format!("relation \"{table}\" does not exist"))
+                })?;
+            let (_, ty) = fields.iter().find(|(n, _)| n == &column).ok_or_else(|| {
+                SqlError::new(
+                    "42703",
+                    format!("column \"{column}\" of relation \"{table}\" does not exist"),
+                )
+            })?;
+            if !matches!(
+                ty,
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Bool
+                    | Type::Text
+                    | Type::Date
+                    | Type::Float4
+                    | Type::Float8
+            ) {
+                return Err(SqlError::new("0A000", "unsupported column type reference"));
+            }
+            self.warnings.push(SqlError::new(
+                "00000",
+                format!(
+                    "type reference {table}.{column}%TYPE converted to {}",
+                    ty.display_name()
+                ),
+            ));
+            return Ok(*ty);
+        }
         match self.datatype() {
             Err(err) if err.code == "42704" => {
                 let Some(registry) = self.enums else {

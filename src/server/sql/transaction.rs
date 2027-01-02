@@ -628,11 +628,13 @@ impl Session {
 
     async fn parse_statement(&mut self, sql: &str, legacy: bool) -> Result<Statement, SqlError> {
         let (mut statement, warnings) = self.parse_unscoped(sql, legacy).await?;
-        self.notices.extend(
-            warnings
-                .into_iter()
-                .filter_map(|w| self.settings.warning(w)),
-        );
+        self.notices.extend(warnings.into_iter().filter_map(|w| {
+            if w.code == "00000" {
+                self.settings.allows_notice().then_some(w)
+            } else {
+                self.settings.warning(w)
+            }
+        }));
         let path = self.settings.search_path();
         if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
             if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
@@ -680,7 +682,7 @@ impl Session {
     ) -> Result<(Statement, Vec<SqlError>), SqlError> {
         let path = self.evaluation_context().search_path;
         if self.evaluation_context().role_oid.is_some() && sql.contains('.') {
-            let registry = self.enum_registry().await?;
+            let registry = self.parser_registry(sql.contains('%')).await?;
             return parser::parse_with_warnings(sql, Some(&registry), path, legacy);
         }
         if let Ok(statement) = parser::parse_with_warnings(sql, None, path, legacy) {
@@ -694,18 +696,21 @@ impl Session {
                 return Ok(statement);
             }
         }
-        let registry = self.enum_registry().await?;
+        let registry = self.parser_registry(sql.contains('%')).await?;
         parser::parse_with_warnings(sql, Some(&registry), path, legacy)
     }
     pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {
+        self.parser_registry(false).await
+    }
+    async fn parser_registry(&mut self, columns: bool) -> Result<super::enums::Registry, SqlError> {
         let role = self.evaluation_context().role_oid;
         match &self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                tx.working.parser_types(role)
+                tx.working.parser_types(role, columns)
             }
             Ownership::FailedExplicit => Ok(Default::default()),
-            Ownership::Idle => self.lock().await?.catalog.parser_types(role),
+            Ownership::Idle => self.lock().await?.catalog.parser_types(role, columns),
         }
     }
     pub async fn relation_names(&mut self) -> Result<super::regclass::RelationNames, SqlError> {
