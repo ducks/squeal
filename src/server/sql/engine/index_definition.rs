@@ -453,9 +453,7 @@ impl Catalog {
                     suffix = format!(" INCLUDE ({})", extra.join(", "));
                     columns.extend(extra.into_iter().map(IndexKey::from));
                 }
-                if let Some(n) = idx.fillfactor {
-                    suffix.push_str(&format!(" WITH (fillfactor='{n}')"));
-                }
+                suffix.push_str(&idx.option_suffix());
                 add(
                     &idx.name,
                     if idx.partitioned { "spgist" } else { "gist" },

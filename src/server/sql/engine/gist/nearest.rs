@@ -101,15 +101,15 @@ impl Tree {
                     return Ok(false);
                 }
             } else if level == 1 {
-                for &pos in self.slots.iter().skip(i * FANOUT).take(FANOUT) {
+                for &pos in self.slots.iter().skip(i * self.fanout).take(self.fanout) {
                     queue.push(Reverse((distance(self.keys[pos]), 0, pos)));
                 }
             } else {
                 for (j, &rect) in self.levels[level - 2]
                     .iter()
                     .enumerate()
-                    .skip(i * FANOUT)
-                    .take(FANOUT)
+                    .skip(i * self.fanout)
+                    .take(self.fanout)
                 {
                     queue.push(Reverse((distance(rect), level - 1, j)));
                 }
