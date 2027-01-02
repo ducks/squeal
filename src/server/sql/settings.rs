@@ -29,6 +29,7 @@ pub(crate) struct ScanSettings {
     pub maintenance_workers: u16,
     pub min_index_blocks: u32,
     pub work_mem_kb: u32,
+    pub gin_fuzzy_search_limit: u32,
     pub hashagg: bool,
     pub hashjoin: bool,
     pub seqscan: bool,
@@ -55,6 +56,7 @@ impl ScanSettings {
                 return Some(self.maintenance_workers.to_string());
             }
             "min_parallel_index_scan_size" => u64::from(self.min_index_blocks) * 8,
+            "gin_fuzzy_search_limit" => return Some(self.gin_fuzzy_search_limit.to_string()),
             "work_mem" => u64::from(self.work_mem_kb),
             _ => return None,
         };
@@ -82,6 +84,7 @@ impl Default for ScanSettings {
             maintenance_workers: 2,
             min_index_blocks: 64,
             work_mem_kb: 4096,
+            gin_fuzzy_search_limit: 0,
             hashagg: true,
             hashjoin: true,
             seqscan: true,
@@ -292,6 +295,7 @@ impl Settings {
             "parallel_tuple_cost" => Ok("parallel_tuple_cost"),
             "max_parallel_maintenance_workers" => Ok("max_parallel_maintenance_workers"),
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
+            "gin_fuzzy_search_limit" => Ok("gin_fuzzy_search_limit"),
             "work_mem" => Ok("work_mem"),
             key if planner::preference(key).is_some() => Ok(planner::preference(key).unwrap().0),
             "row_security" => Ok("row_security"),
@@ -347,6 +351,7 @@ impl Settings {
             | "jit_above_cost"
             | "max_parallel_maintenance_workers"
             | "min_parallel_index_scan_size"
+            | "gin_fuzzy_search_limit"
             | "work_mem" => {
                 return Ok((
                     canonical,
@@ -507,6 +512,10 @@ impl Settings {
                 } else {
                     self.scans.tuple_cost = n.to_bits()
                 }
+            }
+            "gin_fuzzy_search_limit" => {
+                let n = value.trim().parse::<i32>().map_err(|_| invalid())?;
+                self.scans.gin_fuzzy_search_limit = u32::try_from(n).map_err(|_| invalid())?;
             }
             "max_parallel_workers_per_gather" | "max_parallel_maintenance_workers" => {
                 let workers = value.trim().parse::<i64>().map_err(|_| invalid())?;

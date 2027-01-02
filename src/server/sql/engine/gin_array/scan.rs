@@ -27,6 +27,9 @@ impl Definition {
         context: EvaluationContext,
         bits: &mut [u64],
     ) -> Result<()> {
+        let target = context.scans.gin_fuzzy_search_limit as usize;
+        let mut shortest = usize::MAX;
+        let mut entries = 0usize;
         bits.fill(!0);
         let mut matches = vec![0; bits.len()];
         for term in conditions {
@@ -40,6 +43,7 @@ impl Definition {
                 Ok(())
             };
             if values.is_empty() && !overlaps {
+                shortest = 0;
                 // Every non-null array contains the empty array.
                 for (key, pos) in self.postings.iter() {
                     match key {
@@ -75,6 +79,14 @@ impl Definition {
                     let start = self.postings.partition_point(|(k, _)| k < &key);
                     let end = self.postings.partition_point(|(k, _)| k <= &key);
                     let list = &self.postings[start..end];
+                    if target > 0 {
+                        let pending = list
+                            .iter()
+                            .filter(|(_, pos)| self.pending.binary_search(&(*pos as u32)).is_ok())
+                            .count();
+                        shortest = shortest.min(list.len() - pending);
+                        entries += 1;
+                    }
                     if overlaps {
                         for (_, pos) in list {
                             mark(*pos)?;
@@ -103,6 +115,28 @@ impl Definition {
             }
             for (word, matched) in bits.iter_mut().zip(&matches) {
                 *word &= matched;
+            }
+        }
+        // Sample common postings only if every search entry exceeds the
+        // combined target. Pending rows bypass fuzzy reduction. Their
+        // canonical postings already participated in the exact bitmap.
+        let budget = target.saturating_mul(entries);
+        if budget > 0 && shortest > budget {
+            use std::hash::{BuildHasher, RandomState};
+            let state = RandomState::new();
+            for (block, word) in bits.iter_mut().enumerate() {
+                context.check_timeout()?;
+                let mut remaining = *word;
+                while remaining != 0 {
+                    let offset = remaining.trailing_zeros();
+                    let pos = (block * 64 + offset as usize) as u32;
+                    if self.pending.binary_search(&pos).is_err()
+                        && state.hash_one(pos) % shortest as u64 >= budget as u64
+                    {
+                        *word &= !(1u64 << offset);
+                    }
+                    remaining &= remaining - 1;
+                }
             }
         }
         Ok(())
