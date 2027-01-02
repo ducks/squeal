@@ -244,7 +244,19 @@ impl Registry {
         table
     }
 }
-impl currtid::Resolver<'_> {
+impl<'a> currtid::Resolver<'a> {
+    pub(in crate::sql) fn mappings(self, config: &str, path: SearchPath) -> Option<&'a Mappings> {
+        if self.0.search.mappings.is_empty() {
+            return None;
+        }
+        let parts = crate::sql::regproc::identifiers(config).ok()?;
+        let name = match &parts[..] {
+            [n] if path.public_visible(None) => n,
+            [s, n] if s == "public" => n,
+            _ => return None,
+        };
+        self.0.search.mappings.get(name)
+    }
     pub(in crate::sql) fn configuration(self, config: String, path: SearchPath) -> String {
         if self.0.search.copies.is_empty() {
             return config;

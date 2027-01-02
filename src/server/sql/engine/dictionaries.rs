@@ -432,3 +432,69 @@ impl Entry {
         Ok(best)
     }
 }
+
+use crate::sql::tsvector::search::{Position, simple_lexemes};
+impl currtid::Resolver<'_> {
+    pub(in crate::sql) fn recognize(
+        self,
+        ids: &[i64],
+        words: &[&str],
+    ) -> Result<(usize, Vec<Position>)> {
+        let word = words[0];
+        for &id in ids {
+            if matches!(id, 3765 | 12377) {
+                return Ok((
+                    1,
+                    vec![Position::single(simple_lexemes(
+                        word,
+                        id == 12377,
+                        id == 12377,
+                    ))],
+                ));
+            }
+            let entry = self
+                .0
+                .search
+                .dictionaries
+                .entries
+                .values()
+                .find(|e| i64::from(e.oid) == id)
+                .ok_or_else(|| SqlError::new("XX001", "invalid dictionary reference"))?;
+            let stop = entry.option("stopwords").is_some();
+            match entry.template {
+                3727 => return Ok((1, vec![Position::single(simple_lexemes(word, stop, false))])),
+                3730 => {
+                    if let Some((replacement, _)) = entry.synonym(word)? {
+                        return Ok((1, vec![Position::single(vec![replacement])]));
+                    }
+                }
+                3733 => {
+                    let mut forms = spelling::lookup(&entry.options)?.variants(word)?;
+                    if forms.is_empty() {
+                        continue;
+                    }
+                    if stop {
+                        for parts in &mut forms {
+                            parts.retain(|s| !simple_lexemes(s, true, false).is_empty());
+                        }
+                        forms.retain(|v| !v.is_empty());
+                    }
+                    return Ok((1, vec![Position { forms }]));
+                }
+                3742 => {
+                    if let Some((used, replacements)) = entry.thesaurus(words)? {
+                        return Ok((
+                            used,
+                            replacements
+                                .into_iter()
+                                .map(|w| Position::single(vec![w]))
+                                .collect(),
+                        ));
+                    }
+                }
+                _ => return Err(SqlError::new("0A000", "unsupported text search mapping")),
+            }
+        }
+        Ok((1, vec![]))
+    }
+}

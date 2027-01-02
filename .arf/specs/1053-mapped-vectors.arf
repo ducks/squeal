@@ -1,0 +1,15 @@
+what = "Apply ordered alternatives and multiword substitutions to document vectors."
+why = "Mapping changes must affect lookup, stem alternatives, and position accounting immediately."
+how = "Classify scanner tokens, consult each configured dictionary until recognized, and retain lexeme variants and replacement positions."
+backup = "Unmapped tokens are unindexed. Unsupported parser classes fail explicitly."
+[context]
+id = "1053-mapped-vectors"
+status = "complete"
+branch = "feat/mapped-vectors-1053"
+depends_on = ["1052-configuration-mappings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsdicts.sql","src/backend/tsearch/ts_parse.c"]
+acceptance = ["Check words, compounds, synonym case, thesaurus substitution, position gaps and rollback.","Rerun unchanged upstream tsdicts."]
+validation = ["python3 tests/mapped_vectors.py","make lint"]
+evidence = ["docs/MAPPED-VECTORS.md"]
