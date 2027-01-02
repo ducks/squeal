@@ -274,10 +274,27 @@ impl Session {
             Create(name, _, _, options) => {
                 let temporary = name.schema.as_deref() == Some("pg_temp");
                 for clause in &mut options.like {
-                    if temporary != self.is_temporary(&clause.source) {
+                    let local = self.is_temporary(&clause.source);
+                    if temporary
+                        && !local
+                        && self
+                            .command_context()
+                            .search_path
+                            .public_visible(clause.source.schema.as_deref())
+                    {
+                        if clause.defaults
+                            || clause.generated
+                            || clause.identity
+                            || clause.indexes
+                            || clause.comments
+                        {
+                            return Err(unsupported());
+                        }
+                        // Mark the public source before unqualifying local names.
+                        clause.source.schema = Some("public".into());
+                    } else if temporary != local {
                         return Err(unsupported());
-                    }
-                    if temporary {
+                    } else if temporary {
                         clause.source.schema = None;
                     }
                 }

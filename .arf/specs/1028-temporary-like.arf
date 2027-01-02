@@ -1,0 +1,15 @@
+what = "Copy permanent table definitions into temporary tables with LIKE."
+why = "Temporary copies need the committed or transactional source shape without borrowing stored rows."
+how = "Resolve cross-catalog sources against the transaction snapshot and expand column definitions before local creation."
+backup = "Reject mixed catalogs and dependent options."
+[context]
+id = "1028-temporary-like"
+status = "complete"
+branch = "feat/temporary-like-1028"
+depends_on = ["1027-reverse-name"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/parser/parse_utilcmd.c"]
+acceptance = ["Verify schema qualification, shadowing, required columns, rollback and omitted defaults.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/temporary_like.py","make lint"]
+evidence = ["docs/TEMPORARY-LIKE.md"]
