@@ -403,6 +403,7 @@ impl Registry {
                 }
                 if sql.args.iter().any(|a| a.1 == Type::Internal)
                     && !super::operator::support(definition)
+                    && !(sql.internal && definition.body == "varcharrecv")
                 {
                     return Err(SqlError::new("0A000", "unsupported internal argument"));
                 }

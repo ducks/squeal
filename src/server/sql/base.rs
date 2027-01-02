@@ -239,6 +239,8 @@ pub fn name(ty: Type, types: &enums::Registry) -> String {
 pub(super) enum Internal {
     Input,
     Output,
+    Send,
+    Receive,
     HashInt4,
 }
 
@@ -252,7 +254,12 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
     if !sig.strict
         || sig.setof
         || !sig.outputs.is_empty()
-        || sig.volatility != b'i'
+        || sig.volatility
+            != if matches!(body, "varcharsend" | "varcharrecv") {
+                b's'
+            } else {
+                b'i'
+            }
         || sig.plpgsql
         || sig.return_body
         || sig.leakproof
@@ -277,6 +284,12 @@ pub(super) fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, La
         };
     }
     match (body, sig.types().as_slice(), sig.result) {
+        ("varcharsend", [Type::Base(id)], Type::Bytea) => {
+            Ok((*id, Layout::Varchar, Internal::Send))
+        }
+        ("varcharrecv", [Type::Internal, Type::Oid, Type::Int4], Type::Base(id)) => {
+            Ok((id, Layout::Varchar, Internal::Receive))
+        }
         ("boolin", [Type::Cstring], Type::Base(oid)) => {
             Ok((oid, Layout::VariableBool, Internal::Input))
         }
@@ -401,6 +414,26 @@ pub fn invoke(
         return Err(SqlError::new("42804", "wrong I/O layout"));
     }
     match (operation, values) {
+        (Internal::Send, [Value::Text(s)]) => Ok(Value::Bytes(s.as_bytes().to_vec())),
+        (
+            Internal::Receive,
+            [
+                Value::Bytes(bytes),
+                Value::Integer(_),
+                Value::Integer(modifier),
+            ],
+        ) => {
+            let s = std::str::from_utf8(bytes)
+                .map_err(|_| SqlError::new("22021", "invalid UTF-8 input"))?;
+            if s.contains('\0') {
+                return Err(SqlError::new("22021", "invalid zero byte in text"));
+            }
+            Ok(Value::Text(super::varchar::input(
+                s.to_owned(),
+                (*modifier >= 4).then_some((*modifier - 4) as u32),
+                false,
+            )?))
+        }
         (Internal::HashInt4, [Value::Integer(n)]) if i32::try_from(*n).is_ok() => Ok(
             Value::Integer(i64::from(super::hash_functions::int(*n, 0) as i32)),
         ),
