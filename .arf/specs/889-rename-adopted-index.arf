@@ -1,0 +1,15 @@
+what = "Rename an existing unique index when adopting a named primary or unique constraint."
+why = "The index and constraint must share the requested name while references retain the same relation identity."
+how = "Stage both catalog keys and constraint changes atomically, preserve the OID and emit the adoption notice on success."
+backup = "Reject name conflicts and unsupported replica-identity and partition dependencies before publication."
+[context]
+id = "889-rename-adopted-index"
+status = "complete"
+branch = "feat/rename-adopted-index-889"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare renamed primary and unique constraints, notices and duplicate rejection against PostgreSQL.","Check rollback and identity preservation."]
+validation = ["python3 tests/adopt_index.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/ADOPT-INDEX.md"]

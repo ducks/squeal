@@ -2240,7 +2240,13 @@ pub(super) fn execute_from(
             reloptions::apply(catalog, &name.name, settings, reset)?;
             Ok(Output::command("ALTER TABLE"))
         }
-        Statement::AddKey(name, spec) => table_key::add(catalog, name, *spec, context),
+        Statement::AddKey(name, spec) => {
+            let notice = spec.using_index.as_ref().zip(spec.name.as_ref()).filter(|(old,new)|old!=new)
+                .map(|(old,new)| SqlError::new("00000", format!(r#"ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "{old}" to "{new}""#)));
+            let output = table_key::add(catalog, name, *spec, context)?;
+            notices.extend(notice);
+            Ok(output)
+        }
         Statement::AddPrimaryKey(name, constraint, columns, _) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
