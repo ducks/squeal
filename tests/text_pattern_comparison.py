@@ -22,6 +22,13 @@ def observe(port, restart=False):
             check("CREATE TABLE names(id int, name text, short varchar(10))")
             check("INSERT INTO names VALUES (1,'abc','b'),(2,'abc ','abc'),"
                   "(3,'abC','a'),(4,'ábc','c'),(5,NULL,NULL)")
+            check("CREATE INDEX names_idx ON names(name,id,name text_pattern_ops)")
+        check("SET enable_seqscan=off")
+        check("SET enable_indexscan=off")
+        check("SET enable_indexonlyscan=off")
+        sql = "SELECT count(*) FROM names WHERE name BETWEEN 'a' AND 'z' AND id < 4 AND name ~<~ 'abc '"
+        check("EXPLAIN (COSTS OFF) "+sql)
+        check(sql)
         for op in ("~<~","~<=~","~>~","~>=~"):
             check(f"SELECT id,name {op} 'abc',short {op} 'abc' FROM names ORDER BY id")
             check(f"SELECT id FROM names WHERE 'abc' {op} name ORDER BY id")

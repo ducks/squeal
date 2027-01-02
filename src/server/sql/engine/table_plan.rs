@@ -6,6 +6,7 @@ mod covering;
 pub(super) mod dependent;
 mod disjunction;
 mod ordered;
+mod pattern;
 mod regex;
 use crate::sql::{order::Key, regclass::quote};
 
@@ -19,6 +20,7 @@ enum Access<'a> {
     Primary,
     Ordinary(&'a ordered_index::Definition),
     Unique,
+    Pattern(&'a ordered_index::Definition),
     Gin(&'a gin_array::Definition),
     Hash(&'a gin_array::Definition),
 }
@@ -548,6 +550,9 @@ impl<'a> Plan<'a> {
         {
             plan.dependent = Some(target);
             plan.disabled = false;
+            return Some(plan);
+        }
+        if count_rows && scans.bitmapscan && plan.mixed_pattern() {
             return Some(plan);
         }
         if scans.indexscan && scans.indexonlyscan && plan.use_ordered_key(query) {
@@ -1181,7 +1186,19 @@ impl<'a> Plan<'a> {
                 bits[position / 64] |= 1u64 << (position % 64);
                 Ok(())
             };
-            if let Access::Gin(gin) = index.access {
+            if let Access::Pattern(def) = index.access {
+                'entry: for &pos in &def.positions {
+                    context.check_timeout()?;
+                    for condition in &self.conditions {
+                        if bind::evaluate(condition, &rows[pos], parameters, context)?
+                            != Value::Bool(true)
+                        {
+                            continue 'entry;
+                        }
+                    }
+                    mark(pos)?;
+                }
+            } else if let Access::Gin(gin) = index.access {
                 if gin.class.is_some() {
                     gin.scalar_positions(self.conditions[0], context, mark)?;
                 } else {
@@ -1271,7 +1288,7 @@ impl<'a> Plan<'a> {
                 |(n, _)| Scalar::Integer(*n),
                 |&(n, pos)| visit(pos, Some(n)),
             ),
-            Access::Gin(_) => unreachable!("GIN requires bitmap"),
+            Access::Gin(_) | Access::Pattern(_) => unreachable!("bitmap access required"),
             Access::Hash(hash) => {
                 let Scalar::Hash(value) = self.bounds.0.0 else {
                     unreachable!("hash equality")

@@ -1,0 +1,15 @@
+what = "Plan composite bitmap scans with mixed text and pattern operator classes."
+why = "One physical column may occupy multiple key positions with distinct comparison operators."
+how = "Match each condition to the correct key position and recheck candidates after marking row positions."
+backup = "Do not apply pattern bounds to incompatible classes."
+[context]
+id = "899-mixed-pattern-bitmap"
+status = "complete"
+branch = "feat/mixed-pattern-bitmap-899"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/indxpath.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Plan composite bitmap scans with mixed text and pattern operator classes.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/text_pattern_comparison.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/MIXED-PATTERN-BITMAP.md"]
