@@ -1,0 +1,15 @@
+what = "Resolve named composite parameters and source-qualified fields in SQL predicates."
+why = "PostgreSQL column precedence and routine-name qualification disambiguate parameters with column names."
+how = "Parse three-part field references and validate name resolution against the signature and table scope."
+backup = "Reject mismatches and unsupported ambiguity explicitly."
+[context]
+id = "1040-row-filter-names"
+status = "complete"
+branch = "feat/row-filter-names-1040"
+depends_on = ["1039-row-target-projection"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/misc.sql","src/backend/executor/functions.c"]
+acceptance = ["Check duplicate parameter and column names, field qualification, scalar shadowing and rollback.","Rerun unchanged upstream test_setup and misc."]
+validation = ["python3 tests/row_filter_names.py","make lint"]
+evidence = ["docs/ROW-FILTER-NAMES.md"]
