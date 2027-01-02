@@ -452,6 +452,7 @@ pub enum Conflict {
         ConflictTarget,
         Vec<(String, Expr)>,
         Option<Expr>,
+        Vec<Select>,
         Option<String>,
     ),
 }
@@ -5333,11 +5334,26 @@ impl Parser<'_> {
         self.expect("update")?;
         self.expect("set")?;
         let assignments = self.assignments(target, alias)?;
+        let outer = self.memberships.replace(Vec::new());
         let filter = self.mutation_filter()?;
+        let queries = std::mem::replace(&mut self.memberships, outer).unwrap();
+        if !queries.is_empty()
+            && !(queries.len() == 1
+                && matches!(
+                    filter.as_ref().map(|f| &f.kind),
+                    Some(ExprKind::Exists(0, _))
+                ))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported conflict predicate subquery",
+            ));
+        }
         Ok(Some(Box::new(Conflict::Update(
             keys,
             assignments,
             filter,
+            queries,
             alias.map(str::to_owned),
         ))))
     }

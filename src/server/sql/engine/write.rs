@@ -391,6 +391,7 @@ pub(in super::super) fn prepare_insert_values(
         inference.as_ref(),
         binding,
         &mut targets,
+        false,
     )?;
     let mut plan = prepare_bound(
         name,
@@ -1144,7 +1145,15 @@ impl PreparedInsert {
         context: EvaluationContext,
     ) -> Result<Option<Mutation>> {
         Ok(match self.conflict.as_deref() {
-            Some(Conflict::Update(_, assignments, filter, alias)) => {
+            Some(Conflict::Update(_, assignments, filter, queries, alias)) => {
+                if !queries.is_empty()
+                    && (self.rows.len() != 1 || catalog.partitioned(&self.target.name))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "conflict subqueries require one nonpartitioned VALUES row",
+                    ));
+                }
                 let returning = self
                     .returning
                     .iter()
@@ -1173,7 +1182,7 @@ impl PreparedInsert {
                         returning,
                         ..Default::default()
                     }),
-                    vec![],
+                    queries.clone(),
                 );
                 super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
                 let update = Mutation::prepare_conflict(
@@ -1270,7 +1279,7 @@ impl PreparedInsert {
             && let Some(action) = conflict.as_deref_mut()
         {
             let target = match action {
-                Conflict::Update(target, _, _, alias) => {
+                Conflict::Update(target, .., alias) => {
                     alias.get_or_insert_with(|| name.clone());
                     Some(target)
                 }

@@ -53,10 +53,11 @@ impl WriteQueries {
         inference: Option<&std::sync::Arc<inference::Context>>,
         binding: BindingContext,
         regclass_targets: &mut Vec<u32>,
+        conflict: bool,
     ) -> Result<Self> {
         let mut types = Vec::with_capacity(queries.len());
         for query in &mut queries {
-            if query.exists_keys.is_some() || query.array_probe {
+            if (query.exists_keys.is_some() && !conflict) || query.array_probe {
                 return Err(SqlError::new(
                     "0A000",
                     "EXISTS and correlated ARRAY subqueries in mutations are not supported",
@@ -75,6 +76,36 @@ impl WriteQueries {
             }
             let plan =
                 prepare_select_bound(syntax, catalog, initial.unwrap_or_default(), None, binding)?;
+            if let Some(count) = query.exists_keys {
+                if count != 1
+                    || !matches!(
+                        query.sources.as_slice(),
+                        [crate::sql::parser::Source::Table(..)]
+                    )
+                    || query.distinct
+                    || !query.order.is_empty()
+                    || !query.memberships.is_empty()
+                    || !plan.aggregates.is_empty()
+                    || plan.window.is_some()
+                    || plan.projections.is_empty()
+                    || !matches!(plan.projections.last().unwrap().kind, Kind::Column(_))
+                    || plan.filter.as_ref().is_some_and(bind::volatile)
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "conflict EXISTS requires a simple equality probe",
+                    ));
+                }
+                // Bind the complete SELECT for errors. Only the correlation
+                // column is evaluated when the mutation reads membership.
+                let Some(crate::sql::parser::Item::Expr(key, _)) = query.items.pop() else {
+                    return Err(SqlError::new("0A000", "missing conflict correlation key"));
+                };
+                query.items = vec![crate::sql::parser::Item::Expr(key, None)];
+                query.exists_keys = None;
+                types.push(vec![plan.projections.last().unwrap().ty]);
+                continue;
+            }
             // The outer expression validates width and reports its own position.
             types.push(plan.projections.iter().map(|p| p.ty).collect());
         }
@@ -258,6 +289,7 @@ impl Mutation {
             inference.as_ref(),
             binding,
             &mut regclass_targets,
+            conflict,
         )?;
         let mut binding = BindingContext {
             membership_types: &nested.types,
