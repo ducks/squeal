@@ -2122,6 +2122,10 @@ pub(super) fn execute_from(
                     }
                     table.attribute_stats.retain(|s| s.inherited);
                     table.null_counts = Some((table.rows.len(), counts));
+                    for mut index in std::mem::take(&mut table.unique_indexes) {
+                        index.analyze(table)?;
+                        table.unique_indexes.push(index);
+                    }
                     for mut index in std::mem::take(&mut table.ordered_indexes) {
                         index.analyze(table, context.maintenance())?;
                         table.ordered_indexes.push(index);

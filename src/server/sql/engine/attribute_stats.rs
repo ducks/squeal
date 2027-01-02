@@ -24,7 +24,7 @@ const FIELDS: [(&str, Type); 13] = [
 ];
 type Fields = [Value; FIELDS.len()];
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
     pub(super) column: usize,
@@ -167,6 +167,9 @@ pub(super) fn view(
         for (key, t) in &db.tables {
             if t.null_counts.is_none()
                 && t.attribute_stats.is_empty()
+                && t.unique_indexes
+                    .iter()
+                    .all(|idx| idx.attribute_stats.is_empty())
                 && t.ordered_indexes
                     .iter()
                     .all(|idx| idx.attribute_stats.is_empty())
@@ -235,14 +238,23 @@ pub(super) fn view(
                 Ok(())
             };
             emit(key, name, &t.columns, &t.attribute_stats, true)?;
-            for idx in &t.ordered_indexes {
-                if idx.attribute_stats.is_empty() {
+            for (key, stats) in t
+                .ordered_indexes
+                .iter()
+                .map(|idx| (idx.name.as_ref(), &idx.attribute_stats))
+                .chain(
+                    t.unique_indexes
+                        .iter()
+                        .map(|idx| (idx.name.as_str(), &idx.attribute_stats)),
+                )
+            {
+                if stats.is_empty() {
                     continue;
                 }
-                let columns = index_attribute::index_columns(db, t, &idx.name)
+                let columns = index_attribute::index_columns(db, t, key)
                     .ok_or_else(|| limit("missing index statistics columns"))?;
-                let name = scoped::unpack(&idx.name).map_or(idx.name.as_ref(), |(_, name)| name);
-                emit(&idx.name, name, &columns, &idx.attribute_stats, false)?;
+                let name = scoped::unpack(key).map_or(key, |(_, name)| name);
+                emit(key, name, &columns, stats, false)?;
             }
         }
     }

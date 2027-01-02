@@ -1,0 +1,15 @@
+what = "Collect ANALYZE results for unique numeric expression keys."
+why = "Expression statistics need to survive concurrent rebuilds and restart."
+how = "Share checked numeric projection and filter rows before measuring width, nulls and distinct counts."
+backup = "Leave unsupported expressions outside the numeric key sample."
+[context]
+id = "969-unique-analyze"
+status = "complete"
+branch = "feat/unique-analyze-969"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/analyze.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Collect ANALYZE results for unique numeric expression keys.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/unique_analyze.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/UNIQUE-ANALYZE.md"]
