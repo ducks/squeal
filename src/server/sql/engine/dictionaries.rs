@@ -35,6 +35,10 @@ const AFFIXES: &[(&str, &str)] = &[
         include_str!("../tsvector/hunspell_sample.affix"),
     ),
 ];
+const THESAURI: &[(&str, &str)] = &[(
+    "thesaurus_sample",
+    include_str!("../tsvector/thesaurus_sample.ths"),
+)];
 const SYNONYMS: &[(&str, &str)] = &[(
     "synonym_sample",
     include_str!("../tsvector/synonym_sample.syn"),
@@ -74,6 +78,8 @@ fn check(template: i64, options: &[(String, String)]) -> Result<()> {
                 }
                 continue;
             }
+            (3742, "dictfile") => THESAURI,
+            (3742, "dictionary") => &[("english_stem", "english")],
             (3733, "dictfile") => DICTS,
             (3733, "afffile") => AFFIXES,
             (3727 | 3733, "stopwords") => STOP_WORDS,
@@ -106,6 +112,12 @@ fn check(template: i64, options: &[(String, String)]) -> Result<()> {
     if template == 3730 && !seen.contains("synonyms") {
         return Err(SqlError::new("22023", "missing Synonyms parameter"));
     }
+    if template == 3742 && !(seen.contains("dictionary") && seen.contains("dictfile")) {
+        return Err(SqlError::new(
+            "22023",
+            "thesaurus requires DictFile and Dictionary",
+        ));
+    }
     if template == 3733 && !(seen.contains("dictfile") && seen.contains("afffile")) {
         return Err(SqlError::new(
             "22023",
@@ -137,7 +149,7 @@ impl Registry {
                     || d.oid < BASE
                     || d.oid - BASE >= self.next
                     || !ids.insert(d.oid)
-                    || !matches!(d.template, 3727 | 3730 | 3733)
+                    || !matches!(d.template, 3727 | 3730 | 3733 | 3742)
                     || check(d.template, &d.options).is_err()
             })
         {
@@ -179,7 +191,7 @@ impl Registry {
                     format!("text search template \"{template}\" does not exist"),
                 )
             })?;
-        if !matches!(template, 3727 | 3730 | 3733) {
+        if !matches!(template, 3727 | 3730 | 3733 | 3742) {
             return Err(SqlError::new("0A000", "unsupported dictionary template"));
         }
         check(template, &options)?;
@@ -309,6 +321,7 @@ impl currtid::Resolver<'_> {
             .get(name)
             .ok_or_else(missing)?;
         match entry.template {
+            3742 => Ok(entry.thesaurus(&[word])?.map(|(_, words)| words)),
             3730 => Ok(entry.synonym(word)?.map(|(s, _)| vec![s])),
             3733 => {
                 let mut words = spelling::lookup(&entry.options)?.normalize(word)?;
@@ -375,5 +388,47 @@ impl Entry {
             }
         }
         Ok(None)
+    }
+}
+
+impl Entry {
+    fn thesaurus(&self, tokens: &[&str]) -> Result<Option<(usize, Vec<String>)>> {
+        use crate::sql::tsvector::search::simple_lexemes;
+        let stem = |w: &str| simple_lexemes(w, true, true);
+        let data = THESAURI
+            .iter()
+            .find(|(name, _)| Some(*name) == self.option("dictfile"))
+            .ok_or_else(|| SqlError::new("F0000", "missing thesaurus resource"))?
+            .1;
+        let mut best = None;
+        for line in data.lines() {
+            let Some((from, to)) = line.split('#').next().unwrap_or_default().split_once(':')
+            else {
+                continue;
+            };
+            let size = from.split_whitespace().count();
+            if size > tokens.len() || best.as_ref().is_some_and(|(n, _)| *n >= size) {
+                continue;
+            }
+            if from.split_whitespace().zip(tokens).all(|(part, token)| {
+                let norm = stem(token);
+                if part == "?" {
+                    norm.is_empty()
+                } else {
+                    norm == stem(part)
+                }
+            }) {
+                let words = to
+                    .split_whitespace()
+                    .flat_map(|s| {
+                        s.strip_prefix('*')
+                            .map(|w| vec![w.to_owned()])
+                            .unwrap_or_else(|| stem(s))
+                    })
+                    .collect();
+                best = Some((size, words));
+            }
+        }
+        Ok(best)
     }
 }
