@@ -1,0 +1,15 @@
+what = "Explain table-backed series targets ordered by constants."
+why = "A constant key imposes no row ordering requirement."
+how = "Recognize constant sort keys and emit the verbose projection above its table scan."
+backup = "Decline unsupported filters and order expressions."
+[context]
+id = "927-constant-set-order"
+status = "complete"
+branch = "feat/constant-set-order-927"
+depends_on = ["926-distinct-set-output"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/optimizer/path/pathkeys.c"]
+acceptance = ["Compare verbose plans with literal projections, generated targets and constant ordering.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/constant_set_order.py","make lint"]
+evidence = ["docs/CONSTANT-SET-ORDER.md"]
