@@ -1,0 +1,15 @@
+what = "Permit completed base types as composite attributes."
+why = "Named result rows must accept application-defined scalar columns."
+how = "Validate declared field types and track dependencies."
+backup = "Reject shells and unsupported layouts."
+[context]
+id = "1069-base-composite"
+status = "complete"
+branch = "feat/base-composite-1069"
+depends_on = ["1068-type-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare row descriptions, set functions and restart."]
+validation = ["python3 tests/base_composite.py","make lint"]
+evidence = ["docs/BASE-COMPOSITE.md"]
