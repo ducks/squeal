@@ -406,6 +406,18 @@ pub struct ConflictKey {
     pub c_collation: bool,
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub enum CheckOption {
+    Local,
+    Cascaded,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ViewOptions {
+    pub security_invoker: bool,
+    pub check: Option<CheckOption>,
+}
+
 #[derive(Clone, Debug)]
 pub enum ConflictTarget {
     Keys(Vec<ConflictKey>, Option<Box<(Expr, Option<String>)>>),
@@ -719,7 +731,7 @@ pub enum Statement {
     AggregateDdl(Box<aggregate::Ddl>),
     Call(RelationName, Vec<Expr>, Vec<Option<String>>),
     DropRoutine(RoutineKind, Vec<RoutineTarget>),
-    CreateView(RelationName, Select, Vec<String>, bool, bool),
+    CreateView(RelationName, Select, Vec<String>, bool, ViewOptions),
     DropView(RelationName, bool),
     Materialized(RelationName, Materialize),
     CommentView(RelationName, Option<String>),
@@ -7962,12 +7974,29 @@ impl Parser<'_> {
                 if target.is_some() {
                     return Err(SqlError::new("0A000", "views must not contain SELECT INTO"));
                 }
+                let query = self.select_tail(query)?;
+                let check = if self.eat("with") {
+                    let mode = if self.eat("local") {
+                        CheckOption::Local
+                    } else {
+                        self.eat("cascaded");
+                        CheckOption::Cascaded
+                    };
+                    self.expect("check")?;
+                    self.expect("option")?;
+                    Some(mode)
+                } else {
+                    None
+                };
                 return Ok(Statement::CreateView(
                     name,
-                    self.select_tail(query)?,
+                    query,
                     columns,
                     replace,
-                    invoker,
+                    ViewOptions {
+                        security_invoker: invoker,
+                        check,
+                    },
                 ));
             }
             if self.eat("aggregate") {

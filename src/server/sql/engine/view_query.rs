@@ -9,6 +9,8 @@ pub(super) struct StoredQuery {
     version: u8,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) security_invoker: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) check: Option<crate::sql::parser::CheckOption>,
     query: Select,
     dependencies: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -432,6 +434,7 @@ impl StoredQuery {
         let stored = Self {
             version: 1,
             security_invoker: false,
+            check: None,
             query,
             dependencies,
             functions,
