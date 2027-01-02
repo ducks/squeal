@@ -70,8 +70,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                options: Option<&[String]>,
                composite: Option<u32>| {
         let table = catalog
-            .tables
-            .get(name)
+            .descriptor(name)
             .filter(|_| namespace == 2200 || catalog.temporary.is_some());
         let indexed = table.is_some_and(|t| {
             t.primary_key.is_some()

@@ -384,10 +384,20 @@ impl Registry {
             ),
             "pg_foreign_table" => column_catalogs::relation(
                 name,
-                &[("ftrelid", Oid), ("ftserver", Oid)],
+                &[
+                    ("ftrelid", Oid),
+                    ("ftserver", Oid),
+                    ("ftoptions", Type::Array(crate::sql::array::Element::Text)),
+                ],
                 self.tables
                     .iter()
-                    .map(|(k, t)| vec![I(c.relation_oids[k].into()), I(servers[&t.server])])
+                    .map(|(k, t)| {
+                        vec![
+                            I(c.relation_oids[k].into()),
+                            I(servers[&t.server]),
+                            Value::Null,
+                        ]
+                    })
                     .collect(),
             ),
             _ => unreachable!(),
