@@ -6989,6 +6989,14 @@ impl Parser<'_> {
                     StorageStrategy::Compression(self.identifier()?, true),
                 ));
             }
+            if self.eat("text") {
+                self.expect("search")?;
+                self.expect("dictionary")?;
+                let name = self.relation_name()?;
+                return Ok(
+                    Administration::AlterDictionary(name, self.dictionary_options()?).statement(),
+                );
+            }
             if self.is("procedure") || self.is("function") || self.is("routine") {
                 return self.alter_routine();
             }
@@ -7887,22 +7895,7 @@ impl Parser<'_> {
                 self.expect("search")?;
                 if self.eat("dictionary") {
                     let name = self.relation_name()?;
-                    self.expect("(")?;
-                    let mut options = Vec::new();
-                    loop {
-                        let key = self.identifier()?;
-                        self.expect("=")?;
-                        let value = if self.at_identifier() {
-                            self.identifier()?
-                        } else {
-                            self.string_literal()?
-                        };
-                        options.push((key, value));
-                        if !self.eat(",") {
-                            break;
-                        }
-                    }
-                    self.expect(")")?;
+                    let options = self.dictionary_options()?;
                     return Ok(Administration::CreateDictionary(name, options).statement());
                 }
                 self.expect("configuration")?;
@@ -10324,6 +10317,30 @@ impl Parser<'_> {
         Ok(n as u8)
     }
 
+    fn dictionary_options(&mut self) -> Result<Vec<(String, String)>> {
+        self.expect("(")?;
+        let mut options = Vec::new();
+        loop {
+            let key = self.identifier()?;
+            self.expect("=")?;
+            let value = if matches!(
+                self.tokens.get(self.cursor).map(|t| &t.kind),
+                Some(TokenKind::Number(_))
+            ) {
+                self.sequence_integer()?.to_string()
+            } else if self.at_identifier() {
+                self.identifier()?
+            } else {
+                self.string_literal()?
+            };
+            options.push((key, value));
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        Ok(options)
+    }
     fn sequence_integer(&mut self) -> Result<i64> {
         let negative = self.eat("-");
         if !negative {

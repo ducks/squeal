@@ -35,6 +35,10 @@ const AFFIXES: &[(&str, &str)] = &[
         include_str!("../tsvector/hunspell_sample.affix"),
     ),
 ];
+const SYNONYMS: &[(&str, &str)] = &[(
+    "synonym_sample",
+    include_str!("../tsvector/synonym_sample.syn"),
+)];
 const STOP_WORDS: &[(&str, &str)] = &[("english", include_str!("../tsvector/english.stop"))];
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -62,9 +66,23 @@ fn check(template: i64, options: &[(String, String)]) -> Result<()> {
     let mut seen = BTreeSet::new();
     for (key, value) in options {
         let resources = match (template, key.as_str()) {
+            (3730, "synonyms") => SYNONYMS,
+            (3730, "casesensitive") => {
+                sensitive(value)?;
+                if !seen.insert(key.as_str()) {
+                    return Err(SqlError::new("22023", "duplicate dictionary parameter"));
+                }
+                continue;
+            }
             (3733, "dictfile") => DICTS,
             (3733, "afffile") => AFFIXES,
             (3727 | 3733, "stopwords") => STOP_WORDS,
+            (3733, _) => {
+                return Err(SqlError::new(
+                    "22023",
+                    format!("unrecognized Ispell parameter: \"{key}\""),
+                ));
+            }
             _ => {
                 return Err(SqlError::new(
                     "22023",
@@ -84,6 +102,9 @@ fn check(template: i64, options: &[(String, String)]) -> Result<()> {
                 format!("text search resource \"{value}\" is not installed"),
             ));
         }
+    }
+    if template == 3730 && !seen.contains("synonyms") {
+        return Err(SqlError::new("22023", "missing Synonyms parameter"));
     }
     if template == 3733 && !(seen.contains("dictfile") && seen.contains("afffile")) {
         return Err(SqlError::new(
@@ -116,7 +137,7 @@ impl Registry {
                     || d.oid < BASE
                     || d.oid - BASE >= self.next
                     || !ids.insert(d.oid)
-                    || !matches!(d.template, 3727 | 3733)
+                    || !matches!(d.template, 3727 | 3730 | 3733)
                     || check(d.template, &d.options).is_err()
             })
         {
@@ -158,7 +179,7 @@ impl Registry {
                     format!("text search template \"{template}\" does not exist"),
                 )
             })?;
-        if !matches!(template, 3727 | 3733) {
+        if !matches!(template, 3727 | 3730 | 3733) {
             return Err(SqlError::new("0A000", "unsupported dictionary template"));
         }
         check(template, &options)?;
@@ -182,6 +203,33 @@ impl Registry {
         self.next += 1;
         Ok(())
     }
+    pub(super) fn alter(
+        &mut self,
+        name: RelationName,
+        options: Vec<(String, String)>,
+        path: SearchPath,
+    ) -> Result<()> {
+        name.require_public_write()?;
+        let d = self
+            .entries
+            .get_mut(&name.name)
+            .filter(|_| path.public_visible(name.schema.as_deref()))
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42704",
+                    format!("text search dictionary \"{name}\" does not exist"),
+                )
+            })?;
+        if d.template != 3730 || options.iter().any(|(k, _)| k != "casesensitive") {
+            return Err(SqlError::new("0A000", "unsupported dictionary alteration"));
+        }
+        let mut changed = d.options.clone();
+        changed.retain(|(k, _)| k != "casesensitive");
+        changed.extend(options);
+        check(d.template, &changed)?;
+        d.options = changed;
+        Ok(())
+    }
     pub(super) fn drop_dictionary(&mut self, name: &RelationName, path: SearchPath) -> bool {
         path.public_visible(name.schema.as_deref()) && self.entries.remove(&name.name).is_some()
     }
@@ -198,7 +246,13 @@ impl Registry {
                 Value::Text(
                     d.options
                         .iter()
-                        .map(|(k, v)| format!("{k} = '{v}'"))
+                        .map(|(k, v)| {
+                            if k == "casesensitive" && matches!(v.as_str(), "0" | "1") {
+                                format!("{k} = {v}")
+                            } else {
+                                format!("{k} = '{v}'")
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join(", "),
                 )
@@ -255,6 +309,7 @@ impl currtid::Resolver<'_> {
             .get(name)
             .ok_or_else(missing)?;
         match entry.template {
+            3730 => Ok(entry.synonym(word)?.map(|(s, _)| vec![s])),
             3733 => {
                 let mut words = spelling::lookup(&entry.options)?.normalize(word)?;
                 if words.is_empty() {
@@ -272,5 +327,53 @@ impl currtid::Resolver<'_> {
             ))),
             _ => Err(SqlError::new("0A000", "unsupported dictionary template")),
         }
+    }
+}
+
+fn sensitive(value: &str) -> Result<bool> {
+    match value.to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" => Ok(true),
+        "0" | "off" | "false" => Ok(false),
+        _ => Err(SqlError::new(
+            "42601",
+            "casesensitive requires a Boolean value",
+        )),
+    }
+}
+impl Entry {
+    fn option(&self, key: &str) -> Option<&str> {
+        self.options
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+    fn synonym(&self, word: &str) -> Result<Option<(String, bool)>> {
+        let exact = self
+            .option("casesensitive")
+            .map(sensitive)
+            .transpose()?
+            .unwrap_or(false);
+        let data = SYNONYMS
+            .iter()
+            .find(|(n, _)| Some(*n) == self.option("synonyms"))
+            .ok_or_else(|| SqlError::new("F0000", "missing synonym resource"))?
+            .1;
+        for line in data.lines() {
+            let mut fields = line.split_whitespace();
+            if let (Some(from), Some(to)) = (fields.next(), fields.next())
+                && (from == word || !exact && from.eq_ignore_ascii_case(word))
+            {
+                let text = to.trim_end_matches('*');
+                return Ok(Some((
+                    if exact {
+                        text.to_string()
+                    } else {
+                        text.to_ascii_lowercase()
+                    },
+                    to.ends_with('*'),
+                )));
+            }
+        }
+        Ok(None)
     }
 }
