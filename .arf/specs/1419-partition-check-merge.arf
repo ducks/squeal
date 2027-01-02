@@ -1,0 +1,15 @@
+what = "Propagate matching CHECK constraints and drop parent CHECK lists atomically."
+why = "Parent additions can absorb an existing local partition constraint."
+how = "Reuse exact matching CHECK identities, mark inherited constraints nonlocal, and stage recursive drops before commit."
+backup = "Reject incompatible child definitions and mixed drop actions explicitly."
+[context]
+id = "1419-partition-check-merge"
+status = "complete"
+branch = "feat/partition-check-merge-1419"
+depends_on = ["1418-partition-local-columns"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare merge notices, catalog inheritance, errors and recovery.","Replay upstream create_table."]
+validation = ["make lint","python3 tests/partition_check_merge.py"]
+evidence = ["docs/PARTITION-CHECK-MERGE.md"]
