@@ -182,7 +182,13 @@ pub(super) fn extras(
         if std::mem::take(&mut clause.statistics)
             && let Some(table) = descriptor.table
         {
-            catalog.copy_statistics(&clause.source.name, table, target, &mut steps)?;
+            catalog.copy_statistics(
+                &clause.source.name,
+                table,
+                target,
+                clause.comments,
+                &mut steps,
+            )?;
         }
         if std::mem::take(&mut clause.identity)
             && let Some(table) = descriptor.table

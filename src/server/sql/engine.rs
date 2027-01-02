@@ -1552,7 +1552,7 @@ fn lookup_table<'a>(
     }
     if name.catalog_visible() && name.name == "pg_description" {
         if catalog.relation_comments.is_empty()
-            && catalog.constraint_comments().next().is_none()
+            && catalog.object_comments().next().is_none()
             && !catalog.enum_types().has_extension_catalog()
         {
             return Ok(system_catalogs::table("pg_description").expect("registered static catalog"));
@@ -1874,6 +1874,7 @@ pub(super) fn execute_from(
             catalog.comment_relation(name, column, comment, context.search_path, false)?;
             Ok(Output::command("COMMENT"))
         }
+        Statement::CommentStatistics(name, text) => catalog.comment_statistics(name, text, context),
         Statement::CommentConstraint(name, label, text) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
             table_with_path(catalog, &name, context.search_path)?;

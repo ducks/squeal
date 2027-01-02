@@ -936,6 +936,7 @@ pub enum Statement {
     CommentView(RelationName, Option<String>),
     CommentIndex(RelationName, Option<String>),
     CommentConstraint(RelationName, String, Option<String>),
+    CommentStatistics(RelationName, Option<String>),
     CreateExtension(String, Option<String>, bool),
     CommentExtension(String, Option<String>),
     CommentRelation(RelationName, Option<String>, Option<String>),
@@ -7816,6 +7817,16 @@ impl Parser<'_> {
             if self.eat("operator") {
                 return self.operator_comment();
             }
+            if self.eat("statistics") {
+                let target = self.relation_name()?;
+                self.expect("is")?;
+                let text = if self.eat("null") {
+                    None
+                } else {
+                    Some(self.string_literal()?).filter(|s| !s.is_empty())
+                };
+                return Ok(Statement::CommentStatistics(target, text));
+            }
             if self.eat("constraint") {
                 let label = self.identifier()?;
                 self.expect("on")?;
@@ -11509,6 +11520,7 @@ pub(super) fn validate_enum_references(
         | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentIndex(..)
+        | Statement::CommentStatistics(..)
         | Statement::CommentConstraint(..)
         | Statement::CommentView(..)
         | Statement::CreateExtension(..)
