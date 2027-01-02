@@ -738,7 +738,7 @@ pub enum CursorCommand {
 
 #[derive(Clone, Debug)]
 pub enum Materialize {
-    Create(Box<Select>, bool),
+    Create(Box<Select>, bool, Vec<String>),
     Refresh { concurrent: bool, data: bool },
     Drop,
 }
@@ -7692,7 +7692,7 @@ impl Parser<'_> {
             if self.is("create") {
                 match self.statement()? {
                     Statement::CreateAs(_, _, q, ..)
-                    | Statement::Materialized(_, Materialize::Create(q, _)) => {
+                    | Statement::Materialized(_, Materialize::Create(q, ..)) => {
                         return Ok(Statement::Explain(*q, false, ExplainMode::Plan));
                     }
                     Statement::Prepared(cmd) => {
@@ -8690,11 +8690,21 @@ impl Parser<'_> {
             if !replace && self.eat("materialized") {
                 self.expect("view")?;
                 let name = self.relation_name()?;
+                let mut aliases = Vec::new();
+                if self.eat("(") {
+                    loop {
+                        aliases.push(self.identifier()?);
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                }
                 self.expect("as")?;
                 self.expect("select")?;
                 return Ok(Statement::Materialized(
                     name,
-                    Materialize::Create(Box::new(self.select()?), self.with_data()?),
+                    Materialize::Create(Box::new(self.select()?), self.with_data()?, aliases),
                 ));
             }
             let temp_view = (self.is("temp") || self.is("temporary"))
