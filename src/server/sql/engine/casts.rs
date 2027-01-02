@@ -446,15 +446,69 @@ fn relation_dependencies(catalog: &Catalog, rows: &mut Vec<Vec<Value>>) {
                 }
             }
         }
+        if let Some(pk) = &t.primary_key
+            && let Some(&index) = ids.get(&pk.name)
+            && let Some(c) = t.constraint_oids.get(&pk.name)
+        {
+            edge(index, 0, 2606, c.oid, 0, b'i');
+        }
+        let dependencies = |expr: &str, slots: &mut BTreeSet<usize>| {
+            if let Ok(expr) = crate::sql::parser::stored_expression(expr)
+                && let Ok(bound) = bind::bind(&expr, &t.columns)
+            {
+                view_projection::columns_outside(&bound, &[], slots);
+            }
+        };
+        for idx in &t.unique_indexes {
+            let Some(&index) = ids.get(&idx.name) else {
+                continue;
+            };
+            if idx.constraint.is_some() {
+                if let Some(c) = t.constraint_oids.get(&idx.name) {
+                    edge(index, 0, 2606, c.oid, 0, b'i')
+                }
+                continue;
+            }
+            if idx.attributes().iter().all(|&n| n == 0) {
+                edge(index, 0, 1259, id, 0, b'a')
+            }
+            let mut columns: BTreeSet<_> = idx
+                .columns
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, &col)| idx.constant_at(pos).is_none().then_some(col))
+                .chain(idx.include.iter().copied())
+                .collect();
+            if let Some(keys) = &idx.concat_keys {
+                columns.extend(keys.iter().map(|&(_, col, _)| col))
+            }
+            if let Some(expr) = &idx.predicate {
+                dependencies(expr, &mut columns)
+            }
+            for col in columns {
+                edge(index, 0, 1259, id, t.physical_slot(col) + 1, b'a')
+            }
+        }
         for idx in &t.ordered_indexes {
             let Some(&index) = ids.get(idx.name.as_ref()) else {
                 continue;
             };
             let (_, attributes) = idx.attributes(t.columns.len());
-            for col in attributes.into_iter().collect::<BTreeSet<_>>() {
-                if col != 0 {
-                    edge(index, 0, 1259, id, t.physical_slot(col - 1) + 1, b'a')
-                }
+            if attributes.iter().all(|&n| n == 0) {
+                edge(index, 0, 1259, id, 0, b'a')
+            }
+            let mut columns: BTreeSet<_> = attributes
+                .into_iter()
+                .filter_map(|n| n.checked_sub(1))
+                .collect();
+            if let Some(expr) = &idx.predicate {
+                dependencies(expr, &mut columns)
+            }
+            for expr in idx.expressions.iter().flatten() {
+                dependencies(expr, &mut columns)
+            }
+            for col in columns {
+                edge(index, 0, 1259, id, t.physical_slot(col) + 1, b'a')
             }
             if let Some(parent) = catalog.partitions.indexes.get(idx.name.as_ref())
                 && let Some(&target) = ids.get(parent)

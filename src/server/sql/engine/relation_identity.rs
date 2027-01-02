@@ -158,6 +158,22 @@ impl Catalog {
                     })
                     .collect(),
             ),
+            constraint_owners: std::sync::Arc::new(
+                self.tables
+                    .iter()
+                    .flat_map(|(name, t)| {
+                        t.constraint_oids.iter().filter_map(move |(key, identity)| {
+                            Some((identity.oid, (key.clone(), *self.relation_oids.get(name)?)))
+                        })
+                    })
+                    .collect(),
+            ),
+            materialized_views: std::sync::Arc::new(
+                self.materializations
+                    .keys()
+                    .filter_map(|n| self.relation_oids.get(n).copied())
+                    .collect(),
+            ),
             sizes: self.sizes(),
             publishable: self.publishable(),
             indexes: self.index_definitions(),

@@ -399,9 +399,21 @@ pub fn describe(class: i64, obj: i64, sub: i64, context: EvaluationContext) -> R
     let err = || SqlError::new("0A000", "unsupported object description");
     let types = context.enums.ok_or_else(err)?;
     let id = obj as u32;
+    if class == 2606 && sub == 0 {
+        let r = context.relations.ok_or_else(err)?;
+        let (key, owner) = r.constraint_owners.get(&id).ok_or_else(err)?;
+        let table = super::regclass::output_with_path(*owner, Some(r), context.search_path);
+        return Ok(Value::Text(format!(
+            "constraint {} on table {table}",
+            super::regclass::quote(key)
+        )));
+    }
     if class == 1259 {
         let r = context.relations.ok_or_else(err)?;
         let name = super::regclass::output_with_path(id, Some(r), context.search_path);
+        if sub == 0 && r.materialized_views.contains(&id) {
+            return Ok(Value::Text(format!("materialized view {name}")));
+        }
         if let Some(columns) = r.table_columns.get(&id) {
             return Ok(Value::Text(if sub == 0 {
                 format!("table {name}")

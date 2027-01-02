@@ -8,7 +8,7 @@ use crate::sql::{
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Identity {
-    oid: u32,
+    pub(super) oid: u32,
     pub(super) local: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) deferrable: bool,
