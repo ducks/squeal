@@ -541,6 +541,7 @@ impl Mutation {
                         }
                     }
                     checks::enforce(&checks, &new, name)?;
+                    catalog.check_partition_leaf(name, &new)?;
                     if let Some(keys) = &mut keys {
                         keys.replace(old, &new)?;
                     }
