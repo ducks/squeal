@@ -1,0 +1,15 @@
+what = "Aggregate SQL routine series projections with array_agg."
+why = "Large SQL function results drive TOAST compression checks."
+how = "Bind the aggregate input via the series planner and evaluate over bounded expansions."
+backup = "Reject other aggregate shapes."
+[context]
+id = "990-series-array-routine"
+status = "complete"
+branch = "feat/series-array-routine-990"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeAgg.c","src/test/regress/sql/compression.sql"]
+acceptance = ["Aggregate SQL routine series projections with array_agg.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/series_array_routine.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/SERIES-ARRAY-ROUTINE.md"]

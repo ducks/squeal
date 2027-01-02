@@ -782,6 +782,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/unique_statistics.py
 	python3 tests/unique_analyze.py
 	python3 tests/division_index.py
+	python3 tests/series_array_routine.py
 	python3 tests/collated_index.py
 	python3 tests/unique_order.py
 	python3 tests/boolean_prefix.py
