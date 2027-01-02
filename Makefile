@@ -88,6 +88,7 @@ test-brin:
 	python3 tests/brin_filters.py
 	python3 tests/brin_inputs.py
 	python3 tests/check_names.py
+	python3 tests/check_function.py
 
 .PHONY: test-unique-indexes
 test-unique-indexes:

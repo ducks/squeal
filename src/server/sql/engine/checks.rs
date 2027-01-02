@@ -161,6 +161,22 @@ pub(super) fn compile(
         .collect()
 }
 
+// CHECK names and pg_constraint must agree on references, including
+// arguments of immutable functions. PostgreSQL preserves first-use order.
+pub(super) fn referenced_columns(sql: &str) -> Result<Vec<String>> {
+    let mut columns = Vec::new();
+    let mut expr = parser::stored_expression(sql)?;
+    view_query::expressions(&mut expr, &mut |node| {
+        if let ExprKind::Column(_, name) = &node.kind {
+            if !columns.contains(name) {
+                columns.push(name.clone());
+            }
+        }
+        Ok(())
+    })?;
+    Ok(columns)
+}
+
 pub(super) fn choose(
     table: &str,
     explicit: Option<String>,
@@ -170,14 +186,7 @@ pub(super) fn choose(
     if let Some(name) = explicit {
         return Ok(name);
     }
-    let mut columns = BTreeSet::new();
-    let mut expr = parser::stored_expression(sql)?;
-    view_query::expressions(&mut expr, &mut |node| {
-        if let ExprKind::Column(_, name) = &node.kind {
-            columns.insert(name.clone());
-        }
-        Ok(())
-    })?;
+    let columns = referenced_columns(sql)?;
     for n in 0..=used.len() {
         let label = if n == 0 {
             "check".to_owned()

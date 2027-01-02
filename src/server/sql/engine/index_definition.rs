@@ -71,6 +71,9 @@ pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
     let child = |e: &Expr| render(e, pretty);
     Some(match &expr.kind {
         ExprKind::Column(None, name) => quote(name),
+        ExprKind::Call(name, args) if name == "cardinality" => {
+            format!("cardinality({})", render_list(args, pretty)?)
+        }
         ExprKind::Literal(Value::Integer(n), Type::Int4) => integer_literal(*n),
         ExprKind::Literal(Value::Text(text), Type::Unknown) => {
             format!("'{}'::text", text.replace(char::from(39), "''"))

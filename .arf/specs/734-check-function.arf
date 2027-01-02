@@ -1,0 +1,15 @@
+what = "Expose CHECK function arguments through pg_constraint."
+why = "BRIN operator tables with cardinality checks block later pg_constraint scans including oidjoins."
+how = "Walk every supported CHECK expression and collect distinct references in first-use order, including function arguments."
+backup = "Keep unsupported expressions explicit and retain physical attribute mappings."
+[context]
+id = "734-check-function"
+status = "complete"
+branch = "feat/check-function-734"
+depends_on = ["674-check-names"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/oidjoins.sql","src/test/regress/sql/brin_bloom.sql","src/backend/catalog/pg_constraint.c"]
+acceptance = ["Compare CHECK key arrays, unrelated catalog scans and restart against PostgreSQL.","Rerun unchanged test_setup, brin_bloom and oidjoins."]
+validation = ["python3 tests/check_function.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/CHECK-FUNCTION.md"]
