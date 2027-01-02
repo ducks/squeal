@@ -103,6 +103,43 @@ impl Partition {
     }
 }
 impl Definition {
+    // Ordered keys are evaluated independently. A NULL target makes
+    // just that distance NULL, so the next key can still resolve ties.
+    pub(in crate::sql::engine) fn distance_pair(
+        &self,
+        table: &Table,
+        targets: [Value; 2],
+        context: EvaluationContext,
+        emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        let partition = self.partition(table)?;
+        let mut positions = Vec::with_capacity(partition.entries.len());
+        for &(bounds, slot) in &partition.entries {
+            context.check_timeout()?;
+            let point = crate::sql::geometry::point_value(bounds[0]);
+            let distance = |target: &Value| spatial::evaluate("<->", point.clone(), target.clone());
+            positions.push((distance(&targets[0])?, distance(&targets[1])?, slot));
+        }
+        positions.sort_unstable_by(|a, b| {
+            crate::sql::order::compare(&a.0, &b.0)
+                .then_with(|| crate::sql::order::compare(&a.1, &b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        for (_, _, slot) in positions {
+            if !emit(&table.rows[slot])? {
+                return Ok(());
+            }
+        }
+        if partition.entries.len() < table.rows.len() {
+            for row in table.rows.iter() {
+                if row[self.column] == Value::Null && !emit(row)? {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn leaf_capacity(&self) -> usize {
         (LEAF * usize::from(self.fillfactor.unwrap_or(80)) / 100).max(1)
     }
