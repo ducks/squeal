@@ -1154,6 +1154,21 @@ impl Catalog {
             )
             .at(position));
         }
+        if !hash && !list {
+            let arity = self.range_keys[root].len();
+            let widths = options
+                .tuple_bound
+                .as_ref()
+                .map_or((1, 1), |bound| (bound.lower.len(), bound.upper.len()));
+            for (clause, width) in [("FROM", widths.0), ("TO", widths.1)] {
+                if width != arity {
+                    return Err(SqlError::new(
+                        "42P16",
+                        format!("{clause} must specify exactly one value per partitioning column"),
+                    ));
+                }
+            }
+        }
         if list && !self.partitions.row_keys.contains_key(root) {
             let column = &self.tables[root].columns[self.range_key(root)?];
             if options.boolean_bound && column.ty != Type::Bool
