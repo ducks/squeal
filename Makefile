@@ -481,6 +481,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/character_list.py
 	python3 tests/returning_tableoid.py
 	python3 tests/insert_cte.py
+	python3 tests/absolute_range.py
 	python3 tests/partition_alter.py
 	python3 tests/text_range.py
 	python3 tests/polygon_operators.py

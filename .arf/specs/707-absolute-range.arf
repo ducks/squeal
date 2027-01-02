@@ -1,0 +1,15 @@
+what = "Support absolute-value integer keys in scalar and tuple RANGE partitions."
+why = "PostgreSQL insert.sql routes three-column tuples with abs(b) and checks unbounded endpoints."
+how = "Store an explicit key operation, evaluate checked absolute values, and validate endpoint order both on input and recovery."
+backup = "Reject unsupported argument types and mixed infinity markers."
+[context]
+id = "707-absolute-range"
+status = "complete"
+branch = "feat/absolute-range-707"
+depends_on = ["706-text-range"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert.sql","src/backend/partitioning/partbounds.c"]
+acceptance = ["Compare direct inserts, overflow, range errors and restart with PostgreSQL.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/absolute_range.py","make lint","RUST_MIN_STACK=8388608 make test"]
+evidence = ["docs/ABSOLUTE-RANGE.md"]
