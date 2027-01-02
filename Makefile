@@ -490,6 +490,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/sql_prepare.py
 	python3 tests/mixed_drop.py
 	python3 tests/temp_schema_reindex.py
+	python3 tests/reindex_messages.py
 	python3 tests/reindex_tree.py
 	python3 tests/index_depend.py
 	python3 tests/temp_reindex.py

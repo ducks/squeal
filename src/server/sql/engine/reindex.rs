@@ -59,6 +59,7 @@ impl Catalog {
         &mut self,
         name: RelationName,
         concurrent: bool,
+        verbose: bool,
         context: EvaluationContext,
         notices: &mut Vec<SqlError>,
     ) -> Result<Output> {
@@ -77,6 +78,35 @@ impl Catalog {
         };
         for target in targets {
             context.check_timeout()?;
+            let table = table_with_path(self, &target, context.search_path)?;
+            let toast = table.options.as_ref().and_then(|o| o.toast_oid);
+            if table.index_names().next().is_none() && toast.is_none() {
+                let reason = if concurrent {
+                    "has no indexes that can be reindexed concurrently"
+                } else {
+                    "has no indexes to reindex"
+                };
+                notices.push(SqlError::new(
+                    "00000",
+                    format!(
+                        "table \"{}\" {reason}",
+                        crate::sql::relation::unqualified(&target.name)
+                    ),
+                ));
+            }
+            if verbose {
+                for index in table.index_names() {
+                    let mut info = SqlError::new(
+                        "00000",
+                        format!(
+                            "index \"{}\" was reindexed",
+                            crate::sql::relation::unqualified(index)
+                        ),
+                    );
+                    info.info = true;
+                    notices.push(info);
+                }
+            }
             self.reindex_heap(target, concurrent, context, notices)?;
         }
         Ok(Output::command("REINDEX"))

@@ -32,7 +32,7 @@ impl Catalog {
         if self.effective_role(Some(actor))?.1 {
             return Ok(());
         }
-        if let ReindexTable(name, false) | HashMaintenance(name, None) = statement
+        if let ReindexTable(name, false, _) | HashMaintenance(name, None) = statement
             && name.schema.as_deref() == Some("pg_toast")
         {
             if !self

@@ -96,7 +96,7 @@ impl Session {
                     .is_none_or(|targets| targets.iter().all(|col| col.path.is_empty()))
         };
         let allowed = match statement {
-            ReindexTable(name, false) | HashMaintenance(name, None) => {
+            ReindexTable(name, false, _) | HashMaintenance(name, None) => {
                 name.schema.as_deref() == Some("pg_toast")
             }
             ReindexScope(parser::ReindexScope::Schema(_), _) => true,
@@ -416,7 +416,7 @@ impl Session {
                 }
                 return Ok(true);
             }
-            ReindexTable(name, _)
+            ReindexTable(name, _, _)
             | ReindexIndex(name)
             | HashMaintenance(name, None)
             | CommentIndex(name, _)
@@ -571,7 +571,9 @@ impl Session {
         // Once inside this session's private catalog there are no other
         // readers and the ordinary rebuild retains the index OID.
         statement = match statement {
-            Statement::ReindexTable(name, true) => Statement::ReindexTable(name, false),
+            Statement::ReindexTable(name, true, verbose) => {
+                Statement::ReindexTable(name, false, verbose)
+            }
             Statement::ReindexIndex(name) => Statement::HashMaintenance(name, None),
             other => other,
         };
@@ -654,7 +656,7 @@ impl Session {
                 // The temporary catalog stores names unqualified. Reuse its
                 // ordinary index maintenance and publish the staged copy once.
                 for target in catalog.reindex_targets("public")? {
-                    catalog.reindex_table(target, false, context, &mut messages)?;
+                    catalog.reindex_table(target, false, false, context, &mut messages)?;
                 }
                 return Ok(Output::command("REINDEX"));
             }
