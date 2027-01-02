@@ -1,6 +1,7 @@
 use super::*;
 mod analyze;
 mod bitmap;
+mod correlated_integer;
 mod covering;
 pub(super) mod dependent;
 mod ordered;
@@ -56,6 +57,7 @@ pub(super) struct Plan<'a> {
     circle: Option<gist::expression::Scan<'a>>,
     spatial: Option<gist::Probe<'a>>,
     dependent: Option<dependent::Target<'a>>,
+    correlated_integer: Option<correlated_integer::Scan<'a>>,
     regex: Option<regex::Probe<'a>>,
     range: Option<gist::range::Scan<'a>>,
     window: bool,
@@ -458,9 +460,12 @@ impl<'a> Plan<'a> {
         let count_rows =
             matches!(query.aggregates.as_slice(),[a] if a.counts_rows()) && query.order.is_empty();
         let ordered_unique = ordered::ordered_distinct(query);
+        let correlated_integer = (!locking && scans.indexscan && scans.indexonlyscan)
+            .then(|| correlated_integer::Scan::build(query, count_rows))
+            .flatten();
         if query.union.is_some()
             || (query.distinct && !ordered_unique && !single_value(query))
-            || !query.memberships.is_empty()
+            || correlated_integer.is_none() && !query.memberships.is_empty()
             || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
             || query.having.is_some()
@@ -468,7 +473,7 @@ impl<'a> Plan<'a> {
                 .projections
                 .iter()
                 .all(|p| simple(p) || query.window.is_some() && matches!(p.kind, Kind::RowNumber))
-            || query.filter.as_ref().is_some_and(|f| !simple(f))
+            || correlated_integer.is_none() && query.filter.as_ref().is_some_and(|f| !simple(f))
             || query
                 .order
                 .iter()
@@ -513,6 +518,7 @@ impl<'a> Plan<'a> {
             circle: None,
             spatial: None,
             dependent: None,
+            correlated_integer,
             regex: None,
             range: None,
             window: query.window.is_some(),
@@ -527,6 +533,10 @@ impl<'a> Plan<'a> {
             filters: terms,
             rechecks: Vec::new(),
         };
+        if plan.correlated_integer.is_some() {
+            plan.disabled = false;
+            return Some(plan);
+        }
         if scans.indexscan
             && let Some(target) = dependent::Target::build(table, query)
         {
@@ -1031,6 +1041,9 @@ impl<'a> Plan<'a> {
         if self.empty() {
             return Ok(());
         }
+        if let Some(scan) = &self.correlated_integer {
+            return scan.scan(self.table, parameters, context, visit);
+        }
         let rows = &self.table.rows;
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
@@ -1423,6 +1436,10 @@ impl<'a> Plan<'a> {
             target.push_str(&quote(alias));
         }
         if let Some(scan) = &self.composite {
+            scan.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
+        }
+        if let Some(scan) = &self.correlated_integer {
             scan.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
