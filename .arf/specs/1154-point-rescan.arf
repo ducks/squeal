@@ -1,0 +1,15 @@
+what = "Order dependent point scans by two distance expressions."
+why = "When the first distance target is NULL, ties must still be ordered by the remaining target."
+how = "Evaluate both targets once per outer row and retain sorted distance pairs over partitioned index coordinates."
+backup = "Limit to ascending keys on the same point column and literal or outer arguments."
+[context]
+id = "1154-point-rescan"
+status = "complete"
+branch = "feat/point-rescan-1154"
+depends_on = ["1020-kd-points"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index_spgist.sql","src/test/regress/expected/create_index_spgist.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index_spgist.out."]
+validation = ["python3 tests/point_rescan.py","make lint"]
+evidence = ["docs/POINT-RESCAN.md"]
