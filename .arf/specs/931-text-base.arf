@@ -1,0 +1,15 @@
+what = "Allow variable-length text-backed base columns."
+why = "The default test stores values in both text and integer layouts."
+how = "Validate recovered cells against the registered layout and use plain varlena storage metadata."
+backup = "Keep unsupported layouts rejected explicitly."
+[context]
+id = "931-text-base"
+status = "complete"
+branch = "feat/text-base-931"
+depends_on = ["930-base-default"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare mixed base-type columns, metadata and defaults after restart."]
+validation = ["python3 tests/base_int_storage.py","make lint"]
+evidence = ["docs/TEXT-BASE.md"]
