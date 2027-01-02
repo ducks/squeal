@@ -5955,6 +5955,9 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.is("procedure") || self.is("function") || self.is("routine") {
+                return self.alter_routine();
+            }
             if self.eat("aggregate") {
                 return self.rename_aggregate();
             }

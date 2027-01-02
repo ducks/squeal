@@ -511,6 +511,134 @@ impl Catalog {
         self.validate_routines()
     }
 
+    pub(super) fn alter_routine(
+        &mut self,
+        change: crate::sql::parser::function::Alter,
+        path: crate::sql::SearchPath,
+    ) -> Result<&'static str> {
+        use crate::sql::parser::function::{Alter, AlterAction};
+        let Alter {
+            kind,
+            name,
+            args,
+            action,
+            position,
+        } = change;
+        let schema = self.function_schema(&name, path)?;
+        let args = if let Some(args) = args {
+            args
+        } else {
+            let mut candidates = self.routines.named(&schema, &name.name).filter(|(_, d)| {
+                kind == RoutineKind::Routine
+                    || d.sql.as_ref().is_some_and(|sig| sig.procedure)
+                        == (kind == RoutineKind::Procedure)
+            });
+            let (_, def) = candidates.next().ok_or_else(|| {
+                SqlError::new(
+                    "42883",
+                    format!("could not find a {} named \"{name}\"", kind.name()),
+                )
+            })?;
+            if candidates.next().is_some() {
+                return Err(SqlError::new(
+                    "42725",
+                    format!("{} name \"{name}\" is not unique", kind.name()),
+                )
+                .hint(format!(
+                    "Specify the argument list to select the {} unambiguously.",
+                    kind.name()
+                )));
+            }
+            def.types()
+        };
+        let types = args
+            .iter()
+            .map(|t| t.display_name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let id = self
+            .routines
+            .resolve_signature(&schema, &name.name, &args)
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42883",
+                    format!("{} {name}({types}) does not exist", kind.name()),
+                )
+            })?;
+        let def = &self.routines.definitions[&id];
+        let procedure = def.sql.as_ref().is_some_and(|s| s.procedure);
+        if kind != RoutineKind::Routine && procedure != (kind == RoutineKind::Procedure) {
+            return Err(SqlError::new(
+                "42809",
+                format!("{name}({types}) is not a {}", kind.name()),
+            ));
+        }
+        match action {
+            AlterAction::Rename(new_name) => {
+                if schema == "public" && conflicts_with_public_function(&new_name) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "function name conflicts with a built-in or extension signature",
+                    ));
+                }
+                if self
+                    .routines
+                    .resolve_signature(&schema, &new_name, &args)
+                    .is_some()
+                    || self.aggregate_oid(&schema, &new_name, &args).is_some()
+                {
+                    return Err(SqlError::new(
+                        "42723",
+                        format!(
+                            "function {new_name}({types}) already exists in schema \"{schema}\""
+                        ),
+                    ));
+                }
+                if def
+                    .sql
+                    .as_ref()
+                    .is_some_and(|s| s.atomic_targets.as_ref().is_some_and(|ids| !ids.is_empty()))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "cannot rename a procedure with bound INSERT targets",
+                    ));
+                }
+                self.routines.definitions.get_mut(&id).unwrap().name = new_name;
+            }
+            attribute => {
+                if procedure {
+                    return Err(SqlError::new(
+                        "42P13",
+                        "invalid attribute in procedure definition",
+                    )
+                    .at(position));
+                }
+                let signature = self
+                    .routines
+                    .definitions
+                    .get_mut(&id)
+                    .unwrap()
+                    .sql
+                    .as_mut()
+                    .filter(|s| !s.internal && s.module.is_none() && !s.plpgsql)
+                    .ok_or_else(|| SqlError::new("0A000", "unsupported function attributes"))?;
+                match attribute {
+                    AlterAction::Volatility(v) => signature.volatility = v,
+                    AlterAction::Strict => signature.strict = true,
+                    _ => unreachable!(),
+                }
+            }
+        }
+        self.routines.invalidate();
+        self.routine_catalog.take();
+        Ok(match kind {
+            RoutineKind::Routine => "ALTER ROUTINE",
+            RoutineKind::Function => "ALTER FUNCTION",
+            RoutineKind::Procedure => "ALTER PROCEDURE",
+        })
+    }
+
     pub(super) fn drop_routine(
         &mut self,
         name: RelationName,

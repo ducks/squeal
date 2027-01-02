@@ -23,6 +23,7 @@ pub enum CatalogObject {
 
 #[derive(Clone, Debug)]
 pub enum Administration {
+    AlterRoutine(Box<function::Alter>),
     DropCatalog(CatalogObject, RelationName, bool),
     Foreign(Box<Foreign>),
     DefaultInsert(String, bool),

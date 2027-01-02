@@ -11,7 +11,68 @@ fn unique<T>(slot: &mut Option<T>, value: T) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug)]
+pub struct Alter {
+    pub kind: RoutineKind,
+    pub name: RelationName,
+    pub args: Option<Vec<Type>>,
+    pub action: AlterAction,
+    pub position: usize,
+}
+
+#[derive(Clone, Debug)]
+pub enum AlterAction {
+    Rename(String),
+    Strict,
+    Volatility(u8),
+}
+
 impl Parser<'_> {
+    pub(super) fn alter_routine(&mut self) -> Result<Statement> {
+        let kind = if self.eat("function") {
+            RoutineKind::Function
+        } else if self.eat("procedure") {
+            RoutineKind::Procedure
+        } else {
+            self.expect("routine")?;
+            RoutineKind::Routine
+        };
+        let name = self.relation_name()?;
+        let args = if self.is("(") {
+            Some(
+                self.function_arguments()?
+                    .into_iter()
+                    .map(|(_, ty)| ty)
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        let position = self.tokens.get(self.cursor).map_or(1, |t| t.position);
+        let action = if self.eat("rename") {
+            self.expect("to")?;
+            AlterAction::Rename(self.identifier()?)
+        } else if self.eat("strict") {
+            AlterAction::Strict
+        } else if self.eat("volatile") {
+            AlterAction::Volatility(b'v')
+        } else if self.eat("stable") {
+            AlterAction::Volatility(b's')
+        } else if self.eat("immutable") {
+            AlterAction::Volatility(b'i')
+        } else {
+            return Err(SqlError::new("0A000", "unsupported routine alteration"));
+        };
+        Ok(Administration::AlterRoutine(Box::new(Alter {
+            kind,
+            name,
+            args,
+            action,
+            position,
+        }))
+        .statement())
+    }
+
     pub(super) fn function_arguments(&mut self) -> Result<Vec<(Option<String>, Type)>> {
         self.parse_arguments(None, &mut false, None)
     }

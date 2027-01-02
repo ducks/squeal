@@ -745,6 +745,7 @@ impl Catalog {
                 candidate.create_domain(base, name, path, labels, checks)?;
                 "CREATE DOMAIN"
             }
+            AlterRoutine(change) => candidate.alter_routine(*change, path)?,
             DropCatalog(kind, name, missing) => {
                 return self.resolve_drop(kind, name, missing, context, notices);
             }
