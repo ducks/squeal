@@ -233,6 +233,24 @@ impl<'a> Pair<'a> {
                 if !guard.implied_by(Some(filter)) {
                     continue;
                 }
+                // A guard can provide the entire OR arm. In that case
+                // search the guarded index using the other conjunct.
+                if let Some(key) = shared
+                    && guard.implied_by(Some(arm))
+                    && guard.guarantees(arm)
+                    && let Some(bounds) = range(key, &index)
+                {
+                    let recheck = combine("and", key.clone(), arm.clone());
+                    return Some((
+                        Leaf {
+                            alternatives: None,
+                            index,
+                            predicate: key,
+                            bounds,
+                        },
+                        recheck,
+                    ));
+                }
                 for &key in &terms {
                     let Some(bounds) = range(key, &index) else {
                         continue;
@@ -263,11 +281,14 @@ impl<'a> Pair<'a> {
         };
         let (left, x) = probe(a)?;
         let (right, y) = probe(b)?;
+        let residual = shared.filter(|&key| {
+            !std::ptr::eq(key, left.predicate) || !std::ptr::eq(key, right.predicate)
+        });
         Some(Self {
             leaves: [left, right],
             predicate,
             union: true,
-            residual: shared,
+            residual,
             recheck: Some(Box::new(combine("or", x, y))),
         })
     }

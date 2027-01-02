@@ -1,0 +1,15 @@
+what = "Use a shared predicate as the bitmap search key for guarded disjunctions."
+why = "Separate partial indexes may cover each arm of an OR with an independent conjunct supplying both lookup keys."
+how = "Require mutual proof between each arm and its index guard, then union the two range probes and retain full predicates for lossy rechecks."
+backup = "Reject branches without a matching guarded probe and keep existing residual checks."
+[context]
+id = "997-bitmap-input"
+status = "complete"
+branch = "feat/bitmap-input-997"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/bitmap_input.py","make lint"]
+evidence = ["docs/BITMAP-INPUT.md"]
