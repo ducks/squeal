@@ -578,6 +578,8 @@ impl Definition {
                         | Type::Bool
                         | Type::Text
                         | Type::Name
+                        | Type::Oid
+                        | Type::Scalar(crate::sql::discovery::Kind::OidVector)
                         | Type::Varchar(_)
                         | INTERVAL
                         | Type::Date
