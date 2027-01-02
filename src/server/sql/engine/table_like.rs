@@ -225,6 +225,23 @@ pub(super) fn extras(
             }
         }
         if std::mem::take(&mut clause.comments) {
+            if let Some(table) = descriptor.table {
+                for (name, id) in &table.constraint_oids {
+                    let required = table
+                        .not_null_names
+                        .as_ref()
+                        .is_some_and(|m| m.values().any(|n| n == name));
+                    if (required || clause.constraints && table.checks.contains_key(name))
+                        && let Some(text) = &id.comment
+                    {
+                        steps.push(Statement::CommentConstraint(
+                            target.clone(),
+                            name.clone(),
+                            Some(text.clone()),
+                        ));
+                    }
+                }
+            }
             let Some(&oid) = catalog.relation_oids.get(&clause.source.name) else {
                 continue;
             };

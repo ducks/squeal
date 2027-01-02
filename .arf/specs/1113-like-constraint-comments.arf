@@ -1,0 +1,15 @@
+what = "Copy comments on local CHECK and NOT NULL constraints."
+why = "LIKE INCLUDING COMMENTS preserves descriptions only for constraints reproduced on the new table."
+how = "Resolve comments after table creation using the reproduced constraint name."
+backup = "Limit copying to CHECK and NOT NULL identities."
+[context]
+id = "1113-like-constraint-comments"
+status = "complete"
+branch = "feat/like-constraint-comments-1113"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Copy comments on local CHECK and NOT NULL constraints.","Compare with live PostgreSQL and verify after restart."]
+validation = ["python3 tests/like_constraint_comments.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/LIKE-CONSTRAINT-COMMENTS.md"]
