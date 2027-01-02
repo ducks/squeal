@@ -280,6 +280,19 @@ impl Session {
     pub(super) fn uses_temporary(&self, statement: &mut Statement) -> Result<bool, SqlError> {
         use Statement::*;
         let mut sources = Sources::default();
+        if let Select(q) = statement
+            && q.sources.is_empty()
+            && q.memberships.is_empty()
+            && q.unions.is_empty()
+            && matches!(self.settings.search_path(), "pg_temp" | "pg_temp, public")
+            && self
+                .local_catalog()
+                .and_then(Catalog::temp_namespace)
+                .is_none()
+            && engine::resolves_schema(q)?
+        {
+            return Ok(true);
+        }
         match statement {
             Administration(
                 parser::Administration::CreateDomain(name, super::super::Type::Text, ..)
@@ -719,6 +732,7 @@ impl Session {
             other => other,
         };
         let shared = self.shared_read_input(&statement);
+        let path = self.settings.search_path().to_owned();
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
         let encoding = self.client_encoding();
@@ -739,24 +753,25 @@ impl Session {
             Ownership::FailedExplicit => return Err(Self::aborted()),
         };
         let mut working = slot.clone().unwrap_or_default();
-        let allocating = matches!(
-            statement,
-            Statement::Create(..)
-                | Statement::CreateFunction(..)
-                | Statement::Administration(parser::Administration::CreateDomain(..), _)
-                | Statement::CreateSequence(..)
-                | Statement::ReindexTable(..)
-                | Statement::ReindexScope(..)
-                | Statement::HashMaintenance(_, None)
-                | Statement::CreateView(..)
-                | Statement::AddKey(..)
-                | Statement::AddPrimaryKey(..)
-                | Statement::CreateIndex(..)
-                | Statement::CreateAs(..)
-                | Statement::ColumnStorage(..)
-                | Statement::SetAccessMethod(..)
-                | Statement::StorageOptions(..)
-        );
+        let allocating = working.temp_namespace().is_none()
+            || matches!(
+                statement,
+                Statement::Create(..)
+                    | Statement::CreateFunction(..)
+                    | Statement::Administration(parser::Administration::CreateDomain(..), _)
+                    | Statement::CreateSequence(..)
+                    | Statement::ReindexTable(..)
+                    | Statement::ReindexScope(..)
+                    | Statement::HashMaintenance(_, None)
+                    | Statement::CreateView(..)
+                    | Statement::AddKey(..)
+                    | Statement::AddPrimaryKey(..)
+                    | Statement::CreateIndex(..)
+                    | Statement::CreateAs(..)
+                    | Statement::ColumnStorage(..)
+                    | Statement::SetAccessMethod(..)
+                    | Statement::StorageOptions(..)
+            );
         let on_commit = match &statement {
             Statement::CreateAs(name, _, _, options, _) if !options.explain => {
                 options.on_commit.map(|action| (name.name.clone(), action))
@@ -767,6 +782,11 @@ impl Session {
             _ => None,
         };
         working.start_temporary(&db.catalog)?;
+        let context = super::super::EvaluationContext {
+            temp_namespace: working.temp_namespace().unwrap_or_default(),
+            path_text: Some(&path),
+            ..context
+        };
         if let Some(shared) = shared {
             working.include_join_table(snapshot.unwrap_or(&db.catalog), shared)?;
             let output = working

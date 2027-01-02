@@ -158,7 +158,7 @@ impl Scope<'_> {
             n.schema = Some("public".into());
             return Ok(false);
         }
-        if self.path == ["pg_temp", "public"] && create {
+        if matches!(self.path, ["pg_temp", "public"] | ["pg_temp"]) && create {
             n.schema = Some("pg_temp".into());
             return Ok(false);
         }

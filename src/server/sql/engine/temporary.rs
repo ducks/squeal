@@ -354,3 +354,19 @@ impl Catalog {
         view
     }
 }
+
+pub(in crate::sql) fn resolves_schema(query: &mut Select) -> Result<bool> {
+    let mut pending = false;
+    for item in &mut query.items {
+        if let crate::sql::parser::Item::Expr(expr, _) = item {
+            view_query::expressions(expr, &mut |e| {
+                if matches!(&e.kind, crate::sql::parser::ExprKind::Call(name, _) if name == "current_schema")
+                {
+                    pending = true;
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(pending)
+}

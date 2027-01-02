@@ -914,6 +914,7 @@ impl Settings {
                         "pg_catalog",
                         "public",
                         "\"$user\", public",
+                        "pg_temp",
                         "pg_temp, public",
                         "public, pg_temp",
                     ]
