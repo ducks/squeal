@@ -397,6 +397,21 @@ impl Session {
                 }
                 return Ok(local != 0);
             }
+            ReindexScope(parser::ReindexScope::Schema(name), _)
+                if self
+                    .local_catalog()
+                    .and_then(Catalog::temp_namespace)
+                    .is_some_and(|id| *name == format!("pg_temp_{id}")) =>
+            {
+                let actor = self.command_context().role_oid.unwrap_or(10);
+                if actor != 10 {
+                    return Err(SqlError::new(
+                        "42501",
+                        format!("must be owner of schema {name}"),
+                    ));
+                }
+                return Ok(true);
+            }
             ReindexTable(name, _)
             | ReindexIndex(name)
             | HashMaintenance(name, None)
@@ -581,6 +596,7 @@ impl Session {
             Statement::Create(..)
                 | Statement::CreateSequence(..)
                 | Statement::ReindexTable(..)
+                | Statement::ReindexScope(..)
                 | Statement::HashMaintenance(_, None)
                 | Statement::CreateView(..)
                 | Statement::AddKey(..)
@@ -627,6 +643,17 @@ impl Session {
         };
         let mut messages = Vec::new();
         let result = working.with_public_ranges(public, |catalog| {
+            if matches!(
+                statement,
+                Statement::ReindexScope(parser::ReindexScope::Schema(_), _)
+            ) {
+                // The temporary catalog stores names unqualified. Reuse its
+                // ordinary index maintenance and publish the staged copy once.
+                for target in catalog.reindex_targets("public")? {
+                    catalog.reindex_table(target, false, context, &mut messages)?;
+                }
+                return Ok(Output::command("REINDEX"));
+            }
             engine::execute_from(statement, catalog, context, &mut messages, source)
         });
         working.release_view_inputs(borrowed);

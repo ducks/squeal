@@ -1,0 +1,15 @@
+what = "Rebuild every indexed table in the current temporary schema."
+why = "The concrete temporary namespace must resolve in REINDEX SCHEMA without falling through to persistent schemas."
+how = "Resolve the session namespace, stage ordinary rebuilds of its indexed tables and merge only the allocator into the shared catalog."
+backup = "Preserve transaction restrictions and reject other session namespaces."
+[context]
+id = "867-temp-schema-reindex"
+status = "complete"
+branch = "feat/temp-schema-reindex-867"
+depends_on = ["866-temp-namespace"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/temp_schema_reindex.py","make lint"]
+evidence = ["docs/TEMP-SCHEMA-REINDEX.md"]
