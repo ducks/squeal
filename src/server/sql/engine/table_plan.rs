@@ -508,6 +508,7 @@ fn simple(expr: &Bound) -> bool {
                     | "~~*"
                     | "~"
                     | "~="
+                    | "^@"
                     | "~<~"
                     | "~>~"
                     | "~<=~"
@@ -842,7 +843,8 @@ impl<'a> Plan<'a> {
                     plan.bitmap = !scans.indexscan || scans.bitmapscan && probe.is_text();
                     plan.covering |= !plan.bitmap
                         && scans.indexonlyscan
-                        && probe.can_cover(table, query, count_rows);
+                        && (probe.can_cover(table, query, count_rows)
+                            || count_rows && probe.is_text());
                     plan.spatial = Some(probe);
                     plan.disabled = false;
                     plan.conditions = std::mem::take(&mut plan.filters);
@@ -1372,6 +1374,9 @@ impl<'a> Plan<'a> {
             return scan.scan(self.table, parameters, context, self.bitmap, &mut emit);
         }
         if let Some(probe) = &self.spatial {
+            if self.covering && probe.is_text() {
+                return probe.text_only(self.table, &mut emit);
+            }
             if probe.network_column().is_some() {
                 return probe.network_scan(self.table, self.covering, &mut emit);
             }

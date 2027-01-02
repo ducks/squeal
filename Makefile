@@ -521,6 +521,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/predicate_locks.py
 	python3 tests/spatial_rescan.py
 	python3 tests/sql_prepare.py
+	python3 tests/radix_range.py
 	python3 tests/array_prefix.py
 	python3 tests/cluster_ties.py
 	python3 tests/heap_copy.py

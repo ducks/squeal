@@ -51,7 +51,7 @@ pub(super) struct Definition {
     #[serde(skip)]
     space: OnceLock<Arc<space::Partition>>,
     #[serde(skip)]
-    text: OnceLock<Arc<Vec<usize>>>,
+    text: OnceLock<Arc<Vec<(String, usize)>>>,
     #[serde(skip)]
     network: OnceLock<Arc<network::Network>>,
     #[serde(skip)]
@@ -431,6 +431,12 @@ impl Definition {
                 + self.name.len()
                 + rows * 192;
         }
+        if let Some(keys) = self.text.get() {
+            return std::mem::size_of::<Self>()
+                + self.name.len()
+                + keys.capacity() * std::mem::size_of::<(String, usize)>()
+                + keys.iter().map(|(key, _)| key.capacity()).sum::<usize>();
+        }
         if self.partitioned {
             return std::mem::size_of::<Self>()
                 + self.name.len()
@@ -508,8 +514,12 @@ impl<'a> Probe<'a> {
         let Kind::Binary(op, left, right) = &condition.kind else {
             return None;
         };
-        if op == "=" && left.ty == Type::Text {
-            return Self::text_probe(table, left, right);
+        if matches!(
+            op.as_str(),
+            "=" | "<" | ">" | "<=" | ">=" | "~<~" | "~>~" | "~<=~" | "~>=~" | "^@"
+        ) && left.ty == Type::Text
+        {
+            return Self::text_probe(table, left, right, op);
         }
         if op == "@>"
             && right.ty == POINT
@@ -707,7 +717,7 @@ impl<'a> Probe<'a> {
     ) -> Result<()> {
         if self.index.partitioned {
             if let Value::Text(key) = self.key {
-                return self.text_scan(table, key, bitmap, emit);
+                return self.text_scan(table, key, bitmap, false, emit);
             }
             return self.space_scan(table, bitmap, emit);
         }
