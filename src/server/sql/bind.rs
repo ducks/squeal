@@ -4370,6 +4370,20 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if let [arg] = args.as_slice()
+                && named(name).is_none()
+                && !name.starts_with('\0')
+            {
+                // Registered public candidates have already been tried. A
+                // temporary type is not a function search path candidate.
+                return super::routines::bind_call(
+                    name,
+                    std::iter::empty(),
+                    vec![child(arg)?],
+                    context,
+                )
+                .map_err(|error| error.at(expr.position));
+            }
             if args.len() != 2 {
                 return Err(SqlError::new(
                     "42883",

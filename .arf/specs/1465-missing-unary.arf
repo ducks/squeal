@@ -1,0 +1,15 @@
+what = "Report argument types for unresolved unary functions."
+why = "A local domain is excluded from unqualified function lookup."
+how = "Use the ordinary routine resolver for unrecognized unary function calls."
+backup = "Preserve errors for unsupported built-in signatures."
+[context]
+id = "1465-missing-unary"
+status = "complete"
+branch = "feat/missing-unary-1465"
+depends_on = ["1462-temp-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/temp.sql"]
+acceptance = ["Compare message, position, hint and SQLSTATE."]
+validation = ["python3 tests/missing_unary.py","make lint"]
+evidence = ["docs/MISSING-UNARY.md"]
