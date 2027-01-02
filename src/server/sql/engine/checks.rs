@@ -31,11 +31,11 @@ fn scalar(ty: Type) -> bool {
     )
 }
 
-fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
+fn supported(expr: &Expr, columns: &[Column], depth: usize, context: BindingContext) -> Result<()> {
     if depth > 64 {
         return Err(limit("CHECK expression depth limit exceeded"));
     }
-    let child = |e: &Expr| supported(e, columns, depth + 1);
+    let child = |e: &Expr| supported(e, columns, depth + 1, context);
     let unsupported = || {
         SqlError::new(
             "0A000",
@@ -71,6 +71,13 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
                 Err(unsupported())
             }
         }
+        ExprKind::Field(inner, _) if matches!(inner.kind, ExprKind::Column(..)) => {
+            if scalar(bind::bind_with_context(expr, columns, context)?.ty) {
+                Ok(())
+            } else {
+                Err(unsupported())
+            }
+        }
         ExprKind::Column(_, _) => {
             let bound = bind::bind(expr, columns)?;
             if scalar(bound.ty) {
@@ -81,7 +88,7 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
         }
         ExprKind::Cast(inner, target, ..) if scalar(*target) => {
             child(inner)?;
-            let source = bind::bind(inner, columns)?.ty;
+            let source = bind::bind_with_context(inner, columns, context)?.ty;
             // Float text output depends on extra_float_digits; checks must be
             // reproducible during recovery without session settings.
             if matches!(source, Type::Float4 | Type::Float8)
@@ -113,7 +120,8 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
 fn bound_bytes(bound: &Bound) -> usize {
     128 + match &bound.kind {
         Kind::Literal(value) => value.bytes(),
-        Kind::CharLength(inner, _)
+        Kind::Field(inner, _)
+        | Kind::CharLength(inner, _)
         | Kind::Cast(inner, _)
         | Kind::UnaryPlus(inner)
         | Kind::UnaryMinus(inner)
@@ -131,8 +139,8 @@ pub(super) fn plan_bytes(plan: &[(String, Bound)]) -> usize {
         .sum()
 }
 
-pub(super) fn active(table: &Table) -> Result<Vec<(String, Bound)>> {
-    let mut plan = compile(&table.checks, &table.columns)?;
+pub(super) fn active(table: &Table, catalog: &Catalog) -> Result<Vec<(String, Bound)>> {
+    let mut plan = compile(&table.checks, &table.columns, catalog)?;
     plan.retain(|(label, _)| {
         !table
             .constraint_oids
@@ -144,6 +152,7 @@ pub(super) fn active(table: &Table) -> Result<Vec<(String, Bound)>> {
 pub(super) fn compile(
     checks: &BTreeMap<String, String>,
     columns: &[Column],
+    catalog: &Catalog,
 ) -> Result<Vec<(String, Bound)>> {
     if checks.len() > MAX_CHECKS {
         return Err(limit("CHECK constraint count limit exceeded"));
@@ -162,8 +171,12 @@ pub(super) fn compile(
                 return Err(limit("invalid or oversized CHECK definition"));
             }
             let expr = parser::stored_expression(sql)?;
-            supported(&expr, columns, 0)?;
-            let bound = bind::bind(&expr, columns)?;
+            let context = BindingContext {
+                enums: Some(catalog.enum_types()),
+                ..Default::default()
+            };
+            supported(&expr, columns, 0, context)?;
+            let bound = bind::bind_with_context(&expr, columns, context)?;
             let ty = bound.ty;
             let bound = bind::boolean_expr(bound).map_err(|mut error| {
                 if error.code == "42804" {
@@ -227,8 +240,13 @@ pub(super) fn choose(
     Err(limit("CHECK constraint name capacity exceeded"))
 }
 
-pub(super) fn validate(table: &Table, constraint: &str, key: &str) -> Result<()> {
-    let mut plan = active(table)?;
+pub(super) fn validate(
+    table: &Table,
+    constraint: &str,
+    key: &str,
+    catalog: &Catalog,
+) -> Result<()> {
+    let mut plan = active(table, catalog)?;
     plan.retain(|(label, _)| label == constraint);
     for row in &table.rows {
         if let Err(error) = enforce(&plan, row, key) {
@@ -270,7 +288,7 @@ pub(super) fn add(
         let child = staged.tables.get_mut(key).unwrap();
         child.checks.insert(constraint.clone(), sql.clone());
         if !skip {
-            validate(child, &constraint, key)?;
+            validate(child, &constraint, key, catalog)?;
         }
         staged.refresh_constraints(key)?;
         if skip {
@@ -462,7 +480,13 @@ mod tests {
     fn compiled_expansion_is_bounded_and_legacy_tables_have_no_checks() {
         let expr = vec!["1e4000>0"; 16].join(" AND ");
         let checks = (0..32).map(|i| (format!("c{i}"), expr.clone())).collect();
-        assert_eq!(compile(&checks, &[]).err().unwrap().code, "54000");
+        assert_eq!(
+            compile(&checks, &[], &Catalog::default())
+                .err()
+                .unwrap()
+                .code,
+            "54000"
+        );
         let mut catalog = Catalog::default();
         run("CREATE TABLE legacy (n int)", &mut catalog).unwrap();
         run("INSERT INTO legacy VALUES (-1)", &mut catalog).unwrap();

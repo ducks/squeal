@@ -968,6 +968,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/composite_append.py
 	python3 tests/composite_change.py
 	python3 tests/rowtype_columns.py
+	python3 tests/composite_checks.py
 	python3 tests/composite_mismatch.py
 	python3 tests/range_opclass.py
 	python3 tests/async_notify.py

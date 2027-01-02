@@ -532,7 +532,7 @@ fn prepare_bound(
         indexes.extend(0..table.columns.len());
     }
     let mut rows = Vec::with_capacity(inputs.len());
-    let check_plan = checks::active(table)?;
+    let check_plan = checks::active(table, catalog)?;
     let mut default_bytes = checks::plan_bytes(&check_plan)
         + table.metadata_bytes()
         + table
