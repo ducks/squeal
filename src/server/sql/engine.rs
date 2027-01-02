@@ -39,6 +39,7 @@ mod lateral_spatial;
 mod lateral_values;
 mod mutation;
 mod ordered_product;
+mod ordered_sum;
 mod predicate;
 mod project_set;
 pub(super) mod replica;
@@ -5432,6 +5433,7 @@ impl PreparedSelect<'_> {
             }
             Ok(true)
         };
+        let ordered_sum = ordered_sum::Plan::build(self, context.scans);
         if count != Some(0) {
             if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
                 // A single implicit group without aggregates needs no input rows.
@@ -5446,6 +5448,8 @@ impl PreparedSelect<'_> {
                 plan.scan(parameters, context, &mut visit)?;
             } else if let Some(plan) = &table {
                 plan.scan(parameters, context, &mut visit)?;
+            } else if let Some(scan) = &ordered_sum {
+                scan.execute(self, parameters, context, &mut visit)?;
             } else if !grouped {
                 view_execution::scan(plans, filter.as_ref(), parameters, context, &mut visit)?;
             } else {
@@ -5469,7 +5473,10 @@ impl PreparedSelect<'_> {
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
-        if unique.is_none() && !table.as_ref().is_some_and(|plan| plan.ordered()) {
+        if ordered_sum.is_none()
+            && unique.is_none()
+            && !table.as_ref().is_some_and(|plan| plan.ordered())
+        {
             let compare = |(_, a, _): &materialized_select::Row,
                            (_, b, _): &materialized_select::Row| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {

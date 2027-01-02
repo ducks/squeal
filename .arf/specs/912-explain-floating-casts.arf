@@ -1,0 +1,15 @@
+what = "Render folded floating literals under EXPLAIN."
+why = "The implicit numeric coercion of an arithmetic literal is visible in projected expressions."
+how = "Evaluate side-effect-free numeric literal casts through the normal binder and deparse the typed value."
+backup = "Leave nonconstant casts explicit."
+[context]
+id = "912-explain-floating-casts"
+status = "complete"
+branch = "feat/explain-floating-casts-912"
+depends_on = ["911-explain-sequence-projection"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/limit.sql","src/backend/utils/adt/ruleutils.c"]
+acceptance = ["Compare verbose plans for numeric literals multiplied by volatile expressions.","Rerun unchanged upstream limit."]
+validation = ["python3 tests/explain_floating_casts.py","make lint"]
+evidence = ["docs/EXPLAIN-FLOATING-CASTS.md"]
