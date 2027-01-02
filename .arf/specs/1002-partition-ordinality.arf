@@ -1,0 +1,15 @@
+what = "Support WITH ORDINALITY on partition ancestor and tree functions."
+why = "The trigger parent expression in catalog inspection needs the original order of ancestor identities."
+how = "Bind aliases, explicit column names and ordinals, preserving per-row correlated input parameters."
+backup = "Correlation remains limited to simple qualified outer references."
+[context]
+id = "1002-partition-ordinality"
+status = "complete"
+branch = "feat/partition-ordinality-1002"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_index.sql","src/test/regress/expected/create_index.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to create_index.out."]
+validation = ["python3 tests/partition_ordinality.py","make lint"]
+evidence = ["docs/PARTITION-ORDINALITY.md"]

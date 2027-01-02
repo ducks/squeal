@@ -121,6 +121,7 @@ fn sources(
             ))
         }
         Source::TableFunction(..)
+        | Source::PartitionOrdinal(..)
         | Source::Function(..)
         | Source::Series(..)
         | Source::Subscripts(..) => Err(SqlError::new(

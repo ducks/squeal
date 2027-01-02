@@ -561,7 +561,7 @@ pub(super) fn collect_query_sources<'a>(
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
             }
-            Source::Function(name, _)
+            Source::PartitionOrdinal(name, ..) | Source::Function(name, _)
                 if matches!(
                     name.as_str(),
                     "pg_partition_ancestors" | "pg_partition_tree"
@@ -571,6 +571,7 @@ pub(super) fn collect_query_sources<'a>(
                 names.insert(&partition_lookup::INHERITS);
             }
             Source::TableFunction(..)
+            | Source::PartitionOrdinal(..)
             | Source::Function(..)
             | Source::Series(..)
             | Source::Subscripts(..) => {}
@@ -3442,6 +3443,28 @@ fn bind_source_columns<'a>(
             "0A000",
             "generate_subscripts requires an ARRAY projection",
         )),
+        Source::PartitionOrdinal(name, args, alias, labels) => {
+            add_qualifier(qualifiers, &alias)?;
+            let mut plan = partition_lookup::plan(name, args, catalog, context)?;
+            plan.columns.push(Column {
+                qualifier: None,
+                name: "ordinality".into(),
+                ty: Type::Int8,
+            });
+            if labels.len() > plan.columns.len() {
+                return Err(SqlError::new(
+                    "42P10",
+                    "too many partition function column aliases",
+                ));
+            }
+            for col in &mut plan.columns {
+                col.qualifier = Some(alias.clone())
+            }
+            for (col, label) in plan.columns.iter_mut().zip(labels) {
+                col.name = label
+            }
+            Ok(plan)
+        }
         Source::Function(name, args)
             if matches!(
                 name.as_str(),
@@ -4007,12 +4030,20 @@ fn source_rows(
             "XX000",
             "libnuma initialization failed or NUMA is not supported on this platform",
         )),
-        SourceKind::PartitionLookup(arg, classes, parents, tree) => partition_lookup::rows(
-            bind::evaluate(arg, &[], parameters, context)?,
-            classes,
-            parents,
-            *tree,
-        ),
+        SourceKind::PartitionLookup(arg, classes, parents, tree) => {
+            let mut rows = partition_lookup::rows(
+                bind::evaluate(arg, &[], parameters, context)?,
+                classes,
+                parents,
+                *tree,
+            )?;
+            if plan.columns.len() == if *tree { 5 } else { 2 } {
+                for (i, row) in rows.iter_mut().enumerate() {
+                    row.push(Value::Integer((i + 1) as i64))
+                }
+            }
+            Ok(rows)
+        }
         SourceKind::LateralValues(_) => {
             Err(SqlError::new("0A000", "unsupported lateral VALUES source"))
         }

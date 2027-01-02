@@ -165,6 +165,7 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
         Source::Derived(query, ..) | Source::Recursive(query, ..) => attach_select(query, context)?,
         Source::Sample(_, _, _, args)
         | Source::TableFunction(_, args, ..)
+        | Source::PartitionOrdinal(_, args, ..)
         | Source::Function(_, args)
         | Source::Series(_, args)
         | Source::Subscripts(_, args) => {
