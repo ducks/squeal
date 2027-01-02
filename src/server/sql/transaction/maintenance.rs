@@ -75,17 +75,16 @@ impl Session {
             let (rebuilt, output, staged_notices) = tokio::task::spawn_blocking(move || {
                 let mut staged = Vec::new();
                 let output =
-                    engine::execute_with_notices(statement, &mut working, context, &mut staged)?;
-                Ok::<_, SqlError>((working, output, staged))
+                    engine::execute_with_notices(statement, &mut working, context, &mut staged);
+                (working, output, staged)
             })
             .await
-            .map_err(|_| SqlError::new("XX000", "index rebuild worker failed"))??;
+            .map_err(|_| SqlError::new("XX000", "index rebuild worker failed"))?;
             db = self.lock().await?;
             context.check_timeout()?;
-            if db.generation == generation {
-                db.publish_transaction(rebuilt)?;
+            let (candidate, result) = if db.generation == generation {
                 notices = staged_notices;
-                output
+                (rebuilt, output)
             } else {
                 // The snapshot is stale. Retry once on current rows under the publication lock.
                 if db.catalog.relation_identity(&name)? != identity {
@@ -97,11 +96,19 @@ impl Session {
                 drop(rebuilt);
                 let mut latest = db.catalog.clone();
                 let output =
-                    engine::execute_with_notices(retry, &mut latest, context, &mut notices)?;
+                    engine::execute_with_notices(retry, &mut latest, context, &mut notices);
                 context.check_timeout()?;
-                db.publish_transaction(latest)?;
-                output
+                (latest, output)
+            };
+            // A duplicate found by a concurrent unique build leaves a
+            // catalog entry. Publish only that validated failure state.
+            if result.is_ok()
+                || result.as_ref().is_err_and(|e| e.code == "23505")
+                    && candidate.invalid_unique_count() > db.catalog.invalid_unique_count()
+            {
+                db.publish_transaction(candidate)?;
             }
+            result?
         };
         drop(db);
         if self.settings.allows_notice() {

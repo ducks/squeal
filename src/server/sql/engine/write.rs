@@ -1104,7 +1104,8 @@ impl PreparedInsert {
                             ConflictExpression::Column
                         }
                     };
-                    if index.constraint != Some(table_key::Kind::Exclusion)
+                    if !index.invalid
+                        && index.constraint != Some(table_key::Kind::Exclusion)
                         && index.md5_keys.is_none()
                         && index.date_keys.is_none()
                         && index.numeric_keys.is_none()
@@ -2343,7 +2344,7 @@ impl UniqueKeys {
         let mut retained_keys = keys.as_ref().map_or(0, primary_key::Keys::bytes);
         let mut indexes = Vec::with_capacity(target.unique_indexes.len());
         for index in &target.unique_indexes {
-            if replacing && target.deferrable(&index.name) {
+            if index.invalid || replacing && target.deferrable(&index.name) {
                 continue;
             }
             let (predicate, keys) = index.keys(target)?;

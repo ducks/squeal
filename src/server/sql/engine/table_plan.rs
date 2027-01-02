@@ -219,6 +219,7 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
             return None;
         };
         (matches!(table.columns[column].ty, Type::Enum(_) | Type::Character(_))
+            && !idx.invalid
             && idx.predicate.is_none()
             && idx.attributes() == [column + 1])
         .then_some(Index {

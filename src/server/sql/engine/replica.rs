@@ -52,7 +52,7 @@ impl Table {
         let Some(key) = self.unique_indexes.iter().find(|i| i.name == index) else {
             return Err(invalid("non-unique"));
         };
-        if key.constraint == Some(table_key::Kind::Exclusion) {
+        if key.invalid || key.constraint == Some(table_key::Kind::Exclusion) {
             return Err(invalid("non-unique"));
         }
         if key.attributes().contains(&0) {
