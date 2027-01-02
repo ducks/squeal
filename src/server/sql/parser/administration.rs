@@ -41,6 +41,7 @@ pub enum Conversion {
 #[derive(Clone, Debug)]
 pub enum Administration {
     Conversion(Box<Conversion>),
+    AlterDictionary(RelationName, Vec<(String, String)>),
     CreateDictionary(RelationName, Vec<(String, String)>),
     CopyConfig(RelationName, RelationName),
     AlterRoutine(Box<function::Alter>),
