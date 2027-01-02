@@ -7715,9 +7715,10 @@ impl Parser<'_> {
             let extension = self.eat("extension");
             let view = !extension && self.eat("view");
             let index = !extension && !view && self.eat("index");
+            let type_comment = !extension && !view && !index && self.eat("type");
             let target = if extension {
                 None
-            } else if view || index || self.eat("table") {
+            } else if type_comment || view || index || self.eat("table") {
                 Some((self.relation_name()?, None))
             } else if self.eat("column") {
                 let first = self.identifier()?;
@@ -7758,6 +7759,9 @@ impl Parser<'_> {
                 Some(text)
             };
             return Ok(match target {
+                Some((name, _)) if type_comment => {
+                    Statement::CastDdl(Box::new(super::base::Ddl::CommentType(name, comment)))
+                }
                 Some((name, _)) if index => Statement::CommentIndex(name, comment),
                 Some((name, _)) if view => Statement::CommentView(name, comment),
                 Some((name, column)) => Statement::CommentRelation(name, column, comment),

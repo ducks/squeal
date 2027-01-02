@@ -1,0 +1,15 @@
+what = "Support comments on public composite types and attributes."
+why = "Preserve separate identities for pg_type and pg_class descriptions."
+how = "Validate catalog identities on save and remove comments on drop."
+backup = "Reject unsupported type kinds."
+[context]
+id = "1071-composite-comments"
+status = "complete"
+branch = "feat/composite-comments-1071"
+depends_on = ["1068-type-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_type.sql"]
+acceptance = ["Compare descriptions across restart and cascade."]
+validation = ["python3 tests/composite_comments.py","make lint"]
+evidence = ["docs/COMPOSITE-COMMENTS.md"]

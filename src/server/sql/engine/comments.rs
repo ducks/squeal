@@ -29,37 +29,55 @@ impl Catalog {
     pub(super) fn validate_comments(&self) -> Result<()> {
         let mut count = 0;
         for (oid, comments) in &self.relation_comments {
+            let types = self.enum_types();
             let name = self
                 .relation_oids
                 .iter()
-                .find_map(|(name, id)| (*id == *oid).then_some(name))
-                .ok_or_else(|| limit("stored comment references missing relation identity"))?;
-            let width = if let Some(table) = self.tables.get(name) {
-                table.attribute_count()
-            } else if let Some(view) = self.views.get(name) {
-                view_query::StoredQuery::decode(view.as_bytes())?
-                    .columns()
-                    .len()
-            } else if self
-                .tables
-                .values()
-                .any(|t| t.index_names().any(|i| i == name))
-            {
-                0
-            } else {
-                return Err(limit("stored comment references unsupported relation kind"));
-            };
+                .find_map(|(name, id)| (*id == *oid).then_some(name));
+            let width =
+                if types.base.composites.contains_key(oid) && types.definitions.contains_key(oid) {
+                    0
+                } else if let Some(fields) = types.definitions.iter().find_map(|(id, d)| {
+                    (d.relation == Some(*oid))
+                        .then(|| types.base.composites.get(id))
+                        .flatten()
+                }) {
+                    if comments.contains_key(&0) {
+                        return Err(limit("invalid composite attribute number"));
+                    }
+                    fields.len()
+                } else if let Some(name) = name {
+                    if let Some(table) = self.tables.get(name) {
+                        table.attribute_count()
+                    } else if let Some(view) = self.views.get(name) {
+                        view_query::StoredQuery::decode(view.as_bytes())?
+                            .columns()
+                            .len()
+                    } else if self
+                        .tables
+                        .values()
+                        .any(|t| t.index_names().any(|i| i == name))
+                    {
+                        0
+                    } else {
+                        return Err(limit("stored comment references unsupported relation kind"));
+                    }
+                } else {
+                    return Err(limit("stored comment references missing relation identity"));
+                };
             count += comments.len();
             if comments.is_empty()
                 || count > MAX_COMMENTS
                 || comments.iter().any(|(attribute, text)| {
                     *attribute as usize > width
-                        || self.tables.get(name).is_some_and(|table| {
-                            table
-                                .dropped_slots
-                                .iter()
-                                .any(|slot| slot.slot + 1 == *attribute as usize)
-                        })
+                        || name
+                            .and_then(|key| self.tables.get(key))
+                            .is_some_and(|table| {
+                                table
+                                    .dropped_slots
+                                    .iter()
+                                    .any(|slot| slot.slot + 1 == *attribute as usize)
+                            })
                         || text.is_empty()
                         || text.len() > MAX_COMMENT_BYTES
                         || text.contains('\0')
@@ -80,6 +98,22 @@ impl Catalog {
         view: bool,
     ) -> Result<()> {
         require_writable_with_path(&name, path, "table")?;
+        if let Some(col) = &column
+            && let Some(id) = self.enum_types().resolve(None, &name.name)
+            && let Some(fields) = self.enum_types().base.composites.get(&id)
+            && let Some(rel) = self.enum_types().definitions[&id].relation
+        {
+            let index = fields.iter().position(|(n, _)| n == col).ok_or_else(|| {
+                SqlError::new(
+                    "42703",
+                    format!(
+                        r#"column "{col}" of relation "{}" does not exist"#,
+                        name.name
+                    ),
+                )
+            })?;
+            return self.set_comment(rel, index as u32 + 1, comment);
+        }
         let is_view = self.views.contains_key(&name.name);
         if (view
             && !is_view
@@ -168,7 +202,13 @@ impl Catalog {
                     comments.iter().map(|(attribute, text)| {
                         vec![
                             Value::Integer(i64::from(*oid)),
-                            Value::Integer(1259),
+                            Value::Integer(
+                                if self.enum_types().base.composites.contains_key(oid) {
+                                    1247
+                                } else {
+                                    1259
+                                },
+                            ),
                             Value::Integer(i64::from(*attribute)),
                             Value::Text(text.clone()),
                         ]

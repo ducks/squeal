@@ -327,6 +327,11 @@ impl Catalog {
         }
         self.range_catalog.take();
         self.namespaces.acls.remove_rights(id);
+        self.relation_comments.remove(&id);
+        if let Some(rel) = e.definitions[&id].relation {
+            self.relation_comments.remove(&rel);
+        }
+        self.description_catalog.take();
         e.base.composites.remove(&id);
         e.definitions.remove(&id);
         Ok(())
