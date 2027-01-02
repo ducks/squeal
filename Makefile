@@ -523,6 +523,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/sql_prepare.py
 	python3 tests/array_prefix.py
 	python3 tests/cluster_ties.py
+	python3 tests/heap_copy.py
 	python3 tests/union_stream.py
 	python3 tests/merge_counts.py
 	python3 tests/worker_cap.py

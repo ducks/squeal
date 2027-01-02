@@ -296,7 +296,7 @@ fn subtract(rows: &mut Vec<Vec<Value>>, split: usize, all: bool) {
 // An unordered UNION ALL can consume a heap's own row image when every
 // field is forwarded in storage order. Coerced columns need the ordinary
 // projection path, including type resolution across the union arms.
-fn identity_table<'a>(plan: &PreparedSelect<'a>) -> Option<&'a Table> {
+pub(super) fn identity_table<'a>(plan: &PreparedSelect<'a>) -> Option<&'a Table> {
     let [
         SourcePlan {
             kind: SourceKind::Table(table, _),
