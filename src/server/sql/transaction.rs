@@ -2499,6 +2499,9 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
+        // Notices already emitted during a statement survive a subsequent
+        // execution error even though the candidate catalog is discarded.
+        let allow_notice = self.settings.allows_notice();
         let changes = std::sync::Mutex::new([None; 2]);
         let select_rows = |select: parser::Select,
                            catalog: &Catalog,
@@ -2614,7 +2617,11 @@ impl Session {
                     },
                 );
                 notices.extend(tx.identity.take_notices());
-                let output = result?;
+                let output = result.inspect_err(|_| {
+                    if allow_notice {
+                        self.notices.append(&mut notices);
+                    }
+                })?;
                 context.check_timeout()?;
                 if let Some(target) = analyzed {
                     // pg_class estimates survive rollback. Column samples do not.
@@ -2671,7 +2678,7 @@ impl Session {
                     )?;
                     let mut working = catalog.catalog.clone();
                     let mut identity = super::txid::Transaction::for_session(&self.random);
-                    let output = catalog.execute_working(
+                    let result = catalog.execute_working(
                         &mut working,
                         self.temporary.as_deref(),
                         statement,
@@ -2680,8 +2687,13 @@ impl Session {
                             txid: Some(&identity),
                             ..context
                         },
-                    )?;
+                    );
                     notices.extend(identity.take_notices());
+                    let output = result.inspect_err(|_| {
+                        if allow_notice {
+                            self.notices.append(&mut notices);
+                        }
+                    })?;
                     super::encoding::check_output(&output, self.client_encoding(), context)?;
                     context.check_timeout()?;
                     catalog.publish_transaction(working)?;
