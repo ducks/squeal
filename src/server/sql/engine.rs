@@ -2554,6 +2554,7 @@ pub(super) fn execute_from(
                             &mut checks,
                             &mut copied_defaults,
                         )?;
+                        table_like::inherit_storage(catalog, &parents, &mut copied_storage)?;
                         (name, definitions, checks, None, parents, tablespace)
                     }
                     Statement::CreateAs(name, aliases, select, options, parameters) => {
