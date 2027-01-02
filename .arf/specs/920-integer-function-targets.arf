@@ -1,0 +1,15 @@
+what = "Support binary int4 arithmetic functions over scalar and expanded arguments."
+why = "PostgreSQL exposes arithmetic functions for operators and allows them around set outputs."
+how = "Bind integer arguments using the normal coercions and emit checked arithmetic with the function label."
+backup = "Reject unsupported argument types and overflow."
+[context]
+id = "920-integer-function-targets"
+status = "complete"
+branch = "feat/integer-function-targets-920"
+depends_on = ["919-series-contexts"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/tsrf.sql","src/backend/utils/adt/int.c"]
+acceptance = ["Match nulls, overflow, division errors and mixed expanded arguments.","Rerun unchanged upstream tsrf."]
+validation = ["python3 tests/integer_function_targets.py","make lint"]
+evidence = ["docs/INTEGER-FUNCTION-TARGETS.md"]
