@@ -147,6 +147,7 @@ fn rewrite(
                 .rev()
                 .take(sig.literals.len())
                 .any(|(_, ty)| *ty == Type::Composite(*id))
+                || sig.constant_row(&definition.body, catalog.enum_types())? == Some(*id)
             {
                 let context = EvaluationContext {
                     enums: Some(catalog.enum_types()),

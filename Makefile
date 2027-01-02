@@ -991,6 +991,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/composite_text.py
 	python3 tests/rowtype_alter.py
 	python3 tests/function_arg_defaults.py
+	python3 tests/atomic_scalar.py
 	python3 tests/composite_append.py
 	python3 tests/composite_change.py
 	python3 tests/rowtype_columns.py

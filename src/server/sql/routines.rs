@@ -458,6 +458,7 @@ impl Registry {
                         ));
                     }
                 }
+                sql.constant_row(&definition.body, enums)?;
                 if sql.plpgsql
                     && (sql.module.is_some()
                         || sql.return_body
@@ -982,6 +983,34 @@ impl Signature {
         Ok(columns)
     }
 
+    pub(super) fn constant_row(
+        &self,
+        source: &str,
+        enums: &super::enums::Registry,
+    ) -> Result<Option<u32>> {
+        if self.return_body
+            && let Type::Composite(id) = self.result
+        {
+            let (_, body, _) = self.shape(source, Some(enums))?;
+            if let parser::ExprKind::Cast(input, ty, ..) = &body.value.kind
+                && *ty == self.result
+                && let parser::ExprKind::Literal(Value::Text(text), Type::Unknown) = &input.kind
+            {
+                cast_context(
+                    Value::Text(text.clone()),
+                    Type::Unknown,
+                    *ty,
+                    false,
+                    EvaluationContext {
+                        enums: Some(enums),
+                        ..Default::default()
+                    },
+                )?;
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
     fn shape(
         &self,
         body: &str,

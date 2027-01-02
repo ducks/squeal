@@ -1,0 +1,15 @@
+what = "Compile a single scalar SELECT inside SQL-standard atomic functions."
+why = "Stored composite constants in atomic bodies create type dependencies."
+how = "Bind SQL expressions after resolving the result descriptor, validate constants and guard incompatible DDL."
+backup = "Exclude multi-statement and dynamic SQL blocks."
+[context]
+id = "1360-atomic-scalar"
+status = "complete"
+branch = "feat/atomic-scalar-1360"
+depends_on = ["1359-function-arg-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/alter_column_type.sql","src/test/regress/expected/alter_column_type.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Compare relevant operations and diagnostics to alter_column_type.out."]
+validation = ["python3 tests/atomic_scalar.py","make lint"]
+evidence = ["docs/ATOMIC-SCALAR.md"]
