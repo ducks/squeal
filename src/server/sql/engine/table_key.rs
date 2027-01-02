@@ -87,9 +87,19 @@ pub(super) fn add(
         {
             return Err(SqlError::new("0A000", "cannot adopt this index"));
         }
-        if let Some(pos) = index.order.as_ref().and_then(|keys| {
-            keys.iter()
-                .position(|key| key.descending || key.nulls_first)
+        if let Some(pos) = (0..index.columns.len()).find(|&i| {
+            index
+                .order
+                .as_ref()
+                .is_some_and(|keys| keys[i].descending || keys[i].nulls_first)
+                || [
+                    &index.c_collation,
+                    &index.posix_collation,
+                    &index.pattern_keys,
+                ]
+                .into_iter()
+                .flatten()
+                .any(|keys| keys.contains(&i))
         }) {
             let error = SqlError::new(
                 "42809",
@@ -277,6 +287,7 @@ pub(super) fn unique_index(include: usize) -> IndexKind {
         classes: vec![],
         include,
         c_collation: vec![],
+        posix_collation: vec![],
         lower_keys: vec![],
         upper_keys: vec![],
         md5_keys: vec![],

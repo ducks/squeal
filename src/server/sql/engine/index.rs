@@ -485,6 +485,7 @@ pub(super) fn create_one(
             include,
             classes,
             c_collation,
+            posix_collation,
             lower_keys,
             upper_keys,
             md5_keys,
@@ -557,6 +558,8 @@ pub(super) fn create_one(
                 numeric_keys: (!numeric_keys.is_empty()).then(|| numeric_keys.into_boxed_slice()),
                 date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
+                posix_collation: (!posix_collation.is_empty())
+                    .then(|| posix_collation.into_boxed_slice()),
                 c_collation: (!c_collation.is_empty()).then(|| c_collation.into_boxed_slice()),
                 pattern_keys: (!pattern_keys.is_empty()).then(|| pattern_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
@@ -768,6 +771,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) c_collation: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) posix_collation: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pattern_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lower_keys: Option<Box<[usize]>>,
@@ -865,6 +870,7 @@ impl Definition {
             && self.include.is_empty()
             && !self.nulls_not_distinct
             && self.c_collation.is_none()
+            && self.posix_collation.is_none()
             && self.pattern_keys.is_none()
             && self.constraint != Some(table_key::Kind::Exclusion)
     }
@@ -894,6 +900,7 @@ impl Definition {
             + 64
             + [
                 self.c_collation.as_deref(),
+                self.posix_collation.as_deref(),
                 self.pattern_keys.as_deref(),
                 self.lower_keys.as_deref(),
                 self.upper_keys.as_deref(),
@@ -950,7 +957,12 @@ impl Definition {
             primary_key::Keys::unique(self.columns.clone(), width + 1, self.nulls_not_distinct)?;
         // In the supported deterministic text ordering, pattern and
         // default operators use the same exact string equality.
-        for positions in [&self.c_collation, &self.pattern_keys]
+        if let (Some(c), Some(posix)) = (&self.c_collation, &self.posix_collation)
+            && c.iter().any(|key| posix.contains(key))
+        {
+            return Err(limit("duplicate key collation"));
+        }
+        for positions in [&self.c_collation, &self.posix_collation, &self.pattern_keys]
             .into_iter()
             .flatten()
         {
@@ -960,7 +972,7 @@ impl Definition {
                     self.columns
                         .get(*p)
                         .and_then(|i| table.columns.get(*i))
-                        .is_none_or(|col| col.ty != Type::Text)
+                        .is_none_or(|col| !matches!(col.ty, Type::Text | Type::Varchar(_)))
                 })
             {
                 return Err(limit("invalid text key positions"));
@@ -1241,6 +1253,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             columns: vec![0, 1],
             invalid: false,
             nulls_not_distinct: false,
+            posix_collation: None,
             c_collation: None,
             pattern_keys: None,
             order: None,
@@ -1333,6 +1346,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 columns: vec![0],
                 invalid: false,
                 nulls_not_distinct: false,
+                posix_collation: None,
                 c_collation: None,
                 pattern_keys: None,
                 order: None,
