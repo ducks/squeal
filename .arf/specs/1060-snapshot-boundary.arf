@@ -1,0 +1,15 @@
+what = "Test portal snapshot accounting against the current catalog footprint."
+why = "The catalog grew past a fixed scratch budget in a boundary test."
+how = "Measure an empty table before insertion and assert the retained text increases the charge."
+backup = "Keep the exact limit and one-byte rejection checks."
+[context]
+id = "1060-snapshot-boundary"
+status = "complete"
+branch = "feat/snapshot-boundary-1060"
+depends_on = ["946-toast-index"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql"]
+acceptance = ["Verify snapshot retention and the complete Rust suite."]
+validation = ["RUST_MIN_STACK=8388608 make test","make lint"]
+evidence = ["docs/SNAPSHOT-BOUNDARY.md"]
