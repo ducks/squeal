@@ -885,6 +885,7 @@ impl<'a> Plan<'a> {
                 .filter(|pair| {
                     !scans.indexscan
                         || pair.hash_union()
+                        || pair.selective_union(table)
                         || (count_rows && pair.array_intersection())
                 })
             {

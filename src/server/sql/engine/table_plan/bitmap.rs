@@ -302,6 +302,49 @@ impl<'a> Pair<'a> {
     pub(super) fn array_intersection(&self) -> bool {
         !self.union && self.leaves.iter().any(|l| l.alternatives.is_some())
     }
+    // Count candidate index entries by seeking both ends, without
+    // materializing tuples or constructing either bitmap at plan time.
+    pub(super) fn selective_union(&self, table: &Table) -> bool {
+        if !self.union
+            || self.leaves[0].index.column == self.leaves[1].index.column
+            || table.estimated_rows.is_none()
+        {
+            return false;
+        }
+        let mut hits = 0;
+        let mut ranges = 0;
+        for leaf in &self.leaves {
+            let Access::Ordinary(def) = leaf.index.access else {
+                return false;
+            };
+            let key = |&pos: &usize| (scalar(&table.rows[pos][leaf.index.column]), false);
+            for (lo, hi) in leaf
+                .alternatives
+                .as_ref()
+                .map_or_else(|| vec![leaf.bounds], Alternatives::ranges)
+            {
+                ranges += 1;
+                let first = def.positions.partition_point(|i| key(i) < lo);
+                let last = def.positions.partition_point(|i| key(i) < hi);
+                hits += last.saturating_sub(first);
+            }
+        }
+        let size = table.heap.as_ref().map_or_else(
+            || table.rows.dense_allocation(table),
+            |heap| heap.allocated(),
+        );
+        let pages = (size / 8192).max(1) as f64;
+        let rows = table.rows.len() as f64;
+        let hits = (hits as f64).min(rows);
+        // Interpolate between random and sequential page costs as
+        // coverage rises, then charge B-tree descents and tuple work.
+        let touched = (2.0 * pages * hits / (2.0 * pages + hits))
+            .ceil()
+            .min(pages);
+        let heap = touched * (4.0 - 3.0 * (touched / pages).sqrt());
+        let bitmap = heap + 4.0 * f64::from(ranges) + 0.025 * hits;
+        bitmap < pages + 0.015 * rows
+    }
     pub(super) fn hash_union(&self) -> bool {
         self.union && self.has_hash()
     }
@@ -362,14 +405,28 @@ impl<'a> Pair<'a> {
         depth: usize,
     ) -> Result<()> {
         explain::node(lines, depth, &format!("Bitmap Heap Scan on {target}"));
-        explain::clauses(
-            lines,
-            depth,
-            "Recheck Cond",
-            &[self.recheck.as_deref().unwrap_or(self.predicate)],
-            &query.plans,
-            Some(&query.relations.enums),
-        )?;
+        if self.union
+            && self.recheck.is_none()
+            && self.leaves.iter().any(|leaf| leaf.alternatives.is_some())
+        {
+            let left = explain::expression(self.leaves[0].predicate, &query.plans, false)?;
+            let right = explain::expression(self.leaves[1].predicate, &query.plans, false)?;
+            explain::detail(
+                lines,
+                depth,
+                "Recheck Cond",
+                &format!("({left} OR {right})"),
+            );
+        } else {
+            explain::clauses(
+                lines,
+                depth,
+                "Recheck Cond",
+                &[self.recheck.as_deref().unwrap_or(self.predicate)],
+                &query.plans,
+                Some(&query.relations.enums),
+            )?;
+        }
         if let Some(filter) = self.residual {
             explain::clauses(
                 lines,
