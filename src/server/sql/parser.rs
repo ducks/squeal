@@ -9508,6 +9508,8 @@ impl Parser<'_> {
                     || select.limit.is_some()
                     || select.offset.is_some()
                     || !select.memberships.is_empty()
+                    // Set-valued targets can produce zero or many INSERT inputs.
+                    || select.items.iter().any(|item|matches!(item,Item::Expr(e,_) if set_target(e)))
                     // A row from SELECT arrives as a record. Only VALUES can
                     // coerce its anonymous fields directly to the target.
                     || select.items.iter().any(|item|matches!(item, Item::Expr(Expr{kind:ExprKind::Row(_),..},_)))
