@@ -1157,7 +1157,13 @@ fn partial_position_budget_only_charges_matching_rows() {
         vec![Value::Integer(0)],
         vec![Value::Integer(1)],
     ];
-    let bytes = 2 * std::mem::size_of::<usize>();
+    // Each matching integer key retains a position and reserves one group.
+    let bytes = 2 * (std::mem::size_of::<usize>() + std::mem::size_of::<(i64, usize)>());
+    let mut available = 0;
+    assert_eq!(
+        stage(table, &rows[1..3], &mut available).unwrap(),
+        [Vec::<usize>::new(), Vec::new()]
+    );
     let mut available = bytes - 1;
     assert_eq!(
         stage(table, &rows, &mut available).unwrap_err().code,
@@ -1274,8 +1280,10 @@ fn included_bytes_are_charged_only_for_matching_rows() {
         vec![Value::Integer(1), Value::Text("one".into())],
         vec![Value::Integer(0), Value::Text("unused".into())],
     ];
-    let bytes =
-        std::mem::size_of::<usize>() + std::mem::size_of::<Vec<Value>>() + rows[0][1].bytes();
+    let bytes = std::mem::size_of::<usize>()
+        + std::mem::size_of::<(i64, usize)>()
+        + std::mem::size_of::<Vec<Value>>()
+        + rows[0][1].bytes();
     let mut short = bytes - 1;
     assert_eq!(stage(table, &rows, &mut short).unwrap_err().code, "54000");
     let mut exact = bytes;
