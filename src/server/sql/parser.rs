@@ -9023,17 +9023,23 @@ impl Parser<'_> {
                 self.expect(")")?;
                 Ok(PartitionBound::Text(values))
             } else {
-                let value = self.sequence_integer()?;
+                let lo = self.sequence_integer()?;
+                let mut last = lo;
+                while self.eat(",") {
+                    let next = self.sequence_integer()?;
+                    if last.checked_add(1) != Some(next) || next.abs_diff(lo) >= 128 {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "integer LIST bounds require at most 128 consecutive ascending values",
+                        ));
+                    }
+                    last = next;
+                }
                 self.expect(")")?;
-                Ok(PartitionBound::Number(
-                    (
-                        value,
-                        value.checked_add(1).ok_or_else(|| {
-                            SqlError::new("22003", "list bound exceeds supported range")
-                        })?,
-                    ),
-                    true,
-                ))
+                let upper = last
+                    .checked_add(1)
+                    .ok_or_else(|| SqlError::new("22003", "list bound exceeds supported range"))?;
+                Ok(PartitionBound::Number((lo, upper), true))
             }
         } else {
             self.expect("from")?;

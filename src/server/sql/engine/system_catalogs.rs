@@ -214,7 +214,13 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                             .join(", ");
                         format!("FOR VALUES IN ({values})")
                     } else if catalog.partitions.lists.contains(parent) {
-                        format!("FOR VALUES IN ({lo})")
+                        format!(
+                            "FOR VALUES IN ({})",
+                            (*lo..*hi)
+                                .map(|v| v.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
                     } else {
                         format!("FOR VALUES FROM ({lo}) TO ({hi})")
                     })

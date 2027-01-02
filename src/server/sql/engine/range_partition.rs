@@ -427,7 +427,7 @@ impl Catalog {
                 "integer bounds on text partitions are unsupported",
             ));
         }
-        if self.partitions.lists.contains(parent) && lower.checked_add(1) != Some(upper) {
+        if self.partitions.lists.contains(parent) && upper.abs_diff(lower) > 128 {
             return Err(limit("invalid list bound"));
         }
         if self.tables[parent].columns[key].ty == Type::Int8 && upper == i64::MAX {
