@@ -1631,7 +1631,7 @@ impl Parser<'_> {
 
     fn cast_datatype(&mut self) -> Result<(Type, String)> {
         let start = self.cursor;
-        let ty = self.datatype()?;
+        let ty = self.argument_type(false, false)?;
         let name_position = if matches!(self.tokens.get(start + 1).map(|token| &token.kind), Some(TokenKind::Symbol(symbol)) if symbol==".")
         {
             start + 2
