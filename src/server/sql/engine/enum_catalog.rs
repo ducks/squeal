@@ -142,6 +142,14 @@ impl Catalog {
                 "no schema has been selected to create in",
             ));
         }
+        if matches!(base, Type::Base(_))
+            && !matches!(
+                self.enum_types().base.layout(base)?,
+                crate::sql::base::Layout::Text | crate::sql::base::Layout::Varchar
+            )
+        {
+            return Err(SqlError::new("0A000", "unsupported domain base type"));
+        }
         let domain = if let Type::Enum(id) = base {
             let registry = self.enum_types();
             let definition = registry
@@ -198,6 +206,7 @@ impl Catalog {
         d.scalar_domain = matches!(
             base,
             Type::Composite(_)
+                | Type::Base(_)
                 | Type::Bool
                 | Type::Date
                 | Type::Int4

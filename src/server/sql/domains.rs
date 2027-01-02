@@ -18,6 +18,7 @@ pub struct Checks {
 pub enum Domain {
     UserEnum(u32, u32),
     UserComposite(u32, u32),
+    UserBase(u32, u32),
     UserText(u32),
     UserVarchar(u32),
     UserBool(u32),
@@ -136,6 +137,7 @@ impl Domain {
             YesOrNo => 12450,
             UserEnum(oid, _)
             | UserComposite(oid, _)
+            | UserBase(oid, _)
             | UserBool(oid)
             | UserInt4(oid)
             | UserInt4Range(oid)
@@ -152,6 +154,7 @@ impl Domain {
         match self {
             UserEnum(oid, _)
             | UserComposite(oid, _)
+            | UserBase(oid, _)
             | UserBool(oid)
             | UserInt4(oid)
             | UserInt4Range(oid)
@@ -169,6 +172,7 @@ impl Domain {
         match self {
             UserEnum(..)
             | UserComposite(..)
+            | UserBase(..)
             | UserBool(_)
             | UserInt4(_)
             | UserInt4Range(_)
@@ -190,6 +194,7 @@ impl Domain {
         match self {
             UserEnum(..)
             | UserComposite(..)
+            | UserBase(..)
             | UserBool(_)
             | UserInt4(_)
             | UserInt4Range(_)
@@ -211,6 +216,7 @@ impl Domain {
         match self {
             UserEnum(..)
             | UserComposite(..)
+            | UserBase(..)
             | UserBool(_)
             | UserInt4(_)
             | UserInt4Range(_)
@@ -231,6 +237,7 @@ impl Domain {
     pub fn base(self) -> Type {
         match self {
             UserComposite(_, id) => Type::Composite(id),
+            UserBase(_, id) => Type::Base(id),
             UserEnum(_, base) => Type::Enum(base),
             UserText(_) => Type::Text,
             UserBool(_) => Type::Bool,

@@ -8225,6 +8225,7 @@ impl Parser<'_> {
                         | Type::Varchar(None)
                         | Type::Text
                         | Type::TsVector
+                        | Type::Base(_)
                 ) {
                     return Err(SqlError::new("0A000", "unsupported domain base type"));
                 }

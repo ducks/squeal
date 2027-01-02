@@ -192,10 +192,11 @@ impl Catalog {
                     ));
                 }
                 if def.layout.size() != -1
-                    || self
-                        .tables
-                        .values()
-                        .any(|t| t.columns.iter().any(|c| c.ty == Type::Base(id)))
+                    || self.tables.values().any(|t| {
+                        t.columns
+                            .iter()
+                            .any(|c| c.ty.domain_base() == Type::Base(id))
+                    })
                 {
                     return Err(SqlError::new(
                         "0A000",
@@ -495,11 +496,12 @@ impl Catalog {
                 {
                     return Err(dependent());
                 }
-                if staged
-                    .tables
-                    .values()
-                    .any(|table| table.columns.iter().any(|c| c.ty == Type::Base(id)))
-                {
+                if staged.tables.values().any(|table| {
+                    table
+                        .columns
+                        .iter()
+                        .any(|c| c.ty.domain_base() == Type::Base(id))
+                }) {
                     if !cascade {
                         return Err(dependent());
                     }

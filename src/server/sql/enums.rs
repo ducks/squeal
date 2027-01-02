@@ -314,6 +314,9 @@ impl Registry {
         if let Some((base, _)) = &d.enum_domain {
             return Some(super::domains::Domain::UserEnum(oid, *base));
         }
+        if let Some(Type::Base(base)) = d.scalar_domain {
+            return Some(super::domains::Domain::UserBase(oid, base));
+        }
         if let Some(Type::Composite(base)) = d.scalar_domain {
             return Some(super::domains::Domain::UserComposite(oid, base));
         }
@@ -361,6 +364,7 @@ impl Registry {
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserEnum(oid, _)
                 | super::domains::Domain::UserComposite(oid, _)
+                | super::domains::Domain::UserBase(oid, _)
                 | super::domains::Domain::UserInt4(oid)
                 | super::domains::Domain::UserInt4Range(oid)
                 | super::domains::Domain::UserInt4MultiRange(oid)
@@ -595,6 +599,7 @@ impl Registry {
                         .is_some_and(|d| c.valid(d.base(), Some(self)))
                 })
                 || matches!(definition.scalar_domain,Some(Type::Composite(id)) if !self.base.composites.contains_key(&id))
+                || matches!(definition.scalar_domain, Some(ty @ Type::Base(_)) if !matches!(self.base.layout(ty),Ok(super::base::Layout::Text | super::base::Layout::Varchar)))
                 || (definition.uuid_check.is_some() && definition.scalar_domain != Some(Type::Uuid))
                 || (definition.range_check.is_some()
                     && !matches!(
@@ -605,6 +610,7 @@ impl Registry {
                     !matches!(
                         ty,
                         Type::Date
+                            | Type::Base(_)
                             | Type::Composite(_)
                             | Type::Bool
                             | Type::Int4
