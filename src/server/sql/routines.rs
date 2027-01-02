@@ -289,6 +289,40 @@ impl Registry {
             }
             if let Some(sql) = &definition.sql {
                 sql.validate_variadic()?;
+                if !sql.literals.is_empty() {
+                    if sql.procedure
+                        || sql.variadic
+                        || sql.setof
+                        || sql.internal
+                        || sql.module.is_some()
+                        || sql.plpgsql
+                        || sql.polymorphic()
+                        || !sql.outputs.is_empty()
+                        || sql.literals.len() > sql.args.len()
+                    {
+                        return Err(SqlError::new("0A000", "unsupported function defaults"));
+                    }
+                    for ((_, ty), literal) in sql.args.iter().rev().zip(sql.literals.iter().rev()) {
+                        if *ty != Type::Text
+                            && !matches!(ty, Type::Composite(id) if enums.base.row_types.values().any(|(_,oid)| oid==id))
+                        {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "unsupported function argument default type",
+                            ));
+                        }
+                        cast_context(
+                            Value::Text(literal.clone()),
+                            Type::Unknown,
+                            *ty,
+                            false,
+                            EvaluationContext {
+                                enums: Some(enums),
+                                ..Default::default()
+                            },
+                        )?;
+                    }
+                }
                 if sql.atomic_targets.is_some()
                     && (!sql.procedure
                         || sql.plpgsql
@@ -640,6 +674,8 @@ pub struct Signature {
     pub atomic_targets: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defaults: Vec<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub literals: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub procedure: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -817,6 +853,7 @@ impl Signature {
             && !self.procedure
             && !self.variadic
             && self.defaults.is_empty()
+            && self.literals.is_empty()
     }
 
     pub(super) fn set_source(
@@ -1441,7 +1478,8 @@ fn bind_resolved<'a>(
             signature
         };
         let types = signature.map_or_else(Vec::new, Signature::types);
-        if args.len() != types.len()
+        if args.len() > types.len()
+            || types.len() - args.len() > signature.map_or(0, |s| s.literals.len())
             || (types.contains(&Type::AnyEnum)
                 && !args.iter().zip(&types).any(|(arg, t)| {
                     matches!(t, Type::AnyEnum | Type::AnyElement) && matches!(arg.ty, Type::Enum(_))
@@ -1537,6 +1575,19 @@ fn bind_resolved<'a>(
             "0A000",
             "set-returning function requires a FROM source",
         ));
+    }
+    let mut args = args;
+    if !sql.literals.is_empty() {
+        let used = sql.args.len() - args.len();
+        args.extend(
+            sql.literals[sql.literals.len() - used..]
+                .iter()
+                .map(|text| Bound {
+                    kind: Kind::Literal(Value::Text(text.clone())),
+                    ty: Type::Unknown,
+                    label: String::new(),
+                }),
+        );
     }
     let full;
     let mut out_indices = BTreeSet::new();
