@@ -1,0 +1,15 @@
+what = "Expose persistent relation inputs to temporary scalar aggregate views."
+why = "View replacement may add an aggregate subquery over a public relation, and future calls must observe live rows."
+how = "Rebind source OIDs using a statement snapshot, discard borrowed inputs before storing session state and preserve aggregate argument bindings."
+backup = "Reject mixed scopes, conflicting names and unsupported aggregate shapes."
+[context]
+id = "851-temp-view-inputs"
+status = "complete"
+branch = "feat/temp-view-inputs-851"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/plancache.sql","src/test/regress/expected/plancache.out"]
+acceptance = ["Compare with PostgreSQL on fresh instances.","Rerun unchanged test_setup and plancache."]
+validation = ["python3 tests/temp_view_inputs.py","make lint"]
+evidence = ["docs/TEMP-VIEW-INPUTS.md"]
