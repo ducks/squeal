@@ -24,6 +24,7 @@ mod delete;
 mod dictionaries;
 mod distinct_count;
 mod distinct_on;
+mod distinct_routines;
 mod drop_tables;
 mod explain;
 mod folding;
@@ -5143,6 +5144,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
+        let routine = distinct_routines::Plan::build(self, context);
         let parallel = parallel_distinct::Plan::build(self, context.scans);
         let plain = distinct_on::plain_order(self, context.scans);
         let unique = distinct_on::Plan::choose(self, context.scans, &plain);
@@ -5232,6 +5234,8 @@ impl PreparedSelect<'_> {
             if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
                 // A single implicit group without aggregates needs no input rows.
                 visit(&[])?;
+            } else if let Some(plan) = &routine {
+                results = plan.scan(parameters, context)?;
             } else if let Some(plan) = &parallel {
                 plan.scan(context, &mut visit)?;
             } else if let Some(plan) = &unique {
@@ -5251,7 +5255,8 @@ impl PreparedSelect<'_> {
         }
         if let Some(plan) = &unique {
             plan.finish(&mut results);
-        } else if parallel.is_none()
+        } else if routine.is_none()
+            && parallel.is_none()
             && *distinct
             && (physical.is_none() || (groups.is_none() && order.is_empty()))
         {

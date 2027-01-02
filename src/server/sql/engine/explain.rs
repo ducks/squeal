@@ -150,6 +150,9 @@ pub(super) fn plan(
         return Ok(output(lines));
     }
     let scans = context.scans;
+    if let Some(plan) = distinct_routines::Plan::build(query, context) {
+        return Ok(plan.explain());
+    }
     if let Some(plan) = parallel_distinct::Plan::build(query, scans) {
         return Ok(plan.explain());
     }
