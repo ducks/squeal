@@ -202,6 +202,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) table_columns: std::sync::Arc<BTreeMap<u32, BTreeMap<usize, String>>>,
     pub(crate) partition_constraints:
         std::sync::Arc<super::engine::partition_constraint::Definitions>,
     pub(crate) partition_keys: BTreeMap<u32, String>,

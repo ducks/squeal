@@ -143,6 +143,21 @@ impl Catalog {
     pub(in super::super) fn relation_names(&self) -> super::super::regclass::RelationNames {
         let schema_grants = self.namespaces.grants();
         super::super::regclass::RelationNames {
+            table_columns: std::sync::Arc::new(
+                self.tables
+                    .iter()
+                    .filter_map(|(name, t)| {
+                        let oid = *self.relation_oids.get(name)?;
+                        let columns = t
+                            .columns
+                            .iter()
+                            .enumerate()
+                            .map(|(i, c)| (t.physical_slot(i) + 1, c.name.clone()))
+                            .collect();
+                        Some((oid, columns))
+                    })
+                    .collect(),
+            ),
             sizes: self.sizes(),
             publishable: self.publishable(),
             indexes: self.index_definitions(),

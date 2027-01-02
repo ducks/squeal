@@ -412,6 +412,60 @@ impl Catalog {
         Ok(Output::command(tag))
     }
 }
+// Derive these edges on demand from the statement snapshot. Index
+// replacements and partition attachments change the object addresses.
+fn relation_dependencies(catalog: &Catalog, rows: &mut Vec<Vec<Value>>) {
+    let mut edge = |obj: u32, sub: usize, class: u32, target: u32, column: usize, kind: u8| {
+        rows.push(vec![
+            Value::Integer(1259),
+            Value::Integer(obj.into()),
+            Value::Integer(sub as i64),
+            Value::Integer(class.into()),
+            Value::Integer(target.into()),
+            Value::Integer(column as i64),
+            Value::Byte(kind),
+        ]);
+    };
+    let ids = &catalog.relation_oids;
+    for (name, t) in &catalog.tables {
+        let Some(&id) = ids.get(name) else { continue };
+        let schema = scoped::unpack(name).map_or(2200, |(oid, _)| oid);
+        edge(id, 0, 2615, schema, 0, b'n');
+        if let Some((parent, ..)) = catalog.partitions.children.get(name)
+            && let Some(&target) = ids.get(parent)
+        {
+            edge(id, 0, 1259, target, 0, b'a');
+        }
+        if let Some(keys) = catalog.range_keys.get(name) {
+            let mut seen = BTreeSet::new();
+            for key in keys {
+                if let Some(pos) = t.columns.iter().position(|c| c.name == *key)
+                    && seen.insert(pos)
+                {
+                    edge(id, t.physical_slot(pos) + 1, 1259, id, 0, b'i');
+                }
+            }
+        }
+        for idx in &t.ordered_indexes {
+            let Some(&index) = ids.get(idx.name.as_ref()) else {
+                continue;
+            };
+            let (_, attributes) = idx.attributes(t.columns.len());
+            for col in attributes.into_iter().collect::<BTreeSet<_>>() {
+                if col != 0 {
+                    edge(index, 0, 1259, id, t.physical_slot(col - 1) + 1, b'a')
+                }
+            }
+            if let Some(parent) = catalog.partitions.indexes.get(idx.name.as_ref())
+                && let Some(&target) = ids.get(parent)
+            {
+                edge(index, 0, 1259, target, 0, b'P');
+                edge(index, 0, 1259, id, 0, b'S');
+            }
+        }
+    }
+}
+
 pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
     let mut rows = Vec::new();
     let oid = |v: u32| Value::Integer(v.into());
@@ -457,6 +511,7 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
         }
     }
     if name == "pg_depend" {
+        relation_dependencies(catalog, &mut rows);
         for (name, table) in &catalog.tables {
             let Some(&id) = catalog.relation_oids.get(name) else {
                 continue;
