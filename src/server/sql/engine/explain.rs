@@ -142,6 +142,9 @@ pub(super) fn plan(
         return Ok(output(lines));
     }
     let scans = context.scans;
+    if let Some(plan) = parallel_distinct::Plan::build(query, scans) {
+        return Ok(plan.explain());
+    }
     if let Some(workers) = parallel_group::workers(query, scans) {
         return parallel_group::explain(query, workers);
     }
