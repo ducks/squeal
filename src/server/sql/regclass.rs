@@ -200,6 +200,14 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
         })
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Storage {
+    pub(crate) bytes: Option<usize>,
+    pub(crate) node: u32,
+    pub(crate) space: u32,
+}
+pub(crate) type StorageMap = std::sync::Arc<BTreeMap<u32, Storage>>;
+
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
     pub(crate) statistics_columns: BTreeMap<u32, String>,
@@ -213,7 +221,7 @@ pub struct RelationNames {
     pub(crate) hash_class_validity: BTreeMap<u32, bool>,
     pub(crate) hash_keys: BTreeMap<u32, Vec<(super::Type, Option<u32>)>>,
     pub(crate) publishable: std::sync::Arc<std::collections::BTreeSet<u32>>,
-    pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
+    pub(crate) sizes: StorageMap,
     pub(crate) temporary: BTreeMap<String, u32>,
     pub(crate) restricted: BTreeMap<u32, std::collections::BTreeSet<u32>>,
     pub(crate) role_comments: BTreeMap<u32, String>,
@@ -633,6 +641,7 @@ pub(super) fn resolve_expr_collect(
             if matches!(
                 name.as_str(),
                 "pg_relation_size"
+                    | "pg_relation_filenode"
                     | "pg_relation_is_publishable"
                     | "pg_partition_root"
                     | "pg_get_partkeydef"
