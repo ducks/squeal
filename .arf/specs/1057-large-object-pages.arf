@@ -1,0 +1,15 @@
+what = "Create, read and unlink transactionally staged large objects."
+why = "Large objects persist independently of user tables and their identifiers can be explicit or assigned."
+how = "Introduce bounded page storage and transaction-local expression effects published with successful statements."
+backup = "Reject unauthorized access, unbounded reads and operations outside supported evaluation frames."
+[context]
+id = "1057-large-object-pages"
+status = "complete"
+branch = "feat/large-object-pages-1057"
+depends_on = ["1056-tsdicts-audit"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/largeobject.sql","src/backend/storage/large_object/inv_api.c"]
+acceptance = ["Compare create, read, unlink, duplicate OID, rollback and recovery behavior.","Rerun unchanged upstream largeobject."]
+validation = ["python3 tests/large_object_pages.py","make lint"]
+evidence = ["docs/LARGE-OBJECT-PAGES.md"]

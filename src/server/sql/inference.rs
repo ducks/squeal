@@ -349,6 +349,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(b)?;
         }
         Kind::Size(_, args)
+        | Kind::LargeObject(_, args)
         | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)

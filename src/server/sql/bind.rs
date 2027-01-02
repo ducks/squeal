@@ -34,6 +34,7 @@ pub enum Kind {
     Literal(Value),
     Column(usize),
     Registered(Box<Bound>, bool, usize),
+    LargeObject(super::large_object::Operation, Vec<Bound>),
     Txid(super::txid::Function, Vec<Bound>),
     Perform(Box<Bound>, Box<(String, String, String)>),
     Cast(Box<Bound>, bool),
@@ -248,6 +249,7 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::Size(_, args)
+        | Kind::LargeObject(_, args)
         | Kind::Txid(_, args)
         | Kind::ArrayRows(_, args)
         | Kind::ArrayConstructor(_, args, _)
@@ -345,6 +347,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::RandomUuid(_)
         | Kind::ColumnFunction(super::functions::Function::CurrTid, _)
         | Kind::UuidFunction(super::functions::Function::UuidV7, _)
+        | Kind::LargeObject(..)
         | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
         Kind::GroupedSelect(e, ..)
@@ -3045,6 +3048,13 @@ fn bind_scalar(
                 }
                 return super::bits::bind(name, bound, expr.position, context);
             }
+            if let Some(f) = super::large_object::Operation::named(name) {
+                return f.bind(
+                    name,
+                    args.iter().map(child).collect::<Result<Vec<_>>>()?,
+                    context,
+                );
+            }
             if let Some(f) = super::txid::Function::named(name) {
                 return f.bind(
                     name,
@@ -4615,6 +4625,13 @@ fn evaluate_scalar(
             context,
         )
         .map_err(|e| e.at(*pos))?,
+        Kind::LargeObject(function, args) => function.evaluate(
+            &args
+                .iter()
+                .map(|e| evaluate(e, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?,
+            context,
+        )?,
         Kind::Txid(function, args) => function.evaluate(
             expr.ty,
             &args

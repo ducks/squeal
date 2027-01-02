@@ -60,6 +60,7 @@ pub(crate) mod jsonb;
 mod jsonb_cast;
 pub(crate) mod jsonpath;
 mod keywords;
+mod large_object;
 mod lsn;
 mod mac;
 mod minmax;

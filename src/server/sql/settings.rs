@@ -234,6 +234,7 @@ impl Settings {
             isolation: Default::default(),
             backend_pid: 0,
             temp_namespace: 0,
+            objects: None,
             resolver: None,
             role_oid: self
                 .role
