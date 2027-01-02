@@ -365,6 +365,9 @@ pub(super) fn format_type(
     if let Some(super::array::Element::Domain(d)) = registry.enum_array(oid) {
         return Ok(format!("{}[]", format_type(d.oid() as u32, None, context)?));
     }
+    if let Some((name, _)) = registry.base.row_types.iter().find(|(_, ids)| ids.1 == oid) {
+        return Ok(super::regclass::quote(name));
+    }
     let name = if let Some(definition) = registry.definitions.get(&oid) {
         if definition.composite_schema.is_some() {
             return Ok(super::base::name(Type::Composite(oid), registry));

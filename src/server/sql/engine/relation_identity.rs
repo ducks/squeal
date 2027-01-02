@@ -58,6 +58,7 @@ impl Catalog {
         if self.materialized(old)
             || self.partitioned(old)
             || types.base.tables.contains_key(old)
+            || types.base.row_types.contains_key(old)
             || self
                 .tables
                 .get(old)

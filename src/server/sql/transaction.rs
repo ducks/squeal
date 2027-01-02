@@ -202,15 +202,30 @@ impl Database {
             )),
             _ => None,
         };
-        let new_function = if let Statement::CreateFunction(name, body, _) = &statement {
-            let schema = working.function_schema(name, context.search_path)?;
-            working
-                .function_oid(&schema, &name.name, &body.types())
-                .is_none()
-                .then(|| (schema, name.name.clone(), body.types()))
-        } else {
-            None
+        // A procedure may allocate table row types before its own OID.
+        // Reserve that complete range together, including OUT-only types.
+        let composite_procedure = match &statement {
+            Statement::CreateFunction(_, body, _) => body.sql.as_ref().is_some_and(|sig| {
+                sig.procedure
+                    && sig
+                        .args
+                        .iter()
+                        .map(|arg| arg.1)
+                        .chain(sig.outputs.iter().map(|out| out.ty))
+                        .any(|ty| matches!(ty, super::types::Type::Composite(_)))
+            }),
+            _ => false,
         };
+        let new_function =
+            if !composite_procedure && let Statement::CreateFunction(name, body, _) = &statement {
+                let schema = working.function_schema(name, context.search_path)?;
+                working
+                    .function_oid(&schema, &name.name, &body.types())
+                    .is_none()
+                    .then(|| (schema, name.name.clone(), body.types()))
+            } else {
+                None
+            };
         let existing_enum = match &statement {
             Statement::AddEnumValue(change) => working
                 .enum_types()
@@ -218,7 +233,8 @@ impl Database {
             _ => None,
         };
         // Reserve all identities for a multi-object DDL statement together across rollback.
-        let reserve_ids = partition_index
+        let reserve_ids = composite_procedure
+            || partition_index
             || matches!(&statement,Statement::CreateExtension(n,_,_) if n=="btree_gin")
             || matches!(
                 statement,

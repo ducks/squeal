@@ -38,10 +38,92 @@ impl Catalog {
         Ok(())
     }
 
+    pub(super) fn bind_row_types(
+        &mut self,
+        sig: &mut crate::sql::routines::Signature,
+    ) -> Result<()> {
+        for arg in sig
+            .args
+            .iter_mut()
+            .map(|arg| &mut arg.1)
+            .chain(sig.outputs.iter_mut().map(|out| &mut out.ty))
+        {
+            let Type::Composite(id) = arg else {
+                continue;
+            };
+            if self.enum_types().base.composites.contains_key(id) {
+                continue;
+            }
+            let unsupported = || SqlError::new("0A000", "unsupported table row type");
+            let name = self
+                .relation_oids
+                .iter()
+                .find_map(|(key, oid)| (oid == id).then(|| key.clone()))
+                .ok_or_else(unsupported)?;
+            if let Some((_, ty)) = self.enum_types().base.row_types.get(&name) {
+                *id = *ty;
+                continue;
+            }
+            let table = self.tables.get(&name).ok_or_else(unsupported)?;
+            if scoped::unpack(&name).is_some()
+                || self.temporary.is_some()
+                || self.materialized(&name)
+                || self.partitioned(&name)
+                || !table.parents.is_empty()
+                || table.columns.is_empty()
+                || table
+                    .columns
+                    .iter()
+                    .any(|c| !crate::sql::record::composite_field(c.ty))
+            {
+                return Err(unsupported());
+            }
+            let descriptor = table
+                .columns
+                .iter()
+                .map(|c| (c.name.clone(), c.ty))
+                .collect();
+            let oid = self.reserve_relation_oid()?;
+            let base = &mut self
+                .enums
+                .get_or_insert_with(|| crate::sql::enums::empty_registry().clone())
+                .base;
+            base.row_types.insert(name, (*id, oid));
+            base.composites.insert(oid, descriptor);
+            *id = oid;
+            self.class_catalog.take();
+            self.enum_type_catalog.take();
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_typed_tables(&self) -> Result<()> {
         let registry = self.enum_types();
+        let mut rows = BTreeSet::new();
+        for (name, (relation, id)) in &registry.base.row_types {
+            if !rows.insert(*id)
+                || *id < 16384
+                || u64::from(*id) >= self.next_relation_oid.unwrap_or(0)
+                || self.relation_oids.get(name) != Some(relation)
+                || self.relation_oids.values().any(|r| r == id)
+                || registry.definitions.contains_key(id)
+                || self
+                    .tables
+                    .get(name)
+                    .zip(registry.base.composites.get(id))
+                    .is_none_or(|(table, fields)| {
+                        table
+                            .columns
+                            .iter()
+                            .map(|c| (&c.name, c.ty))
+                            .ne(fields.iter().map(|(n, ty)| (n, *ty)))
+                    })
+            {
+                return Err(limit("invalid table row type"));
+            }
+        }
         for (oid, fields) in &registry.base.composites {
-            if !registry.definitions.contains_key(oid)
+            if !registry.definitions.contains_key(oid) && !rows.contains(oid)
                 || !(1..=128).contains(&fields.len())
                 || fields
                     .iter()

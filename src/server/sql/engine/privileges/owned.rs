@@ -369,6 +369,13 @@ impl Catalog {
         role: Option<u32>,
     ) -> Result<crate::sql::enums::Registry> {
         let mut types = self.enum_types().clone();
+        if role.is_none_or(|id| id == 10) {
+            types.row_candidates = self
+                .tables
+                .keys()
+                .filter_map(|name| self.relation_oids.get(name).map(|oid| (name.clone(), *oid)))
+                .collect();
+        }
         if let Some(actor) = role.filter(|_| !types.definitions.is_empty()) {
             if !self.effective_role(role)?.1 {
                 for schema in types.definitions.values().filter_map(|d| d.array_schema()) {
