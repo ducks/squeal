@@ -147,12 +147,12 @@ impl Definitions {
     fn list(&self, key: &Key, bounds: Vec<(&str, i64, i64)>, default: bool) -> Vec<String> {
         let mut values = Vec::new();
         let mut null = false;
-        for (child, lo, _) in bounds {
+        for (child, lo, hi) in bounds {
             if let Some(text) = self.bounds.text_bounds.get(child) {
                 null |= text.contains(&None);
                 values.extend(text.iter().flatten().cloned().map(Datum::Text));
             } else {
-                values.push(Datum::Integer(lo));
+                values.extend((lo..hi).map(Datum::Integer));
             }
         }
         if default {

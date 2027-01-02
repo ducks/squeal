@@ -27,8 +27,17 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         }
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
         for index in &table.ordered_indexes {
-            if let Some(f) = index.fillfactor {
-                index_options.insert(index.name.as_ref(), format!("fillfactor={f}"));
+            let opts = super::index::options(index.dedup.as_deref(), index.fillfactor);
+            if !opts.is_empty() {
+                index_options.insert(index.name.as_ref(), opts);
+            }
+        }
+        for index in &table.unique_indexes {
+            if index.dedup.is_some() {
+                index_options.insert(
+                    index.name.as_str(),
+                    super::index::options(index.dedup.as_deref(), None),
+                );
             }
         }
         for index in &table.gist_indexes {
@@ -40,7 +49,10 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         for index in &table.brin_indexes {
             methods.insert(index.name.as_str(), 3580);
             if let Some(pages) = index.pages_per_range {
-                index_options.insert(index.name.as_str(), format!("pages_per_range={pages}"));
+                index_options.insert(
+                    index.name.as_str(),
+                    vec![format!("pages_per_range={pages}")],
+                );
             }
         }
         for index in &table.gin_indexes {
@@ -154,7 +166,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     || catalog.partitions.indexes.contains_key(name),
             ),
             if let Some(option) = index_options.get(name) {
-                super::reloptions::array(std::slice::from_ref(option))
+                super::reloptions::array(option)
             } else if let Some(values) = options {
                 super::reloptions::array(values)
             } else if let Some(opts) = table.and_then(|t| t.options.as_deref()) {
@@ -202,7 +214,13 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                             .join(", ");
                         format!("FOR VALUES IN ({values})")
                     } else if catalog.partitions.lists.contains(parent) {
-                        format!("FOR VALUES IN ({lo})")
+                        format!(
+                            "FOR VALUES IN ({})",
+                            (*lo..*hi)
+                                .map(|v| v.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
                     } else {
                         format!("FOR VALUES FROM ({lo}) TO ({hi})")
                     })

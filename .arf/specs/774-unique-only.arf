@@ -1,0 +1,15 @@
+what = "Permit ONLY unique indexes on partitioned tables without propagating existing descendants."
+why = "An incomplete partition index tree must not arbitrate conflict updates."
+how = "Reuse index attachments and filter invalid unique indexes when binding table arbiters."
+backup = "Reject non-covering keys and unsupported recursive unique index creation."
+[context]
+id = "774-unique-only"
+status = "complete"
+branch = "feat/unique-only-774"
+depends_on = ["773-replace-column"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/indexcmds.c"]
+acceptance = ["Compare index validity before and after attachment and arbiters on nested targets.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/unique_only.py","make lint"]
+evidence = ["docs/UNIQUE-ONLY.md"]

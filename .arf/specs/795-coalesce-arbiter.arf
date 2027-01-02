@@ -1,0 +1,15 @@
+what = "Infer unique conflict arbiters on integer COALESCE keys."
+why = "Matching the indexed fallback expression is necessary when nulls conflict with sentinel values."
+how = "Bind column and fallback for each inference term and use resolved expressions during row conflict probes."
+backup = "Reject mismatched expressions or unsupported fallback values."
+[context]
+id = "795-coalesce-arbiter"
+status = "complete"
+branch = "feat/coalesce-arbiter-795"
+depends_on = ["778-bigint-coalesce","779-conflict-lower"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/optimizer/util/plancat.c"]
+acceptance = ["Compare matching and mismatched keys, NULL handling, aliases, mixed column keys and restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/coalesce_arbiter.py","make lint"]
+evidence = ["docs/COALESCE-ARBITER.md"]

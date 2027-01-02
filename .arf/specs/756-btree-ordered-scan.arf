@@ -1,0 +1,15 @@
+what = "Execute covered multicolumn B-tree comparisons in key order."
+why = "Composite row comparisons and restrictions on a nonleading key can preserve forward or backward index ordering."
+how = "Resolve a covering ordered key against the requested ordering and indexed predicates, iterate real sorted positions and recheck conditions."
+backup = "Use existing scans when order, predicate or projection is not supported."
+[context]
+id = "756-btree-ordered-scan"
+status = "complete"
+branch = "feat/btree-ordered-scan-756"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/nbtree/nbtsearch.c","src/include/catalog/pg_proc.h","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare ascending and descending multicolumn scans and skipped leading keys.","Check row predicates with null components and catalog key order."]
+validation = ["python3 tests/btree_ordered_scan.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BTREE-ORDERED-SCAN.md"]

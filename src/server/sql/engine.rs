@@ -24,7 +24,9 @@ mod delete;
 mod dictionaries;
 mod distinct_count;
 mod distinct_on;
+mod distinct_routines;
 mod drop_tables;
+pub(super) mod dynamic;
 mod explain;
 mod folding;
 mod foreign;
@@ -2014,7 +2016,7 @@ pub(super) fn execute_from(
         }
         Statement::ReindexIndex(name) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
-            catalog.rebuild_brin_index(&name, context.role_oid)?;
+            catalog.rebuild_single_index(&name, context)?;
             Ok(Output::command("REINDEX"))
         }
         Statement::ReindexTable(name, concurrent) => {
@@ -2102,8 +2104,32 @@ pub(super) fn execute_from(
             action,
             context.search_path,
         ),
-        Statement::ChangeColumn(name, column, ty, only) => {
-            change_column::execute(catalog, name, column, ty, only, context)
+        Statement::ChangeColumn(name, columns, ty, only, addition) => {
+            let mut staged = catalog.clone();
+            for column in columns {
+                change_column::execute(
+                    &mut staged,
+                    name.clone(),
+                    column,
+                    ty.clone(),
+                    only,
+                    context,
+                )?;
+            }
+            if let Some(addition) = addition {
+                let (new_column, new_type) = *addition;
+                staged.add_column(
+                    &name.name,
+                    &new_column,
+                    new_type,
+                    only,
+                    context.role_oid.unwrap_or(10),
+                    notices,
+                )?;
+                staged.validate()?;
+            }
+            *catalog = staged;
+            Ok(Output::command("ALTER TABLE"))
         }
         Statement::DropConstraint(name, constraint) => {
             if catalog
@@ -2213,7 +2239,14 @@ pub(super) fn execute_from(
                 (result, _) => result,
             }
         }
-        Statement::DropIndex(name) => index::drop(catalog, name, context),
+        Statement::DropIndex(names) => {
+            let mut staged = catalog.clone();
+            for name in names {
+                index::drop(&mut staged, name, context)?;
+            }
+            *catalog = staged;
+            Ok(Output::command("DROP INDEX"))
+        }
         Statement::NullConstraint(name, label, column) => {
             alter_not_null::validate(catalog, name, label, column, context.search_path)
         }
@@ -2952,12 +2985,17 @@ pub(super) fn execute_from(
                 context.into(),
             )?
             .with_conflict(conflict)
-            .explain_conflict(catalog)
+            .explain_conflict(catalog, context)
         }
         Statement::Explain(select, verbose, mode) => {
             use crate::sql::parser::ExplainMode;
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
+            if mode == ExplainMode::AnalyzeJson {
+                return table_plan::Plan::build(&query, context.scans)
+                    .ok_or_else(explain::unsupported)?
+                    .analyze_json(&query, context);
+            }
             if mode == ExplainMode::Analyze {
                 return table_plan::Plan::build(&query, context.scans)
                     .ok_or_else(explain::unsupported)?
@@ -5143,6 +5181,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
+        let routine = distinct_routines::Plan::build(self, context);
         let parallel = parallel_distinct::Plan::build(self, context.scans);
         let plain = distinct_on::plain_order(self, context.scans);
         let unique = distinct_on::Plan::choose(self, context.scans, &plain);
@@ -5232,6 +5271,8 @@ impl PreparedSelect<'_> {
             if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
                 // A single implicit group without aggregates needs no input rows.
                 visit(&[])?;
+            } else if let Some(plan) = &routine {
+                results = plan.scan(parameters, context)?;
             } else if let Some(plan) = &parallel {
                 plan.scan(context, &mut visit)?;
             } else if let Some(plan) = &unique {
@@ -5251,7 +5292,10 @@ impl PreparedSelect<'_> {
         }
         if let Some(plan) = &unique {
             plan.finish(&mut results);
-        } else if parallel.is_none()
+        } else if table.as_ref().is_some_and(|p| p.ordered_unique()) {
+            results.dedup_by(|(a, _, _), (b, _, _)| a == b);
+        } else if routine.is_none()
+            && parallel.is_none()
             && *distinct
             && (physical.is_none() || (groups.is_none() && order.is_empty()))
         {

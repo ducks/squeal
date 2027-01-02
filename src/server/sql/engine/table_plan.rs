@@ -2,6 +2,7 @@ use super::*;
 mod analyze;
 mod bitmap;
 mod covering;
+mod ordered;
 mod regex;
 use crate::sql::{order::Key, regclass::quote};
 
@@ -48,6 +49,7 @@ pub(super) struct Plan<'a> {
     bitmap: bool,
     count_rows: bool,
     distinct_limit: bool,
+    ordered_unique: bool,
     dependent_exists: bool,
     spatial: Option<gist::Probe<'a>>,
     regex: Option<regex::Probe<'a>>,
@@ -57,13 +59,14 @@ pub(super) struct Plan<'a> {
     brin: Option<brin::Probe<'a>>,
     pair: Option<bitmap::Pair<'a>>,
     composite: Option<covering::Scan<'a>>,
+    ordered_key: Option<&'a ordered_index::Definition>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
     conditions: Vec<&'a Bound>,
     filters: Vec<&'a Bound>,
 }
 
-fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
+pub(super) fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
     if let Kind::Binary(op, a, b) = &expr.kind {
         if op == "and" {
             clauses(a, terms);
@@ -289,10 +292,12 @@ fn simple(expr: &Bound) -> bool {
             args,
         ) => args.iter().all(simple),
         Kind::RowCompare(_, pairs) => pairs.iter().all(simple),
+        Kind::In(list) => ordered::membership(list),
         Kind::Cast(arg, _)
             if (expr.ty.is_numeric() && arg.ty.is_numeric())
                 || (expr.ty.base_type() == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
-                    && arg.ty.base_type() == expr.ty.base_type()) =>
+                    && (arg.ty.base_type() == expr.ty.base_type()
+                        || arg.ty.string_cast_type() == Type::Text)) =>
         {
             simple(arg)
         }
@@ -305,6 +310,8 @@ fn simple(expr: &Bound) -> bool {
             if matches!(
                 op.as_str(),
                 "<->"
+                    | "~~"
+                    | "~~*"
                     | "~"
                     | "~="
                     | "~<~"
@@ -357,8 +364,9 @@ impl<'a> Plan<'a> {
         };
         let count_rows =
             matches!(query.aggregates.as_slice(),[a] if a.counts_rows()) && query.order.is_empty();
+        let ordered_unique = ordered::ordered_distinct(query);
         if query.union.is_some()
-            || (query.distinct && !single_value(query))
+            || (query.distinct && !ordered_unique && !single_value(query))
             || !query.memberships.is_empty()
             || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
@@ -416,7 +424,8 @@ impl<'a> Plan<'a> {
             covering: false,
             bitmap: false,
             count_rows,
-            distinct_limit: query.distinct,
+            distinct_limit: query.distinct && !ordered_unique,
+            ordered_unique,
             dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
             spatial: None,
             regex: None,
@@ -426,11 +435,18 @@ impl<'a> Plan<'a> {
             brin: None,
             pair: None,
             composite: None,
+            ordered_key: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
             conditions: Vec::new(),
             filters: terms,
         };
+        if scans.indexscan && scans.indexonlyscan && plan.use_ordered_key(query) {
+            return Some(plan);
+        }
+        if ordered_unique {
+            return None;
+        }
         if query.order.is_empty() && query.window.is_none() && !count_rows {
             plan.composite =
                 covering::Scan::resolve(table, &plan.filters, scans, query.count.is_some());
@@ -444,6 +460,27 @@ impl<'a> Plan<'a> {
             || (!scans.indexscan && !scans.bitmapscan)
         {
             return Some(plan);
+        }
+        if query.window.is_none()
+            && let [term] = plan.filters.as_slice()
+        {
+            let bitmap = scans.bitmapscan && (!scans.indexscan || query.order.is_empty());
+            if let Some(probe) = regex::Probe::like(table, term, bitmap) {
+                plan.bitmap = bitmap;
+                plan.disabled = false;
+                if !bitmap {
+                    plan.direction = order
+                        .filter(|&(i, desc)| i == probe.column() && !desc)
+                        .map(|_| false);
+                    plan.covering = scans.indexonlyscan
+                        && query
+                            .projections
+                            .iter()
+                            .all(|p| matches!(p.kind,Kind::Column(i) if i==probe.column()));
+                }
+                plan.regex = Some(probe);
+                return Some(plan);
+            }
         }
         if scans.indexscan && query.window.is_none() {
             if let [term] = plan.filters.as_slice() {
@@ -459,9 +496,15 @@ impl<'a> Plan<'a> {
                 .window
                 .as_ref()
                 .and_then(|w| w.spatial_key(&query.projections))
+                .or(match query.order.as_slice() {
+                    [(Key::Expression(e), false)] if matches!(e.ty, Type::Float8) => Some(e),
+                    _ => None,
+                })
             {
                 if let Some(probe) = gist::Probe::ordered(table, plan.filters.first().copied(), key)
                 {
+                    plan.covering =
+                        scans.indexonlyscan && probe.can_cover(table, query, count_rows);
                     plan.spatial = Some(probe);
                     plan.spatial_order = Some(key);
                     plan.disabled = false;
@@ -501,6 +544,9 @@ impl<'a> Plan<'a> {
                                 .all(|expr| matches!(expr.kind,Kind::Column(n) if n==column));
                     }
                     plan.bitmap = !scans.indexscan || scans.bitmapscan && probe.is_text();
+                    plan.covering |= !plan.bitmap
+                        && scans.indexonlyscan
+                        && probe.can_cover(table, query, count_rows);
                     plan.spatial = Some(probe);
                     plan.disabled = false;
                     plan.conditions = std::mem::take(&mut plan.filters);
@@ -691,8 +737,11 @@ impl<'a> Plan<'a> {
         Some(plan)
     }
 
+    pub(super) fn ordered_unique(&self) -> bool {
+        self.ordered_unique
+    }
     pub(super) fn ordered(&self) -> bool {
-        self.direction.is_some()
+        self.direction.is_some() || self.spatial_order.is_some()
     }
 
     pub(super) fn scan(
@@ -703,7 +752,7 @@ impl<'a> Plan<'a> {
     ) -> Result<()> {
         let rows = &self.table.rows;
         if rows.len()
-            > if self.count_rows || self.window || self.dependent_exists {
+            > if self.count_rows || self.window || self.dependent_exists || self.spatial.is_some() {
                 MAX_TABLE_ROWS
             } else {
                 MAX_ROWS
@@ -781,7 +830,8 @@ impl<'a> Plan<'a> {
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
-        let recheck = self.spatial.is_some()
+        let recheck = self.ordered_key.is_some()
+            || self.spatial.is_some()
             || self.range.is_some()
             || self.bitmap
             || self
@@ -802,11 +852,26 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(key) = self.ordered_key {
+            let mut positions = ordered::ranges(self.table, key, &self.conditions)
+                .into_iter()
+                .flatten();
+            while let Some(&pos) = if self.direction == Some(true) {
+                positions.next_back()
+            } else {
+                positions.next()
+            } {
+                if !emit(&rows[pos])? {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         if let Some(probe) = &self.brin {
             return probe.scan(self.table, context, &mut emit);
         }
         if let Some(probe) = &self.regex {
-            return probe.scan(self.table, &mut emit);
+            return probe.scan(self.table, self.bitmap, &mut emit);
         }
         if let Some(scan) = &self.composite {
             return scan.run(self.table, context, &mut emit);
@@ -817,6 +882,9 @@ impl<'a> Plan<'a> {
         if let Some(probe) = &self.spatial {
             if probe.network_column().is_some() {
                 return probe.network_scan(self.table, self.covering, &mut emit);
+            }
+            if !probe.partitioned() && (self.covering || self.spatial_order.is_some()) {
+                return probe.key_scan(self.table, self.covering, &mut emit);
             }
             return probe.scan(self.table, self.bitmap, &mut emit);
         }
@@ -1059,6 +1127,10 @@ impl<'a> Plan<'a> {
             explain::node(&mut lines, depth, "Limit");
             depth += 1;
         }
+        if self.ordered_unique {
+            explain::node(&mut lines, depth, "Unique");
+            depth += 1;
+        }
         if !query.order.is_empty() && !self.ordered() {
             explain::sort(&mut lines, depth, query)?;
             depth += 1;
@@ -1101,12 +1173,21 @@ impl<'a> Plan<'a> {
             pair.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
+        let commuted = self
+            .spatial
+            .as_ref()
+            .and_then(|p| p.commuted(self.conditions.first()?));
+        let normalized = commuted.as_ref().map(|c| [c]);
+        let conditions = normalized
+            .as_ref()
+            .map_or(self.conditions.as_slice(), |a| a.as_slice());
         if let Some(name) = self
             .index
             .as_ref()
             .map(|i| i.name)
             .or_else(|| self.brin.as_ref().map(|p| p.index.name.as_str()))
             .or_else(|| self.range.as_ref().map(|s| s.name()))
+            .or_else(|| self.regex.as_ref().map(|s| s.name()))
             .or_else(|| self.spatial.as_ref().map(|s| s.name()))
             .filter(|_| self.bitmap)
         {
@@ -1115,7 +1196,7 @@ impl<'a> Plan<'a> {
                 &mut lines,
                 depth,
                 "Recheck Cond",
-                &self.conditions,
+                conditions,
                 &query.plans,
                 context,
             )?;
@@ -1136,14 +1217,27 @@ impl<'a> Plan<'a> {
                 &mut lines,
                 depth + 1,
                 "Index Cond",
-                &self.conditions,
+                conditions,
                 &query.plans,
                 context,
             )?;
+            if let Some(probe) = &self.regex {
+                explain::detail(
+                    &mut lines,
+                    depth + 1,
+                    "Index Cond",
+                    &probe.condition(self.table),
+                );
+            }
             return Ok(explain::output(lines));
         }
         let scan = if let Some(probe) = &self.regex {
-            format!("Index Scan using {} on {target}", quote(probe.name()))
+            let kind = if self.covering {
+                "Index Only Scan"
+            } else {
+                "Index Scan"
+            };
+            format!("{kind} using {} on {target}", quote(probe.name()))
         } else if let Some(scan) = &self.range {
             let kind = if scan.covering {
                 "Index Only Scan"
@@ -1181,11 +1275,13 @@ impl<'a> Plan<'a> {
             &mut lines,
             depth,
             "Index Cond",
-            &self.conditions,
+            conditions,
             &query.plans,
             context,
         )?;
-        if let Some(probe) = &self.regex {
+        if let Some(probe) = &self.regex
+            && probe.bounded()
+        {
             explain::detail(
                 &mut lines,
                 depth,

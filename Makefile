@@ -79,6 +79,7 @@ test-brin:
 	python3 tests/brin_integer.py
 	python3 tests/brin_maintenance.py
 	python3 tests/brin_reindex.py
+	python3 tests/reindex_btree.py
 	python3 tests/brin_expression.py
 	python3 tests/fillfactor_updates.py
 	python3 tests/brin_heap_plans.py
@@ -100,10 +101,14 @@ test-unique-indexes:
 	python3 tests/unique_indexes.py
 	python3 tests/gin_array_columns.py
 	python3 tests/gin_pending.py
+	python3 tests/dynamic_return.py
 	python3 tests/gin_array_bitmap.py
+	python3 tests/gin_fuzzy.py
+	python3 tests/bitmap_json.py
 	python3 tests/conflict_batch.py
 	python3 tests/conflict_alias.py
 	python3 tests/conflict_explain.py
+	python3 tests/row_assignment.py
 	python3 tests/unique_pattern.py
 	python3 tests/insert_arity.py
 	python3 tests/insert_subquery.py
@@ -205,6 +210,7 @@ test-type-discovery:
 	python3 tests/discovery_ranges.py
 	python3 tests/discovery_bits.py
 	python3 tests/discovery_geometry.py
+	python3 tests/point_direction.py
 	python3 tests/discovery_address_money.py
 	python3 tests/discovery_clock.py
 	python3 tests/discovery_scalar_arrays.py
@@ -436,6 +442,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/scalar_blocks.py
 	python3 tests/catalog_foreign_keys.py
 	python3 tests/catalog_link_data.py
+	python3 tests/bootstrap_triggers.py
 	python3 tests/catalog_links.py
 	python3 tests/base_comparisons.py
 	python3 tests/routine_languages.py
@@ -498,6 +505,17 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/returning_constant.py
 	python3 tests/returning_whole.py
 	python3 tests/returning_tableoid.py
+	python3 tests/coalesce_arbiter.py
+	python3 tests/bigint_coalesce.py
+	python3 tests/drop_columns.py
+	python3 tests/update_transition.py
+	python3 tests/trigger_query_loop.py
+	python3 tests/unique_only.py
+	python3 tests/replace_column.py
+	python3 tests/unique_attach.py
+	python3 tests/integer_list.py
+	python3 tests/unique_partition.py
+	python3 tests/partition_conflict.py
 	python3 tests/insert_visibility.py
 	python3 tests/writable_insert.py
 	python3 tests/insert_cte.py
@@ -564,6 +582,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/md5_function.py
 	python3 tests/oid_input.py
 	python3 tests/geometry_lines.py
+	python3 tests/point_regions.py
 	python3 tests/path.py
 	python3 tests/euc_kr.py
 	python3 tests/bytea_position.py
@@ -574,6 +593,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/string_chars.py
 	python3 tests/expression_compat.py
 	python3 tests/geometry_circles.py
+	python3 tests/distance_sort.py
 	python3 tests/parse_ident.py
 	python3 tests/synchronous_commit.py
 	python3 tests/mac_addresses.py
@@ -606,6 +626,7 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/distinct_limit.py
 	python3 tests/distinct_plan.py
 	python3 tests/distinct_count.py
+	python3 tests/distinct_routines.py
 	python3 tests/parallel_distinct.py
 	python3 tests/pg_lsn.py
 	python3 tests/time_extract.py
@@ -636,7 +657,10 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/planner_settings.py
 	python3 tests/row_comparisons.py
 	python3 tests/constraint_catalog.py
+	python3 tests/bpchar_like.py
+	python3 tests/btree_like.py
 	python3 tests/index_opclasses.py
+	python3 tests/btree_dedup.py
 	python3 tests/timetz.py
 	python3 tests/time_now.py
 	python3 tests/integer_gcd_lcm.py
@@ -761,6 +785,8 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/owned_relations.py
 	python3 tests/typed_tables.py
 	python3 tests/covering_scan.py
+	python3 tests/btree_ordered_scan.py
+	python3 tests/btree_in.py
 	python3 tests/index_attribute.py
 	python3 tests/index_statistics.py
 	python3 tests/index_column_options.py
@@ -771,6 +797,11 @@ test-upstream-sql: test-numeric-ranges
 	python3 tests/range_routing.py
 	python3 tests/portal_startup.py
 	python3 tests/gist_include.py
+	python3 tests/drop_indexes.py
+	python3 tests/gist_series.py
+	python3 tests/gist_nearest.py
+	python3 tests/gist_options.py
+	python3 tests/spatial_null.py
 	python3 tests/index_maintenance.py
 	python3 tests/column_rewrite.py
 	python3 tests/comma_joins.py

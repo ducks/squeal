@@ -364,9 +364,13 @@ impl Scope<'_> {
             | Statement::ReindexIndex(n)
             | Statement::Vacuum(Some(n), ..)
             | Statement::Analyze(Some(n))
-            | Statement::CommentIndex(n, _)
-            | Statement::DropIndex(n) => {
+            | Statement::CommentIndex(n, _) => {
                 self.relation(n, false)?;
+            }
+            Statement::DropIndex(names) => {
+                for n in names {
+                    self.relation(n, false)?;
+                }
             }
             Statement::AttachPartition(parent, child, _)
             | Statement::AttachIndex(parent, child) => {

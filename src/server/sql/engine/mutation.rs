@@ -108,6 +108,47 @@ impl WriteQueries {
 }
 
 impl Mutation {
+    pub(super) fn conflict_filter(&self) -> Result<Option<String>> {
+        let Some(filter) = &self.filter else {
+            return Ok(None);
+        };
+        let Kind::Binary(op, left, right) = &filter.kind else {
+            return Err(explain::unsupported());
+        };
+        let op = match op.as_str() {
+            "!=" => "<>",
+            "=" | "<>" | "<" | ">" | "<=" | ">=" => op.as_str(),
+            _ => return Err(explain::unsupported()),
+        };
+        let operand = |expr: &Bound| -> Result<String> {
+            Ok(match &expr.kind {
+                Kind::Column(slot) => {
+                    let (qualifier, i) = if *slot >= self.target_len {
+                        ("excluded", *slot - self.target_len)
+                    } else {
+                        (self.target.name.as_str(), *slot)
+                    };
+                    let column = self.schema.get(i).ok_or_else(explain::unsupported)?;
+                    format!(
+                        "{}.{}",
+                        regclass::quote(qualifier),
+                        regclass::quote(&column.name)
+                    )
+                }
+                Kind::Literal(Value::Text(value)) if expr.ty == Type::Text => {
+                    format!("'{}'::text", value.replace("'", "''"))
+                }
+                Kind::Literal(Value::Integer(value)) if expr.ty == Type::Int4 => value.to_string(),
+                _ => return Err(explain::unsupported()),
+            })
+        };
+        Ok(Some(format!(
+            "({} {op} {})",
+            operand(left)?,
+            operand(right)?
+        )))
+    }
+
     pub(in super::super) fn prepare(
         statement: Statement,
         catalog: &Catalog,
@@ -214,7 +255,7 @@ impl Mutation {
                 names.into_iter().zip(values).collect(),
                 &schema,
                 &aliases,
-                target_len,
+                table,
                 binding,
             )?)
         };
@@ -486,6 +527,7 @@ impl Mutation {
         output.columns = self.describe();
         let mut count = 0;
         let mut after_rows = Vec::new();
+        let transition = updating && only.is_none() && triggers::has_transition(target);
         let after = triggers::has_after(target);
         let mut retained = 0;
         let mut projected = 0;
@@ -541,6 +583,7 @@ impl Mutation {
                         }
                     }
                     checks::enforce(&checks, &new, name)?;
+                    catalog.check_partition_leaf(name, &new)?;
                     if let Some(keys) = &mut keys {
                         keys.replace(old, &new)?;
                     }
@@ -570,7 +613,7 @@ impl Mutation {
                     }
                 }
                 count += 1;
-                if after {
+                if after || transition {
                     after_rows.push(row.to_vec());
                 }
                 if !self.returning.is_empty() {
@@ -651,7 +694,12 @@ impl Mutation {
                 index.recheck(table, exclusion_context)?;
             }
             candidate.validate()?;
+            if transition {
+                triggers::after_update(&candidate, name, &after_rows, exclusion_context)?;
+            }
             *catalog = candidate;
+        } else if transition {
+            triggers::after_update(catalog, name, &[], exclusion_context)?;
         }
         output.relations = relations;
         if let Some(c) = self.current.as_ref().filter(|c| c.analyze) {

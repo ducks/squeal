@@ -1,0 +1,15 @@
+what = "Refresh builtin descriptions for index property functions and trigger functions."
+why = "The pg_proc description join must cover all newly exposed bootstrap functions."
+how = "Generate descriptions from the pinned catalog using Squeal's inventory."
+backup = "Fail on missing source descriptions."
+[context]
+id = "818-procedure-descriptions"
+status = "complete"
+branch = "feat/procedure-descriptions-818"
+depends_on = ["759-bootstrap-triggers"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/opr_sanity.sql","src/include/catalog/pg_proc.dat"]
+acceptance = ["Verify generated descriptions and missing-comment joins against PostgreSQL."]
+validation = ["python3 tests/catalog_descriptions.py","make lint"]
+evidence = ["docs/PROCEDURE-DESCRIPTIONS.md"]

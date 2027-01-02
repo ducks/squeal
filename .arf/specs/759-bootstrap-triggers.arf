@@ -1,0 +1,15 @@
+what = "Register pinned pg_proc metadata for bootstrap trigger routines."
+why = "Ordered name probes and catalog joins require the trigger function signatures installed by initdb."
+how = "Import the trigger pseudo-type signatures into the existing bootstrap inventory and compare the fields with PostgreSQL."
+backup = "Keep unsupported trigger invocations explicit and avoid introducing callable stubs."
+[context]
+id = "759-bootstrap-triggers"
+status = "complete"
+branch = "feat/bootstrap-triggers-759"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare bootstrap trigger rows in OID order and name order.","Verify searches by return type before and after recovery."]
+validation = ["python3 tests/bootstrap_triggers.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BOOTSTRAP-TRIGGERS.md"]

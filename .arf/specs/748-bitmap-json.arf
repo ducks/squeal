@@ -1,0 +1,15 @@
+what = "Report actual GIN index hits and recheck removals with EXPLAIN ANALYZE JSON."
+why = "Clients inspect per-plan execution metrics through typed JSON before comparing bitmap and heap scans."
+how = "Instrument heap bitmap visits in the existing scanner and serialize observed row counts into a JSON plan tree."
+backup = "Reject unsupported analyzed plans or option combinations."
+[context]
+id = "748-bitmap-json"
+status = "complete"
+branch = "feat/bitmap-json-748"
+depends_on = ["746-gin-fuzzy"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql","src/backend/commands/explain.c"]
+acceptance = ["Verify actual heap rows, index hits and recheck counts against PostgreSQL.","Rerun gin unchanged."]
+validation = ["python3 tests/bitmap_json.py","make lint"]
+evidence = ["docs/BITMAP-JSON.md"]

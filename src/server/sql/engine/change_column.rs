@@ -152,6 +152,10 @@ fn rewrite(
             .filter(|i| i.constraint.is_some())
             .count()
             + table.not_null.len()
+            + usize::from(table.primary_key.is_some())
+        || table.primary_key.as_ref().is_some_and(|key| {
+            target.is_some() || key.columns.contains(&i) || key.include.contains(&i)
+        })
         || (target.is_none()
             && !matches!(
                 catalog
@@ -167,9 +171,12 @@ fn rewrite(
         || !table.defaults.is_empty()
         || (!tree && !table.parents.is_empty())
         || !table.triggers.is_empty()
-        || table.index_names().count() != table.gist_indexes.len() + table.unique_indexes.len()
+        || table.index_names().count()
+            != table.gist_indexes.len()
+                + table.unique_indexes.len()
+                + usize::from(table.primary_key.is_some())
         || (!tree && (catalog.partitioned(key) || catalog.has_children(key)))
-        || tree && (table.index_names().next().is_some() || !table.rules.is_empty())
+        || tree && (!table.gist_indexes.is_empty() || !table.rules.is_empty())
         || catalog.materialized(key)
         || catalog.relation_comments.contains_key(&oid)
         || catalog
@@ -255,6 +262,7 @@ fn rewrite(
             |idx: &index::Definition| idx.columns.contains(&i) || idx.include.contains(&i);
         for idx in t.unique_indexes.iter().filter(|idx| removed(idx)) {
             catalog.require_no_view_dependents(&idx.name)?;
+            staged.partitions.indexes.remove(&idx.name);
             let oid = staged
                 .relation_oids
                 .remove(&idx.name)
@@ -265,6 +273,13 @@ fn rewrite(
         t.unique_indexes.retain(|idx| !removed(idx));
         for idx in &mut t.unique_indexes {
             for slot in idx.columns.iter_mut().chain(&mut idx.include) {
+                if *slot > i {
+                    *slot -= 1;
+                }
+            }
+        }
+        if let Some(primary) = &mut t.primary_key {
+            for slot in primary.columns.iter_mut().chain(&mut primary.include) {
                 if *slot > i {
                     *slot -= 1;
                 }

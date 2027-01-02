@@ -1,0 +1,15 @@
+what = "Implement geometric GiST buffering and fillfactor storage options."
+why = "Build buffering and node capacity govern index construction, rebuilds and key rechecks."
+how = "Persist validated options, vary packed tree fanout, use buffered sorted runs for bulk builds and expose definitions in the catalog."
+backup = "Reject unsupported option names, invalid values and non-spatial buffering."
+[context]
+id = "803-gist-options"
+status = "complete"
+branch = "feat/gist-options-803"
+depends_on = ["802-gist-nearest"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql","src/backend/access/gist/gistbuild.c"]
+acceptance = ["Check option validation, catalog metadata, ALTER INDEX, REINDEX and restart against PostgreSQL.","Run unchanged gist."]
+validation = ["python3 tests/gist_options.py","make lint"]
+evidence = ["docs/GIST-OPTIONS.md"]

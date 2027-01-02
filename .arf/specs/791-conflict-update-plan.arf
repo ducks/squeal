@@ -1,0 +1,15 @@
+what = "Bind and explain ON CONFLICT DO UPDATE without executing it."
+why = "EXPLAIN needs to validate assignments and identify target and excluded columns in update predicates."
+how = "Reuse the mutation binder, expose the bound filter and render supported scalar comparisons."
+backup = "Reject unsupported filters, correlated queries and JSON format."
+[context]
+id = "791-conflict-update-plan"
+status = "complete"
+branch = "feat/conflict-update-plan-791"
+depends_on = ["779-conflict-lower"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/explain.c"]
+acceptance = ["Compare UPDATE plans, filters, invalid assignments and unchanged data."]
+validation = ["python3 tests/conflict_explain.py","make lint"]
+evidence = ["docs/CONFLICT-UPDATE-PLAN.md"]

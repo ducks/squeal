@@ -3,6 +3,72 @@ use super::*;
 pub(super) const MAX_INDEXES: usize = 1024;
 
 impl Catalog {
+    pub(super) fn rebuild_single_index(
+        &mut self,
+        name: &RelationName,
+        context: EvaluationContext,
+    ) -> Result<()> {
+        let identity = self.relation_identity(name)?;
+        if identity.kind != relation_identity::RelationKind::Index {
+            return Err(SqlError::new(
+                "42809",
+                format!(r#""{name}" is not an index"#),
+            ));
+        }
+        if let Some(actor) = context.role_oid {
+            self.check_relation_owner(actor, &name.name, "index")?;
+        }
+        // Unique keys are derived from stored rows. Rebuild and validate them
+        // before publishing the replacement identity.
+        for table in self.tables.values() {
+            if let Some(index) = table
+                .unique_indexes
+                .iter()
+                .find(|idx| idx.name == name.name)
+            {
+                index.keys(table).map_err(|e| build_error(e, &index.name))?;
+                self.replace_index_identity(&name.name)?;
+                return self.validate();
+            }
+        }
+        // Keep all unrelated indexes intact, including BRIN summary state.
+        if let Some((owner, pos, mut replacement)) =
+            self.tables.iter().find_map(|(owner, table)| {
+                let pos = table
+                    .ordered_indexes
+                    .iter()
+                    .position(|idx| idx.name.as_ref() == name.name.as_str())?;
+                Some((owner.clone(), pos, table.ordered_indexes[pos].clone()))
+            })
+        {
+            replacement.rebuild_with_context(&self.tables[&owner], context.maintenance())?;
+            self.replace_index_identity(&name.name)?;
+            self.tables.get_mut(&owner).unwrap().ordered_indexes[pos] = replacement;
+            return self.validate();
+        }
+        let (owner, pos, index) = self
+            .tables
+            .iter()
+            .find_map(|(owner, table)| {
+                let pos = table
+                    .brin_indexes
+                    .iter()
+                    .position(|idx| idx.name == name.name)?;
+                let idx = &table.brin_indexes[pos];
+                Some((owner.clone(), pos, idx.rebuilt(table)))
+            })
+            .ok_or_else(|| {
+                SqlError::new(
+                    "0A000",
+                    "concurrent single-index rebuild requires a supported BRIN or B-tree index",
+                )
+            })?;
+        let index = index?;
+        self.replace_index_identity(&name.name)?;
+        self.tables.get_mut(&owner).unwrap().brin_indexes[pos] = index;
+        self.validate()
+    }
+
     pub(in super::super) fn relation_name_in_use(&self, name: &str) -> bool {
         self.relation_oids.contains_key(name)
     }
@@ -84,6 +150,28 @@ pub(super) fn create(
     kind: IndexKind,
     context: EvaluationContext,
 ) -> Result<Output> {
+    if let IndexKind::Unique { only, include, .. } = &kind {
+        if catalog.partitioned(&relation.name) {
+            let name = &relation.name;
+            let keys = &columns[..columns.len() - include];
+            if catalog.partitions.range_offsets.contains_key(name)
+                || catalog.partitions.divisors.contains_key(name)
+                || catalog.partitions.text_keys.get(name) == Some(&true)
+                || catalog.range_keys[name].iter().any(|k| !keys.contains(k))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unique constraint on partitioned table must include all partitioning columns",
+                ));
+            }
+            if !only && catalog.has_children(name) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "recursive unique index creation is unsupported",
+                ));
+            }
+        }
+    }
     if let IndexKind::Ordinary {
         only: false,
         predicate,
@@ -220,7 +308,7 @@ fn create_one(
                 .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
         })
         .collect::<Result<Vec<_>>>()?;
-    if matches!(kind, IndexKind::Gist | IndexKind::InetGist) {
+    if matches!(kind, IndexKind::Gist(..) | IndexKind::InetGist) {
         let inet = columns
             .first()
             .is_some_and(|&i| target.columns[i].ty == Type::Inet);
@@ -239,7 +327,7 @@ fn create_one(
         | IndexKind::Brin(..)
         | IndexKind::Rtree
         | IndexKind::InetGist
-        | IndexKind::Gist
+        | IndexKind::Gist(..)
         | IndexKind::SpGist(..) => 0,
     };
     for column in columns.iter().take(btree_keys) {
@@ -268,7 +356,7 @@ fn create_one(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
-        IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist | IndexKind::SpGist(..) => {
+        IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist(..) | IndexKind::SpGist(..) => {
             owner.gist_indexes.push(gist::Definition::build(
                 name,
                 &columns,
@@ -279,6 +367,11 @@ fn create_one(
                     f
                 } else {
                     None
+                },
+                if let IndexKind::Gist(options) = kind {
+                    options
+                } else {
+                    Vec::new()
                 },
             )?)
         }
@@ -322,6 +415,8 @@ fn create_one(
             )?);
         }
         IndexKind::Unique {
+            dedup,
+            only: _,
             include,
             classes,
             c_collation,
@@ -361,6 +456,7 @@ fn create_one(
             let mut columns = columns;
             let payload = columns.split_off(columns.len() - include);
             let definition = Definition {
+                dedup,
                 name,
                 columns,
                 include: payload,
@@ -382,6 +478,7 @@ fn create_one(
             owner.unique_indexes.push(definition);
         }
         IndexKind::Ordinary {
+            dedup,
             fillfactor,
             only: _,
             classes,
@@ -411,6 +508,7 @@ fn create_one(
             }
             let index = ordered_index::Definition::build(
                 ordered_index::Build {
+                    dedup,
                     name,
                     columns,
                     order,
@@ -538,6 +636,8 @@ impl Table {
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) dedup: Option<Box<crate::sql::parser::BtreeDedup>>,
     pub(super) name: String,
     pub(super) columns: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -561,6 +661,21 @@ pub(super) struct Definition {
     pub(super) numeric_keys: Option<Box<[(usize, crate::sql::parser::NumericKey)]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) coalesce_keys: Option<Box<[(usize, i32)]>>,
+}
+
+pub(super) fn options(
+    dedup: Option<&crate::sql::parser::BtreeDedup>,
+    fillfactor: Option<u8>,
+) -> Vec<String> {
+    let mut values = Vec::new();
+    if let Some(f) = fillfactor {
+        values.push(format!("fillfactor={f}"));
+    }
+    if let Some(d) = dedup {
+        let pos = if d.first { 0 } else { values.len() };
+        values.insert(pos, format!("deduplicate_items={}", d.value));
+    }
+    values
 }
 
 pub(super) fn build_error(mut e: SqlError, name: &str) -> SqlError {
@@ -613,6 +728,15 @@ impl Definition {
         self.constraint != Some(table_key::Kind::Exclusion) && self.matches_key(&[column])
     }
 
+    pub(super) fn simple_partition_key(&self) -> bool {
+        self.matches_key(&self.columns)
+            && self.include.is_empty()
+            && !self.nulls_not_distinct
+            && self.c_collation.is_none()
+            && self.pattern_keys.is_none()
+            && self.constraint != Some(table_key::Kind::Exclusion)
+    }
+
     pub(super) fn matches_key(&self, key: &[usize]) -> bool {
         self.columns.len() == key.len()
             && self.columns.iter().all(|k| key.contains(k))
@@ -626,6 +750,10 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         self.name.len()
+            + self
+                .dedup
+                .as_deref()
+                .map_or(0, |d| std::mem::size_of_val(d) + d.value.len())
             + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
             + 64
             + [
@@ -654,6 +782,9 @@ impl Definition {
         &self,
         table: &Table,
     ) -> Result<(index_predicate::Predicate, primary_key::Keys)> {
+        if let Some(config) = &self.dedup {
+            config.enabled()?;
+        }
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid stored unique index name"));
         }
@@ -942,6 +1073,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             nulls_not_distinct: false,
             c_collation: None,
             pattern_keys: None,
+            dedup: None,
             lower_keys: None,
             md5_keys: None,
             numeric_keys: None,
@@ -1029,6 +1161,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 nulls_not_distinct: false,
                 c_collation: None,
                 pattern_keys: None,
+                dedup: None,
                 lower_keys: None,
                 md5_keys: None,
                 numeric_keys: None,

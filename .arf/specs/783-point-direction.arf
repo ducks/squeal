@@ -1,0 +1,15 @@
+what = "Resolve point directional GiST searches with half-plane bounds."
+why = "Directional predicates on indexed points can prune groups using one coordinate while preserving tolerance rechecks."
+how = "Resolve the indexed point key, walk a conservative half-plane and recheck point operators for every surviving tuple."
+backup = "Keep nonconstant and unsupported predicates on the existing general path."
+[context]
+id = "783-point-direction"
+status = "complete"
+branch = "feat/point-direction-783"
+depends_on = ["802-gist-nearest"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/gist/gistproc.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare positive, negative and near-zero point predicates for all four directions.","Check EXPLAIN for aliased point columns and index-disabled execution."]
+validation = ["python3 tests/point_direction.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/POINT-DIRECTION.md"]

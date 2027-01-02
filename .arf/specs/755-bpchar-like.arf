@@ -1,0 +1,15 @@
+what = "Cast text to unconstrained bpchar and match LIKE patterns without discarding trailing spaces."
+why = "The B-tree suite checks binary-compatible text keys against bpchar operator classes."
+how = "Permit text-family casts to bpchar and preserve the physical string through pattern matching."
+backup = "Keep blank-insensitive equality distinct from LIKE and reject unsupported types."
+[context]
+id = "755-bpchar-like"
+status = "complete"
+branch = "feat/bpchar-like-755"
+depends_on = []
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/like.c","src/backend/utils/adt/varchar.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare text and fixed-width pattern semantics, escapes and nulls.","Verify unindexed sequential plan output and recovery."]
+validation = ["python3 tests/bpchar_like.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BPCHAR-LIKE.md"]

@@ -6,7 +6,9 @@ use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
 mod exclusion;
+mod nearest;
 mod network;
+mod options;
 mod radix;
 pub(super) mod range;
 pub(super) use exclusion::exclude;
@@ -34,6 +36,8 @@ pub(super) struct Definition {
     pub(super) partitioned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) fillfactor: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    buffering: Option<options::Buffering>,
     #[serde(skip)]
     space: OnceLock<Arc<space::Partition>>,
     #[serde(skip)]
@@ -78,7 +82,9 @@ impl Definition {
 }
 
 struct Tree {
+    fanout: usize,
     slots: Vec<usize>,
+    nulls: Vec<usize>,
     levels: Vec<Vec<Rect>>,
     keys: Vec<Rect>,
     payload: Vec<Payload>,
@@ -101,13 +107,21 @@ fn union(rects: impl Iterator<Item = Rect>) -> Rect {
 }
 
 impl Tree {
-    fn build(table: &Table, column: usize, include: &[usize]) -> Result<Self> {
+    fn build(
+        table: &Table,
+        column: usize,
+        include: &[usize],
+        fanout: usize,
+        buffered: bool,
+    ) -> Result<Self> {
         let mut entries = Vec::new();
-        let size = if include.is_empty() {
-            0
-        } else {
-            table.rows.len()
-        };
+        let mut nulls = Vec::new();
+        let size =
+            if include.is_empty() && !matches!(table.columns[column].ty, POINT | spatial::BOX) {
+                0
+            } else {
+                table.rows.len()
+            };
         let mut keys = Vec::with_capacity(size);
         let mut payload = Vec::with_capacity(size * include.len());
         for (slot, row) in table.rows.iter().enumerate() {
@@ -122,26 +136,37 @@ impl Tree {
             };
             if let Some(rect) = key {
                 entries.push((rect, slot));
+            } else {
+                nulls.push(slot);
             }
-            if !include.is_empty() {
+            if size > 0 {
                 keys.push(key.unwrap_or_default());
                 Payload::append(&mut payload, row, include)?;
             }
         }
-        entries.sort_unstable_by(|(a, x), (b, y)| {
+        let compare = |(a, x): &(Rect, usize), (b, y): &(Rect, usize)| {
             a[0][0]
                 .total_cmp(&b[0][0])
                 .then(a[0][1].total_cmp(&b[0][1]))
                 .then(x.cmp(y))
-        });
+        };
+        if buffered {
+            // Presort batches of leaf entries and merge the ordered runs.
+            for batch in entries.chunks_mut(fanout * fanout) {
+                batch.sort_unstable_by(compare);
+            }
+            entries.sort_by(compare);
+        } else {
+            entries.sort_unstable_by(compare);
+        }
         let mut levels = Vec::new();
         let mut level = entries
-            .chunks(FANOUT)
+            .chunks(fanout)
             .map(|chunk| union(chunk.iter().map(|(p, _)| *p)))
             .collect::<Vec<_>>();
         while level.len() > 1 {
             let parent = level
-                .chunks(FANOUT)
+                .chunks(fanout)
                 .map(|chunk| union(chunk.iter().copied()))
                 .collect();
             levels.push(level);
@@ -150,7 +175,9 @@ impl Tree {
         levels.push(level);
         let slots = entries.into_iter().map(|(_, slot)| slot).collect();
         Ok(Self {
+            fanout,
             slots,
+            nulls,
             levels,
             keys,
             payload,
@@ -164,8 +191,12 @@ impl Tree {
         query: &Rect,
         emit: &mut dyn FnMut(usize) -> Result<bool>,
     ) -> Result<bool> {
-        let start = parent * FANOUT;
-        for (offset, [lo, hi]) in self.levels[level][start..].iter().take(FANOUT).enumerate() {
+        let start = parent * self.fanout;
+        for (offset, [lo, hi]) in self.levels[level][start..]
+            .iter()
+            .take(self.fanout)
+            .enumerate()
+        {
             if (0..2).any(|axis| hi[axis] < query[0][axis] || lo[axis] > query[1][axis]) {
                 continue;
             }
@@ -175,7 +206,7 @@ impl Tree {
                     return Ok(false);
                 }
             } else {
-                for &slot in self.slots[child * FANOUT..].iter().take(FANOUT) {
+                for &slot in self.slots[child * self.fanout..].iter().take(self.fanout) {
                     if !emit(slot)? {
                         return Ok(false);
                     }
@@ -194,11 +225,13 @@ impl Definition {
         partitioned: bool,
         range_offset: Option<i32>,
         fillfactor: Option<u8>,
+        options: Vec<(String, String)>,
     ) -> Result<Self> {
         let (&column, include) = columns
             .split_first()
             .ok_or_else(|| limit("missing spatial key"))?;
-        let index = Self {
+        let mut index = Self {
+            buffering: None,
             name,
             column,
             range_offset,
@@ -212,6 +245,7 @@ impl Definition {
             text: OnceLock::new(),
             network: OnceLock::new(),
         };
+        index.apply_options(options)?;
         index.validate(table)?;
         Ok(index)
     }
@@ -220,11 +254,14 @@ impl Definition {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid GiST index name"));
         }
-        if self
-            .fillfactor
-            .is_some_and(|n| !self.partitioned || !(10..=100).contains(&n))
+        if self.fillfactor.is_some_and(|n| !(10..=100).contains(&n))
+            || (self.buffering.is_some() || self.fillfactor.is_some() && !self.partitioned)
+                && (self.partitioned
+                    || !table.columns.get(self.column).is_some_and(|c| {
+                        matches!(c.ty, POINT | Type::Scalar(BoxType | Polygon | Circle))
+                    }))
         {
-            return Err(limit("invalid SP-GiST fillfactor"));
+            return Err(limit("invalid spatial index options"));
         }
         self.validate_exclusion(table)?;
         if let Some(offset) = self.range_offset {
@@ -322,19 +359,19 @@ impl Definition {
             + self.name.len()
             + std::mem::size_of::<Tree>()
             + rows * std::mem::size_of::<usize>();
-        if !self.include.is_empty() {
+        if !self.include.is_empty() || self.tree.get().is_some_and(|tree| !tree.keys.is_empty()) {
             bytes += self.include.len() * std::mem::size_of::<usize>()
                 + rows
                     * (std::mem::size_of::<Rect>()
                         + self.include.len() * std::mem::size_of::<Payload>());
         }
-        let mut nodes = rows.div_ceil(FANOUT);
+        let mut nodes = rows.div_ceil(self.fanout());
         loop {
             bytes += std::mem::size_of::<Vec<Rect>>() + nodes * std::mem::size_of::<Rect>();
             if nodes <= 1 {
                 return bytes;
             }
-            nodes = nodes.div_ceil(FANOUT);
+            nodes = nodes.div_ceil(self.fanout());
         }
     }
 
@@ -346,7 +383,13 @@ impl Definition {
         if let Some(tree) = self.tree.get() {
             return Ok(tree);
         }
-        let tree = Arc::new(Tree::build(table, self.column, &self.include)?);
+        let tree = Arc::new(Tree::build(
+            table,
+            self.column,
+            &self.include,
+            self.fanout(),
+            self.buffered(table.rows.len()),
+        )?);
         if self.exclusion {
             self.check_exclusion(table, &tree, 0, context)?;
         }
@@ -363,15 +406,61 @@ pub(super) struct Probe<'a> {
 
 impl<'a> Probe<'a> {
     pub(super) fn resolve(table: &'a Table, condition: &'a Bound) -> Option<Self> {
+        if let Kind::Is(arg, None, negate) = &condition.kind
+            && matches!(arg.ty, POINT | spatial::BOX)
+            && let Kind::Column(column) = arg.kind
+        {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == column)?;
+            return Some(Self {
+                index,
+                key: &Value::Null,
+                op: if *negate { "IS NOT NULL" } else { "IS NULL" },
+                distance: None,
+            });
+        }
         let Kind::Binary(op, left, right) = &condition.kind else {
             return None;
         };
         if op == "=" && left.ty == Type::Text {
             return Self::text_probe(table, left, right);
         }
+        if op == "@>"
+            && right.ty == POINT
+            && let (Kind::Literal(key @ Value::Scalar(BoxType, _)), Kind::Column(column)) =
+                (&left.kind, &right.kind)
+        {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == *column)?;
+            return Some(Self {
+                index,
+                key,
+                op: "<@",
+                distance: None,
+            });
+        }
         let (Kind::Column(column), Kind::Literal(key)) = (&left.kind, &right.kind) else {
             return None;
         };
+        if left.ty == POINT
+            && matches!(key, Value::Scalar(Point, _))
+            && matches!(op.as_str(), "<<" | ">>" | "<<|" | "|>>")
+        {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == *column)?;
+            return Some(Self {
+                index,
+                key,
+                op,
+                distance: None,
+            });
+        }
         if left.ty == Type::Inet
             && matches!(op.as_str(), "<<" | "<<=")
             && matches!(key, Value::Inet(_))
@@ -412,6 +501,18 @@ impl<'a> Probe<'a> {
                 distance: None,
             });
         }
+        if left.ty == POINT && op == "<@" && matches!(key, Value::Scalar(Circle | Polygon, _)) {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| !i.partitioned && i.column == *column)?;
+            return Some(Self {
+                index,
+                key,
+                op,
+                distance: None,
+            });
+        }
         if !matches!(
             (op.as_str(), key),
             ("~=", Value::Scalar(Point, _)) | ("<@", Value::Scalar(BoxType, _))
@@ -442,10 +543,12 @@ impl<'a> Probe<'a> {
         else {
             return None;
         };
-        let index = table
-            .gist_indexes
-            .iter()
-            .find(|i| i.partitioned && i.column == *column)?;
+        if op != "<->" {
+            return None;
+        }
+        let index = table.gist_indexes.iter().find(|i| {
+            i.column == *column && (i.partitioned || matches!(left.ty, POINT | spatial::BOX))
+        })?;
         let mut probe = if let Some(condition) = condition {
             let p = Self::resolve(table, condition)?;
             if p.index.column != *column {
@@ -471,6 +574,18 @@ impl<'a> Probe<'a> {
             && table.rows.len() <= FANOUT
             && matches!(self.key, Value::Scalar(Polygon | Circle, _))
     }
+    pub(super) fn commuted(&self, condition: &Bound) -> Option<Bound> {
+        let Kind::Binary(op, left, right) = &condition.kind else {
+            return None;
+        };
+        if self.op != "<@" || op != "@>" || right.ty != POINT {
+            return None;
+        }
+        Some(Bound {
+            kind: Kind::Binary(self.op.to_owned(), right.clone(), left.clone()),
+            ..condition.clone()
+        })
+    }
     pub(super) fn name(&self) -> &str {
         &self.index.name
     }
@@ -487,13 +602,23 @@ impl<'a> Probe<'a> {
             }
             return self.space_scan(table, bitmap, emit);
         }
+        if table.columns[self.index.column].ty == POINT
+            && matches!(self.key, Value::Scalar(Polygon | Circle, _))
+        {
+            return self.key_scan(table, false, emit);
+        }
+        if self.key == &Value::Null {
+            return self.key_scan(table, false, emit);
+        }
         let query = match self.key {
             Value::Scalar(Point, s) => {
                 // Use a conservative envelope. The executor rechecks the exact
                 // tolerance predicate on every surviving heap tuple.
                 let p = spatial::coordinates(s)?;
-                let eps = crate::sql::geometry::EPSILON * 2.0;
-                [p.map(|x| x - eps), p.map(|x| x + eps)]
+                // For a point the two corners coincide. Lower-coordinate
+                // minima and upper-coordinate maxima give the search box.
+                let [min, max] = space::search_range(self.op, [p, p]);
+                [[min[0], min[1]], [max[2], max[3]]]
             }
             Value::Scalar(BoxType, s) => spatial::bounds(s)?,
             Value::Scalar(Polygon | Circle, _) => crate::sql::geometry::polygon::bounds(self.key)?,

@@ -1,0 +1,15 @@
+what = "Expand a qualified star in a ROW source for a multi-column UPDATE."
+why = "Conflict updates may assign the proposed record to several columns at once."
+how = "Resolve source fields by qualifier at bind time with width validation."
+backup = "Reject mixed star expansions explicitly."
+[context]
+id = "820-row-expansion"
+status = "complete"
+branch = "feat/row-expansion-820"
+depends_on = ["794-conflict-records"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/parser/parse_expr.c"]
+acceptance = ["Compare multi-column proposals, width errors, aliases and null fields."]
+validation = ["python3 tests/row_assignment.py","make lint"]
+evidence = ["docs/ROW-EXPANSION.md"]

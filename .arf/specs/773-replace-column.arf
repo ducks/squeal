@@ -1,0 +1,15 @@
+what = "Handle paired DROP and ADD COLUMN over unique partition hierarchies."
+why = "PostgreSQL retains dropped physical attributes and remaps surviving unique indexes."
+how = "Apply drop and nullable column addition to one private catalog before publication."
+backup = "Reject unsupported dependencies and partition key removal."
+[context]
+id = "773-replace-column"
+status = "complete"
+branch = "feat/replace-column-773"
+depends_on = ["772-unique-attach"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare reordered attributes, dropped local keys, surviving parent indexes and atomic rollback.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/replace_column.py","make lint"]
+evidence = ["docs/REPLACE-COLUMN.md"]

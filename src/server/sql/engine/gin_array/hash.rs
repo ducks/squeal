@@ -249,11 +249,20 @@ pub(in crate::sql::engine) fn maintain(
     require_writable_with_path(&name, context.search_path, "index")?;
     let mut staged = catalog.clone();
     for table in staged.tables.values_mut() {
-        if let Some(index) = table
-            .gist_indexes
-            .iter_mut()
-            .find(|i| i.name == name.name && (i.partitioned || fillfactor.is_none()))
-        {
+        if let Some(index) = table.gist_indexes.iter_mut().find(|i| {
+            i.name == name.name
+                && (i.partitioned
+                    || fillfactor.is_none()
+                    || matches!(
+                        table.columns[i.column].ty,
+                        crate::sql::geometry::spatial::POINT
+                            | crate::sql::geometry::spatial::BOX
+                            | Type::Scalar(
+                                crate::sql::discovery::Kind::Circle
+                                    | crate::sql::discovery::Kind::Polygon
+                            )
+                    ))
+        }) {
             if fillfactor.is_some() {
                 index.fillfactor = fillfactor;
             }

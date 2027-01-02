@@ -47,7 +47,7 @@ fn result_expression(expr: &Bound, context: EvaluationContext) -> Result<String>
         {
             format!("({})::{}", render(inner)?, expr.ty.display_name())
         }
-        Kind::In(plan) => scalar_membership(plan, context)?,
+        Kind::In(plan) => scalar_membership(plan, context, render(&plan.left)?)?,
         Kind::ClockTimestamp => "clock_timestamp()".into(),
         Kind::TransactionTimestamp(None) if expr.label == "now" => "now()".into(),
         Kind::TransactionTimestamp(None) if expr.label == "current_timestamp" => {
@@ -80,6 +80,7 @@ fn result_expression(expr: &Bound, context: EvaluationContext) -> Result<String>
 fn scalar_membership(
     plan: &crate::sql::in_list::Plan,
     context: EvaluationContext,
+    mut left: String,
 ) -> Result<String> {
     use crate::sql::array::{Array, Dimension, Element};
     fn literal(e: &Bound) -> bool {
@@ -95,7 +96,13 @@ fn scalar_membership(
     if group.values.len() < 2
         || !matches!(
             group.left_type,
-            Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Numeric
+            Type::Int2
+                | Type::Int4
+                | Type::Int8
+                | Type::Float8
+                | Type::Numeric
+                | Type::Oid
+                | Type::Scalar(crate::sql::discovery::Kind::OidVector)
         )
         || !group.values.iter().all(literal)
     {
@@ -115,7 +122,6 @@ fn scalar_membership(
             .collect::<Result<_>>()?,
     };
     let values = crate::sql::array::output(&array, context);
-    let mut left = result_expression(&plan.left, context)?;
     if plan.left.ty != group.left_type {
         left = format!("({left})::{}", group.left_type.display_name());
     }
@@ -150,6 +156,9 @@ pub(super) fn plan(
         return Ok(output(lines));
     }
     let scans = context.scans;
+    if let Some(plan) = distinct_routines::Plan::build(query, context) {
+        return Ok(plan.explain());
+    }
     if let Some(plan) = parallel_distinct::Plan::build(query, scans) {
         return Ok(plan.explain());
     }
@@ -368,6 +377,15 @@ pub(super) fn typed_expression(
         {
             render(inner)?
         }
+        Kind::Cast(inner, _) if expr.ty == Type::Text && matches!(inner.ty, Type::Collated(_)) => {
+            render(inner)?
+        }
+        Kind::Cast(inner, _)
+            if expr.ty == Type::Scalar(crate::sql::discovery::Kind::Bpchar)
+                && inner.ty.string_cast_type() == Type::Text =>
+        {
+            format!("({})::bpchar", render(inner)?)
+        }
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Network(name, args)
             if name == "inet" && args.len() == 1 && args[0].ty == crate::sql::network::CIDR =>
@@ -465,6 +483,31 @@ pub(super) fn typed_expression(
                 format!("({base})[{}]", render(b)?)
             }
         }
+        Kind::RowCompare(op, pairs) => {
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            for pair in pairs {
+                let Kind::Binary(_, a, b) = &pair.kind else {
+                    return Err(unsupported());
+                };
+                left.push(render(a)?);
+                right.push(match &b.kind {
+                    Kind::Literal(Value::Null) => format!("NULL::{}", b.ty.display_name()),
+                    Kind::Cast(arg, _)
+                        if b.ty == Type::Oid
+                            && matches!(arg.kind, Kind::Literal(Value::Integer(_))) =>
+                    {
+                        let Value::Integer(n) = bind::evaluate(b, &[], &[], context)? else {
+                            return Err(unsupported());
+                        };
+                        format!("'{n}'::oid")
+                    }
+                    Kind::Literal(Value::Integer(n)) if b.ty == Type::Oid => format!("'{n}'::oid"),
+                    _ => render(b)?,
+                });
+            }
+            format!("(ROW({}) {op} ROW({}))", left.join(", "), right.join(", "))
+        }
         Kind::Binary(op, a, b) => {
             let op = match op.as_str() {
                 "!=" => "<>",
@@ -477,6 +520,18 @@ pub(super) fn typed_expression(
             render(arg)?,
             if *negate { "NOT " } else { "" }
         ),
+        Kind::In(list)
+            if matches!(
+                list.left.ty,
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Oid
+                    | Type::Scalar(crate::sql::discovery::Kind::OidVector)
+            ) =>
+        {
+            scalar_membership(list, context, render(&list.left)?)?
+        }
         Kind::In(_) | Kind::ScalarArray(_) => {
             let (left, op, values) = super::tid_plan::alternatives(expr).ok_or_else(unsupported)?;
             let elements = values

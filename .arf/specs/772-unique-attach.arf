@@ -1,0 +1,15 @@
+what = "Attach reordered tables under partition parents with simple unique keys."
+why = "PostgreSQL can reuse an equivalent child key when its physical slots differ."
+how = "Compare names through the partition mapping and link compatible existing indexes or build missing ones."
+backup = "Reject non-simple parent keys and independently indexed nested attachment trees."
+[context]
+id = "772-unique-attach"
+status = "complete"
+branch = "feat/unique-attach-772"
+depends_on = ["771-integer-list"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/insert_conflict.sql","src/backend/commands/tablecmds.c"]
+acceptance = ["Compare mapped conflicts, duplicate rejection and index attachments after restart.","Rerun unchanged upstream insert."]
+validation = ["python3 tests/unique_attach.py","make lint"]
+evidence = ["docs/UNIQUE-ATTACH.md"]

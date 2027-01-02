@@ -81,7 +81,10 @@ pub(super) fn resolve(catalog: &Catalog, spec: &IndexClass, ty: Type) -> Result<
     if class.input != ty.oid()
         && !(class.input == 3831 && matches!(ty, Type::Range(_)) && crate::sql::ranges::btree(ty))
         && !(class.input == 4537 && ty == crate::sql::ranges::multirange::NUMERIC)
-        && !(matches!(ty, Type::Text | Type::Varchar(_)) && matches!(class.input, 25 | 1042))
+        && !(matches!(
+            ty,
+            Type::Text | Type::Varchar(_) | Type::Collated(crate::sql::collation::Locale::C)
+        ) && matches!(class.input, 25 | 1042))
     {
         return Err(SqlError::new(
             "42804",

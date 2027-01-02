@@ -249,9 +249,18 @@ impl Parser<'_> {
         }
         if self.eat("index") {
             self.drop_condition(conditional, "DROP INDEX")?;
-            let name = self.relation_name()?;
+            let mut names = vec![self.relation_name()?];
+            while self.eat(",") {
+                if conditional.is_some() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "conditional index drops require one target",
+                    ));
+                }
+                names.push(self.relation_name()?);
+            }
             self.eat("restrict");
-            return Ok(Statement::DropIndex(name));
+            return Ok(Statement::DropIndex(names));
         }
         if self.eat("view") {
             self.drop_condition(conditional, "DROP VIEW")?;

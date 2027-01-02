@@ -5,6 +5,7 @@ use crate::sql::parser::TableFunction;
 
 pub(super) struct Plan {
     function: TableFunction,
+    dynamic: Option<Box<crate::sql::parser::function::Dynamic>>,
     pub(super) args: Vec<Bound>,
     pub(super) input_filter: Option<Bound>,
     width: usize,
@@ -58,6 +59,7 @@ pub(super) fn plan<'a>(
         ty,
     };
     let mut setof = false;
+    let mut dynamic = None;
     let (mut columns, args) = match (&function, args.as_slice()) {
         (TableFunction::CatalogForeignKeys, []) => {
             let names = Type::Array(crate::sql::array::Element::Text);
@@ -71,6 +73,26 @@ pub(super) fn plan<'a>(
                     column("is_opt", Type::Bool),
                 ],
                 vec![],
+            )
+        }
+        (TableFunction::Routine(name), [expr])
+            if context.search_path.public_visible(None)
+                && let Some(registry) = context.routines
+                && let Some(oid) = registry.resolve_signature("public", name, &[Type::Text])
+                && let def = &registry.definitions[&oid]
+                && let Some(sig) = def.sql.as_ref().filter(|sig| sig.setof && sig.plpgsql) =>
+        {
+            dynamic = Some(Box::new(crate::sql::parser::function::dynamic(
+                &def.body, sig,
+            )?));
+            setof = true;
+            let label = sig
+                .outputs
+                .first()
+                .map_or(alias.as_str(), |o| o.name.as_str());
+            (
+                vec![column(label, sig.result)],
+                vec![bind_text_argument(expr, preceding, context)?],
             )
         }
         (TableFunction::Routine(name), exprs) => {
@@ -152,6 +174,7 @@ pub(super) fn plan<'a>(
         columns,
         kind: SourceKind::TableFunction(Plan {
             function,
+            dynamic,
             input_filter: None,
             width,
             setof,
@@ -194,6 +217,7 @@ pub(super) fn targets<'a>(args: Vec<Bound>, input_filter: Option<Bound>) -> Resu
         columns,
         kind: SourceKind::TableFunction(Plan {
             function: TableFunction::Unnest,
+            dynamic: None,
             width: args.len(),
             args,
             lateral: true,
@@ -356,6 +380,9 @@ impl Plan {
         }
         if matches!(self.function, TableFunction::Routine(_)) {
             let value = bind::evaluate(&args[0], input, parameters, context)?;
+            if let Some(body) = &self.dynamic {
+                return dynamic::execute(body, value, context);
+            }
             let row = match value {
                 Value::Null if self.setof => return Ok(Vec::new()),
                 Value::Null => vec![Value::Null; self.width],

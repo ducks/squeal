@@ -53,6 +53,84 @@ impl Catalog {
             self.partition_path(name)?;
         }
         let table = &self.tables[parent];
+        if table
+            .unique_indexes
+            .iter()
+            .any(|key| !key.simple_partition_key())
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "only simple unique keys can be inherited",
+            ));
+        }
+        let inherited = table
+            .unique_indexes
+            .iter()
+            .map(|key| {
+                (
+                    key.name.clone(),
+                    key.constraint,
+                    key.columns
+                        .iter()
+                        .map(|&slot| table.columns[slot].name.clone())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let parent = parent.clone();
+        for (base, constraint, columns) in inherited {
+            let relation = RelationName::new(Some("public".into()), name.into());
+            let child = &self.tables[name];
+            let existing = child.unique_indexes.iter().find(|key| {
+                key.simple_partition_key()
+                    && key.constraint == constraint
+                    && !self.partitions.indexes.contains_key(&key.name)
+                    && !child
+                        .constraint_oids
+                        .get(&key.name)
+                        .is_some_and(|c| c.deferrable)
+                    && key
+                        .columns
+                        .iter()
+                        .map(|&slot| &child.columns[slot].name)
+                        .eq(columns.iter())
+            });
+            if let Some(key) = existing {
+                self.partitions.indexes.insert(key.name.clone(), base);
+                continue;
+            }
+            if constraint.is_some() {
+                table_key::add(
+                    self,
+                    relation,
+                    crate::sql::parser::TableKey {
+                        columns,
+                        name: None,
+                        primary: false,
+                        deferrable: false,
+                        exclusion: false,
+                        using_index: None,
+                        include: Vec::new(),
+                    },
+                    context,
+                )?;
+            } else {
+                index::create(
+                    self,
+                    None,
+                    relation,
+                    columns,
+                    table_key::unique_index(0),
+                    context,
+                )?;
+            }
+            let index = self.tables[name]
+                .unique_indexes
+                .last()
+                .expect("newly added partition key");
+            self.partitions.indexes.insert(index.name.clone(), base);
+        }
+        let table = &self.tables[&parent];
         let Some(pk) = &table.primary_key else {
             return Ok(());
         };
@@ -389,7 +467,7 @@ impl Catalog {
                 "integer bounds on text partitions are unsupported",
             ));
         }
-        if self.partitions.lists.contains(parent) && lower.checked_add(1) != Some(upper) {
+        if self.partitions.lists.contains(parent) && upper.abs_diff(lower) > 128 {
             return Err(limit("invalid list bound"));
         }
         if self.tables[parent].columns[key].ty == Type::Int8 && upper == i64::MAX {
@@ -535,23 +613,11 @@ impl Catalog {
         }
         Ok(())
     }
-    pub(super) fn route_rows(
-        &mut self,
-        target: (&str, &[usize]),
-        parent: &str,
-        rows: Vec<Vec<Value>>,
-        context: EvaluationContext,
-        returning: bool,
-        reads_row: bool,
-    ) -> Result<(usize, Vec<u32>)> {
-        let mut inserted = 0;
-        // Rows are grouped by child for writes. Remember the original order
-        // for RETURNING, including when the destination is several edges away.
-        let mut destinations = if returning {
-            vec![0; rows.len()]
-        } else {
-            Vec::new()
-        };
+    fn router<'a>(
+        &'a self,
+        parent: &'a str,
+        role: Option<u32>,
+    ) -> Result<impl Fn(&[Value]) -> Result<&'a String>> {
         let tuple = self
             .tuple_range(parent)
             .then(|| self.tuple_key(parent))
@@ -571,28 +637,20 @@ impl Catalog {
                     .then_some((*start, (*end, name)))
             })
             .collect::<BTreeMap<_, _>>();
-        let mut plans = BTreeMap::new();
-        let mut triggered_bytes = 0;
-        let mut batches = BTreeMap::<&String, (Vec<usize>, Vec<Vec<Value>>)>::new();
-        for (position, row) in rows.into_iter().enumerate() {
+        Ok(move |row: &[Value]| {
             let name = if let Some(hash) = &hash {
-                hash.child(&row)?.ok_or_else(|| {
-                    self.missing_partition(parent, &hash.values(&row), context.role_oid)
-                })?
+                hash.child(row)?
+                    .ok_or_else(|| self.missing_partition(parent, &hash.values(row), role))?
             } else if let Some(tuple) = &tuple {
-                let values = tuple.evaluate(&row)?;
+                let values = tuple.evaluate(row)?;
                 self.tuple_child(parent, &values)
-                    .ok_or_else(|| self.missing_partition(parent, &values, context.role_oid))?
+                    .ok_or_else(|| self.missing_partition(parent, &values, role))?
             } else {
                 let key = key.expect("scalar partition key");
                 if self.partitions.text_keys.contains_key(parent) {
                     self.text_child(parent, &row[key]).ok_or_else(|| {
                         let value = self.text_value(parent, &row[key]).map(Value::Text);
-                        self.missing_partition(
-                            parent,
-                            &[value.unwrap_or(Value::Null)],
-                            context.role_oid,
-                        )
+                        self.missing_partition(parent, &[value.unwrap_or(Value::Null)], role)
                     })?
                 } else {
                     let value = self.partition_value(parent, &row[key])?;
@@ -608,21 +666,74 @@ impl Catalog {
                             self.missing_partition(
                                 parent,
                                 &[value.map_or(Value::Null, Value::Integer)],
-                                context.role_oid,
+                                role,
                             )
                         })?
                 }
             };
+            Ok(name)
+        })
+    }
+
+    fn partition_row(leaf: &Table, row: Vec<Value>) -> Vec<Value> {
+        if leaf.inherited_slots.is_empty() {
+            row
+        } else {
+            let mut physical = vec![Value::Null; row.len()];
+            for (&slot, value) in leaf.inherited_slots.iter().zip(row) {
+                physical[usize::from(slot)] = value;
+            }
+            physical
+        }
+    }
+
+    pub(super) fn conflict_destination(
+        &self,
+        target: &str,
+        mut row: Vec<Value>,
+        role: Option<u32>,
+    ) -> Result<(String, Vec<Value>)> {
+        let mut parent = target;
+        while self.partitioned(parent) {
+            let name = self.router(parent, role)?(&row)?;
             let leaf = &self.tables[name];
-            let mut row = if leaf.inherited_slots.is_empty() {
-                row
-            } else {
-                let mut physical = vec![Value::Null; row.len()];
-                for (&slot, value) in leaf.inherited_slots.iter().zip(row) {
-                    physical[usize::from(slot)] = value;
-                }
-                physical
-            };
+            if !leaf.triggers.is_empty() || !leaf.rules.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "routed ON CONFLICT with partition triggers or rules is unsupported",
+                ));
+            }
+            row = Self::partition_row(leaf, row);
+            parent = name;
+        }
+        Ok((parent.to_owned(), row))
+    }
+
+    pub(super) fn route_rows(
+        &mut self,
+        target: (&str, &[usize]),
+        parent: &str,
+        rows: Vec<Vec<Value>>,
+        context: EvaluationContext,
+        returning: bool,
+        reads_row: bool,
+    ) -> Result<(usize, Vec<u32>)> {
+        let mut inserted = 0;
+        // Rows are grouped by child for writes. Remember the original order
+        // for RETURNING, including when the destination is several edges away.
+        let mut destinations = if returning {
+            vec![0; rows.len()]
+        } else {
+            Vec::new()
+        };
+        let route = self.router(parent, context.role_oid)?;
+        let mut plans = BTreeMap::new();
+        let mut triggered_bytes = 0;
+        let mut batches = BTreeMap::<&String, (Vec<usize>, Vec<Vec<Value>>)>::new();
+        for (position, row) in rows.into_iter().enumerate() {
+            let name = route(&row)?;
+            let leaf = &self.tables[name];
+            let mut row = Self::partition_row(leaf, row);
             if !leaf.triggers.is_empty() {
                 if reads_row || triggers::has_after(leaf) || self.partitioned(name) {
                     return Err(SqlError::new(
@@ -697,6 +808,7 @@ impl Catalog {
             }
             batch.push(row);
         }
+        drop(route);
         let mut candidate = self.clone();
         for (name, (positions, rows)) in batches {
             if candidate.partitioned(name) {
@@ -767,13 +879,14 @@ impl Catalog {
             || !leaf.parents.is_empty()
             || self.has_children(&child.name) && !self.partitioned(&child.name)
             || self.partitions.roots.contains_key(&child.name)
-            || root.index_names().next().is_some()
+            || root.index_names().count() != root.unique_indexes.len()
+            || !root.unique_indexes.is_empty() && self.partitioned(&child.name)
             || !root.checks.is_empty()
             || self.relation_oids[&child.name] <= self.relation_oids[&parent.name]
         {
             return Err(SqlError::new(
                 "0A000",
-                "expected a newer standalone table or partition tree and an unindexed parent",
+                "expected a newer standalone table or partition tree and a compatible parent",
             ));
         }
         if leaf.columns.len() != root.columns.len() {
@@ -824,6 +937,7 @@ impl Catalog {
                 }
             }
         }
+        staged.inherit_partition_key(&child.name, context)?;
         staged.class_catalog.take();
         staged.column_catalogs = Default::default();
         staged.validate()?;

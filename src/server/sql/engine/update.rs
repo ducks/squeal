@@ -4,13 +4,13 @@ pub(super) fn bind(
     assignments: Vec<(String, Expr)>,
     columns: &[Column],
     aliases: &BTreeMap<String, String>,
-    target_len: usize,
+    target: &Table,
     binding: BindingContext,
 ) -> Result<Vec<(usize, Bound)>> {
     let mut seen = BTreeSet::new();
     let mut plan = Vec::with_capacity(assignments.len());
     for (name, expr) in assignments {
-        let (index, column) = columns[..target_len]
+        let (index, column) = columns[..target.columns.len()]
             .iter()
             .enumerate()
             .find(|(_, column)| column.name == name)
@@ -22,10 +22,22 @@ pub(super) fn bind(
             ));
         }
         if matches!(expr.kind, super::super::parser::ExprKind::Default) {
-            return Err(SqlError::new(
-                "0A000",
-                "UPDATE SET DEFAULT is not supported",
-            ));
+            let value = match target.defaults.get(&index) {
+                Some(stored) if stored.generation.is_some() || stored.sequence_id().is_some() => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "UPDATE SET DEFAULT with generation or sequence is unsupported",
+                    ));
+                }
+                Some(stored) => stored.bound(column.ty)?,
+                None => Bound {
+                    kind: Kind::Literal(Value::Null),
+                    ty: column.ty,
+                    label: name,
+                },
+            };
+            plan.push((index, value));
+            continue;
         }
         let value = bind::bind_with_aliases(&expr, columns, aliases, binding)?;
         write::validate_assignment(&value, column, expr.position)?;

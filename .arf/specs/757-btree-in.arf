@@ -1,0 +1,15 @@
+what = "Use ordered B-tree keys for IN probes and bounded DISTINCT projections."
+why = "Scalar array qualifications exercise B-tree comparisons and ordering across duplicate keys."
+how = "Probe sorted entries for constant membership groups, recheck predicates and eliminate adjacent duplicate keys."
+backup = "Leave negated, nullable or nonconstant unsupported predicates to general execution."
+[context]
+id = "757-btree-in"
+status = "complete"
+branch = "feat/btree-in-757"
+depends_on = ["756-btree-ordered-scan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/nbtree/nbtsearch.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Check ordered and unordered IN plan conditions and executed rows.","Compare forward and backward distinct probes after restart."]
+validation = ["python3 tests/btree_in.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/BTREE-IN.md"]

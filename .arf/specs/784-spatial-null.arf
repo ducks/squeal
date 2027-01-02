@@ -1,0 +1,15 @@
+what = "Scan null and nonnull point and box GiST keys using stored positions."
+why = "An ordered GiST search must keep null keys separate from geometric bounds while retaining their heap identity."
+how = "Track null positions outside bounding rectangles, resolve IS predicates, and reconstruct covered null values for index-only access."
+backup = "Fall back to general filtering for other key types."
+[context]
+id = "784-spatial-null"
+status = "complete"
+branch = "feat/spatial-null-784"
+depends_on = ["802-gist-nearest"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/gist/gistget.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Check null-only and non-null GiST scans and distance ordering.","Verify index-only and heap execution following recovery."]
+validation = ["python3 tests/spatial_null.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/SPATIAL-NULL.md"]

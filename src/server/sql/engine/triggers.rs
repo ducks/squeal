@@ -55,6 +55,7 @@ impl Definition {
             + self.update_column.len()
             + match &self.when {
                 TriggerWhen::Events { .. } | TriggerWhen::AfterInsertStatement => 0,
+                TriggerWhen::AfterUpdateStatement(name) => name.len(),
                 TriggerWhen::Truncate { args, .. } => {
                     args.iter().map(|a| a.len() + size_of::<String>()).sum()
                 }
@@ -68,6 +69,7 @@ impl Definition {
     fn field(&self, table: &Table) -> Result<usize> {
         let (name, values) = match &self.when {
             TriggerWhen::AfterInsertStatement
+            | TriggerWhen::AfterUpdateStatement(_)
             | TriggerWhen::Events { .. }
             | TriggerWhen::Truncate { .. } => {
                 return Err(limit("trigger has no field"));
@@ -108,7 +110,14 @@ pub(super) fn validate(catalog: &Catalog, table: &Table) -> Result<()> {
         {
             return Err(limit("invalid stored trigger identity or order"));
         }
-        if matches!(trigger.when, TriggerWhen::AfterInsertStatement) {
+        if matches!(&trigger.when, TriggerWhen::AfterUpdateStatement(name) if name.is_empty() || name.contains('\0'))
+        {
+            return Err(limit("invalid transition relation name"));
+        }
+        if matches!(
+            trigger.when,
+            TriggerWhen::AfterInsertStatement | TriggerWhen::AfterUpdateStatement(_)
+        ) {
             if !trigger.update_column.is_empty() {
                 return Err(limit("invalid statement trigger column"));
             }
@@ -301,7 +310,9 @@ pub(super) fn retain(
     for trigger in &table.triggers {
         if matches!(
             trigger.when,
-            TriggerWhen::Truncate { .. } | TriggerWhen::AfterInsertStatement
+            TriggerWhen::Truncate { .. }
+                | TriggerWhen::AfterInsertStatement
+                | TriggerWhen::AfterUpdateStatement(_)
         ) {
             continue;
         }
@@ -389,6 +400,62 @@ pub(super) fn retain(
         }
     }
     Ok(true)
+}
+
+pub(super) fn has_transition(table: &Table) -> bool {
+    table
+        .triggers
+        .iter()
+        .any(|t| matches!(t.when, TriggerWhen::AfterUpdateStatement(_)))
+}
+
+pub(super) fn only_transitions(table: &Table) -> bool {
+    table
+        .triggers
+        .iter()
+        .all(|t| matches!(t.when, TriggerWhen::AfterUpdateStatement(_)))
+}
+
+pub(super) fn after_update(
+    catalog: &Catalog,
+    name: &str,
+    rows: &[Vec<Value>],
+    context: EvaluationContext,
+) -> Result<()> {
+    use crate::sql::parser::Source;
+    let target = &catalog.tables[name];
+    for trigger in &target.triggers {
+        let TriggerWhen::AfterUpdateStatement(transition) = &trigger.when else {
+            continue;
+        };
+        let function = &catalog.routines.definitions[&trigger.function];
+        let program = crate::sql::plpgsql::Program::compile(&function.body)?;
+        program.invoke_statement(context, |mut select| {
+            if let [Source::Table(table, alias)] = select.sources.as_mut_slice() {
+                if table.schema.is_none() && table.name == *transition {
+                    select.sources[0] =
+                        Source::Working(alias.take().unwrap_or_else(|| transition.clone()));
+                }
+            }
+            let plan = prepare_select_with_parameters_with_context(
+                select,
+                catalog,
+                &[],
+                BindingContext {
+                    working_columns: &target.columns,
+                    ..context.into()
+                },
+            )?;
+            plan.execute_with_context(
+                &[],
+                EvaluationContext {
+                    working_rows: Some(rows),
+                    ..context
+                },
+            )
+        })?;
+    }
+    Ok(())
 }
 
 pub(super) fn has_statement(table: &Table) -> bool {

@@ -145,6 +145,7 @@ pub(super) fn rows(
 
 #[derive(PartialEq)]
 enum IndexKey<'a> {
+    Unique(&'a [usize]),
     Primary(&'a [usize], &'a [usize], bool),
     Ordinary(&'a [usize], Option<&'a [crate::sql::parser::IndexOrder]>),
 }
@@ -198,6 +199,15 @@ impl Catalog {
                     IndexKey::Primary(&key.columns, &key.include, key.deferred),
                 ));
             }
+            if let Some(key) = t.unique_indexes.iter().find(|i| i.name == name) {
+                if !key.simple_partition_key() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only simple partition index keys are supported",
+                    ));
+                }
+                return Ok((owner, IndexKey::Unique(&key.columns)));
+            }
             if let Some(key) = t.ordered_indexes.iter().find(|i| i.name.as_ref() == name) {
                 if key.predicate.is_some() || key.include.is_some() || key.expressions.is_some() {
                     return Err(SqlError::new(
@@ -245,6 +255,7 @@ impl Catalog {
                     .eq(b.iter().copied())
             };
             let compatible = match (base, index) {
+                (IndexKey::Unique(a), IndexKey::Unique(b)) => matches(a, b),
                 (IndexKey::Primary(a, ai, ad), IndexKey::Primary(b, bi, bd)) => {
                     ad == bd && matches(a, b) && matches(ai, bi)
                 }

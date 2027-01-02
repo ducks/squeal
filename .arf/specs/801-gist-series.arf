@@ -1,0 +1,15 @@
+what = "Stream full-width series projections into tables with geometric keys."
+why = "A multi-column spatial load can exceed per-query intermediate row limits even with a bounded heap."
+how = "Enable exact geometric values in the typed generate_series insert path and exercise large geometry scans."
+backup = "Retain limits for non-identical inserts and memory budgets."
+[context]
+id = "801-gist-series"
+status = "complete"
+branch = "feat/gist-series-801"
+depends_on = ["722-series-array"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gist.sql"]
+acceptance = ["Compare bulk geometry loads and counts with PostgreSQL.","Run unchanged gist."]
+validation = ["python3 tests/gist_series.py","make lint"]
+evidence = ["docs/GIST-SERIES.md"]

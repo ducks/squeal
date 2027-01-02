@@ -26,7 +26,8 @@ struct CopyPlan {
 struct InsertState {
     progress: Option<(CopyProgress, usize)>,
     // Plain inserts append and conflict updates retain their original slot.
-    affected: BTreeSet<usize>,
+    affected: BTreeSet<(u32, usize)>,
+    updated: Vec<(String, usize)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -238,6 +239,11 @@ pub(in super::super) fn prepare_insert_select(
                             | Type::Int8
                             | Type::Bool
                             | Type::Text
+                            | Type::Scalar(
+                                crate::sql::discovery::Kind::Point
+                                    | crate::sql::discovery::Kind::Box
+                                    | crate::sql::discovery::Kind::Circle
+                            )
                             | Type::Array(
                                 crate::sql::array::Element::Int4
                                     | crate::sql::array::Element::Int8
@@ -830,12 +836,61 @@ pub(in crate::sql) fn validate_assignment(
     Ok(())
 }
 
+use crate::sql::parser::ConflictExpression;
+
+struct Arbiter {
+    keys: Vec<(usize, ConflictExpression)>,
+    nulls_equal: bool,
+}
+impl Arbiter {
+    fn matches(&self, old: &[Value], row: &[Value]) -> bool {
+        self.keys.iter().all(|&(i, expression)| {
+            let (a, b) = (&old[i], &row[i]);
+            match (expression, a, b) {
+                (ConflictExpression::Coalesce(_), Value::Null, Value::Null) => true,
+                (ConflictExpression::Coalesce(fallback), Value::Null, Value::Integer(n))
+                | (ConflictExpression::Coalesce(fallback), Value::Integer(n), Value::Null) => {
+                    i64::from(fallback) == *n
+                }
+                (_, Value::Null, Value::Null) => self.nulls_equal,
+                (ConflictExpression::Lower, Value::Text(a), Value::Text(b)) => {
+                    a.eq_ignore_ascii_case(b)
+                }
+                _ => a == b,
+            }
+        })
+    }
+}
+
 impl PreparedInsert {
+    fn conflict_target<'a>(
+        &self,
+        catalog: &Catalog,
+        target: &'a Table,
+    ) -> std::borrow::Cow<'a, Table> {
+        let owner = &self.target.name;
+        if self.conflict.is_some()
+            && catalog.partitioned(owner)
+            && target
+                .unique_indexes
+                .iter()
+                .any(|idx| !catalog.partition_index_valid(owner, &idx.name))
+        {
+            let mut valid = target.clone();
+            valid
+                .unique_indexes
+                .retain(|idx| catalog.partition_index_valid(owner, &idx.name));
+            std::borrow::Cow::Owned(valid)
+        } else {
+            std::borrow::Cow::Borrowed(target)
+        }
+    }
+
     fn conflict_key(
         &self,
         target: &Table,
         mut record: impl FnMut(&str),
-    ) -> Result<Option<(Vec<usize>, bool)>> {
+    ) -> Result<Option<Arbiter>> {
         Ok(match self.conflict.as_deref() {
             Some(Conflict::Update(names, ..) | Conflict::Ignore(names)) => {
                 let mut key = Vec::new();
@@ -849,8 +904,22 @@ impl PreparedInsert {
                         .ok_or_else(|| {
                             SqlError::new("42703", format!("column \"{name}\" does not exist"))
                         })?;
-                    if !key.contains(&i) {
-                        key.push(i);
+                    if term.expression == ConflictExpression::Lower
+                        && !matches!(target.columns[i].ty, Type::Text | Type::Varchar(_))
+                    {
+                        return Err(SqlError::new("42883", "lower requires a text argument"));
+                    }
+                    if matches!(term.expression, ConflictExpression::Coalesce(_))
+                        && !matches!(target.columns[i].ty, Type::Int4 | Type::Int8)
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported COALESCE inference type",
+                        ));
+                    }
+                    let item = (i, term.expression);
+                    if !key.contains(&item) {
+                        key.push(item);
                     }
                     if term.c_collation || term.pattern {
                         requirements.push((i, term));
@@ -860,21 +929,55 @@ impl PreparedInsert {
                 if let Some(pk) = &target.primary_key
                     && requirements.is_empty()
                     && pk.columns.len() == key.len()
-                    && pk.columns.iter().all(|i| key.contains(i))
+                    && pk
+                        .columns
+                        .iter()
+                        .all(|&i| key.contains(&(i, ConflictExpression::Column)))
                 {
                     record(&pk.name);
                     matched = true;
                 }
                 let mut nulls_equal = false;
                 for index in &target.unique_indexes {
+                    let expression = |pos| {
+                        if let Some((_, n)) = index
+                            .coalesce_keys
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .find(|(p, _)| *p == pos)
+                        {
+                            ConflictExpression::Coalesce(*n)
+                        } else if index
+                            .lower_keys
+                            .as_deref()
+                            .is_some_and(|v| v.contains(&pos))
+                        {
+                            ConflictExpression::Lower
+                        } else {
+                            ConflictExpression::Column
+                        }
+                    };
                     if index.constraint != Some(table_key::Kind::Exclusion)
-                        && index.matches_key(&key)
+                        && index.predicate.is_none()
+                        && index.md5_keys.is_none()
+                        && index.date_keys.is_none()
+                        && index.numeric_keys.is_none()
+                        && index.columns.len() == key.len()
+                        && key.iter().all(|&(column, expr)| {
+                            index
+                                .columns
+                                .iter()
+                                .enumerate()
+                                .any(|(pos, &c)| column == c && expression(pos) == expr)
+                        })
                         && requirements.iter().all(|(column, term)| {
                             index.columns.iter().enumerate().any(|(pos, c)| {
                                 let has = |keys: &Option<Box<[usize]>>| {
                                     keys.as_deref().is_some_and(|keys| keys.contains(&pos))
                                 };
                                 c == column
+                                    && term.expression == expression(pos)
                                     && (!term.c_collation || has(&index.c_collation))
                                     && (!term.pattern || has(&index.pattern_keys))
                             })
@@ -891,26 +994,95 @@ impl PreparedInsert {
                         "there is no unique or exclusion constraint matching the ON CONFLICT specification",
                     ));
                 }
-                Some((key, nulls_equal))
+                Some(Arbiter {
+                    keys: key,
+                    nulls_equal,
+                })
             }
             _ => None,
         })
     }
 
-    pub(super) fn explain_conflict(&self, catalog: &Catalog) -> Result<Output> {
+    fn conflict_update(
+        &self,
+        catalog: &Catalog,
+        context: EvaluationContext,
+    ) -> Result<Option<Mutation>> {
+        Ok(match self.conflict.as_deref() {
+            Some(Conflict::Update(_, assignments, filter, alias)) => {
+                let returning = self
+                    .returning
+                    .iter()
+                    .map(|field| {
+                        let Returned::Column(i) = *field else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "system columns and records with conflict updates is unsupported",
+                            ));
+                        };
+                        Ok((
+                            Expr {
+                                kind: ExprKind::Column(None, self.schema[i].0.clone()),
+                                position: 1,
+                            },
+                            None,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let stmt = Statement::Mutation(
+                    self.target.clone(),
+                    Some(assignments.clone()),
+                    filter.clone(),
+                    Box::new(MutationScope {
+                        alias: alias.clone(),
+                        returning,
+                        ..Default::default()
+                    }),
+                    vec![],
+                );
+                super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
+                let update = Mutation::prepare_conflict(stmt, catalog, context.into())?;
+                Some(update)
+            }
+            _ => None,
+        })
+    }
+
+    pub(super) fn explain_conflict(
+        &self,
+        catalog: &Catalog,
+        context: EvaluationContext,
+    ) -> Result<Output> {
         use crate::sql::regclass::quote;
         let target = table(catalog, &self.target)?;
         let mut names = Vec::new();
-        self.conflict_key(target, |name| names.push(quote(name)))?;
+        self.conflict_key(&self.conflict_target(catalog, target), |name| {
+            names.push(quote(name))
+        })?;
         let mut lines = Vec::new();
         explain::node(
             &mut lines,
             0,
             &format!("Insert on {}", quote(&self.target.name)),
         );
-        explain::detail(&mut lines, 0, "Conflict Resolution", "NOTHING");
+        let update = self.conflict_update(catalog, context)?;
+        explain::detail(
+            &mut lines,
+            0,
+            "Conflict Resolution",
+            if update.is_some() {
+                "UPDATE"
+            } else {
+                "NOTHING"
+            },
+        );
         if !names.is_empty() {
             explain::detail(&mut lines, 0, "Conflict Arbiter Indexes", &names.join(", "));
+        }
+        if let Some(update) = update
+            && let Some(filter) = update.conflict_filter()?
+        {
+            explain::detail(&mut lines, 0, "Conflict Filter", &filter);
         }
         explain::node(
             &mut lines,
@@ -1274,11 +1446,13 @@ impl PreparedInsert {
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
         effects::preflight(&self.rows, values, context)?;
-        if self.conflict.is_some() && self.rows.len() > 1 {
-            if !target.triggers.is_empty() || catalog.partitioned(&self.target.name) {
+        let transition = matches!(self.conflict.as_deref(), Some(Conflict::Update(..)))
+            && triggers::has_transition(target);
+        if self.conflict.is_some() && self.rows.len() > 1 || transition {
+            if !triggers::only_transitions(target) {
                 return Err(SqlError::new(
                     "0A000",
-                    "multi-row ON CONFLICT requires an ordinary table without triggers",
+                    "multi-row ON CONFLICT requires a table without triggers",
                 ));
             }
             // Each input can require rebuilding the target indexes.
@@ -1390,6 +1564,32 @@ impl PreparedInsert {
                 output.rows.push(returned);
             }
         }
+        if matches!(self.conflict.as_deref(), Some(Conflict::Update(..)))
+            && triggers::has_transition(&candidate.tables[&self.target.name])
+        {
+            // The first updated row in each leaf may have the same physical
+            // slot. Preserve command order and the named target descriptor.
+            let mut changed = Vec::with_capacity(state.updated.len());
+            for (leaf, slot) in state.updated {
+                let table = &candidate.tables[&leaf];
+                let row = self
+                    .schema
+                    .iter()
+                    .map(|(name, _)| {
+                        let i = table
+                            .columns
+                            .iter()
+                            .position(|c| c.name == *name)
+                            .ok_or_else(|| limit("missing transition attribute"))?;
+                        let value = &table.rows[slot][i];
+                        retained = budget(retained, value.bytes() + std::mem::size_of::<Value>())?;
+                        Ok(value.clone())
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                changed.push(row);
+            }
+            triggers::after_update(&candidate, &self.target.name, &changed, context)?;
+        }
         output.tag = format!("INSERT 0 {}", state.affected.len());
         *catalog = candidate;
         Ok(output)
@@ -1453,45 +1653,8 @@ impl PreparedInsert {
                 "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
             ));
         }
-        let arbiter = self.conflict_key(target, |_| {})?;
-        let conflict_update = match self.conflict.as_deref() {
-            Some(Conflict::Update(_, assignments, filter, alias)) => {
-                let returning = self
-                    .returning
-                    .iter()
-                    .map(|field| {
-                        let Returned::Column(i) = *field else {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "system columns and records with conflict updates is unsupported",
-                            ));
-                        };
-                        Ok((
-                            Expr {
-                                kind: ExprKind::Column(None, self.schema[i].0.clone()),
-                                position: 1,
-                            },
-                            None,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let stmt = Statement::Mutation(
-                    self.target.clone(),
-                    Some(assignments.clone()),
-                    filter.clone(),
-                    Box::new(MutationScope {
-                        alias: alias.clone(),
-                        returning,
-                        ..Default::default()
-                    }),
-                    vec![],
-                );
-                super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
-                let update = Mutation::prepare_conflict(stmt, catalog, context.into())?;
-                Some(update)
-            }
-            _ => None,
-        };
+        let arbiter = self.conflict_key(&self.conflict_target(catalog, target), |_| {})?;
+        let conflict_update = self.conflict_update(catalog, context)?;
         let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
         let mut keys = UniqueKeys::new(target, false)?;
         let columns = self.describe();
@@ -1577,17 +1740,80 @@ impl PreparedInsert {
                 catalog
                     .check_partition_leaf(&self.target.name, &row)
                     .map_err(describe_failure)?;
-                if let Some((key, nulls_equal)) = &arbiter {
+                if catalog.partitioned(&self.target.name) {
+                    if let Some(conflict) = &self.conflict {
+                        // The parent determines whether the requested arbiter is legal.
+                        // Probe and modify only the selected leaf, preserving the target
+                        // qualifier and logical RETURNING order across layout changes.
+                        let (name, physical) = catalog.conflict_destination(
+                            &self.target.name,
+                            row,
+                            context.role_oid,
+                        )?;
+                        let leaf = &catalog.tables[&name];
+                        let inputs = physical
+                            .into_iter()
+                            .zip(&leaf.columns)
+                            .map(|(value, col)| Expr {
+                                kind: ExprKind::Literal(value, col.ty),
+                                position: 1,
+                            })
+                            .collect();
+                        let mut conflict = conflict.clone();
+                        if let Conflict::Update(.., alias) = conflict.as_mut() {
+                            alias.get_or_insert_with(|| self.target.name.clone());
+                        }
+                        let mut plan = prepare_insert_with_context(
+                            RelationName {
+                                name: name.clone(),
+                                ..self.target.clone()
+                            },
+                            None,
+                            vec![inputs],
+                            catalog,
+                            &[],
+                            context.into(),
+                        )?
+                        .with_conflict(Some(conflict));
+                        for field in &self.returning {
+                            plan.returning.push(match field {
+                                Returned::Column(i) => Returned::Column(
+                                    leaf.columns
+                                        .iter()
+                                        .position(|col| col.name == self.schema[*i].0)
+                                        .ok_or_else(|| {
+                                            limit("missing partition RETURNING column")
+                                        })?,
+                                ),
+                                Returned::Whole(_) => {
+                                    return Err(SqlError::new(
+                                        "0A000",
+                                        "whole-row projection on routed ON CONFLICT is unsupported",
+                                    ));
+                                }
+                                _ => field.clone(),
+                            });
+                        }
+                        return plan
+                            .execute_validated(catalog, &[], context, allocate, state)
+                            .map(Some);
+                    }
+                }
+                if let Some(arbiter) = &arbiter {
                     let target = table(catalog, &self.target)?;
-                    if let Some(i) = target.rows.iter().position(|old| {
-                        key.iter()
-                            .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
-                    }) {
+                    if let Some(i) = target
+                        .rows
+                        .iter()
+                        .position(|old| arbiter.matches(old, &row))
+                    {
                         let Some(update) = &conflict_update else {
                             bytes = before_row;
                             continue;
                         };
-                        if state.affected.contains(&i) {
+                        if state
+                            .affected
+                            .contains(&(self.target_oid.unwrap_or_default(), i))
+                        {
                             return Err(SqlError::new("21000",
                                 "ON CONFLICT DO UPDATE command cannot affect row a second time")
                                 .hint("Ensure that no rows proposed for insertion within the same command have duplicate constrained values."));
@@ -1595,7 +1821,10 @@ impl PreparedInsert {
                         let (output, changed) =
                             update.execute_matching(catalog, values, context, Some((i, row)))?;
                         if changed != 0 {
-                            state.affected.insert(i);
+                            state.updated.push((self.target.name.clone(), i));
+                            state
+                                .affected
+                                .insert((self.target_oid.unwrap_or_default(), i));
                         }
                         return Ok(Some(output));
                     }
@@ -1617,9 +1846,10 @@ impl PreparedInsert {
                     }
                 }
                 if self.conflict.is_some() {
-                    state
-                        .affected
-                        .insert(table(catalog, &self.target)?.rows.len());
+                    state.affected.insert((
+                        self.target_oid.unwrap_or_default(),
+                        table(catalog, &self.target)?.rows.len(),
+                    ));
                 }
                 table(catalog, &self.target)?.check_plain_width(&row)?;
                 staged.push(row);
@@ -1891,7 +2121,9 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Drop(names, _) | Statement::Truncate(names, _) = &statement {
+    if let Statement::Drop(names, _) | Statement::Truncate(names, _) | Statement::DropIndex(names) =
+        &statement
+    {
         for name in names {
             require_writable(name)?;
         }
@@ -1910,7 +2142,6 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::AddKey(name, ..)
     | Statement::AddPrimaryKey(name, ..)
     | Statement::CreateIndex(_, name, ..)
-    | Statement::DropIndex(name)
     | Statement::ColumnStorage(name, ..)
     | Statement::StorageOptions(name, ..)
     | Statement::ChangeColumn(name, ..)

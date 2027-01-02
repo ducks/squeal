@@ -1,0 +1,15 @@
+what = "Use GiST point indexes for polygon and circle containment and commuted box contains predicates."
+why = "Point membership can use the region envelope to avoid unnecessary exact containment checks."
+how = "Walk matching bounding rectangles, reject disjoint point leaf keys, recheck membership against the full shape, and report the normalized condition."
+backup = "Keep existing sequential geometry checks on unindexed inputs."
+[context]
+id = "782-point-regions"
+status = "complete"
+branch = "feat/point-regions-782"
+depends_on = ["802-gist-nearest"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/gist/gistproc.c","src/test/regress/sql/create_index.sql"]
+acceptance = ["Compare sequential and indexed counts with nullable, nonfinite and boundary points.","Check EXPLAIN for both argument orders."]
+validation = ["python3 tests/point_regions.py","make lint","cargo test --bin squeal"]
+evidence = ["docs/POINT-REGIONS.md"]

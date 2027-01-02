@@ -16,7 +16,34 @@ pub(super) fn add(
     require_writable_with_path(&name, context.search_path, "table")?;
     let t = table(catalog, &name)?;
     let owner = &name.name;
-    if !t.parents.is_empty() || catalog.has_children(owner) || catalog.partitioned(owner) {
+    if catalog.partitioned(owner) || catalog.partitions.children.contains_key(owner) {
+        if spec.primary
+            || spec.exclusion
+            || spec.deferrable
+            || spec.using_index.is_some()
+            || !spec.include.is_empty()
+            || catalog.has_children(owner)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported partition constraint options",
+            ));
+        }
+        if catalog.partitioned(owner)
+            && (catalog.partitions.range_offsets.contains_key(owner)
+                || catalog.partitions.divisors.contains_key(owner)
+                || catalog.partitions.text_keys.get(owner) == Some(&true)
+                || catalog
+                    .range_keys
+                    .get(owner)
+                    .is_none_or(|keys| keys.iter().any(|k| !spec.columns.contains(k))))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unique constraint on partitioned table must include all partitioning columns",
+            ));
+        }
+    } else if !t.parents.is_empty() || catalog.has_children(owner) {
         return Err(SqlError::new(
             "0A000",
             "inherited table keys are unsupported",
@@ -123,18 +150,7 @@ pub(super) fn add(
             .include = include;
     } else {
         if spec.using_index.is_none() {
-            let kind = IndexKind::Unique {
-                classes: vec![],
-                include: spec.include.len(),
-                c_collation: vec![],
-                lower_keys: vec![],
-                md5_keys: vec![],
-                numeric_keys: vec![],
-                date_keys: vec![],
-                coalesce_keys: vec![],
-                predicate: None,
-                nulls_not_distinct: false,
-            };
+            let kind = unique_index(spec.include.len());
             spec.columns.extend(spec.include);
             index::create(
                 &mut staged,
@@ -185,4 +201,21 @@ pub(super) fn include(table: &Table, columns: &[usize]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(" INCLUDE ({cols})")
+}
+
+pub(super) fn unique_index(include: usize) -> IndexKind {
+    IndexKind::Unique {
+        dedup: None,
+        only: false,
+        classes: vec![],
+        include,
+        c_collation: vec![],
+        lower_keys: vec![],
+        md5_keys: vec![],
+        numeric_keys: vec![],
+        date_keys: vec![],
+        coalesce_keys: vec![],
+        predicate: None,
+        nulls_not_distinct: false,
+    }
 }

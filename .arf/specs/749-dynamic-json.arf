@@ -1,0 +1,15 @@
+what = "Allow read-only dynamic JSON query plans through PL/pgSQL TABLE output parameters."
+why = "Lateral clients inspect the observed row counts for each parameterized query and compare results from distinct access paths."
+how = "Validate single-column TABLE signatures and route generated EXPLAIN statements through native JSON bitmap instrumentation."
+backup = "Reject unsupported plans and mismatched output types."
+[context]
+id = "749-dynamic-json"
+status = "complete"
+branch = "feat/dynamic-json-749"
+depends_on = ["747-dynamic-return","748-bitmap-json"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/gin.sql","src/pl/plpgsql/src/pl_exec.c"]
+acceptance = ["Verify lateral JSON operator extraction and restart.","Run unchanged gin with test_setup on PostgreSQL and Squeal."]
+validation = ["python3 tests/dynamic_return.py","make lint"]
+evidence = ["docs/DYNAMIC-JSON.md"]
