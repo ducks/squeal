@@ -25,6 +25,7 @@ def observe(port, restart=False):
             check("CREATE INDEX filter_idx ON samples USING brin(a,b,c,d,e,f)")
         check("SET timezone='UTC'")
         for condition in ["a = 5::integer", "a < 80000::bigint", "b >= 16::smallint",
+                          "a >= 6::bigint", "b > 10::integer", "a > 40000::integer",
                           "c > 0.1::float8", "c = 0.1::float8", "d <= 0.1::real",
                           "e < '111'::bit(3)", "f > '2022-01-01'::timestamptz"]:
             for bitmap in [False, True]:
